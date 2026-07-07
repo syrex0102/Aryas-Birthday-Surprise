@@ -157,4 +157,8 @@ overrides:
   "@expo/ngrok-bin>@expo/ngrok-bin-win32-x64": "-"
   # drizzle-kit uses esbuild internally on an older version that's vulnerable, this overrides it
   "@esbuild-kit/esm-loader": "npm:tsx@^4.21.0"
-  esbuild: "0.27.3"
+  esbuild: "0.28.1"
+  # uuid <9.0.0 is vulnerable to GHSA-w5hq-g745-h8pq; override all transitive copies
+  uuid: "^9.0.1"
+  # postcss <8.4.50 is vulnerable to GHSA-qx2v-qp2m-jg93; override all transitive copies
+  postcss: "^8.5.0"
