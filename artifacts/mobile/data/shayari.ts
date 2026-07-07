@@ -1,0 +1,1109 @@
+export interface Shayari {
+  id: number;
+  title: string;
+  lines: string[];
+  category: string;
+}
+
+export const shayariList: Shayari[] = [
+  {
+    id: 1,
+    title: "Aankhon Ki Baat",
+    category: "Mohabbat",
+    lines: [
+      "Teri aankhon mein jo roshan hai, woh dunya meri hai,",
+      "Teri muskaan mein chupi jo duniya, woh khushiyan meri hain,",
+      "Bata de mujhe koi ek wajah, kyun nahi chhod sakta tujhe,",
+      "Kyunki har saans mein teri, tu hi to zindagi meri hai."
+    ]
+  },
+  {
+    id: 2,
+    title: "Dil Ka Safar",
+    category: "Ishq",
+    lines: [
+      "Dil ne kab socha tha, itni door chal aayenge,",
+      "Teri raahon mein gum hokar, hum apne ghar aayenge,",
+      "Jo dil mein chupta tha woh raaz, aaj bayaan kar diya,",
+      "Teri ek nazr mein hi, duniya qubool kar li apni."
+    ]
+  },
+  {
+    id: 3,
+    title: "Arya Ka Noor",
+    category: "Husn",
+    lines: [
+      "Arya tere chehere pe chaand ki roshni hai,",
+      "Teri muskaan mein sitaaron ki khushi hai,",
+      "Jab bhi dekha tujhe, khud ko bhul jaata hoon,",
+      "Teri ek jhalak mein hi, poori zindagi mili hai."
+    ]
+  },
+  {
+    id: 4,
+    title: "Mohabbat Ka Rang",
+    category: "Pyaar",
+    lines: [
+      "Mohabbat ka rang alag hota hai,",
+      "Teri aankhon ka sang alag hota hai,",
+      "Har rang fizool lagta hai is duniya mein,",
+      "Bus teri yaad ka rang pyaara aur alag hota hai."
+    ]
+  },
+  {
+    id: 5,
+    title: "Tere Bina",
+    category: "Intezaar",
+    lines: [
+      "Tere bina har pal soona lagta hai,",
+      "Teri hasi ke bina dil rona chahta hai,",
+      "Aa ja mere paas, teri zaroorat hai mujhe,",
+      "Tere bina yeh jahan adhura lagta hai."
+    ]
+  },
+  {
+    id: 6,
+    title: "Raat Ka Chaand",
+    category: "Yaad",
+    lines: [
+      "Raat ko chaand teri yaad dilaata hai,",
+      "Taaron ka jhurmutt tera chehra banata hai,",
+      "Nind nahi aati, aankhein tujhe dhundti hain,",
+      "Har sapne mein sirf tu hi nazar aata hai."
+    ]
+  },
+  {
+    id: 7,
+    title: "Teri Khushboo",
+    category: "Ehsaas",
+    lines: [
+      "Teri khushboo se mera ghar mahekta hai,",
+      "Teri awaaz se mera dil chamakta hai,",
+      "Kisi ne poochha kya hai teri zindagi mein khaas,",
+      "Maine kaha ek naqsh hai jo dil mein chamakta hai."
+    ]
+  },
+  {
+    id: 8,
+    title: "Pehli Mulaqat",
+    category: "Mohabbat",
+    lines: [
+      "Jab pehli baar teri aankhon se aankhein mili,",
+      "Lagaa jaise armaaon bhari duniya khil gayi,",
+      "Woh lamha jo tha, woh aankhon mein reh gaya,",
+      "Teri ek nazr mein hi, poori dunya badal gayi."
+    ]
+  },
+  {
+    id: 9,
+    title: "Dil Ki Zubaan",
+    category: "Pyaar",
+    lines: [
+      "Dil ki zubaan mein sirf tera hi naam hai,",
+      "Saanson ki raahon mein teri hi subah-o-shaam hai,",
+      "Kuch nahi chahiye mujhe is jahan se zyada,",
+      "Bas teri mohabbat hi meri tamaam muqaam hai."
+    ]
+  },
+  {
+    id: 10,
+    title: "Birthday Mubarak",
+    category: "Jashn",
+    lines: [
+      "Aaj teri zindagi ka khaas din hai, Arya,",
+      "Khushiyan barsein tujhpe hardam, yahi dua meri hai,",
+      "Chaand bhi sharma jaaye teri roshni ke aage,",
+      "Happy Birthday, meri jaan, teri khushiyan meri khushiyan hain."
+    ]
+  },
+  {
+    id: 11,
+    title: "Tujhmein Khoya",
+    category: "Ishq",
+    lines: [
+      "Tujhmein kho gaya hoon, raasta bhul gaya,",
+      "Teri yaad mein gum, yeh dil pagal ho gaya,",
+      "Kuch aur nahi chahiye mujhe ab is jahan mein,",
+      "Teri ek muskaan ne, sab dard chura liya."
+    ]
+  },
+  {
+    id: 12,
+    title: "Chandni Raat",
+    category: "Yaad",
+    lines: [
+      "Chandni raat mein tera chehra yaad aata hai,",
+      "Fizaon mein teri khushboo ka ehsaas aata hai,",
+      "Dil bechain rehta hai teri baaton ke bina,",
+      "Har pal dil mein tera hi khayal aata hai."
+    ]
+  },
+  {
+    id: 13,
+    title: "Teri Muskaan",
+    category: "Husn",
+    lines: [
+      "Teri muskaan mein bahar hai, Arya meri,",
+      "Teri aankhon mein sitaaron ka noor hai,",
+      "Jab hansti hai tu, phool khil jaate hain,",
+      "Teri khushi mein meri tamam khushiyon ka toor hai."
+    ]
+  },
+  {
+    id: 14,
+    title: "Ishq Hai Yeh",
+    category: "Mohabbat",
+    lines: [
+      "Ishq hai yeh ya koi jadoo teri aankhon ka,",
+      "Dil bechain rehta hai teri aahat ka intezaar karta,",
+      "Jo tune kiya hai, woh asar hai tera,",
+      "Dil ne kasam kha li hai, tera hi saath nibhata."
+    ]
+  },
+  {
+    id: 15,
+    title: "Barishon Mein Tum",
+    category: "Ehsaas",
+    lines: [
+      "Barishon mein teri yaad aati hai,",
+      "Phoolon ki khushboo teri yaad dilaati hai,",
+      "Har boond mein teri tasveer bani hai,",
+      "Yeh barsaat teri mohabbat ki zubaan bani hai."
+    ]
+  },
+  {
+    id: 16,
+    title: "Teri Aankhein",
+    category: "Husn",
+    lines: [
+      "Teri aankhein do samandar hain,",
+      "Jisme gum hokar, hum bahadar hain,",
+      "Jhilmilate taare hain tere nayan mein,",
+      "Teri ek nazar mein, hum bekarar hain."
+    ]
+  },
+  {
+    id: 17,
+    title: "Dil Ka Mehman",
+    category: "Pyaar",
+    lines: [
+      "Tu dil ka mehman nahi, tu dil ka maalik hai,",
+      "Teri har baat mujhe, is duniya se qaalik hai,",
+      "Tere bina yeh duniya sooni lagti hai mujhe,",
+      "Teri ek awaaz mein, sab kuch maalik hai."
+    ]
+  },
+  {
+    id: 18,
+    title: "Phoolon Ki Sej",
+    category: "Mohabbat",
+    lines: [
+      "Phoolon ki sej pe teri tasveer rakhi hai,",
+      "Dil ki kitaab pe teri yaadon ne dastakh ki hai,",
+      "Kuch keh nahi sakta jo dil mein hai,",
+      "Par aankhon ne jo baat ki, woh mohabbat sachchi hai."
+    ]
+  },
+  {
+    id: 19,
+    title: "Zindagi Tu",
+    category: "Ishq",
+    lines: [
+      "Zindagi kya thi pehle, ab samjha hoon,",
+      "Teri aahat se hi zindagi ko samjha hoon,",
+      "Tu na hoti toh khaali rehta yeh dil,",
+      "Teri mohabbat mein hi, sachchi zindagi ko paya hoon."
+    ]
+  },
+  {
+    id: 20,
+    title: "Sitaaron Ka Khel",
+    category: "Yaad",
+    lines: [
+      "Sitaare bhi teri baat karte hain raat ko,",
+      "Chaand bhi teri tasweer banata hai har raat ko,",
+      "Aasman bhi tujhe dekh ke sharma jaata hai,",
+      "Teri khubsoorti pe aafriin kehta hai har baat ko."
+    ]
+  },
+  {
+    id: 21,
+    title: "Teri Hansi",
+    category: "Ehsaas",
+    lines: [
+      "Teri hansi duniya ki sabse meethi awaaz hai,",
+      "Teri khushi meri zindagi ka ehsaas hai,",
+      "Jab tu hansti hai, bahar aa jaati hai,",
+      "Teri muskaan hi meri zindagi ka khaas raaz hai."
+    ]
+  },
+  {
+    id: 22,
+    title: "Woh Pal",
+    category: "Yaad",
+    lines: [
+      "Woh pal jo tere saath guzra, bhulaya nahi jaata,",
+      "Teri ek baat ka jaadu, mitaya nahi jaata,",
+      "Dil mein basa liya hai tujhe, hamesha ke liye,",
+      "Teri yaad ka yeh silsila, rokaya nahi jaata."
+    ]
+  },
+  {
+    id: 23,
+    title: "Rooh Ki Pehchaan",
+    category: "Mohabbat",
+    lines: [
+      "Tu meri rooh ki pehchaan hai, meri Arya,",
+      "Teri mohabbat mera armaan hai, meri Arya,",
+      "Is duniya mein tujhse hi mili hai sacchi khushi,",
+      "Teri har baat mera dhyaan hai, meri Arya."
+    ]
+  },
+  {
+    id: 24,
+    title: "Nadi Ka Paani",
+    category: "Pyaar",
+    lines: [
+      "Mohabbat nadi ke paani jaisi behti hai,",
+      "Rok nahi sakte, woh apni raah banati hai,",
+      "Teri taraf hi bahti hai yeh dil ki nadi,",
+      "Teri aaghosh mein hi, shant ho jaati hai."
+    ]
+  },
+  {
+    id: 25,
+    title: "Subah Teri Yaad",
+    category: "Ehsaas",
+    lines: [
+      "Subah teri yaad se aankhein kholti hain,",
+      "Teri awaaz ke saath saansei chholti hain,",
+      "Din bhar tujhe dhundti hain aankhein meri,",
+      "Raat teri baahon mein aankhein band hoti hain."
+    ]
+  },
+  {
+    id: 26,
+    title: "Khwaabon Mein Tu",
+    category: "Ishq",
+    lines: [
+      "Khwaabon mein bhi teri tasveer aati hai,",
+      "Neend mein bhi teri khushboo chhaa jaati hai,",
+      "Jaagta hoon toh teri yaad hoti hai,",
+      "Soya hoon toh teri yaad aa jaati hai."
+    ]
+  },
+  {
+    id: 27,
+    title: "Ek Wajah",
+    category: "Pyaar",
+    lines: [
+      "Ek wajah chahiye thi mujhe muskuraane ki,",
+      "Teri aankhon ne di wajah, zindagi mein aane ki,",
+      "Itni khushiyan nahi thi pehle is dil mein kabhi,",
+      "Teri mohabbat ne di wajah, dil se dil milane ki."
+    ]
+  },
+  {
+    id: 28,
+    title: "Gulshan Mein Tu",
+    category: "Husn",
+    lines: [
+      "Tu gulshan ki sab se khoobsoorat kali hai,",
+      "Teri mehak se har fizaa jo khushboo khili hai,",
+      "Kaantion mein bhi khilti hai teri yeh hasti,",
+      "Tu khud hi ek gulshan hai, tu hi gulaab ki nali hai."
+    ]
+  },
+  {
+    id: 29,
+    title: "Dil Mein Ghar",
+    category: "Mohabbat",
+    lines: [
+      "Dil mein ghar bana liya hai tune mere,",
+      "Saanson mein shamil hai naam tera mere,",
+      "Aane do jitne bhi toofan, hum sang rahenge,",
+      "Teri mohabbat ka saaya hamesha hai mere saath mere."
+    ]
+  },
+  {
+    id: 30,
+    title: "Roz Ka Pyaar",
+    category: "Pyaar",
+    lines: [
+      "Roz teri mohabbat badhti jaati hai,",
+      "Roz teri yaad dil mein samati jaati hai,",
+      "Roz poochha karta hoon dil se,",
+      "Roz teri mohabbat sachchi nazar aati hai."
+    ]
+  },
+  {
+    id: 31,
+    title: "Aasmaan Se Maanga",
+    category: "Dua",
+    lines: [
+      "Aasmaan se ek taaraa maanga tha,",
+      "Kismat ne teri yaari maanga tha,",
+      "Jo mila woh sitaaron se bhi khoobsoorat tha,",
+      "Tune meri zindagi ko roshan kar diya tha."
+    ]
+  },
+  {
+    id: 32,
+    title: "Ishq Mein Dooba",
+    category: "Ishq",
+    lines: [
+      "Ishq mein dooba hoon teri aankhon ke samundar mein,",
+      "Kho gaya hoon main teri yaadon ke mandhar mein,",
+      "Teri ek muskaan meri duniya badal deti hai,",
+      "Teri mohabbat mein hoon main teri baahon ke andar mein."
+    ]
+  },
+  {
+    id: 33,
+    title: "Lamhon Ka Safar",
+    category: "Yaad",
+    lines: [
+      "Lamhon ka safar kuch kuch keh jaata hai,",
+      "Tere bina yeh safar aadha reh jaata hai,",
+      "Jab bhi sochta hoon teri baaton ke baare mein,",
+      "Ek meetha dard dil mein reh jaata hai."
+    ]
+  },
+  {
+    id: 34,
+    title: "Teri Aahat",
+    category: "Ehsaas",
+    lines: [
+      "Teri aahat sunkar dil dhadkane lagta hai,",
+      "Teri nazar pad jaaye toh sab kuch ruk jaata hai,",
+      "Teri paas aane se hi duniya mehek jaati hai,",
+      "Tera naam sunta hoon toh dil muskane lagta hai."
+    ]
+  },
+  {
+    id: 35,
+    title: "Mohabbat Sachchi",
+    category: "Mohabbat",
+    lines: [
+      "Sachchi mohabbat woh hoti hai jo badlti nahi,",
+      "Jo mushkilon mein bhi dost ka saath chhod nahi,",
+      "Teri mohabbat woh hai jo mere dil mein hai,",
+      "Yeh mohabbat roz badhti hai, kabhi kam nahi."
+    ]
+  },
+  {
+    id: 36,
+    title: "Do Dil",
+    category: "Pyaar",
+    lines: [
+      "Do dil jab milay, mohabbat ka rishta bana,",
+      "Teri ek muskaan ne, dil ka darr mitaa diya,",
+      "Teri aankhon mein jo khwaab hain, woh mere khwaab hain,",
+      "Do dil, do saansei, lekin ek hi raasta bana."
+    ]
+  },
+  {
+    id: 37,
+    title: "Fitrat-e-Dil",
+    category: "Ishq",
+    lines: [
+      "Dil ki fitrat hai ke teri yaad karta hai,",
+      "Aankhon ki chahat hai ke tujhe dhundta hai,",
+      "Teri mohabbat ne mujhe jee lena sikhaa diya,",
+      "Teri khushi mein khush rehna mera qaaida hai."
+    ]
+  },
+  {
+    id: 38,
+    title: "Tera Khayaal",
+    category: "Yaad",
+    lines: [
+      "Tera khayaal roz mere paas aata hai,",
+      "Teri yaad ka sailaab dil mein laata hai,",
+      "Sochta hoon tujhe, khud mein gum ho jaata hoon,",
+      "Teri baaton ka jo jadoo hai, woh laata hai."
+    ]
+  },
+  {
+    id: 39,
+    title: "Ek Aas",
+    category: "Intezaar",
+    lines: [
+      "Ek aas liye baitha hoon teri raah mein,",
+      "Aankhein tujhe dhundti hain is teri chaah mein,",
+      "Aa ja jaldi mere paas, teri zaroorat hai,",
+      "Teri mohabbat mein ji raha hoon is raah mein."
+    ]
+  },
+  {
+    id: 40,
+    title: "Noor-e-Arya",
+    category: "Husn",
+    lines: [
+      "Arya, tera noor har taraf bikharta hai,",
+      "Teri ek nazar se anjher bhi chamakta hai,",
+      "Chaand ko bhi sharminda kar deti hai teri muskaan,",
+      "Teri khubsoorti ka koi jawab nahi, yeh dil kehta hai."
+    ]
+  },
+  {
+    id: 41,
+    title: "Roz Naya Ehsaas",
+    category: "Ehsaas",
+    lines: [
+      "Roz naya ehsaas lata hai tera saath,",
+      "Roz naya rangeen lagta hai tera hath,",
+      "Roz teri mohabbat ka naya rang dikha,",
+      "Roz teri aankhon ka naya jazbaat."
+    ]
+  },
+  {
+    id: 42,
+    title: "Shaam Ki Baat",
+    category: "Yaad",
+    lines: [
+      "Shaam hoti hai toh teri yaad kyun aati hai,",
+      "Suraj dhalta hai toh teri muskaan nazar aati hai,",
+      "Raat aati hai toh tere khwaab sajte hain,",
+      "Teri mohabbat roz naya ek rang dikhaati hai."
+    ]
+  },
+  {
+    id: 43,
+    title: "Teri Zulfein",
+    category: "Husn",
+    lines: [
+      "Teri zulfein jo hawaon mein lehraati hain,",
+      "Teri aankhein jo gehri baat sunaati hain,",
+      "Teri muskaan jo phoolon ko sharma deti hai,",
+      "Teri ada alag rang dikhaati hain."
+    ]
+  },
+  {
+    id: 44,
+    title: "Ishq Ka Rog",
+    category: "Ishq",
+    lines: [
+      "Ishq ka rog lag gaya hai mujhe tera,",
+      "Dawa bhi teri hi hai, woh ehsaas tera,",
+      "Na dawa chahiye, na koi ilaaj,",
+      "Teri mohabbat mein ji raha hoon, yeh naseeb tera."
+    ]
+  },
+  {
+    id: 45,
+    title: "Mann Ki Baat",
+    category: "Pyaar",
+    lines: [
+      "Mann ki baat keh deta hoon aaj tere aage,",
+      "Teri mohabbat ka diya jalta hai teri aage,",
+      "Har khushi teri khushi hai, har gham tera gham,",
+      "Teri zindagi mein rehna chahta hoon, teri raage."
+    ]
+  },
+  {
+    id: 46,
+    title: "Apna Aasmaan",
+    category: "Mohabbat",
+    lines: [
+      "Teri aankhon mein apna aasmaan dekha hai,",
+      "Teri muskaan mein apna jahaan dekha hai,",
+      "Jo khwaab the dil mein, woh sab poore ho gaye,",
+      "Teri mohabbat mein apni pehchaan dekha hai."
+    ]
+  },
+  {
+    id: 47,
+    title: "Teri Taraf",
+    category: "Pyaar",
+    lines: [
+      "Sab raaste teri taraf hi jaate hain,",
+      "Sab khwaabe teri khushiyan laate hain,",
+      "Jihar bhi jaoon, laut aata hoon tere paas,",
+      "Teri mohabbat ke silsile mujhe bulaate hain."
+    ]
+  },
+  {
+    id: 48,
+    title: "Teri Baat",
+    category: "Ehsaas",
+    lines: [
+      "Teri baat mein meethas hai jo shehad se zyada hai,",
+      "Teri awaaz mein sangeet hai jo taaron se pyaara hai,",
+      "Jo cheez bhi hai is duniya mein khoobsoorat,",
+      "Woh sab teri mohabbat se bhi chhota hai."
+    ]
+  },
+  {
+    id: 49,
+    title: "Saari Duaa",
+    category: "Dua",
+    lines: [
+      "Saari duaaein teri khushi maangti hain,",
+      "Saari raatein teri husn ko jaagti hain,",
+      "Yeh dil chaahta hai bas ek hi cheez,",
+      "Teri muskaan hamesha qayam rahe, yeh duaaein maangti hain."
+    ]
+  },
+  {
+    id: 50,
+    title: "Aadha Safar",
+    category: "Mohabbat",
+    lines: [
+      "Zindagi ka aadha safar tere bina soona tha,",
+      "Har khushi ka maza tere bina adhoora tha,",
+      "Phir teri mohabbat mili, zindagi badal gayi,",
+      "Ab tera saath hi mera poora safar hona tha."
+    ]
+  },
+  {
+    id: 51,
+    title: "Gulabi Khwaab",
+    category: "Khwaab",
+    lines: [
+      "Gulabi khwaab aankhon mein jo teri ada hai,",
+      "Yeh mohabbat teri meri saari sada hai,",
+      "Tere bina yeh duniya adhoori lagti hai,",
+      "Teri mohabbat meri tamam muradaa hai."
+    ]
+  },
+  {
+    id: 52,
+    title: "Taara Toot Ke",
+    category: "Dua",
+    lines: [
+      "Taara toot ke guzra, maanga khuda se,",
+      "Teri khushi hamesha rahe, yeh dua ki khuda se,",
+      "Jo khushiaan teri aankhon mein jhilmilati hain,",
+      "Woh hamesha bani rahe, yeh maanga khuda se."
+    ]
+  },
+  {
+    id: 53,
+    title: "Ek Chehra",
+    category: "Yaad",
+    lines: [
+      "Ek chehra jo dil mein roz rehta hai,",
+      "Ek naam jo zubaan pe saaj rehta hai,",
+      "Ek yaar jo dil ki khushi ka saamaan hai,",
+      "Ek mohabbat jo hamesha kaayam rehti hai."
+    ]
+  },
+  {
+    id: 54,
+    title: "Dard-e-Ishq",
+    category: "Ishq",
+    lines: [
+      "Dard-e-ishq ko maine apnaaya hai,",
+      "Teri mohabbat ko dil mein basaaya hai,",
+      "Yeh dard bhi pyaara lagta hai teri wajah se,",
+      "Teri yaad ne mujhe zindagi sikhaaaya hai."
+    ]
+  },
+  {
+    id: 55,
+    title: "Ek Lamha",
+    category: "Ehsaas",
+    lines: [
+      "Ek lamha tera, ek lamha mera,",
+      "Is lamhe mein basta hai safar tera mera,",
+      "Na koi kami na koi shikayat,",
+      "Bas teri mohabbat ka silsila tera mera."
+    ]
+  },
+  {
+    id: 56,
+    title: "Aaj Ka Din",
+    category: "Jashn",
+    lines: [
+      "Aaj ka din khaas hai, teri wajah se hai,",
+      "Teri janam din ki khushi meri wajah se hai,",
+      "Happy Birthday Arya, aaj tujhe yeh dil kehta hai,",
+      "Teri muskaan hi meri duniya, teri wajah se hai."
+    ]
+  },
+  {
+    id: 57,
+    title: "Pal Do Pal",
+    category: "Pyaar",
+    lines: [
+      "Pal do pal ka nahi, yeh mohabbat hamesha ki hai,",
+      "Teri yaad ka sailaab dil mein hamesha ka hai,",
+      "Roz naya rang aata hai teri mohabbat mein,",
+      "Teri har baat meri, hamesha ki hai."
+    ]
+  },
+  {
+    id: 58,
+    title: "Khud Ko Bhool",
+    category: "Ishq",
+    lines: [
+      "Teri aankhon mein khud ko bhool jaata hoon,",
+      "Teri muskaan mein gum ho jaata hoon,",
+      "Teri har baat dil mein basa leta hoon,",
+      "Teri mohabbat mein waqt bhool jaata hoon."
+    ]
+  },
+  {
+    id: 59,
+    title: "Sitaaron Ki Zubaan",
+    category: "Yaad",
+    lines: [
+      "Sitaare bhi teri mohabbat ka geet gaate hain,",
+      "Raat ki fizaaon mein tera naam likhte hain,",
+      "Chaand bhi teri tasveer banaata hai har raat ko,",
+      "Yeh aasmaan bhi teri khushi mein jhoomte hain."
+    ]
+  },
+  {
+    id: 60,
+    title: "Khuda Ki Daat",
+    category: "Husn",
+    lines: [
+      "Khuda ne jo banai, teri sundar hasti hai,",
+      "Teri nazaakat mein bhi ek khaas baat hai,",
+      "Is duniya mein tu hi sab se pyaari hai,",
+      "Teri mohabbat meri zindagi ki baat hai."
+    ]
+  },
+  {
+    id: 61,
+    title: "Teri Ulfat",
+    category: "Mohabbat",
+    lines: [
+      "Teri ulfat ka koi mol nahi hota,",
+      "Teri mohabbat ka koi bol nahi hota,",
+      "Dil se dil ka rishta hai yeh alag hi hota,",
+      "Teri chaahat mein dil kabhi khaali nahi hota."
+    ]
+  },
+  {
+    id: 62,
+    title: "Rang Birangi Duniya",
+    category: "Pyaar",
+    lines: [
+      "Teri mohabbat ne rang bhara is duniya mein,",
+      "Teri muskaan ne noor dala is duniya mein,",
+      "Pehle sab soona soona lagta tha,",
+      "Teri aahat ne bahar la di is duniya mein."
+    ]
+  },
+  {
+    id: 63,
+    title: "Raat Ki Neend",
+    category: "Yaad",
+    lines: [
+      "Raat ki neend mein bhi tera chehra aata hai,",
+      "Khwaabon ki duniya mein tu hi nazar aata hai,",
+      "Jaagna bhi teri yaad mein hua rehta hai,",
+      "Tera sirf ek khayal hi dil ko sukoon deta hai."
+    ]
+  },
+  {
+    id: 64,
+    title: "Woh Baat Jo Kehni Thi",
+    category: "Ishq",
+    lines: [
+      "Woh baat jo kehni thi, aaj keh di,",
+      "Woh muskaan jo maangni thi, aaj mil gayi,",
+      "Dil ki tamam khwahishein poori ho gayin,",
+      "Teri mohabbat mein jo khushi thi, aaj mil gayi."
+    ]
+  },
+  {
+    id: 65,
+    title: "Teri Zindagi",
+    category: "Ehsaas",
+    lines: [
+      "Teri zindagi mein rang hoon main,",
+      "Teri muskaan mein sang hoon main,",
+      "Teri khushi mein shariq hoon,",
+      "Teri har dua mein umang hoon main."
+    ]
+  },
+  {
+    id: 66,
+    title: "Chand Taare",
+    category: "Husn",
+    lines: [
+      "Chaand taare sab teri baat karte hain,",
+      "Aasmaan ke sitaare teri sifat karte hain,",
+      "Teri khubsoorti ka koi jawaab nahi,",
+      "Yeh sab milke bhi teri barabari nahi karte hain."
+    ]
+  },
+  {
+    id: 67,
+    title: "Mohabbat Ka Paigaam",
+    category: "Mohabbat",
+    lines: [
+      "Mohabbat ka paigaam bheja hai dil ne,",
+      "Teri chaahat ka salaam kiya hai dil ne,",
+      "Jo baat keh nahi saka zubaan se aaj,",
+      "Woh baat aankhon se bayaan ki hai dil ne."
+    ]
+  },
+  {
+    id: 68,
+    title: "Dil Ka Aayna",
+    category: "Pyaar",
+    lines: [
+      "Dil ke aayane mein teri tasveer hai,",
+      "Teri muskaan meri sabse badi jageer hai,",
+      "Jo khushiaan chhupa ke rakhi thi dil mein,",
+      "Teri ek nazar ne nikaali woh tasveer hai."
+    ]
+  },
+  {
+    id: 69,
+    title: "Teri Wafa",
+    category: "Wafa",
+    lines: [
+      "Teri wafa pe naaz karta hoon main,",
+      "Teri mohabbat pe yakin rakhta hoon main,",
+      "Teri ek baat se dil ko sukoon milta hai,",
+      "Teri mohabbat ko dil mein basata hoon main."
+    ]
+  },
+  {
+    id: 70,
+    title: "Aashiqui Yeh",
+    category: "Ishq",
+    lines: [
+      "Aashiqui yeh hai jo roz nayi lagti hai,",
+      "Teri mohabbat roz nayi hoti rehti hai,",
+      "Sochta hoon kitna pyaar hai teri aankhon mein,",
+      "Yeh mohabbat roz nayi raah dikhati hai."
+    ]
+  },
+  {
+    id: 71,
+    title: "Sheher Teri Yaad Ka",
+    category: "Yaad",
+    lines: [
+      "Ek sheher hai teri yaad ka jo dil mein basa hai,",
+      "Ek ghar hai teri mohabbat ka, jo hamesha khila hai,",
+      "Wahan jaata hoon jab bhi udaas hota hoon,",
+      "Teri yaad mein hi sukoon ka dera hamisha hai."
+    ]
+  },
+  {
+    id: 72,
+    title: "Teri Khushnudi",
+    category: "Dua",
+    lines: [
+      "Teri khushnudi meri tamam duaaon mein hai,",
+      "Teri khushi meri har saans ki wajah mein hai,",
+      "Rabb se maangta hoon hamesha yeh ek hi cheez,",
+      "Teri muskaan kaayam rahe, teri wajah mein hai."
+    ]
+  },
+  {
+    id: 73,
+    title: "Phool Khilte Hain",
+    category: "Husn",
+    lines: [
+      "Jab tu aati hai toh phool khil jaate hain,",
+      "Teri aankhon se roshni bhar jaate hain,",
+      "Bahar aa jaati hai teri ek muskaan se,",
+      "Yeh dil bhi teri raah mein uljhe jaate hain."
+    ]
+  },
+  {
+    id: 74,
+    title: "Mohabbat Nahi Badlegi",
+    category: "Mohabbat",
+    lines: [
+      "Yeh mohabbat nahi badlegi kabhi,",
+      "Teri yaad nahi mitegi kabhi,",
+      "Teri aankhon ka noor jo hai dil mein basa,",
+      "Woh roshni nahi bujhegi kabhi."
+    ]
+  },
+  {
+    id: 75,
+    title: "Saanson Mein Tu",
+    category: "Ehsaas",
+    lines: [
+      "Saanson mein teri khushboo basi hai,",
+      "Dil mein teri tasveer chhaayi hai,",
+      "Soch bhi sakta nahi teri bina,",
+      "Teri mohabbat hi meri zindagi saari hai."
+    ]
+  },
+  {
+    id: 76,
+    title: "Baad-e-Saba",
+    category: "Ehsaas",
+    lines: [
+      "Baad-e-saba teri khushboo le aati hai,",
+      "Subah ki roshni tera chehra dikhati hai,",
+      "Har taraf teri muskaan nazar aati hai,",
+      "Teri mohabbat mera dil sukoon paati hai."
+    ]
+  },
+  {
+    id: 77,
+    title: "Jazbaat",
+    category: "Pyaar",
+    lines: [
+      "Jazbaat-e-dil kuch aisa hai tere liye,",
+      "Mohabbat ka yeh ehsaas khaas hai tere liye,",
+      "Keh nahi sakta jo lafzon mein,",
+      "Woh aankhein kehti hain, yeh khaas hai tere liye."
+    ]
+  },
+  {
+    id: 78,
+    title: "Jadoo Teri Nazar Ka",
+    category: "Ishq",
+    lines: [
+      "Jadoo teri nazar ka kya keh doon,",
+      "Teri muskaan ka kya bhed keh doon,",
+      "Dil dhadkane lagta hai teri aahat mein,",
+      "Teri mohabbat ka kya sar keh doon."
+    ]
+  },
+  {
+    id: 79,
+    title: "Waqt Ki Dastaan",
+    category: "Wafa",
+    lines: [
+      "Waqt ne bhi maana yeh mohabbat sachchi hai,",
+      "Teri yaadon ki daastan jo dil mein likhi hai,",
+      "Saal guzar jaayein, teri mohabbat nahi badlegi,",
+      "Teri wafa ki yeh dastaan dil mein sachchi hai."
+    ]
+  },
+  {
+    id: 80,
+    title: "Tere Naam Mein",
+    category: "Mohabbat",
+    lines: [
+      "Tere naam mein ek jaan hai meri,",
+      "Tere khayal mein ek pehchaan hai meri,",
+      "Jo kuch bhi hoon, tere kaaran hoon,",
+      "Teri mohabbat hi meri dastaan hai meri."
+    ]
+  },
+  {
+    id: 81,
+    title: "Shaam Ki Khwahish",
+    category: "Khwaab",
+    lines: [
+      "Shaam ko yeh khwahish rehti hai,",
+      "Teri aahat ki khushi rehti hai,",
+      "Raat ko teri yaad aati hai,",
+      "Subah bhi teri muskaan kehti hai."
+    ]
+  },
+  {
+    id: 82,
+    title: "Teri Raahon Mein",
+    category: "Pyaar",
+    lines: [
+      "Teri raahon mein chalna chahta hoon,",
+      "Teri baahon mein rehna chahta hoon,",
+      "Jo sapne dekhe hain aankhon ne,",
+      "Woh sab tere saath jeena chahta hoon."
+    ]
+  },
+  {
+    id: 83,
+    title: "Rangeen Zindagi",
+    category: "Ehsaas",
+    lines: [
+      "Teri mohabbat ne rang diye hain zindagi ko,",
+      "Teri muskaan ne noor diya hai har pal ko,",
+      "Pehle sab kuch soona soona tha,",
+      "Teri aane se mehek gayi hai har gali ko."
+    ]
+  },
+  {
+    id: 84,
+    title: "Teri Mohabbat Mein",
+    category: "Ishq",
+    lines: [
+      "Teri mohabbat mein jeena seekha hai,",
+      "Teri aankhon mein sapna dekha hai,",
+      "Teri har baat mujhe pyaari lagti hai,",
+      "Teri ek nazar ne dil ka dard mitaaya hai."
+    ]
+  },
+  {
+    id: 85,
+    title: "Dilnasheen",
+    category: "Husn",
+    lines: [
+      "Dilnasheen hai tu, yeh dil kehta hai,",
+      "Teri khubsoorti pe fida hai yeh kehta hai,",
+      "Teri ek ada se dil jeet liya tune,",
+      "Teri mohabbat mein dooba hai, yeh dil kehta hai."
+    ]
+  },
+  {
+    id: 86,
+    title: "Yaadon Ka Mausam",
+    category: "Yaad",
+    lines: [
+      "Yaadon ka mausam aaya hai phir,",
+      "Teri yaad ne dil mein aag bhari hai phir,",
+      "Ek pal tere bina soona lagta hai,",
+      "Teri mohabbat ne dil jhalaya hai phir."
+    ]
+  },
+  {
+    id: 87,
+    title: "Teri Ummeed",
+    category: "Intezaar",
+    lines: [
+      "Teri ummeed pe jeeta hoon main,",
+      "Teri muskaan pe rehta hoon main,",
+      "Har mushkil mein teri raah dekhta hoon,",
+      "Teri mohabbat mein jeeta hoon main."
+    ]
+  },
+  {
+    id: 88,
+    title: "Dil Ka Usool",
+    category: "Wafa",
+    lines: [
+      "Dil ka ek hi usool hai, tujhe hi chahna,",
+      "Zindagi ka ek hi maasol hai, tujhe hi apna,",
+      "Na koi aur, na koi doosri raah,",
+      "Sirf tera hi saath, yeh dil ka iqraar hai apna."
+    ]
+  },
+  {
+    id: 89,
+    title: "Nayi Subah",
+    category: "Ehsaas",
+    lines: [
+      "Nayi subah teri muskaan se shuru hoti hai,",
+      "Teri khushi se meri duniya roshni hoti hai,",
+      "Tere bina yeh subah bhi sooni lagti hai,",
+      "Teri aahat se hi zindagi meri shuru hoti hai."
+    ]
+  },
+  {
+    id: 90,
+    title: "Teri Aankhon Mein Khwaab",
+    category: "Khwaab",
+    lines: [
+      "Teri aankhon mein hazaaron khwaab hain,",
+      "Teri muskaan mein hazar raaz hain,",
+      "Main dekhta hoon jo teri aankhon mein,",
+      "Woh meri zindagi ke sab naaz hain."
+    ]
+  },
+  {
+    id: 91,
+    title: "Mohabbat Ki Reet",
+    category: "Mohabbat",
+    lines: [
+      "Mohabbat ki reet yeh hai ke kuch kaho,",
+      "Dil ki baat zubaan se aao,",
+      "Kyun chhupao jo dil mein hai,",
+      "Teri aankhon se jo baat hai, woh kehdo."
+    ]
+  },
+  {
+    id: 92,
+    title: "Teri Parwah",
+    category: "Pyaar",
+    lines: [
+      "Teri parwah karta hoon main roz,",
+      "Teri khushi meri khushi hoti hai roz,",
+      "Tera gham mujhe bhi dard deta hai,",
+      "Teri mohabbat ka ehsaas hai roz."
+    ]
+  },
+  {
+    id: 93,
+    title: "Teri Zubaan",
+    category: "Ehsaas",
+    lines: [
+      "Teri zubaan se jo baatein nikalti hain,",
+      "Woh baatein dil mein utarti hain,",
+      "Teri awaaz ki meethas kya bataoon,",
+      "Woh baatein dil mein roz aati hain."
+    ]
+  },
+  {
+    id: 94,
+    title: "Tera Intezaar",
+    category: "Intezaar",
+    lines: [
+      "Tera intezaar karke khush hoon main,",
+      "Teri aahat pe uski aas mein hoon,",
+      "Teri raah dekhna bhi pyaara lagta hai,",
+      "Kyunki woh pal tera hi khas hoon."
+    ]
+  },
+  {
+    id: 95,
+    title: "Haseen Lamhe",
+    category: "Yaad",
+    lines: [
+      "Haseen lamhe guzre hain tere saath mere,",
+      "Yaadein bani hain jo rehti hain paas mere,",
+      "Koi pal nahi bhula jo tere saath jeya,",
+      "Woh lamhe hain zindagi ke khaas mere."
+    ]
+  },
+  {
+    id: 96,
+    title: "Tere Bin",
+    category: "Intezaar",
+    lines: [
+      "Tere bin yeh dil chain nahi paata,",
+      "Teri yaad ke bina yeh mann nahi gaata,",
+      "Teri muskaan bina raat sooni rehti hai,",
+      "Teri mohabbat ke bina kuch dil nahi bhata."
+    ]
+  },
+  {
+    id: 97,
+    title: "Phir Milenge",
+    category: "Mohabbat",
+    lines: [
+      "Phir milenge jab bhi mauqa aayega,",
+      "Teri muskaan phir khushiyan laayegi,",
+      "Dil ye kehta hai band aankhon se,",
+      "Teri mohabbat hamesha saath aayegi."
+    ]
+  },
+  {
+    id: 98,
+    title: "Teri Dunia",
+    category: "Pyaar",
+    lines: [
+      "Teri duniya mein rehna chahta hoon,",
+      "Teri raahon mein chalna chahta hoon,",
+      "Jo tera sapna hai woh mera sapna hai,",
+      "Teri zindagi mein hissa chahta hoon."
+    ]
+  },
+  {
+    id: 99,
+    title: "Hamesha Ke Liye",
+    category: "Wafa",
+    lines: [
+      "Hamesha ke liye saath nibhane ka waada hai,",
+      "Teri har muskaan mera iradaa hai,",
+      "Chaahe kuch bhi ho, tera saath nahi chodna,",
+      "Teri mohabbat mera hamesha ka iraada hai."
+    ]
+  },
+  {
+    id: 100,
+    title: "Arya Ko Pyaar",
+    category: "Jashn",
+    lines: [
+      "Arya, tera janam din mubarak ho,",
+      "Khushiaan barsein tujhpe, sab mubarak ho,",
+      "Teri har khwaish poori ho is duniya mein,",
+      "Teri muskaan hamesha rahe, sab mubarak ho."
+    ]
+  }
+];

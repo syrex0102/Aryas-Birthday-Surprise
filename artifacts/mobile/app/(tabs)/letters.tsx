@@ -1,0 +1,265 @@
+import React, { useState } from 'react';
+import {
+  Dimensions,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Feather } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import { loveLetters, LoveLetter } from '@/data/loveLetters';
+
+const { width } = Dimensions.get('window');
+const CARD_WIDTH = (width - 56) / 2;
+
+function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => void }) {
+  return (
+    <TouchableOpacity
+      style={styles.card}
+      onPress={onPress}
+      activeOpacity={0.85}
+    >
+      <LinearGradient
+        colors={['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']}
+        style={styles.cardGradient}
+      >
+        <Text style={styles.cardNum}>#{letter.id}</Text>
+        <Text style={styles.cardEmoji}>💌</Text>
+        <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
+        <Text style={styles.cardPreview} numberOfLines={2}>
+          {letter.content.split('\n')[2] || letter.content.slice(0, 60) + '...'}
+        </Text>
+      </LinearGradient>
+    </TouchableOpacity>
+  );
+}
+
+function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
+      <View style={styles.modalOverlay}>
+        <LinearGradient
+          colors={['#1A0030', '#0D0018']}
+          style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
+        >
+          {/* Header */}
+          <View style={styles.modalHeader}>
+            <View style={styles.modalHeaderLeft}>
+              <Text style={styles.modalNum}>Letter #{letter.id}</Text>
+              <Text style={styles.modalTitle}>{letter.title}</Text>
+            </View>
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+              <Feather name="x" size={22} color="#FF1493" />
+            </TouchableOpacity>
+          </View>
+
+          {/* Content */}
+          <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
+            <Text style={styles.modalEmoji}>💌</Text>
+            {letter.content.split('\n').map((line, i) => (
+              <Text
+                key={i}
+                style={line.trim() === '' ? styles.modalSpacer : styles.modalContent}
+              >
+                {line}
+              </Text>
+            ))}
+            <View style={styles.modalFooter}>
+              <Text style={styles.modalFooterText}>🌹 With all my love 🌹</Text>
+            </View>
+          </ScrollView>
+        </LinearGradient>
+      </View>
+    </Modal>
+  );
+}
+
+export default function LettersScreen() {
+  const insets = useSafeAreaInsets();
+  const [selected, setSelected] = useState<LoveLetter | null>(null);
+
+  const handlePress = (letter: LoveLetter) => {
+    if (Platform.OS !== 'web') Haptics.selectionAsync();
+    setSelected(letter);
+  };
+
+  return (
+    <View style={styles.root}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
+            paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <Text style={styles.headerEmoji}>💌</Text>
+          <Text style={styles.headerTitle}>100 Love Letters</Text>
+          <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
+        </View>
+
+        {/* Grid */}
+        <View style={styles.grid}>
+          {loveLetters.map((letter) => (
+            <LetterCard
+              key={letter.id}
+              letter={letter}
+              onPress={() => handlePress(letter)}
+            />
+          ))}
+        </View>
+      </ScrollView>
+
+      {selected && (
+        <LetterModal letter={selected} onClose={() => setSelected(null)} />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: '#0D0018',
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+  },
+  header: {
+    alignItems: 'center',
+    paddingVertical: 20,
+  },
+  headerEmoji: {
+    fontSize: 40,
+    marginBottom: 6,
+  },
+  headerTitle: {
+    color: '#FFD700',
+    fontSize: 24,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  headerSub: {
+    color: '#CC88AA',
+    fontSize: 13,
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    justifyContent: 'space-between',
+  },
+  card: {
+    width: CARD_WIDTH,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,20,147,0.25)',
+  },
+  cardGradient: {
+    padding: 14,
+    minHeight: 150,
+  },
+  cardNum: {
+    color: '#FF1493',
+    fontSize: 11,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  cardEmoji: {
+    fontSize: 28,
+    marginBottom: 6,
+  },
+  cardTitle: {
+    color: '#FFD700',
+    fontWeight: '700',
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 6,
+  },
+  cardPreview: {
+    color: '#CC88AA',
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'flex-end',
+  },
+  modalContainer: {
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    maxHeight: '90%',
+    paddingTop: 8,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,20,147,0.15)',
+  },
+  modalHeaderLeft: {
+    flex: 1,
+  },
+  modalNum: {
+    color: '#FF1493',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  modalTitle: {
+    color: '#FFD700',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,20,147,0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalScroll: {
+    paddingHorizontal: 24,
+  },
+  modalEmoji: {
+    fontSize: 44,
+    textAlign: 'center',
+    marginTop: 20,
+    marginBottom: 16,
+  },
+  modalContent: {
+    color: '#FFE0EE',
+    fontSize: 15,
+    lineHeight: 26,
+  },
+  modalSpacer: {
+    height: 10,
+  },
+  modalFooter: {
+    alignItems: 'center',
+    paddingVertical: 24,
+  },
+  modalFooterText: {
+    color: '#FF69B4',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+});
