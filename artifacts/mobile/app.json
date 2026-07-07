@@ -17,18 +17,14 @@
       "supportsTablet": false
     },
     "android": {
-      "backgroundColor": "#0D0018"
+      "backgroundColor": "#0D0018",
+      "package": "com.anupmandlik2.aryasbirthday"
     },
     "web": {
       "favicon": "./assets/images/icon.png"
     },
     "plugins": [
-      [
-        "expo-router",
-        {
-          "origin": "https://replit.com/"
-        }
-      ],
+      "expo-router",
       "expo-font",
       "expo-web-browser",
       "expo-av"
