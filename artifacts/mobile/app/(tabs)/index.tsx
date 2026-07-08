@@ -83,7 +83,7 @@ export default function HomeScreen() {
             This app is filled with 100 love letters, 100 shayaris, our beautiful memories in
             the gallery, and a little cake just for you — all made with endless love. 💖
           </Text>
-          <Text style={styles.messageSignature}>— Anup, Forever Yours 💕</Text>
+          <Text style={styles.messageSignature}>— Forever Yours Anup 💕</Text>
         </LinearGradient>
 
         {/* Divider */}
