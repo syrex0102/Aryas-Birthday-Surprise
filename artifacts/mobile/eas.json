@@ -5,6 +5,7 @@
   },
   "build": {
     "preview": {
+      "image": "latest",
       "node": "22.22.2",
       "pnpm": "10.26.1",
       "android": {
@@ -12,6 +13,7 @@
       }
     },
     "production": {
+      "image": "latest",
       "node": "22.22.2",
       "pnpm": "10.26.1",
       "android": {
