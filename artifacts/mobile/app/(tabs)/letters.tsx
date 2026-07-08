@@ -159,7 +159,6 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
     justifyContent: 'space-between',
   },
   card: {
@@ -168,8 +167,13 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.25)',
+    backgroundColor: '#2A0140',
+    marginBottom: 12,
+    elevation: 0,
+    shadowOpacity: 0,
   },
   cardGradient: {
+    borderRadius: 16,
     padding: 14,
     minHeight: 150,
   },
