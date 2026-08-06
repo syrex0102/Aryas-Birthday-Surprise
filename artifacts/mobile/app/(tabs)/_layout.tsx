@@ -1,9 +1,8 @@
 import React from 'react';
 import { Platform, StyleSheet, useColorScheme, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { Feather, FontAwesome } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { Tabs } from 'expo-router';
-import { useLikes } from '@/context/LikesContext';
 
 export default function TabLayout() {
   const isDark = true; // Always dark for this romantic app
@@ -58,7 +57,7 @@ export default function TabLayout() {
         options={{
           title: 'Home',
           tabBarIcon: ({ color, size }) => (
-            <Feather name="heart" size={size} color={color} />
+            <Feather name="home" size={size} color={color} />
           ),
         }}
       />
@@ -93,8 +92,12 @@ export default function TabLayout() {
         name="liked"
         options={{
           title: 'Liked',
-          tabBarIcon: ({ color, size }) => (
-            <Feather name="heart" size={size} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <FontAwesome
+              name={focused ? 'heart' : 'heart-o'}
+              size={22}
+              color={color}
+            />
           ),
         }}
       />

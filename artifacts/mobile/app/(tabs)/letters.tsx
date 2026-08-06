@@ -15,6 +15,7 @@ import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
 import { useLikes } from '@/context/LikesContext';
+import EnvelopeOpening from '@/components/EnvelopeOpening';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
@@ -55,47 +56,62 @@ function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => v
   const insets = useSafeAreaInsets();
   const { isLiked, toggleLike } = useLikes();
   const liked = isLiked('letter', letter.id);
-  return (
-    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <LinearGradient
-          colors={['#1A0030', '#0D0018']}
-          style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
-        >
-          {/* Header */}
-          <View style={styles.modalHeader}>
-            <View style={styles.modalHeaderLeft}>
-              <Text style={styles.modalNum}>Letter #{letter.id}</Text>
-              <Text style={styles.modalTitle}>{letter.title}</Text>
-            </View>
-            <TouchableOpacity
-              onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
-              style={[styles.closeBtn, { marginRight: 8, backgroundColor: liked ? 'rgba(255,20,147,0.25)' : 'rgba(255,20,147,0.1)' }]}
-            >
-              <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Feather name="x" size={22} color="#FF1493" />
-            </TouchableOpacity>
-          </View>
+  const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
 
-          {/* Content */}
-          <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
-            <Text style={styles.modalEmoji}>💌</Text>
-            {letter.content.split('\n').map((line, i) => (
-              <Text
-                key={i}
-                style={line.trim() === '' ? styles.modalSpacer : styles.modalContent}
+  return (
+    <Modal visible animationType="fade" transparent onRequestClose={onClose}>
+      {phase === 'opening' ? (
+        /* ── Envelope animation phase ─────────────────────────── */
+        <View style={styles.animOverlay}>
+          <EnvelopeOpening
+            title={letter.title}
+            letterNum={letter.id}
+            onDone={() => {
+              if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setPhase('reading');
+            }}
+          />
+        </View>
+      ) : (
+        /* ── Letter content phase ─────────────────────────────── */
+        <View style={styles.modalOverlay}>
+          <LinearGradient
+            colors={['#1A0030', '#0D0018']}
+            style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
+          >
+            <View style={styles.modalHeader}>
+              <View style={styles.modalHeaderLeft}>
+                <Text style={styles.modalNum}>Letter #{letter.id}</Text>
+                <Text style={styles.modalTitle}>{letter.title}</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
+                style={[styles.closeBtn, { marginRight: 8, backgroundColor: liked ? 'rgba(255,20,147,0.25)' : 'rgba(255,20,147,0.1)' }]}
               >
-                {line}
-              </Text>
-            ))}
-            <View style={styles.modalFooter}>
-              <Text style={styles.modalFooterText}>🌹 With all my love 🌹</Text>
+                <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+                <Feather name="x" size={22} color="#FF1493" />
+              </TouchableOpacity>
             </View>
-          </ScrollView>
-        </LinearGradient>
-      </View>
+
+            <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
+              <Text style={styles.modalEmoji}>💌</Text>
+              {letter.content.split('\n').map((line, i) => (
+                <Text
+                  key={i}
+                  style={line.trim() === '' ? styles.modalSpacer : styles.modalContent}
+                >
+                  {line}
+                </Text>
+              ))}
+              <View style={styles.modalFooter}>
+                <Text style={styles.modalFooterText}>🌹 With all my love 🌹</Text>
+              </View>
+            </ScrollView>
+          </LinearGradient>
+        </View>
+      )}
     </Modal>
   );
 }
@@ -223,6 +239,12 @@ const styles = StyleSheet.create({
     color: '#CC88AA',
     fontSize: 11,
     lineHeight: 16,
+  },
+  animOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(5,0,18,0.96)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   modalOverlay: {
     flex: 1,

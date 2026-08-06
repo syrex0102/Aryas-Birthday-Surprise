@@ -16,6 +16,7 @@ import * as Haptics from 'expo-haptics';
 import { useLikes } from '@/context/LikesContext';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
 import { shayariList, Shayari } from '@/data/shayari';
+import EnvelopeOpening from '@/components/EnvelopeOpening';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
@@ -40,40 +41,54 @@ function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => v
   const insets = useSafeAreaInsets();
   const { isLiked, toggleLike } = useLikes();
   const liked = isLiked('letter', letter.id);
+  const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
 
   return (
-    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <LinearGradient
-          colors={['#1A0030', '#0D0018']}
-          style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
-        >
-          <View style={styles.modalHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.modalNum}>Letter #{letter.id}</Text>
-              <Text style={styles.modalTitle}>{letter.title}</Text>
+    <Modal visible animationType="fade" transparent onRequestClose={onClose}>
+      {phase === 'opening' ? (
+        <View style={styles.animOverlay}>
+          <EnvelopeOpening
+            title={letter.title}
+            letterNum={letter.id}
+            onDone={() => {
+              if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setPhase('reading');
+            }}
+          />
+        </View>
+      ) : (
+        <View style={styles.modalOverlay}>
+          <LinearGradient
+            colors={['#1A0030', '#0D0018']}
+            style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
+          >
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalNum}>Letter #{letter.id}</Text>
+                <Text style={styles.modalTitle}>{letter.title}</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
+                style={styles.likeBtn}
+              >
+                <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+                <Feather name="x" size={22} color="#FF1493" />
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity
-              onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
-              style={styles.likeBtn}
-            >
-              <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Feather name="x" size={22} color="#FF1493" />
-            </TouchableOpacity>
-          </View>
-          <ScrollView style={{ paddingHorizontal: 24 }} showsVerticalScrollIndicator={false}>
-            <Text style={{ fontSize: 44, textAlign: 'center', marginTop: 20, marginBottom: 16 }}>💌</Text>
-            {letter.content.split('\n').map((line, i) => (
-              <Text key={i} style={line.trim() === '' ? { height: 10 } : styles.modalContent}>{line}</Text>
-            ))}
-            <View style={{ alignItems: 'center', paddingVertical: 24 }}>
-              <Text style={{ color: '#FF69B4', fontSize: 16, fontWeight: '600' }}>🌹 With all my love 🌹</Text>
-            </View>
-          </ScrollView>
-        </LinearGradient>
-      </View>
+            <ScrollView style={{ paddingHorizontal: 24 }} showsVerticalScrollIndicator={false}>
+              <Text style={{ fontSize: 44, textAlign: 'center', marginTop: 20, marginBottom: 16 }}>💌</Text>
+              {letter.content.split('\n').map((line, i) => (
+                <Text key={i} style={line.trim() === '' ? { height: 10 } : styles.modalContent}>{line}</Text>
+              ))}
+              <View style={{ alignItems: 'center', paddingVertical: 24 }}>
+                <Text style={{ color: '#FF69B4', fontSize: 16, fontWeight: '600' }}>🌹 With all my love 🌹</Text>
+              </View>
+            </ScrollView>
+          </LinearGradient>
+        </View>
+      )}
     </Modal>
   );
 }
@@ -294,6 +309,7 @@ const styles = StyleSheet.create({
   catBadge: { backgroundColor: 'rgba(255,215,0,0.15)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,215,0,0.3)' },
   catText: { color: '#FFD700', fontSize: 11, fontWeight: '600' },
   // Modals
+  animOverlay: { flex: 1, backgroundColor: 'rgba(5,0,18,0.96)', justifyContent: 'center', alignItems: 'center' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
   modalContainer: { borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '90%', paddingTop: 8 },
   modalHeader: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 24, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,20,147,0.15)' },
