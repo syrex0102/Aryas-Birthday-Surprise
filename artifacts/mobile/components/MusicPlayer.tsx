@@ -92,7 +92,7 @@ export default function MusicPlayer() {
       </Animated.View>
 
       <View style={styles.info}>
-        <Text style={styles.title}>Sabse Tere Liye</Text>
+        <Text style={styles.title}>Sab Tere</Text>
         <Text style={styles.subtitle}>
           {isLoading ? 'Loading...' : isPlaying ? '♪ Now Playing ♪' : 'Tap to play music'}
         </Text>

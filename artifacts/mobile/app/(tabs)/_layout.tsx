@@ -3,6 +3,7 @@ import { Platform, StyleSheet, useColorScheme, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { Tabs } from 'expo-router';
+import { useLikes } from '@/context/LikesContext';
 
 export default function TabLayout() {
   const isDark = true; // Always dark for this romantic app
@@ -85,6 +86,15 @@ export default function TabLayout() {
           title: 'Gallery',
           tabBarIcon: ({ color, size }) => (
             <Feather name="image" size={size} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="liked"
+        options={{
+          title: 'Liked',
+          tabBarIcon: ({ color, size }) => (
+            <Feather name="heart" size={size} color={color} />
           ),
         }}
       />

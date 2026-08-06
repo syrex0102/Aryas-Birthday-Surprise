@@ -15,6 +15,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { shayariList, Shayari } from '@/data/shayari';
+import { useLikes } from '@/context/LikesContext';
 
 const { width } = Dimensions.get('window');
 
@@ -35,13 +36,23 @@ const CATEGORY_COLORS: Record<string, [string, string]> = {
 
 function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) {
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
+  const { isLiked, toggleLike } = useLikes();
+  const liked = isLiked('shayari', item.id);
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.85} style={styles.card}>
       <LinearGradient colors={colors} style={styles.cardInner}>
         <View style={styles.cardHeader}>
           <Text style={styles.cardNum}>#{item.id}</Text>
-          <View style={styles.categoryBadge}>
-            <Text style={styles.categoryText}>{item.category}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={styles.categoryBadge}>
+              <Text style={styles.categoryText}>{item.category}</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Feather name="heart" size={15} color={liked ? '#FF1493' : '#6B3060'} />
+            </TouchableOpacity>
           </View>
         </View>
         <Text style={styles.cardTitle}>{item.title}</Text>
@@ -55,6 +66,8 @@ function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) 
 
 function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void }) {
   const insets = useSafeAreaInsets();
+  const { isLiked, toggleLike } = useLikes();
+  const liked = isLiked('shayari', item.id);
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
 
   return (
@@ -68,6 +81,12 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
             <View style={[styles.categoryBadgeLarge, { backgroundColor: colors[0] }]}>
               <Text style={styles.categoryTextLarge}>{item.category}</Text>
             </View>
+            <TouchableOpacity
+              onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
+              style={[styles.closeBtn, { marginRight: 8, backgroundColor: liked ? 'rgba(255,20,147,0.25)' : 'rgba(255,20,147,0.1)' }]}
+            >
+              <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
+            </TouchableOpacity>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Feather name="x" size={22} color="#FF1493" />
             </TouchableOpacity>

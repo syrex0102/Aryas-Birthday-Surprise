@@ -14,11 +14,14 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
+import { useLikes } from '@/context/LikesContext';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
 
 function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => void }) {
+  const { isLiked, toggleLike } = useLikes();
+  const liked = isLiked('letter', letter.id);
   return (
     <TouchableOpacity
       style={styles.card}
@@ -29,7 +32,15 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
         colors={['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']}
         style={styles.cardGradient}
       >
-        <Text style={styles.cardNum}>#{letter.id}</Text>
+        <View style={styles.cardTopRow}>
+          <Text style={styles.cardNum}>#{letter.id}</Text>
+          <TouchableOpacity
+            onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Feather name="heart" size={14} color={liked ? '#FF1493' : '#6B3060'} />
+          </TouchableOpacity>
+        </View>
         <Text style={styles.cardEmoji}>💌</Text>
         <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
         <Text style={styles.cardPreview} numberOfLines={2}>
@@ -42,6 +53,8 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
 
 function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => void }) {
   const insets = useSafeAreaInsets();
+  const { isLiked, toggleLike } = useLikes();
+  const liked = isLiked('letter', letter.id);
   return (
     <Modal visible animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
@@ -55,6 +68,12 @@ function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => v
               <Text style={styles.modalNum}>Letter #{letter.id}</Text>
               <Text style={styles.modalTitle}>{letter.title}</Text>
             </View>
+            <TouchableOpacity
+              onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
+              style={[styles.closeBtn, { marginRight: 8, backgroundColor: liked ? 'rgba(255,20,147,0.25)' : 'rgba(255,20,147,0.1)' }]}
+            >
+              <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
+            </TouchableOpacity>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Feather name="x" size={22} color="#FF1493" />
             </TouchableOpacity>
@@ -176,6 +195,12 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 14,
     minHeight: 150,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
   },
   cardNum: {
     color: '#FF1493',

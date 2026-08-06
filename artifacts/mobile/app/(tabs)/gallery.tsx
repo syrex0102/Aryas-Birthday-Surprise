@@ -70,6 +70,12 @@ const galleryItems: GalleryItem[] = [
     caption: "Roses for my rose — Happy Birthday Arya! 🌹",
     emoji: "🌹"
   },
+  {
+    id: 8,
+    source: require('../../assets/images/photo6.png'),
+    caption: "Us, forever — Anup & Arya 🖤",
+    emoji: "🖤"
+  },
 ];
 
 function GalleryThumbnail({ item, onPress }: { item: GalleryItem; onPress: () => void }) {

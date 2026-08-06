@@ -1,0 +1,314 @@
+import React, { useState } from 'react';
+import {
+  Dimensions,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Feather } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import { useLikes } from '@/context/LikesContext';
+import { loveLetters, LoveLetter } from '@/data/loveLetters';
+import { shayariList, Shayari } from '@/data/shayari';
+
+const { width } = Dimensions.get('window');
+const CARD_WIDTH = (width - 56) / 2;
+
+const CATEGORY_COLORS: Record<string, [string, string]> = {
+  Mohabbat: ['rgba(255,20,147,0.25)', 'rgba(255,20,147,0.08)'],
+  Ishq: ['rgba(220,20,60,0.25)', 'rgba(220,20,60,0.08)'],
+  Husn: ['rgba(255,165,0,0.25)', 'rgba(255,165,0,0.08)'],
+  Pyaar: ['rgba(255,105,180,0.25)', 'rgba(255,105,180,0.08)'],
+  Yaad: ['rgba(147,112,219,0.25)', 'rgba(147,112,219,0.08)'],
+  Ehsaas: ['rgba(64,224,208,0.2)', 'rgba(64,224,208,0.05)'],
+  Intezaar: ['rgba(100,149,237,0.25)', 'rgba(100,149,237,0.08)'],
+  Wafa: ['rgba(50,205,50,0.2)', 'rgba(50,205,50,0.05)'],
+  Jashn: ['rgba(255,215,0,0.25)', 'rgba(255,215,0,0.08)'],
+  Dua: ['rgba(255,182,193,0.25)', 'rgba(255,182,193,0.08)'],
+  Khwaab: ['rgba(186,85,211,0.25)', 'rgba(186,85,211,0.08)'],
+  default: ['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.05)'],
+};
+
+// ── Letter modal ────────────────────────────────────────────────────────────
+function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  const { isLiked, toggleLike } = useLikes();
+  const liked = isLiked('letter', letter.id);
+
+  return (
+    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
+      <View style={styles.modalOverlay}>
+        <LinearGradient
+          colors={['#1A0030', '#0D0018']}
+          style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
+        >
+          <View style={styles.modalHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.modalNum}>Letter #{letter.id}</Text>
+              <Text style={styles.modalTitle}>{letter.title}</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
+              style={styles.likeBtn}
+            >
+              <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+              <Feather name="x" size={22} color="#FF1493" />
+            </TouchableOpacity>
+          </View>
+          <ScrollView style={{ paddingHorizontal: 24 }} showsVerticalScrollIndicator={false}>
+            <Text style={{ fontSize: 44, textAlign: 'center', marginTop: 20, marginBottom: 16 }}>💌</Text>
+            {letter.content.split('\n').map((line, i) => (
+              <Text key={i} style={line.trim() === '' ? { height: 10 } : styles.modalContent}>{line}</Text>
+            ))}
+            <View style={{ alignItems: 'center', paddingVertical: 24 }}>
+              <Text style={{ color: '#FF69B4', fontSize: 16, fontWeight: '600' }}>🌹 With all my love 🌹</Text>
+            </View>
+          </ScrollView>
+        </LinearGradient>
+      </View>
+    </Modal>
+  );
+}
+
+// ── Shayari modal ────────────────────────────────────────────────────────────
+function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  const { isLiked, toggleLike } = useLikes();
+  const liked = isLiked('shayari', item.id);
+  const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
+
+  return (
+    <Modal visible animationType="fade" transparent onRequestClose={onClose}>
+      <View style={styles.shayariOverlay}>
+        <LinearGradient
+          colors={['#1A0030', '#0D0018']}
+          style={[styles.shayariContainer, { paddingBottom: insets.bottom + 30 }]}
+        >
+          <View style={styles.modalHeader}>
+            <View style={[styles.categoryBadge, { backgroundColor: colors[0] }]}>
+              <Text style={styles.categoryText}>{item.category}</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
+              style={styles.likeBtn}
+            >
+              <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+              <Feather name="x" size={22} color="#FF1493" />
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.modalNum}>Shayari #{item.id}</Text>
+          <Text style={styles.modalTitle}>{item.title}</Text>
+          <LinearGradient colors={colors} style={styles.shayariBox}>
+            <Text style={styles.quoteTop}>"</Text>
+            {item.lines.map((line, i) => (
+              <Text key={i} style={styles.shayariLine}>{line}</Text>
+            ))}
+            <Text style={styles.quoteBottom}>"</Text>
+          </LinearGradient>
+          <Text style={styles.signature}>— Tere Liye, Hamesha 💕</Text>
+        </LinearGradient>
+      </View>
+    </Modal>
+  );
+}
+
+type ActiveModal =
+  | { kind: 'letter'; item: LoveLetter }
+  | { kind: 'shayari'; item: Shayari }
+  | null;
+
+export default function LikedScreen() {
+  const insets = useSafeAreaInsets();
+  const { likedIds, toggleLike } = useLikes();
+  const [active, setActive] = useState<ActiveModal>(null);
+
+  const likedLetters = loveLetters.filter(l => likedIds.letter.includes(l.id));
+  const likedShayaris = shayariList.filter(s => likedIds.shayari.includes(s.id));
+  const totalCount = likedLetters.length + likedShayaris.length;
+
+  const open = (m: ActiveModal) => {
+    if (Platform.OS !== 'web') Haptics.selectionAsync();
+    setActive(m);
+  };
+
+  return (
+    <View style={styles.root}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scroll,
+          {
+            paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
+            paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <Text style={styles.headerEmoji}>❤️</Text>
+          <Text style={styles.headerTitle}>Liked</Text>
+          <Text style={styles.headerSub}>
+            {totalCount === 0 ? 'Nothing liked yet — go explore!' : `${totalCount} favourite${totalCount !== 1 ? 's' : ''} saved`}
+          </Text>
+        </View>
+
+        {/* Empty state */}
+        {totalCount === 0 && (
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyEmoji}>🤍</Text>
+            <Text style={styles.emptyText}>
+              Tap the heart icon on any letter or shayari to save it here.
+            </Text>
+          </View>
+        )}
+
+        {/* Liked Letters */}
+        {likedLetters.length > 0 && (
+          <>
+            <Text style={styles.sectionTitle}>💌 Letters</Text>
+            <View style={styles.grid}>
+              {likedLetters.map(letter => (
+                <TouchableOpacity
+                  key={letter.id}
+                  style={styles.card}
+                  onPress={() => open({ kind: 'letter', item: letter })}
+                  activeOpacity={0.85}
+                >
+                  <LinearGradient
+                    colors={['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']}
+                    style={styles.cardGradient}
+                  >
+                    <View style={styles.cardTopRow}>
+                      <Text style={styles.cardNum}>#{letter.id}</Text>
+                      <TouchableOpacity
+                        onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Feather name="heart" size={14} color="#FF1493" />
+                      </TouchableOpacity>
+                    </View>
+                    <Text style={styles.cardEmoji}>💌</Text>
+                    <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
+                    <Text style={styles.cardPreview} numberOfLines={2}>
+                      {letter.content.split('\n')[2] || letter.content.slice(0, 60) + '...'}
+                    </Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </>
+        )}
+
+        {/* Liked Shayaris */}
+        {likedShayaris.length > 0 && (
+          <>
+            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length > 0 ? 20 : 0 }]}>📜 Shayaris</Text>
+            {likedShayaris.map(item => {
+              const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  onPress={() => open({ kind: 'shayari', item })}
+                  activeOpacity={0.85}
+                  style={styles.shayariCard}
+                >
+                  <LinearGradient colors={colors} style={styles.shayariCardInner}>
+                    <View style={styles.cardTopRow}>
+                      <Text style={styles.cardNum}>#{item.id}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <View style={styles.catBadge}>
+                          <Text style={styles.catText}>{item.category}</Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                          <Feather name="heart" size={14} color="#FF1493" />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                    <Text style={styles.shayariTitle}>{item.title}</Text>
+                    <Text style={styles.shayariLine} numberOfLines={1}>{item.lines[0]}</Text>
+                    <Text style={styles.shayariLine} numberOfLines={1}>{item.lines[1]}</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              );
+            })}
+          </>
+        )}
+      </ScrollView>
+
+      {active?.kind === 'letter' && (
+        <LetterModal letter={active.item} onClose={() => setActive(null)} />
+      )}
+      {active?.kind === 'shayari' && (
+        <ShayariModal item={active.item} onClose={() => setActive(null)} />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#0D0018' },
+  scroll: { paddingHorizontal: 16 },
+  header: { alignItems: 'center', paddingVertical: 20 },
+  headerEmoji: { fontSize: 40, marginBottom: 6 },
+  headerTitle: { color: '#FFD700', fontSize: 24, fontWeight: '800', letterSpacing: 1 },
+  headerSub: { color: '#CC88AA', fontSize: 13, marginTop: 4, textAlign: 'center' },
+  emptyBox: { alignItems: 'center', paddingVertical: 40, paddingHorizontal: 32 },
+  emptyEmoji: { fontSize: 56, marginBottom: 16 },
+  emptyText: { color: '#CC88AA', fontSize: 14, textAlign: 'center', lineHeight: 22 },
+  sectionTitle: { color: '#FFD700', fontSize: 16, fontWeight: '800', marginBottom: 12 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  card: {
+    width: CARD_WIDTH,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,20,147,0.25)',
+    backgroundColor: '#2A0140',
+    marginBottom: 12,
+    elevation: 0,
+    shadowOpacity: 0,
+  },
+  cardGradient: { borderRadius: 16, padding: 14, minHeight: 150 },
+  cardTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  cardNum: { color: '#FF1493', fontSize: 11, fontWeight: '700' },
+  cardEmoji: { fontSize: 28, marginBottom: 6 },
+  cardTitle: { color: '#FFD700', fontWeight: '700', fontSize: 13, lineHeight: 18, marginBottom: 6 },
+  cardPreview: { color: '#CC88AA', fontSize: 11, lineHeight: 16 },
+  shayariCard: { borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,20,147,0.2)', marginBottom: 12 },
+  shayariCardInner: { padding: 16 },
+  shayariTitle: { color: '#FFE8F0', fontWeight: '700', fontSize: 16, marginBottom: 8 },
+  shayariLine: { color: '#CC88AA', fontSize: 13, lineHeight: 20, fontStyle: 'italic' },
+  catBadge: { backgroundColor: 'rgba(255,215,0,0.15)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,215,0,0.3)' },
+  catText: { color: '#FFD700', fontSize: 11, fontWeight: '600' },
+  // Modals
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
+  modalContainer: { borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '90%', paddingTop: 8 },
+  modalHeader: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 24, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,20,147,0.15)' },
+  likeBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,20,147,0.12)', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+  closeBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,20,147,0.15)', alignItems: 'center', justifyContent: 'center' },
+  modalNum: { color: '#FF1493', fontSize: 12, fontWeight: '700', marginBottom: 2 },
+  modalTitle: { color: '#FFD700', fontSize: 20, fontWeight: '800' },
+  modalContent: { color: '#FFE0EE', fontSize: 15, lineHeight: 26 },
+  shayariOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 },
+  shayariContainer: { borderRadius: 28, padding: 24, maxHeight: '85%' },
+  categoryBadge: { paddingHorizontal: 14, paddingVertical: 5, borderRadius: 20 },
+  categoryText: { color: '#FFD700', fontWeight: '700', fontSize: 13 },
+  shayariBox: { borderRadius: 18, padding: 20, borderWidth: 1, borderColor: 'rgba(255,20,147,0.2)' },
+  quoteTop: { color: '#FF1493', fontSize: 36, fontWeight: '900', lineHeight: 32, marginBottom: 8, fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif' },
+  shayariLine: { color: '#FFE0EE', fontSize: 15, lineHeight: 28, fontStyle: 'italic', fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif' },
+  quoteBottom: { color: '#FF1493', fontSize: 36, fontWeight: '900', textAlign: 'right', lineHeight: 32, marginTop: 8, fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif' },
+  signature: { color: '#FF69B4', fontSize: 14, fontWeight: '600', textAlign: 'center', marginTop: 20 },
+});
