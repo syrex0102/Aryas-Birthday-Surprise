@@ -1,10 +1,17 @@
 /**
- * EnvelopeOpening
- * Professional 4-phase animation:
- *   1. Envelope scales in with wax seal
- *   2. Seal pulses → flap lifts open (3-D rotateX around fold line)
- *   3. Letter paper rises from inside the envelope
- *   4. Everything fades out → onDone() is called → letter content slides in
+ * EnvelopeOpening — Reliable 4-phase animation
+ *
+ * Phase 1 : Envelope bounces in
+ * Phase 2 : Wax seal pulses & pops → hearts float up → flap folds away (scaleY)
+ * Phase 3 : Letter paper rises from inside the envelope
+ * Phase 4 : Scene fades + shrinks → onDone() fires → letter content appears
+ *
+ * Design notes that make it work on BOTH iOS & Android:
+ *  - scaleY used for flap (not rotateX — Android perspective is flaky)
+ *  - pivot correction: translateY = FLAP_H/2 * (1-scale) keeps fold-line fixed
+ *  - paper is a SIBLING of the body (not inside it), so overflow:hidden never clips it
+ *  - body sits at zIndex 2, paper at zIndex 1  → body background hides paper bottom
+ *  - all values use useNativeDriver:true (opacity + transforms only)
  */
 import React, { useEffect, useRef } from 'react';
 import {
@@ -18,23 +25,40 @@ import {
 } from 'react-native';
 
 const { width: SW } = Dimensions.get('window');
-const ENV_W = Math.min(SW * 0.68, 260);
-const ENV_H = ENV_W * 0.72;
-const FLAP_H = ENV_H * 0.44;   // flap triangle height
-const BODY_H = ENV_H - FLAP_H;  // rectangle below fold
 
-// ─── helpers ──────────────────────────────────────────────────────────────────
-// Rotate around the BOTTOM EDGE of the flap (= fold line between flap & body).
-// Standard RN transform pivot is center; we shift it with translate-rotate-translate.
-function flapTransform(rotX: Animated.AnimatedInterpolation<string>) {
-  return [
-    { perspective: 900 },
-    { translateY: FLAP_H / 2 },   // move pivot to bottom edge
-    { rotateX: rotX },
-    { translateY: -FLAP_H / 2 },
-  ];
+// ── Layout constants ─────────────────────────────────────────────────────────
+const ENV_W  = Math.min(SW * 0.72, 280);
+const FLAP_H = Math.round(ENV_W * 0.40);   // triangle height
+const BODY_H = Math.round(ENV_W * 0.52);   // rectangle height
+const PAPER_W = ENV_W - 20;
+const PAPER_H = BODY_H - 8;                // paper sits inside body initially
+
+// ── Floating heart particle ──────────────────────────────────────────────────
+const GLYPHS = ['❤️', '💕', '💖', '🌸', '✨'];
+
+function Particle({ offsetX, delay, glyph }: { offsetX: number; delay: number; glyph: string }) {
+  const ty  = useRef(new Animated.Value(0)).current;
+  const op  = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.sequence([
+      Animated.delay(delay),
+      Animated.parallel([
+        Animated.timing(op, { toValue: 1,   duration: 150, useNativeDriver: true }),
+        Animated.timing(ty, { toValue: -90, duration: 900, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      ]),
+      Animated.timing(op, { toValue: 0, duration: 250, useNativeDriver: true }),
+    ]).start();
+  }, []);
+
+  return (
+    <Animated.Text style={{ position: 'absolute', fontSize: 18, opacity: op, transform: [{ translateY: ty }], left: offsetX }}>
+      {glyph}
+    </Animated.Text>
+  );
 }
 
+// ── Main component ───────────────────────────────────────────────────────────
 interface Props {
   title: string;
   letterNum: number;
@@ -42,173 +66,201 @@ interface Props {
 }
 
 export default function EnvelopeOpening({ title, letterNum, onDone }: Props) {
-  // ---------- animated values ----------
-  const envScale    = useRef(new Animated.Value(0.75)).current;
+
+  // ── Animated values ────────────────────────────────────────────────────────
+  const envScale    = useRef(new Animated.Value(0.72)).current;
   const envOpacity  = useRef(new Animated.Value(0)).current;
 
   const sealScale   = useRef(new Animated.Value(1)).current;
   const sealOpacity = useRef(new Animated.Value(1)).current;
 
-  const flapAngle   = useRef(new Animated.Value(0)).current;   // 0 → 1
-  const flapOpacity = useRef(new Animated.Value(1)).current;
+  // flapProgress 0 → 1  (closed → open)
+  const flapProgress = useRef(new Animated.Value(0)).current;
 
-  const paperY      = useRef(new Animated.Value(0)).current;   // 0 → 1 (rises)
-  const paperOp     = useRef(new Animated.Value(0)).current;
+  // paperProgress 0 → 1  (hidden inside → risen above)
+  const paperProgress = useRef(new Animated.Value(0)).current;
+  const paperOpacity  = useRef(new Animated.Value(0)).current;
 
-  const exitOp      = useRef(new Animated.Value(1)).current;
+  const [showParticles, setShowParticles] = React.useState(false);
+
+  const exitOpacity = useRef(new Animated.Value(1)).current;
   const exitScale   = useRef(new Animated.Value(1)).current;
 
-  // ---------- derived interpolations ----------
-  const rotX = flapAngle.interpolate({
+  // ── Derived interpolations ─────────────────────────────────────────────────
+  // scaleY: 1 → 0  (flap folds to nothing)
+  const flapScaleY = flapProgress.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+
+  // Keep the BOTTOM edge of the flap (= fold line) stationary while scaleY collapses it.
+  // Math: when scaleY=s, center of flapWrap (FLAP_H/2) would stay fixed.
+  // We need bottom edge (FLAP_H/2 + FLAP_H/2*s) to equal FLAP_H.
+  // Required translateY = FLAP_H/2 * (1 - s)  [downward = positive]
+  const flapTranslateY = flapProgress.interpolate({ inputRange: [0, 1], outputRange: [0, FLAP_H / 2] });
+
+  // Flap fades out as it collapses so we don't see an ugly thin line
+  const flapOpacity = flapProgress.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0.4, 0] });
+
+  // Paper rises from y=0 (bottom-aligned with body top) to peeking well above
+  const paperTranslateY = paperProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: ['0deg', '-180deg'],
+    outputRange: [0, -(PAPER_H * 0.72)],
   });
 
-  // Hide back face of flap after it passes 90°
-  const flapFaceOp = flapAngle.interpolate({
-    inputRange: [0, 0.48, 0.52, 1],
-    outputRange: [1, 1, 0, 0],
-  });
-
-  const paperTranslateY = paperY.interpolate({
-    inputRange: [0, 1],
-    outputRange: [4, -(FLAP_H + 28)],
-  });
-
-  // ---------- sequence ----------
+  // ── Animation sequence ─────────────────────────────────────────────────────
   useEffect(() => {
-    const dur  = (ms: number) => ms;
-    const ease = Easing.out(Easing.cubic);
+    const easeOut = Easing.out(Easing.cubic);
 
     Animated.sequence([
-      // Phase 1 — envelope appears
+
+      // Phase 1 — envelope bounces in
       Animated.parallel([
-        Animated.timing(envScale,   { toValue: 1,   duration: dur(450), easing: Easing.out(Easing.back(1.4)), useNativeDriver: true }),
-        Animated.timing(envOpacity, { toValue: 1,   duration: dur(380), easing: ease, useNativeDriver: true }),
+        Animated.timing(envScale,   { toValue: 1,   duration: 480, easing: Easing.out(Easing.back(1.6)), useNativeDriver: true }),
+        Animated.timing(envOpacity, { toValue: 1,   duration: 350, easing: easeOut, useNativeDriver: true }),
       ]),
 
-      // small pause while user registers the envelope
-      Animated.delay(320),
+      Animated.delay(350),
 
-      // Phase 2 — seal pulses then flap lifts
+      // Phase 2 — seal breaks, flap folds away
       Animated.sequence([
-        // seal pulse
+        // seal pulse (crack effect)
         Animated.sequence([
-          Animated.timing(sealScale, { toValue: 1.25, duration: dur(110), useNativeDriver: true }),
-          Animated.timing(sealScale, { toValue: 0.85, duration: dur(90),  useNativeDriver: true }),
-          Animated.timing(sealScale, { toValue: 1.10, duration: dur(80),  useNativeDriver: true }),
-          Animated.timing(sealScale, { toValue: 1,    duration: dur(70),  useNativeDriver: true }),
+          Animated.timing(sealScale, { toValue: 1.30, duration: 100, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+          Animated.timing(sealScale, { toValue: 0.80, duration: 80,  useNativeDriver: true }),
+          Animated.timing(sealScale, { toValue: 1.15, duration: 70,  useNativeDriver: true }),
+          Animated.timing(sealScale, { toValue: 1.00, duration: 60,  useNativeDriver: true }),
         ]),
-        Animated.delay(80),
-        // seal fades while flap opens
+
+        Animated.delay(60),
+
+        // seal disappears + flap folds up simultaneously
         Animated.parallel([
-          Animated.timing(sealOpacity, { toValue: 0, duration: dur(280), useNativeDriver: true }),
-          Animated.timing(flapAngle,   { toValue: 1, duration: dur(650), easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-          Animated.timing(flapOpacity, { toValue: 0, duration: dur(700), useNativeDriver: true }),
+          Animated.timing(sealOpacity,  { toValue: 0, duration: 250, useNativeDriver: true }),
+          Animated.timing(flapProgress, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
         ]),
       ]),
 
-      Animated.delay(80),
+      Animated.delay(60),
 
-      // Phase 3 — letter paper rises out of envelope
+      // Phase 3 — paper rises
       Animated.parallel([
-        Animated.timing(paperY,  { toValue: 1, duration: dur(680), easing: ease, useNativeDriver: true }),
-        Animated.timing(paperOp, { toValue: 1, duration: dur(500), easing: ease, useNativeDriver: true }),
+        Animated.timing(paperOpacity,  { toValue: 1, duration: 350, easing: easeOut, useNativeDriver: true }),
+        Animated.timing(paperProgress, { toValue: 1, duration: 750, easing: Easing.out(Easing.back(1.15)), useNativeDriver: true }),
       ]),
 
-      Animated.delay(520),
+      Animated.delay(600),
 
-      // Phase 4 — whole scene fades out → content reveals
+      // Phase 4 — whole scene shrinks + fades → done
       Animated.parallel([
-        Animated.timing(exitOp,    { toValue: 0,    duration: dur(380), easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(exitScale, { toValue: 0.88, duration: dur(380), useNativeDriver: true }),
+        Animated.timing(exitOpacity, { toValue: 0,    duration: 400, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+        Animated.timing(exitScale,   { toValue: 0.85, duration: 400, useNativeDriver: true }),
       ]),
+
     ]).start(() => onDone());
+
+    // Trigger particles when seal breaks (roughly ~1000ms after mount)
+    const particleTimer = setTimeout(() => setShowParticles(true), 990);
+    return () => clearTimeout(particleTimer);
   }, []);
 
   return (
-    <Animated.View
-      style={[
-        styles.scene,
-        { opacity: exitOp, transform: [{ scale: exitScale }] },
-      ]}
-    >
-      {/* ── Envelope wrapper ─────────────────────────────────────── */}
-      <Animated.View
-        style={[
-          styles.envelopeWrap,
-          { opacity: envOpacity, transform: [{ scale: envScale }] },
-        ]}
-      >
-        {/* --- flap (triangle at top, rotates around fold line) --- */}
+    <Animated.View style={[styles.scene, { opacity: exitOpacity, transform: [{ scale: exitScale }] }]}>
+
+      {/* ── Envelope ────────────────────────────────────────────── */}
+      <Animated.View style={[styles.envelopeWrap, { opacity: envOpacity, transform: [{ scale: envScale }] }]}>
+
+        {/* Layer 1 (bottom): paper — sibling of body, NOT inside it */}
+        <Animated.View
+          style={[
+            styles.paper,
+            {
+              opacity: paperOpacity,
+              transform: [{ translateY: paperTranslateY }],
+            },
+          ]}
+        >
+          {/* ruled lines */}
+          <View style={styles.paperInner}>
+            <Text style={styles.paperDear}>Dear Arya,</Text>
+            <View style={styles.paperRule} />
+            <View style={[styles.paperRule, { width: '78%' }]} />
+            <View style={[styles.paperRule, { width: '88%' }]} />
+            <View style={[styles.paperRule, { width: '70%' }]} />
+            <View style={[styles.paperRule, { width: '82%' }]} />
+            <Text style={styles.paperHeart}>💕</Text>
+          </View>
+        </Animated.View>
+
+        {/* Layer 2: envelope body — covers paper bottom half */}
+        <View style={styles.body}>
+          {/* V-crease lines */}
+          <View style={styles.creaseLeft} />
+          <View style={styles.creaseRight} />
+
+          {/* Wax seal */}
+          <Animated.View style={[styles.seal, { opacity: sealOpacity, transform: [{ scale: sealScale }] }]}>
+            <View style={styles.sealRing}>
+              <Text style={styles.sealEmoji}>💌</Text>
+            </View>
+          </Animated.View>
+
+          {/* Particle burst origin — particles float from seal position */}
+          {showParticles && (
+            <View style={styles.particleOrigin} pointerEvents="none">
+              {GLYPHS.map((g, i) => (
+                <Particle
+                  key={i}
+                  glyph={g}
+                  offsetX={-40 + i * 20}
+                  delay={i * 70}
+                />
+              ))}
+            </View>
+          )}
+        </View>
+
+        {/* Layer 3 (top): flap — folds from fold-line upward */}
         <Animated.View
           style={[
             styles.flapWrap,
             {
-              opacity: flapFaceOp,
-              transform: flapTransform(rotX),
+              opacity: flapOpacity,
+              transform: [
+                { translateY: flapTranslateY },
+                { scaleY: flapScaleY },
+              ],
             },
           ]}
         >
-          {/* Downward-pointing triangle using border trick */}
+          {/* triangle pointing down = closed flap */}
           <View style={styles.flapTriangle} />
-          {/* decorative fold lines on flap */}
-          <View style={styles.flapLineLeft} />
-          <View style={styles.flapLineRight} />
+          {/* subtle edge highlight on flap */}
+          <View style={styles.flapHighlight} />
         </Animated.View>
 
-        {/* --- envelope body --- */}
-        <View style={styles.body}>
-          {/* decorative V lines at bottom of body (envelope folds) */}
-          <View style={styles.bodyLineLeft} />
-          <View style={styles.bodyLineRight} />
-
-          {/* wax seal */}
-          <Animated.View
-            style={[
-              styles.seal,
-              { opacity: sealOpacity, transform: [{ scale: sealScale }] },
-            ]}
-          >
-            <Text style={styles.sealText}>💌</Text>
-          </Animated.View>
-
-          {/* letter paper rising from inside */}
-          <Animated.View
-            style={[
-              styles.paper,
-              {
-                opacity: paperOp,
-                transform: [{ translateY: paperTranslateY }],
-              },
-            ]}
-          >
-            <View style={styles.paperLines}>
-              <View style={[styles.paperLine, { width: '80%' }]} />
-              <View style={[styles.paperLine, { width: '65%' }]} />
-              <View style={[styles.paperLine, { width: '75%' }]} />
-              <Text style={styles.paperDear}>Dear Arya,</Text>
-              <View style={[styles.paperLine, { width: '60%', marginTop: 6 }]} />
-            </View>
-          </Animated.View>
-        </View>
       </Animated.View>
 
-      {/* label below */}
-      <Animated.Text style={[styles.label, { opacity: envOpacity }]}>
-        Letter #{letterNum}
-      </Animated.Text>
-      <Animated.Text style={[styles.sublabel, { opacity: envOpacity }]}>
-        {title}
-      </Animated.Text>
+      {/* ── Labels ──────────────────────────────────────────────── */}
+      <Animated.View style={[styles.labelBox, { opacity: envOpacity }]}>
+        <Text style={styles.labelNum}>Letter #{letterNum}</Text>
+        <Text style={styles.labelTitle} numberOfLines={2}>{title}</Text>
+        <Text style={styles.labelHint}>Opening for you…</Text>
+      </Animated.View>
+
     </Animated.View>
   );
 }
 
-// ─── styles ──────────────────────────────────────────────────────────────────
-const ENV_BORDER = '#7B1060';
-const ENV_BODY   = '#3A0050';
-const ENV_FLAP   = '#5A0878';
+// ── Styles ───────────────────────────────────────────────────────────────────
+const C = {
+  body:   '#2E0044',
+  bodyBorder: '#8B1A6B',
+  flap:   '#4A006E',
+  flapEdge: 'rgba(255,20,147,0.35)',
+  seal:   '#1A0030',
+  sealBorder: '#FF1493',
+  paper:  '#FFFBF0',
+  paperLine: '#F0DDA0',
+  paperText: '#8B6914',
+};
 
 const styles = StyleSheet.create({
   scene: {
@@ -216,149 +268,183 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
+  // ── Envelope wrapper ─────────────────────────────────────────────
   envelopeWrap: {
     width: ENV_W,
-    // total height = flap + body; overflow visible so paper can rise above
-    alignItems: 'center',
+    height: FLAP_H + BODY_H,
+    // overflow visible so paper can emerge above
   },
 
-  // ── flap ──────────────────────────────────────────────────────
-  flapWrap: {
+  // ── Paper (zIndex 1, behind body) ────────────────────────────────
+  paper: {
+    position: 'absolute',
+    bottom: 0,
+    left: (ENV_W - PAPER_W) / 2,
+    width: PAPER_W,
+    height: PAPER_H,
+    backgroundColor: C.paper,
+    borderTopLeftRadius: 6,
+    borderTopRightRadius: 6,
+    zIndex: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  paperInner: {
+    padding: 14,
+    paddingTop: 16,
+    gap: 10,
+  },
+  paperDear: {
+    fontSize: 13,
+    color: C.paperText,
+    fontStyle: 'italic',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    marginBottom: 4,
+  },
+  paperRule: {
+    width: '92%',
+    height: 7,
+    backgroundColor: C.paperLine,
+    borderRadius: 4,
+  },
+  paperHeart: {
+    fontSize: 20,
+    textAlign: 'center',
+    marginTop: 6,
+  },
+
+  // ── Body (zIndex 2, covers paper bottom) ─────────────────────────
+  body: {
+    position: 'absolute',
+    top: FLAP_H,
+    left: 0,
     width: ENV_W,
-    height: FLAP_H,
-    // keep at z-index above body
+    height: BODY_H,
+    backgroundColor: C.body,
+    borderWidth: 1.5,
+    borderTopWidth: 0,
+    borderColor: C.bodyBorder,
+    borderBottomLeftRadius: 8,
+    borderBottomRightRadius: 8,
     zIndex: 2,
     alignItems: 'center',
-    justifyContent: 'flex-start',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  creaseLeft: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: ENV_W / 2,
+    height: 1,
+    backgroundColor: 'rgba(255,20,147,0.18)',
+    transform: [{ rotate: '32deg' }, { translateY: ENV_W / 4 * 0.6 }],
+  },
+  creaseRight: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: ENV_W / 2,
+    height: 1,
+    backgroundColor: 'rgba(255,20,147,0.18)',
+    transform: [{ rotate: '-32deg' }, { translateY: ENV_W / 4 * 0.6 }],
+  },
+
+  // ── Seal ─────────────────────────────────────────────────────────
+  seal: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: BODY_H / 2 - 34,
+    zIndex: 3,
+  },
+  sealRing: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: C.seal,
+    borderWidth: 2.5,
+    borderColor: C.sealBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#FF1493',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.7,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  sealEmoji: {
+    fontSize: 30,
+  },
+
+  // ── Particles ────────────────────────────────────────────────────
+  particleOrigin: {
+    position: 'absolute',
+    top: BODY_H / 2 - 20,
+    left: ENV_W / 2 - 8,
+    zIndex: 5,
+  },
+
+  // ── Flap (zIndex 3, above body + paper) ──────────────────────────
+  flapWrap: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: ENV_W,
+    height: FLAP_H,
+    zIndex: 3,
+    alignItems: 'center',
   },
   flapTriangle: {
+    // downward-pointing triangle using border trick
     width: 0,
     height: 0,
     borderLeftWidth: ENV_W / 2,
     borderRightWidth: ENV_W / 2,
     borderTopWidth: FLAP_H,
+    borderStyle: 'solid',
     borderLeftColor: 'transparent',
     borderRightColor: 'transparent',
-    borderTopColor: ENV_FLAP,
-    // rounded hint via borderRadius doesn't apply to borders, but looks fine
+    borderTopColor: C.flap,
   },
-  flapLineLeft: {
-    position: 'absolute',
-    top: 2,
-    left: 2,
-    width: ENV_W / 2 - 4,
-    height: 1,
-    backgroundColor: 'rgba(255,20,147,0.18)',
-    transform: [{ rotate: '38deg' }],
-  },
-  flapLineRight: {
-    position: 'absolute',
-    top: 2,
-    right: 2,
-    width: ENV_W / 2 - 4,
-    height: 1,
-    backgroundColor: 'rgba(255,20,147,0.18)',
-    transform: [{ rotate: '-38deg' }],
-  },
-
-  // ── body ──────────────────────────────────────────────────────
-  body: {
-    width: ENV_W,
-    height: BODY_H,
-    backgroundColor: ENV_BODY,
-    borderWidth: 1.5,
-    borderColor: ENV_BORDER,
-    borderTopWidth: 0,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 1,
-  },
-  bodyLineLeft: {
+  flapHighlight: {
+    // thin bright line at the bottom edge of the flap (fold crease)
     position: 'absolute',
     bottom: 0,
     left: 0,
-    width: ENV_W / 2,
-    height: 1,
-    backgroundColor: 'rgba(255,20,147,0.15)',
-    transform: [{ rotate: '-38deg' }, { translateY: -10 }],
-  },
-  bodyLineRight: {
-    position: 'absolute',
-    bottom: 0,
     right: 0,
-    width: ENV_W / 2,
-    height: 1,
-    backgroundColor: 'rgba(255,20,147,0.15)',
-    transform: [{ rotate: '38deg' }, { translateY: -10 }],
+    height: 1.5,
+    backgroundColor: C.flapEdge,
   },
 
-  // ── seal ──────────────────────────────────────────────────────
-  seal: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#1A0030',
-    borderWidth: 2,
-    borderColor: '#FF1493',
+  // ── Labels ───────────────────────────────────────────────────────
+  labelBox: {
+    marginTop: 28,
     alignItems: 'center',
-    justifyContent: 'center',
-    // absolute so it stays centered when paper rises behind it
-    position: 'absolute',
-    alignSelf: 'center',
+    paddingHorizontal: 32,
   },
-  sealText: {
-    fontSize: 28,
-  },
-
-  // ── rising paper ──────────────────────────────────────────────
-  paper: {
-    position: 'absolute',
-    bottom: 0,
-    width: ENV_W - 24,
-    height: BODY_H + FLAP_H - 16,
-    backgroundColor: '#FFF8F0',
-    borderTopLeftRadius: 4,
-    borderTopRightRadius: 4,
-    padding: 14,
-    zIndex: 0,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  paperLines: {
-    marginTop: 12,
-    gap: 8,
-  },
-  paperLine: {
-    height: 8,
-    backgroundColor: '#EEDD99',
-    borderRadius: 4,
-  },
-  paperDear: {
-    fontSize: 11,
-    color: '#AA7733',
-    fontStyle: 'italic',
-    marginTop: 4,
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
-  },
-
-  // ── labels ────────────────────────────────────────────────────
-  label: {
+  labelNum: {
     color: '#FF1493',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
-    marginTop: 22,
-    letterSpacing: 0.5,
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+    marginBottom: 4,
   },
-  sublabel: {
+  labelTitle: {
     color: '#FFD700',
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '800',
-    marginTop: 4,
     textAlign: 'center',
-    paddingHorizontal: 24,
+    lineHeight: 24,
+    marginBottom: 6,
+  },
+  labelHint: {
+    color: 'rgba(204,136,170,0.7)',
+    fontSize: 12,
+    fontStyle: 'italic',
   },
 });

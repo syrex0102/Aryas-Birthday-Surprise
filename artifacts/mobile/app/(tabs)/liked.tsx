@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather } from '@expo/vector-icons';
+import { Feather, FontAwesome } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useLikes } from '@/context/LikesContext';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
@@ -71,7 +71,7 @@ function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => v
                 onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
                 style={styles.likeBtn}
               >
-                <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
+                <FontAwesome name={liked ? 'heart' : 'heart-o'} size={20} color={liked ? '#FF1493' : '#6B3060'} />
               </TouchableOpacity>
               <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
                 <Feather name="x" size={22} color="#FF1493" />
@@ -115,7 +115,7 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
               onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
               style={styles.likeBtn}
             >
-              <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
+              <FontAwesome name={liked ? 'heart' : 'heart-o'} size={20} color={liked ? '#FF1493' : '#6B3060'} />
             </TouchableOpacity>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Feather name="x" size={22} color="#FF1493" />
@@ -209,7 +209,7 @@ export default function LikedScreen() {
                         onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
                         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                       >
-                        <Feather name="heart" size={14} color="#FF1493" />
+                        <FontAwesome name="heart" size={14} color="#FF1493" />
                       </TouchableOpacity>
                     </View>
                     <Text style={styles.cardEmoji}>💌</Text>
@@ -248,7 +248,7 @@ export default function LikedScreen() {
                           onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
                           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                         >
-                          <Feather name="heart" size={14} color="#FF1493" />
+                          <FontAwesome name="heart" size={14} color="#FF1493" />
                         </TouchableOpacity>
                       </View>
                     </View>

@@ -8,10 +8,12 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
 import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
@@ -22,6 +24,7 @@ const bannerImage = require('../../assets/images/banner.png');
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const scrollY = useRef(new Animated.Value(0)).current;
 
   const headerOpacity = scrollY.interpolate({
@@ -102,19 +105,25 @@ export default function HomeScreen() {
 
         {/* Nav Hint Cards */}
         <View style={styles.hintRow}>
-          <LinearGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCard}>
-            <Text style={styles.hintEmoji}>💌</Text>
-            <Text style={styles.hintLabel}>100 Love Letters</Text>
-          </LinearGradient>
-          <LinearGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCard}>
-            <Text style={styles.hintEmoji}>📜</Text>
-            <Text style={styles.hintLabel}>100 Shayaris</Text>
-          </LinearGradient>
+          <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/letters')}>
+            <LinearGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
+              <Text style={styles.hintEmoji}>💌</Text>
+              <Text style={styles.hintLabel}>100 Love Letters</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+          <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/shayari')}>
+            <LinearGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
+              <Text style={styles.hintEmoji}>📜</Text>
+              <Text style={styles.hintLabel}>100 Shayaris</Text>
+            </LinearGradient>
+          </TouchableOpacity>
         </View>
-        <LinearGradient colors={['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.03)']} style={styles.hintCardFull}>
-          <Text style={styles.hintEmoji}>🖼️</Text>
-          <Text style={styles.hintLabel}>Our Beautiful Gallery</Text>
-        </LinearGradient>
+        <TouchableOpacity activeOpacity={0.8} style={styles.hintCardFull} onPress={() => router.push('/(tabs)/gallery')}>
+          <LinearGradient colors={['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.03)']} style={styles.hintCardInner}>
+            <Text style={styles.hintEmoji}>🖼️</Text>
+            <Text style={styles.hintLabel}>Our Beautiful Gallery</Text>
+          </LinearGradient>
+        </TouchableOpacity>
       </Animated.ScrollView>
     </View>
   );
@@ -248,8 +257,7 @@ const styles = StyleSheet.create({
   hintCard: {
     flex: 1,
     borderRadius: 16,
-    padding: 16,
-    alignItems: 'center',
+    overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.2)',
   },
@@ -257,13 +265,16 @@ const styles = StyleSheet.create({
     marginHorizontal: 20,
     marginTop: 12,
     borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,20,147,0.2)',
+  },
+  hintCardInner: {
     padding: 16,
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(255,20,147,0.2)',
   },
   hintEmoji: {
     fontSize: 28,

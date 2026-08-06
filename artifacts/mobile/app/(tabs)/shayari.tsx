@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather } from '@expo/vector-icons';
+import { Feather, FontAwesome } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { shayariList, Shayari } from '@/data/shayari';
 import { useLikes } from '@/context/LikesContext';
@@ -51,7 +51,7 @@ function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) 
               onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <Feather name="heart" size={15} color={liked ? '#FF1493' : '#6B3060'} />
+              <FontAwesome name={liked ? 'heart' : 'heart-o'} size={15} color={liked ? '#FF1493' : '#6B3060'} />
             </TouchableOpacity>
           </View>
         </View>
@@ -85,7 +85,7 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
               onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
               style={[styles.closeBtn, { marginRight: 8, backgroundColor: liked ? 'rgba(255,20,147,0.25)' : 'rgba(255,20,147,0.1)' }]}
             >
-              <Feather name="heart" size={20} color={liked ? '#FF1493' : '#6B3060'} />
+              <FontAwesome name={liked ? 'heart' : 'heart-o'} size={20} color={liked ? '#FF1493' : '#6B3060'} />
             </TouchableOpacity>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Feather name="x" size={22} color="#FF1493" />
