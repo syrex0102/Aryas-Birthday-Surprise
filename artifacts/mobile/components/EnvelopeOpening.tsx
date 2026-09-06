@@ -12,10 +12,12 @@ import { LinearGradient } from 'expo-linear-gradient';
 
 const { width } = Dimensions.get('window');
 const ENVELOPE_WIDTH = Math.min(width - 72, 286);
-const ENVELOPE_HEIGHT = Math.round(ENVELOPE_WIDTH * 0.58);
+// The body is a complete rectangle. The flap sits on top of it rather than
+// extending the envelope's height, which keeps the envelope visually connected.
+const ENVELOPE_HEIGHT = Math.round(ENVELOPE_WIDTH * 0.66);
 const FLAP_HEIGHT = Math.round(ENVELOPE_WIDTH * 0.4);
 const PAPER_WIDTH = ENVELOPE_WIDTH - 28;
-const PAPER_HEIGHT = ENVELOPE_HEIGHT + 34;
+const PAPER_HEIGHT = ENVELOPE_HEIGHT - 12;
 
 type Props = {
   title: string;
@@ -356,7 +358,7 @@ const styles = StyleSheet.create({
   },
   envelopeStage: {
     width: ENVELOPE_WIDTH,
-    height: FLAP_HEIGHT + ENVELOPE_HEIGHT,
+    height: ENVELOPE_HEIGHT,
   },
   paper: {
     position: 'absolute',
@@ -398,7 +400,7 @@ const styles = StyleSheet.create({
   envelopeBody: {
     position: 'absolute',
     zIndex: 2,
-    top: FLAP_HEIGHT,
+    top: 0,
     left: 0,
     width: ENVELOPE_WIDTH,
     height: ENVELOPE_HEIGHT,
