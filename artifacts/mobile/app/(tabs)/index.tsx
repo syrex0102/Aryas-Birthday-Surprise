@@ -108,13 +108,13 @@ export default function HomeScreen() {
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/letters')}>
             <LinearGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
               <Text style={styles.hintEmoji}>💌</Text>
-              <Text style={styles.hintLabel}>100 Love Letters</Text>
+              <Text style={styles.hintLabel}>150 Love Letters</Text>
             </LinearGradient>
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/shayari')}>
             <LinearGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
               <Text style={styles.hintEmoji}>📜</Text>
-              <Text style={styles.hintLabel}>100 Shayaris</Text>
+              <Text style={styles.hintLabel}>150 Shayaris</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>

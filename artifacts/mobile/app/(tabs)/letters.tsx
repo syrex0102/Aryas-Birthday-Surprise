@@ -140,7 +140,7 @@ export default function LettersScreen() {
         {/* Header */}
         <View style={styles.header}>
           <Text style={styles.headerEmoji}>💌</Text>
-          <Text style={styles.headerTitle}>100 Love Letters</Text>
+          <Text style={styles.headerTitle}>150 Love Letters</Text>
           <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
         </View>
 

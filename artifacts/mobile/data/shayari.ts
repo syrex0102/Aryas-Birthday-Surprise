@@ -371,7 +371,7 @@ export const shayariList: Shayari[] = [
   },
   {
     id: 34,
-    title: "Teri Aahat",
+    title: "Teri Aahat Ka Ehsaas",
     category: "Ehsaas",
     lines: [
       "Teri aahat sunkar dil dhadkane lagta hai,",
@@ -1104,6 +1104,556 @@ export const shayariList: Shayari[] = [
       "Khushiaan barsein tujhpe, sab mubarak ho,",
       "Teri har khwaish poori ho is duniya mein,",
       "Teri muskaan hamesha rahe, sab mubarak ho."
+    ]
+  },
+  {
+    id: 101,
+    title: "Teri Aahat",
+    category: "Mohabbat",
+    lines: [
+      "Teri aahat se dil ko sukoon milta hai,",
+      "Tere aane se har mausam khilta hai,",
+      "Tu paas rahe toh kya kami hai zindagi mein,",
+      "Tere saath har pal khoobsurat lagta hai."
+    ]
+  },
+  {
+    id: 102,
+    title: "Dil Ki Raahon Par",
+    category: "Ishq",
+    lines: [
+      "Dil ka safar bas tere naam se hai,",
+      "Har raasta tera paighaam se hai,",
+      "Manzil mile ya na mile is duniya mein,",
+      "Mujhe ishq sirf tere mukaam se hai."
+    ]
+  },
+  {
+    id: 103,
+    title: "Muskaan Teri",
+    category: "Pyaar",
+    lines: [
+      "Muskaan teri subah ki roshni hai,",
+      "Teri baaton mein ek nayi khushi hai,",
+      "Jo bhi dekhe tujhe, muskura de,",
+      "Tu khud mohabbat ki zindagi hai."
+    ]
+  },
+  {
+    id: 104,
+    title: "Khamosh Ishq",
+    category: "Ehsaas",
+    lines: [
+      "Khamoshiyon mein tera zikr rehta hai,",
+      "Mera har ehsaas tera fikr kehta hai,",
+      "Lafzon ki zaroorat nahi hoti kabhi,",
+      "Dil chup rehkar bhi tera naam leta hai."
+    ]
+  },
+  {
+    id: 105,
+    title: "Tere Sang",
+    category: "Wafa",
+    lines: [
+      "Tere sang chalna hi meri raah hai,",
+      "Tera haath milna meri panaah hai,",
+      "Duniya chahe jitne mod dikhaaye,",
+      "Tera saath hi meri asli chaah hai."
+    ]
+  },
+  {
+    id: 106,
+    title: "Aankhon Ka Noor",
+    category: "Husn",
+    lines: [
+      "Aankhon ka noor tu, chehre ki roshni tu,",
+      "Meri har dua ki pehli bandagi tu,",
+      "Duniya mein khoobsurat chehre bahut hain,",
+      "Par mere dil ki sabse haseen khushi tu."
+    ]
+  },
+  {
+    id: 107,
+    title: "Teri Yaad Ka Mausam",
+    category: "Yaad",
+    lines: [
+      "Teri yaad ka mausam jab aata hai,",
+      "Dil chupke se tera geet gaata hai,",
+      "Faasle chahe kitne bhi ho darmiyaan,",
+      "Tera khayal mujhe paas le aata hai."
+    ]
+  },
+  {
+    id: 108,
+    title: "Mera Sukoon",
+    category: "Mohabbat",
+    lines: [
+      "Mera sukoon teri baaton mein basa hai,",
+      "Meri khushi ka raaz tere paas raha hai,",
+      "Jab bhi duniya se thak jaata hoon main,",
+      "Tera naam hi dil ko sambhalta hai."
+    ]
+  },
+  {
+    id: 109,
+    title: "Raat Ki Dua",
+    category: "Dua",
+    lines: [
+      "Raat ki dua mein tera naam aata hai,",
+      "Chaand bhi tera chehra yaad dilaata hai,",
+      "Rab se bas itni si guzarish hai meri,",
+      "Tera har kal aaj se zyada muskurata hai."
+    ]
+  },
+  {
+    id: 110,
+    title: "Hansi Teri Bahaar",
+    category: "Jashn",
+    lines: [
+      "Teri hansi se mehfil saj jaati hai,",
+      "Suni raahon mein bahaar aa jaati hai,",
+      "Tu hanse toh lagta hai jaise,",
+      "Khushiyon ki baarish ho jaati hai."
+    ]
+  },
+  {
+    id: 111,
+    title: "Dil Ki Kitaab",
+    category: "Ishq",
+    lines: [
+      "Dil ki kitaab ka har safha tera hai,",
+      "Meri kahaani ka har lafz tera hai,",
+      "Jo kuch bhi likha hai naseeb ne mera,",
+      "Usmein sabse haseen hissa tera hai."
+    ]
+  },
+  {
+    id: 112,
+    title: "Tere Khwaab",
+    category: "Khwaab",
+    lines: [
+      "Tere khwaab aankhon mein sajaaye hain,",
+      "Tere rang dil mein basaaye hain,",
+      "Neend aaye ya na aaye raaton ko,",
+      "Humne toh tere sapne apnaaye hain."
+    ]
+  },
+  {
+    id: 113,
+    title: "Pehli Baarish",
+    category: "Pyaar",
+    lines: [
+      "Pehli baarish ki khushboo jaisi tu,",
+      "Dil ko chhoo jaane wali dhun jaisi tu,",
+      "Mausam toh har saal badalte hain,",
+      "Mere liye hamesha nayi si tu."
+    ]
+  },
+  {
+    id: 114,
+    title: "Intezaar Tera",
+    category: "Intezaar",
+    lines: [
+      "Tera intezaar bhi ek ibaadat hai,",
+      "Teri raah dekhna meri aadat hai,",
+      "Tu aaye toh waqt tham sa jaata hai,",
+      "Tere bina har ghadi ek shikaayat hai."
+    ]
+  },
+  {
+    id: 115,
+    title: "Nazron Ka Vaada",
+    category: "Wafa",
+    lines: [
+      "Nazron ne nazron se vaada kar liya,",
+      "Dil ne tujhe apna aadha kar liya,",
+      "Ab duniya se kya maangenge hum,",
+      "Jab tujhko apni dua bana liya."
+    ]
+  },
+  {
+    id: 116,
+    title: "Chaand Se Pyaari",
+    category: "Husn",
+    lines: [
+      "Chaand se poocha teri misaal kahan hai,",
+      "Bola tere jaisa noor kahan hai,",
+      "Raat toh meri roshni se chamakti hai,",
+      "Par Arya jaisi roshni kahan hai."
+    ]
+  },
+  {
+    id: 117,
+    title: "Teri Baaton Ka Jaadu",
+    category: "Ehsaas",
+    lines: [
+      "Teri baaton ka jaadu chalta rehta hai,",
+      "Dil tera zikr karta rehta hai,",
+      "Ek chhoti si muskaan teri,",
+      "Mera poora din badalta rehta hai."
+    ]
+  },
+  {
+    id: 118,
+    title: "Saath Tera",
+    category: "Wafa",
+    lines: [
+      "Saath tera mile toh darr kaisa,",
+      "Teri baahon mein safar kaisa,",
+      "Jis raah pe tu mere sang chale,",
+      "Us raah ka phir patthar kaisa."
+    ]
+  },
+  {
+    id: 119,
+    title: "Ishq Ka Rang",
+    category: "Mohabbat",
+    lines: [
+      "Mohabbat ka rang tujhse gehra hai,",
+      "Tere bina har rang adhoora hai,",
+      "Jitna tujhe dekhta hoon utna lagta hai,",
+      "Dil ne tujhe pehle bhi zaroor chaha hai."
+    ]
+  },
+  {
+    id: 120,
+    title: "Teri Ek Nazar",
+    category: "Ishq",
+    lines: [
+      "Teri ek nazar ne kamaal kar diya,",
+      "Mere bechain dil ko sambhaal diya,",
+      "Jo baat koi lafz na keh saka,",
+      "Teri aankhon ne woh sawaal kar diya."
+    ]
+  },
+  {
+    id: 121,
+    title: "Khushiyon Ka Ghar",
+    category: "Jashn",
+    lines: [
+      "Tere aane se khushiyon ka ghar hua,",
+      "Mera har kal thoda behtar hua,",
+      "Tujhe paakar samjha maine,",
+      "Pyaar se badhkar koi tohfa nahi hua."
+    ]
+  },
+  {
+    id: 122,
+    title: "Mann Ki Roshni",
+    category: "Dua",
+    lines: [
+      "Mann ki roshni ban kar tu aayi,",
+      "Sookhi aankhon mein baarish laayi,",
+      "Rab se kya maangta phir main,",
+      "Jab usne mujhe tujhse milwaayi."
+    ]
+  },
+  {
+    id: 123,
+    title: "Do Dil Ek Dhadkan",
+    category: "Pyaar",
+    lines: [
+      "Do dil hain par dhadkan ek si hai,",
+      "Do rahein hain par manzil ek si hai,",
+      "Duniya chahe alag samjhe humein,",
+      "Hamari mohabbat ki dhun ek si hai."
+    ]
+  },
+  {
+    id: 124,
+    title: "Yaadon Ka Sandook",
+    category: "Yaad",
+    lines: [
+      "Yaadon ka sandook dil mein sambhala hai,",
+      "Har pal tera pyaar ujala hai,",
+      "Jab bhi tanha hota hai yeh dil,",
+      "Teri yaadon ne mujhe phir sambhala hai."
+    ]
+  },
+  {
+    id: 125,
+    title: "Tere Naam Ki Mehndi",
+    category: "Wafa",
+    lines: [
+      "Tere naam ki mehndi dil pe rachi hai,",
+      "Teri mohabbat saanson mein bachi hai,",
+      "Mitaana chaahun bhi toh kaise mita doon,",
+      "Tu meri rooh ke har rang mein basi hai."
+    ]
+  },
+  {
+    id: 126,
+    title: "Aasmaan Se Aage",
+    category: "Khwaab",
+    lines: [
+      "Aasmaan se aage tera sapna hai,",
+      "Har sitara bhi tera apna hai,",
+      "Tu bas hausla rakhkar chalti reh,",
+      "Tere liye poora jahaan apna hai."
+    ]
+  },
+  {
+    id: 127,
+    title: "Dil Ka Mehmaan",
+    category: "Mohabbat",
+    lines: [
+      "Dil ka mehmaan nahi, tu ghar ban gayi,",
+      "Meri har dhun ki tu sur ban gayi,",
+      "Pehle zindagi bas guzarti thi,",
+      "Tere baad zindagi safar ban gayi."
+    ]
+  },
+  {
+    id: 128,
+    title: "Teri Saadgi",
+    category: "Husn",
+    lines: [
+      "Teri saadgi hi tera gehna hai,",
+      "Tera dil sabse haseen kehna hai,",
+      "Chehre ki chamak toh dhal jaayegi,",
+      "Tera achha dil hamesha rehna hai."
+    ]
+  },
+  {
+    id: 129,
+    title: "Akelepan Ka Ilaaj",
+    category: "Yaad",
+    lines: [
+      "Akelepan ka ilaaj teri baat hai,",
+      "Meri tanha raaton ki tu saugaat hai,",
+      "Door hokar bhi paas lagti hai tu,",
+      "Teri yaad hi meri mulaqaat hai."
+    ]
+  },
+  {
+    id: 130,
+    title: "Duaon Ka Asar",
+    category: "Dua",
+    lines: [
+      "Duaon ka asar tujh tak pahunchta rahe,",
+      "Tera chehra hamesha hansta rahe,",
+      "Jitni khushiyan duniya mein hain saari,",
+      "Tere kadmon mein aakar rukti rahe."
+    ]
+  },
+  {
+    id: 131,
+    title: "Tere Qareeb",
+    category: "Intezaar",
+    lines: [
+      "Tere qareeb aane ki chaahat hai,",
+      "Dil mein bas teri hi aahat hai,",
+      "Faasla chahe duniya jitna rakhe,",
+      "Rooh ko teri rooh ki aadat hai."
+    ]
+  },
+  {
+    id: 132,
+    title: "Pyaar Ki Zubaan",
+    category: "Ehsaas",
+    lines: [
+      "Pyaar ki zubaan aankhon mein hoti hai,",
+      "Sachchi baat har saanson mein hoti hai,",
+      "Jise samajh le bina kahe koi,",
+      "Wahi mohabbat dil ke paas hoti hai."
+    ]
+  },
+  {
+    id: 133,
+    title: "Teri Khushi",
+    category: "Wafa",
+    lines: [
+      "Teri khushi meri zimmedaari hai,",
+      "Teri hansi meri sabse pyaari hai,",
+      "Tu bas muskurati reh Arya,",
+      "Meri duniya isi mein saari hai."
+    ]
+  },
+  {
+    id: 134,
+    title: "Gulab Sa Dil",
+    category: "Pyaar",
+    lines: [
+      "Gulab sa dil tera mehka rahe,",
+      "Har khwaab tera sada chehka rahe,",
+      "Kaanton se bachaye tujhe meri dua,",
+      "Tera har din mohabbat se behka rahe."
+    ]
+  },
+  {
+    id: 135,
+    title: "Teri Chup Mein",
+    category: "Ehsaas",
+    lines: [
+      "Teri chup mein bhi paighaam milta hai,",
+      "Tere dard ka mujhe naam milta hai,",
+      "Tu kuch na kahe phir bhi jaan loon,",
+      "Teri aankhon se salaam milta hai."
+    ]
+  },
+  {
+    id: 136,
+    title: "Ek Tera Naam",
+    category: "Ishq",
+    lines: [
+      "Ek tera naam labon pe saja hai,",
+      "Jaise chaand raat mein chhupa hai,",
+      "Duniya kehti hai ishq mushkil hai,",
+      "Mera dil kehta hai tu mila hai."
+    ]
+  },
+  {
+    id: 137,
+    title: "Saanson Ki Khushboo",
+    category: "Mohabbat",
+    lines: [
+      "Saanson ki khushboo mein tu ghuli hai,",
+      "Meri har dhadkan tujhse judi hai,",
+      "Jab tak yeh dil dhadakta rahega,",
+      "Tab tak mohabbat meri zinda rahegi."
+    ]
+  },
+  {
+    id: 138,
+    title: "Aaj Bhi Wahi",
+    category: "Yaad",
+    lines: [
+      "Aaj bhi wahi pehla ehsaas hai,",
+      "Aaj bhi tera dil ke paas hai,",
+      "Waqt guzra, mausam badle bahut,",
+      "Par tu aaj bhi meri khaas hai."
+    ]
+  },
+  {
+    id: 139,
+    title: "Tera Khayal",
+    category: "Khwaab",
+    lines: [
+      "Tera khayal raaton ko jagata hai,",
+      "Phir meethi neend bhi de jaata hai,",
+      "Tu sapna hai ya sach hai mera,",
+      "Dil har baar tujhe hi paata hai."
+    ]
+  },
+  {
+    id: 140,
+    title: "Janamdin Ki Roshni",
+    category: "Jashn",
+    lines: [
+      "Janamdin ki roshni tere sang rahe,",
+      "Khushiyon ka rang tere ang-ang rahe,",
+      "Arya, teri har subah phoolon si ho,",
+      "Aur har raat duaon ke sang rahe."
+    ]
+  },
+  {
+    id: 141,
+    title: "Tere Liye",
+    category: "Wafa",
+    lines: [
+      "Tere liye har mushkil aasaan kar doon,",
+      "Tere gham ko apni jaan kar loon,",
+      "Tu bas ek baar muskura de,",
+      "Main apni duniya tere naam kar doon."
+    ]
+  },
+  {
+    id: 142,
+    title: "Sitaron Ki Mehfil",
+    category: "Husn",
+    lines: [
+      "Sitaron ki mehfil mein tera zikr hua,",
+      "Chaand bhi tere noor se fikr hua,",
+      "Usne poocha kaun hai itni haseen,",
+      "Maine kaha mera dil ka zikr hua."
+    ]
+  },
+  {
+    id: 143,
+    title: "Dil Ki Baarish",
+    category: "Pyaar",
+    lines: [
+      "Dil ki baarish mein bheegta raha,",
+      "Tere khayalon ko seenta raha,",
+      "Tu mili toh samjha maine,",
+      "Ishq kyun har dard ko jeeta raha."
+    ]
+  },
+  {
+    id: 144,
+    title: "Meri Aarzoo",
+    category: "Intezaar",
+    lines: [
+      "Meri aarzoo ka naam tu hai,",
+      "Meri har subah ki shaam tu hai,",
+      "Jitni bhi duaen maangi maine,",
+      "Un sab ka haseen anjaam tu hai."
+    ]
+  },
+  {
+    id: 145,
+    title: "Tere Kadmon Mein",
+    category: "Dua",
+    lines: [
+      "Tere kadmon mein khushiyan bichha doon,",
+      "Tere dard ko dil se mita doon,",
+      "Rab agar pooche meri khwaahish,",
+      "Main bas tera naam bata doon."
+    ]
+  },
+  {
+    id: 146,
+    title: "Rishton Ka Noor",
+    category: "Wafa",
+    lines: [
+      "Rishton ka noor tere pyaar se hai,",
+      "Meri duniya tere ikraar se hai,",
+      "Log poochte hain jeene ki wajah,",
+      "Mera jawab tere aitbaar se hai."
+    ]
+  },
+  {
+    id: 147,
+    title: "Teri Fikr",
+    category: "Ehsaas",
+    lines: [
+      "Teri fikr dil se jaati nahi,",
+      "Teri tasveer aankhon se jaati nahi,",
+      "Chahe kitna bhi busy rahe yeh dil,",
+      "Teri yaad kabhi aati nahi, jaati nahi."
+    ]
+  },
+  {
+    id: 148,
+    title: "Mohabbat Ka Safar",
+    category: "Mohabbat",
+    lines: [
+      "Mohabbat ka safar suhana rahe,",
+      "Tera mera saath puraana rahe,",
+      "Har mod par haath thaame rakhna,",
+      "Dil ko bas tera hi thikaana rahe."
+    ]
+  },
+  {
+    id: 149,
+    title: "Aakhri Saans Tak",
+    category: "Ishq",
+    lines: [
+      "Aakhri saans tak tera saath rahe,",
+      "Tere naam ka dil mein jazbaat rahe,",
+      "Zindagi khatam ho jaaye agar,",
+      "Mohabbat phir bhi mere baad rahe."
+    ]
+  },
+  {
+    id: 150,
+    title: "Arya Meri Dua",
+    category: "Dua",
+    lines: [
+      "Arya, tu meri sabse pyaari dua hai,",
+      "Tere bin har khushi adhoori si hua hai,",
+      "Rab se bas itna maanga hai maine,",
+      "Tera har janamdin khushiyon se bhara hua hai."
     ]
   }
 ];
