@@ -1,1 +1,2 @@
 - [Android letter animation](android-letter-animation.md) — Prefer native-driver-safe opacity/translate/scale animations over 3-D perspective transforms in Expo Android flows.
+- [Expo static export port](expo-static-export-port.md) — The mobile export expects Metro on localhost:8081, so pause the mockup workflow during exports.

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Dimensions,
   Modal,
@@ -6,9 +6,11 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Feather, FontAwesome } from '@expo/vector-icons';
@@ -118,11 +120,33 @@ function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => v
 
 export default function LettersScreen() {
   const insets = useSafeAreaInsets();
+  const { letterId } = useLocalSearchParams<{ letterId?: string | string[] }>();
+  const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<LoveLetter | null>(null);
+
+  const filteredLetters = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return loveLetters;
+    return loveLetters.filter((letter) =>
+      `${letter.title} ${letter.content}`.toLowerCase().includes(query)
+    );
+  }, [search]);
+
+  useEffect(() => {
+    const rawId = Array.isArray(letterId) ? letterId[0] : letterId;
+    if (!rawId) return;
+    const requested = loveLetters.find((letter) => letter.id === Number(rawId));
+    if (requested) setSelected(requested);
+  }, [letterId]);
 
   const handlePress = (letter: LoveLetter) => {
     if (Platform.OS !== 'web') Haptics.selectionAsync();
     setSelected(letter);
+  };
+
+  const openRandomLetter = () => {
+    const pool = filteredLetters.length > 0 ? filteredLetters : loveLetters;
+    handlePress(pool[Math.floor(Math.random() * pool.length)]);
   };
 
   return (
@@ -142,11 +166,33 @@ export default function LettersScreen() {
           <Text style={styles.headerEmoji}>💌</Text>
           <Text style={styles.headerTitle}>150 Love Letters</Text>
           <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
+          <View style={styles.searchBox}>
+            <Feather name="search" size={17} color="#FF8CCB" />
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search by title or text"
+              placeholderTextColor="#A86491"
+              style={styles.searchInput}
+              returnKeyType="search"
+            />
+            {search.length > 0 && (
+              <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
+                <Feather name="x-circle" size={17} color="#FF8CCB" />
+              </TouchableOpacity>
+            )}
+          </View>
+          <TouchableOpacity style={styles.surpriseButton} onPress={openRandomLetter} activeOpacity={0.85}>
+            <Text style={styles.surpriseButtonText}>✨ Surprise Me With a Letter</Text>
+          </TouchableOpacity>
+          <Text style={styles.resultCount}>
+            {filteredLetters.length} {filteredLetters.length === 1 ? 'letter' : 'letters'} found
+          </Text>
         </View>
 
         {/* Grid */}
         <View style={styles.grid}>
-          {loveLetters.map((letter) => (
+          {filteredLetters.map((letter) => (
             <LetterCard
               key={letter.id}
               letter={letter}
@@ -154,6 +200,13 @@ export default function LettersScreen() {
             />
           ))}
         </View>
+        {filteredLetters.length === 0 && (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyEmoji}>💌</Text>
+            <Text style={styles.emptyTitle}>No letter found</Text>
+            <Text style={styles.emptyText}>Try another word or let the app surprise you.</Text>
+          </View>
+        )}
       </ScrollView>
 
       {selected && (
@@ -190,6 +243,47 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 4,
     textAlign: 'center',
+  },
+  searchBox: {
+    width: '100%',
+    maxWidth: 420,
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 16,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,20,147,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.28)',
+  },
+  searchInput: {
+    flex: 1,
+    color: '#FFE8F0',
+    fontSize: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+  },
+  surpriseButton: {
+    marginTop: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 22,
+    backgroundColor: '#FF1493',
+    shadowColor: '#FF1493',
+    shadowOpacity: 0.45,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 5,
+  },
+  surpriseButtonText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  resultCount: {
+    color: '#A86491',
+    fontSize: 11,
+    marginTop: 10,
   },
   grid: {
     flexDirection: 'row',
@@ -239,6 +333,26 @@ const styles = StyleSheet.create({
     color: '#CC88AA',
     fontSize: 11,
     lineHeight: 16,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 46,
+    paddingHorizontal: 24,
+  },
+  emptyEmoji: {
+    fontSize: 46,
+    marginBottom: 10,
+  },
+  emptyTitle: {
+    color: '#FFD700',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  emptyText: {
+    color: '#CC88AA',
+    fontSize: 13,
+    marginTop: 6,
+    textAlign: 'center',
   },
   animOverlay: {
     flex: 1,

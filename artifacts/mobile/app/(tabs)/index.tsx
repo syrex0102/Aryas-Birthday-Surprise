@@ -14,18 +14,34 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { Feather } from '@expo/vector-icons';
 import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
+import { loveLetters } from '@/data/loveLetters';
 
 const { width } = Dimensions.get('window');
 
 const bannerImage = require('../../assets/images/banner.png');
 
+function getDayOfYear(date: Date) {
+  const start = new Date(date.getFullYear(), 0, 0);
+  const diff = date.getTime() - start.getTime();
+  return Math.floor(diff / (1000 * 60 * 60 * 24));
+}
+
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const scrollY = useRef(new Animated.Value(0)).current;
+  const todayLetter = loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length];
+
+  const openLetter = (letterId: number) => {
+    router.push({
+      pathname: '/(tabs)/letters',
+      params: { letterId: String(letterId) },
+    });
+  };
 
   const headerOpacity = scrollY.interpolate({
     inputRange: [0, 100],
@@ -79,31 +95,64 @@ export default function HomeScreen() {
         >
           <Text style={styles.messageTitle}>To My Dearest Arya 🌹</Text>
           <Text style={styles.messageBody}>
-            On your birthday, I wanted to give you something that comes straight from the deepest
-            corner of my heart — words that tell you how much you mean to me, every single day.
-          </Text>
-          <Text style={styles.messageBody}>
-            This app is filled with 100 love letters, 100 shayaris, our beautiful memories in
-            the gallery, and a little cake just for you — all made with endless love. 💖
+            I made you a little world of words, memories, music, and love — everything my heart
+            wants to say to you, Arya.
           </Text>
           <Text style={styles.messageSignature}>— Forever Yours Anup 💕</Text>
         </LinearGradient>
 
-        {/* Divider */}
-        <View style={styles.divider}>
-          <View style={styles.dividerLine} />
-          <Text style={styles.dividerText}>🎂</Text>
-          <View style={styles.dividerLine} />
-        </View>
+        {/* Surprise Letter */}
+        <TouchableOpacity
+          activeOpacity={0.88}
+          style={styles.surpriseCard}
+          onPress={() => openLetter(Math.floor(Math.random() * loveLetters.length) + 1)}
+        >
+          <LinearGradient
+            colors={['#FF1493', '#B00068']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.surpriseCardInner}
+          >
+            <View style={styles.surpriseCopy}>
+              <Text style={styles.surpriseEyebrow}>A LITTLE SURPRISE FOR YOU</Text>
+              <Text style={styles.surpriseTitle}>Open a Surprise Letter</Text>
+              <Text style={styles.surpriseSubtitle}>Let the next love note find you.</Text>
+            </View>
+            <View style={styles.surpriseIcon}>
+              <Feather name="mail" size={28} color="#FFFFFF" />
+              <Feather name="star" size={14} color="#FFD700" style={styles.sparkleIcon} />
+            </View>
+          </LinearGradient>
+        </TouchableOpacity>
 
-        {/* Cake Section */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>🎂 Cut the Birthday Cake!</Text>
-          <Text style={styles.sectionSubtitle}>Tap below to celebrate your special day</Text>
-          <CakeAnimation />
-        </View>
+        {/* Today's Letter */}
+        <TouchableOpacity
+          activeOpacity={0.88}
+          style={styles.todayCard}
+          onPress={() => openLetter(todayLetter.id)}
+        >
+          <View style={styles.todayTopRow}>
+            <View>
+              <Text style={styles.todayEyebrow}>TODAY'S LETTER</Text>
+              <Text style={styles.todayTitle}>{todayLetter.title}</Text>
+            </View>
+            <View style={styles.todayNumber}>
+              <Text style={styles.todayNumberText}>#{todayLetter.id}</Text>
+            </View>
+          </View>
+          <Text style={styles.todayPreview} numberOfLines={2}>
+            {todayLetter.content.split('\n')[2] || todayLetter.content.slice(0, 90)}
+          </Text>
+          <View style={styles.todayFooter}>
+            <Text style={styles.progressText}>{loveLetters.length} letters waiting for you.</Text>
+            <View style={styles.todayArrow}>
+              <Text style={styles.readTodayText}>Read it</Text>
+              <Feather name="arrow-right" size={16} color="#FF69B4" />
+            </View>
+          </View>
+        </TouchableOpacity>
 
-        {/* Nav Hint Cards */}
+        {/* Navigation Cards */}
         <View style={styles.hintRow}>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/letters')}>
             <LinearGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
@@ -124,6 +173,21 @@ export default function HomeScreen() {
             <Text style={styles.hintLabel}>Our Beautiful Gallery</Text>
           </LinearGradient>
         </TouchableOpacity>
+
+        {/* Divider */}
+        <View style={styles.divider}>
+          <View style={styles.dividerLine} />
+          <Text style={styles.dividerText}>🎂</Text>
+          <View style={styles.dividerLine} />
+        </View>
+
+        {/* Cake Section */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>🎂 Cut the Birthday Cake!</Text>
+          <Text style={styles.sectionSubtitle}>Tap below to celebrate your special day</Text>
+          <CakeAnimation />
+        </View>
+
       </Animated.ScrollView>
     </View>
   );
@@ -231,6 +295,126 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'right',
     marginTop: 4,
+  },
+  surpriseCard: {
+    marginHorizontal: 20,
+    marginTop: 16,
+    borderRadius: 22,
+    overflow: 'hidden',
+    shadowColor: '#FF1493',
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 6,
+  },
+  surpriseCardInner: {
+    minHeight: 118,
+    paddingHorizontal: 20,
+    paddingVertical: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  surpriseCopy: {
+    flex: 1,
+  },
+  surpriseEyebrow: {
+    color: '#FFD7EA',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    marginBottom: 5,
+  },
+  surpriseTitle: {
+    color: '#FFFFFF',
+    fontSize: 21,
+    fontWeight: '900',
+  },
+  surpriseSubtitle: {
+    color: '#FFE8F4',
+    fontSize: 12,
+    marginTop: 5,
+  },
+  surpriseIcon: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 12,
+  },
+  sparkleIcon: {
+    position: 'absolute',
+    top: 8,
+    right: 7,
+  },
+  todayCard: {
+    marginHorizontal: 20,
+    marginTop: 12,
+    padding: 18,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,215,0,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,215,0,0.28)',
+  },
+  todayTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+  },
+  todayEyebrow: {
+    color: '#FFD700',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    marginBottom: 5,
+  },
+  todayTitle: {
+    color: '#FFE8F0',
+    fontSize: 17,
+    fontWeight: '800',
+    maxWidth: width - 120,
+  },
+  todayNumber: {
+    minWidth: 44,
+    height: 30,
+    paddingHorizontal: 8,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255,215,0,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  todayNumberText: {
+    color: '#FFD700',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  todayPreview: {
+    color: '#CC88AA',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 12,
+  },
+  todayFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+  },
+  progressText: {
+    color: '#FFB3D9',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  todayArrow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  readTodayText: {
+    color: '#FF69B4',
+    fontSize: 12,
+    fontWeight: '800',
   },
   divider: {
     flexDirection: 'row',

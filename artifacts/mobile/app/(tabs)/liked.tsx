@@ -142,14 +142,20 @@ type ActiveModal =
   | { kind: 'shayari'; item: Shayari }
   | null;
 
+type LikedFilter = 'all' | 'letters' | 'shayaris';
+
 export default function LikedScreen() {
   const insets = useSafeAreaInsets();
   const { likedIds, toggleLike } = useLikes();
   const [active, setActive] = useState<ActiveModal>(null);
+  const [filter, setFilter] = useState<LikedFilter>('all');
 
   const likedLetters = loveLetters.filter(l => likedIds.letter.includes(l.id));
   const likedShayaris = shayariList.filter(s => likedIds.shayari.includes(s.id));
   const totalCount = likedLetters.length + likedShayaris.length;
+  const showLetters = filter !== 'shayaris';
+  const showShayaris = filter !== 'letters';
+  const visibleCount = (showLetters ? likedLetters.length : 0) + (showShayaris ? likedShayaris.length : 0);
 
   const open = (m: ActiveModal) => {
     if (Platform.OS !== 'web') Haptics.selectionAsync();
@@ -170,25 +176,54 @@ export default function LikedScreen() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.headerEmoji}>❤️</Text>
-          <Text style={styles.headerTitle}>Liked</Text>
+          <View style={styles.titleRow}>
+            <View style={styles.titleHeart}>
+              <FontAwesome name="heart" size={22} color="#FF1493" />
+            </View>
+            <Text style={styles.headerTitle}>Liked</Text>
+            <View style={styles.countBadge}>
+              <Text style={styles.countBadgeText}>{totalCount}</Text>
+            </View>
+          </View>
           <Text style={styles.headerSub}>
             {totalCount === 0 ? 'Nothing liked yet — go explore!' : `${totalCount} favourite${totalCount !== 1 ? 's' : ''} saved`}
           </Text>
         </View>
 
+        <View style={styles.filterRow}>
+          {([
+            ['all', 'All', totalCount],
+            ['letters', 'Letters', likedLetters.length],
+            ['shayaris', 'Shayaris', likedShayaris.length],
+          ] as const).map(([value, label, count]) => (
+            <TouchableOpacity
+              key={value}
+              onPress={() => setFilter(value)}
+              activeOpacity={0.8}
+              style={[styles.filterButton, filter === value && styles.filterButtonActive]}
+            >
+              <Text style={[styles.filterLabel, filter === value && styles.filterLabelActive]}>{label}</Text>
+              <View style={[styles.filterCount, filter === value && styles.filterCountActive]}>
+                <Text style={[styles.filterCountText, filter === value && styles.filterCountTextActive]}>{count}</Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </View>
+
         {/* Empty state */}
-        {totalCount === 0 && (
+        {visibleCount === 0 && (
           <View style={styles.emptyBox}>
             <Text style={styles.emptyEmoji}>🤍</Text>
             <Text style={styles.emptyText}>
-              Tap the heart icon on any letter or shayari to save it here.
+              {totalCount === 0
+                ? 'Tap the solid heart on any letter or shayari to save it here.'
+                : 'Nothing saved in this view yet.'}
             </Text>
           </View>
         )}
 
         {/* Liked Letters */}
-        {likedLetters.length > 0 && (
+        {showLetters && likedLetters.length > 0 && (
           <>
             <Text style={styles.sectionTitle}>💌 Letters</Text>
             <View style={styles.grid}>
@@ -205,11 +240,12 @@ export default function LikedScreen() {
                   >
                     <View style={styles.cardTopRow}>
                       <Text style={styles.cardNum}>#{letter.id}</Text>
-                      <TouchableOpacity
+                         <TouchableOpacity
+                           style={styles.cardHeart}
                         onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
                         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                       >
-                        <FontAwesome name="heart" size={14} color="#FF1493" />
+                           <FontAwesome name="heart" size={13} color="#FF1493" />
                       </TouchableOpacity>
                     </View>
                     <Text style={styles.cardEmoji}>💌</Text>
@@ -225,7 +261,7 @@ export default function LikedScreen() {
         )}
 
         {/* Liked Shayaris */}
-        {likedShayaris.length > 0 && (
+        {showShayaris && likedShayaris.length > 0 && (
           <>
             <Text style={[styles.sectionTitle, { marginTop: likedLetters.length > 0 ? 20 : 0 }]}>📜 Shayaris</Text>
             {likedShayaris.map(item => {
@@ -244,11 +280,12 @@ export default function LikedScreen() {
                         <View style={styles.catBadge}>
                           <Text style={styles.catText}>{item.category}</Text>
                         </View>
-                        <TouchableOpacity
+                         <TouchableOpacity
+                           style={styles.cardHeart}
                           onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
                           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                         >
-                          <FontAwesome name="heart" size={14} color="#FF1493" />
+                           <FontAwesome name="heart" size={13} color="#FF1493" />
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -277,9 +314,63 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0D0018' },
   scroll: { paddingHorizontal: 16 },
   header: { alignItems: 'center', paddingVertical: 20 },
-  headerEmoji: { fontSize: 40, marginBottom: 6 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  titleHeart: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(255,20,147,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   headerTitle: { color: '#FFD700', fontSize: 24, fontWeight: '800', letterSpacing: 1 },
+  countBadge: {
+    minWidth: 28,
+    height: 24,
+    paddingHorizontal: 7,
+    borderRadius: 12,
+    backgroundColor: '#FF1493',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  countBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   headerSub: { color: '#CC88AA', fontSize: 13, marginTop: 4, textAlign: 'center' },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 18,
+  },
+  filterButton: {
+    flex: 1,
+    minHeight: 40,
+    paddingHorizontal: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.22)',
+    backgroundColor: 'rgba(255,20,147,0.07)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  filterButtonActive: {
+    backgroundColor: 'rgba(255,20,147,0.2)',
+    borderColor: '#FF1493',
+  },
+  filterLabel: { color: '#CC88AA', fontSize: 12, fontWeight: '700' },
+  filterLabelActive: { color: '#FFE8F0' },
+  filterCount: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 5,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterCountActive: { backgroundColor: '#FF1493' },
+  filterCountText: { color: '#A86491', fontSize: 10, fontWeight: '800' },
+  filterCountTextActive: { color: '#FFFFFF' },
   emptyBox: { alignItems: 'center', paddingVertical: 40, paddingHorizontal: 32 },
   emptyEmoji: { fontSize: 56, marginBottom: 16 },
   emptyText: { color: '#CC88AA', fontSize: 14, textAlign: 'center', lineHeight: 22 },
@@ -299,6 +390,14 @@ const styles = StyleSheet.create({
   cardGradient: { borderRadius: 16, padding: 14, minHeight: 150 },
   cardTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   cardNum: { color: '#FF1493', fontSize: 11, fontWeight: '700' },
+  cardHeart: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255,20,147,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   cardEmoji: { fontSize: 28, marginBottom: 6 },
   cardTitle: { color: '#FFD700', fontWeight: '700', fontSize: 13, lineHeight: 18, marginBottom: 6 },
   cardPreview: { color: '#CC88AA', fontSize: 11, lineHeight: 16 },

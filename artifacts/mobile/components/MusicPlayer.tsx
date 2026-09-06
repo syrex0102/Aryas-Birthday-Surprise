@@ -7,17 +7,18 @@ const MUSIC_FILE = require('../assets/audio/music.m4a');
 export default function MusicPlayer() {
   const [sound, setSound] = useState<Audio.Sound | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [playbackState, setPlaybackState] = useState<'idle' | 'loading' | 'playing' | 'paused' | 'error'>('idle');
+  const [errorMessage, setErrorMessage] = useState('');
+  const soundRef = useRef<Audio.Sound | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const rotateAnim = useRef(new Animated.Value(0)).current;
   const pulseLoop = useRef<Animated.CompositeAnimation | null>(null);
   const rotateLoop = useRef<Animated.CompositeAnimation | null>(null);
 
-  useEffect(() => {
-    return () => {
-      sound?.unloadAsync();
-    };
-  }, [sound]);
+  useEffect(() => () => {
+    soundRef.current?.unloadAsync();
+    soundRef.current = null;
+  }, []);
 
   useEffect(() => {
     if (isPlaying) {
@@ -43,23 +44,33 @@ export default function MusicPlayer() {
   const onPlaybackStatusUpdate = useCallback((status: AVPlaybackStatus) => {
     if (status.isLoaded) {
       setIsPlaying(status.isPlaying);
+      setPlaybackState(status.isPlaying ? 'playing' : 'paused');
+      setErrorMessage('');
+    } else if (status.error) {
+      setIsPlaying(false);
+      setPlaybackState('error');
+      setErrorMessage('The song could not be loaded.');
     }
   }, []);
 
   const toggleMusic = useCallback(async () => {
-    if (isLoading) return;
+    if (playbackState === 'loading') return;
 
     try {
+      setErrorMessage('');
       if (sound) {
         if (isPlaying) {
           await sound.pauseAsync();
+          setPlaybackState('paused');
         } else {
+          setPlaybackState('loading');
           await sound.playAsync();
+          setPlaybackState('playing');
         }
         return;
       }
 
-      setIsLoading(true);
+      setPlaybackState('loading');
       await Audio.setAudioModeAsync({
         playsInSilentModeIOS: true,
         staysActiveInBackground: true,
@@ -71,14 +82,21 @@ export default function MusicPlayer() {
         onPlaybackStatusUpdate
       );
 
+      soundRef.current = newSound;
       setSound(newSound);
       await newSound.playAsync();
-      setIsLoading(false);
+      setIsPlaying(true);
+      setPlaybackState('playing');
     } catch (err) {
-      setIsLoading(false);
+      soundRef.current?.unloadAsync();
+      soundRef.current = null;
+      setSound(null);
+      setIsPlaying(false);
+      setPlaybackState('error');
+      setErrorMessage('Music could not start. Tap to try again.');
       console.warn('Music error:', err);
     }
-  }, [sound, isPlaying, isLoading, onPlaybackStatusUpdate]);
+  }, [sound, isPlaying, playbackState, onPlaybackStatusUpdate]);
 
   const rotate = rotateAnim.interpolate({
     inputRange: [0, 1],
@@ -93,20 +111,29 @@ export default function MusicPlayer() {
 
       <View style={styles.info}>
         <Text style={styles.title}>Sab Tere</Text>
-        <Text style={styles.subtitle}>
-          {isLoading ? 'Loading...' : isPlaying ? '♪ Now Playing ♪' : 'Tap to play music'}
+        <Text style={[styles.subtitle, playbackState === 'error' && styles.errorText]}>
+          {playbackState === 'loading'
+            ? 'Preparing your song…'
+            : playbackState === 'playing'
+              ? 'Now playing for you'
+              : playbackState === 'paused'
+                ? 'Paused — tap play to continue'
+                : playbackState === 'error'
+                  ? errorMessage
+                  : 'Tap play to start the music'}
         </Text>
       </View>
 
       <TouchableOpacity
         onPress={toggleMusic}
         style={styles.playBtn}
-        disabled={isLoading}
+        disabled={playbackState === 'loading'}
         activeOpacity={0.8}
+        accessibilityLabel={playbackState === 'playing' ? 'Pause Sab Tere' : 'Play Sab Tere'}
       >
         <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
           <Text style={styles.playIcon}>
-            {isLoading ? '⏳' : isPlaying ? '⏸️' : '▶️'}
+            {playbackState === 'loading' ? '⏳' : isPlaying ? '⏸️' : '▶️'}
           </Text>
         </Animated.View>
       </TouchableOpacity>
@@ -149,6 +176,9 @@ const styles = StyleSheet.create({
     color: '#FFB3D9',
     fontSize: 12,
     marginTop: 2,
+  },
+  errorText: {
+    color: '#FF9DBF',
   },
   playBtn: {
     width: 44,

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Dimensions,
   FlatList,
@@ -7,6 +7,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -18,6 +19,7 @@ import { shayariList, Shayari } from '@/data/shayari';
 import { useLikes } from '@/context/LikesContext';
 
 const { width } = Dimensions.get('window');
+const CATEGORIES = ['All', ...Array.from(new Set(shayariList.map((item) => item.category)))];
 
 const CATEGORY_COLORS: Record<string, [string, string]> = {
   Mohabbat: ['rgba(255,20,147,0.25)', 'rgba(255,20,147,0.08)'],
@@ -113,6 +115,17 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
 export default function ShayariScreen() {
   const insets = useSafeAreaInsets();
   const [selected, setSelected] = useState<Shayari | null>(null);
+  const [search, setSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+
+  const filteredShayaris = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return shayariList.filter((item) => {
+      const matchesCategory = selectedCategory === 'All' || item.category === selectedCategory;
+      const searchableText = `${item.title} ${item.category} ${item.lines.join(' ')}`.toLowerCase();
+      return matchesCategory && (!query || searchableText.includes(query));
+    });
+  }, [search, selectedCategory]);
 
   const handlePress = (item: Shayari) => {
     if (Platform.OS !== 'web') Haptics.selectionAsync();
@@ -122,7 +135,7 @@ export default function ShayariScreen() {
   return (
     <View style={styles.root}>
       <FlatList
-        data={shayariList}
+        data={filteredShayaris}
         keyExtractor={(item) => item.id.toString()}
         renderItem={({ item }) => (
           <ShayariCard item={item} onPress={() => handlePress(item)} />
@@ -135,11 +148,60 @@ export default function ShayariScreen() {
           },
         ]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View style={styles.header}>
             <Text style={styles.headerEmoji}>📜</Text>
             <Text style={styles.headerTitle}>150 Shayaris</Text>
             <Text style={styles.headerSub}>Words from the heart, just for you</Text>
+            <View style={styles.searchBox}>
+              <Feather name="search" size={17} color="#FF8CCB" />
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search by title or text"
+                placeholderTextColor="#A86491"
+                style={styles.searchInput}
+                returnKeyType="search"
+              />
+              {search.length > 0 && (
+                <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
+                  <Feather name="x-circle" size={17} color="#FF8CCB" />
+                </TouchableOpacity>
+              )}
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.categoryScroll}
+              style={styles.categoryScroller}
+            >
+              {CATEGORIES.map((category) => {
+                const active = category === selectedCategory;
+                return (
+                  <TouchableOpacity
+                    key={category}
+                    onPress={() => setSelectedCategory(category)}
+                    activeOpacity={0.8}
+                    style={[styles.categoryFilter, active && styles.categoryFilterActive]}
+                  >
+                    <Text style={[styles.categoryFilterText, active && styles.categoryFilterTextActive]}>
+                      {category}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+            <Text style={styles.resultCount}>
+              {filteredShayaris.length} {filteredShayaris.length === 1 ? 'shayari' : 'shayaris'} found
+            </Text>
+          </View>
+        }
+        ListEmptyComponent={
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyEmoji}>📜</Text>
+            <Text style={styles.emptyTitle}>No shayari found</Text>
+            <Text style={styles.emptyText}>Try another word or choose a different category.</Text>
           </View>
         }
       />
@@ -179,6 +241,57 @@ const styles = StyleSheet.create({
     color: '#CC88AA',
     fontSize: 13,
     marginTop: 4,
+  },
+  searchBox: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 16,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,20,147,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.28)',
+  },
+  searchInput: {
+    flex: 1,
+    color: '#FFE8F0',
+    fontSize: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+  },
+  categoryScroller: {
+    width: '100%',
+    marginTop: 14,
+  },
+  categoryScroll: {
+    gap: 8,
+    paddingRight: 8,
+  },
+  categoryFilter: {
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,20,147,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.2)',
+  },
+  categoryFilterActive: {
+    backgroundColor: '#FF1493',
+    borderColor: '#FF1493',
+  },
+  categoryFilterText: {
+    color: '#CC88AA',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  categoryFilterTextActive: {
+    color: '#FFFFFF',
+  },
+  resultCount: {
+    color: '#A86491',
+    fontSize: 11,
+    marginTop: 10,
   },
   card: {
     borderRadius: 18,
@@ -230,6 +343,26 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 8,
     fontWeight: '600',
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 48,
+    paddingHorizontal: 24,
+  },
+  emptyEmoji: {
+    fontSize: 46,
+    marginBottom: 10,
+  },
+  emptyTitle: {
+    color: '#FFD700',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  emptyText: {
+    color: '#CC88AA',
+    fontSize: 13,
+    marginTop: 6,
+    textAlign: 'center',
   },
   modalOverlay: {
     flex: 1,

@@ -9,7 +9,7 @@
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/images/icon.png",
+      "image": "./assets/images/banner.png",
       "resizeMode": "contain",
       "backgroundColor": "#0D0018"
     },
