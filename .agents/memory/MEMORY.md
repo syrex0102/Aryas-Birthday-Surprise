@@ -1,0 +1,1 @@
+- [Android letter animation](android-letter-animation.md) — Prefer native-driver-safe opacity/translate/scale animations over 3-D perspective transforms in Expo Android flows.

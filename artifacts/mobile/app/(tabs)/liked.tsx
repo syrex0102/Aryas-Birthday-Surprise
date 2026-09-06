@@ -253,8 +253,8 @@ export default function LikedScreen() {
                       </View>
                     </View>
                     <Text style={styles.shayariTitle}>{item.title}</Text>
-                    <Text style={styles.shayariLine} numberOfLines={1}>{item.lines[0]}</Text>
-                    <Text style={styles.shayariLine} numberOfLines={1}>{item.lines[1]}</Text>
+                    <Text style={styles.shayariPreviewLine} numberOfLines={1}>{item.lines[0]}</Text>
+                    <Text style={styles.shayariPreviewLine} numberOfLines={1}>{item.lines[1]}</Text>
                   </LinearGradient>
                 </TouchableOpacity>
               );
@@ -305,7 +305,7 @@ const styles = StyleSheet.create({
   shayariCard: { borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,20,147,0.2)', marginBottom: 12 },
   shayariCardInner: { padding: 16 },
   shayariTitle: { color: '#FFE8F0', fontWeight: '700', fontSize: 16, marginBottom: 8 },
-  shayariLine: { color: '#CC88AA', fontSize: 13, lineHeight: 20, fontStyle: 'italic' },
+  shayariPreviewLine: { color: '#CC88AA', fontSize: 13, lineHeight: 20, fontStyle: 'italic' },
   catBadge: { backgroundColor: 'rgba(255,215,0,0.15)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,215,0,0.3)' },
   catText: { color: '#FFD700', fontSize: 11, fontWeight: '600' },
   // Modals
