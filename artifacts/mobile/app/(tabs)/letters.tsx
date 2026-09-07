@@ -54,7 +54,15 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
   );
 }
 
-function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => void }) {
+function LetterModal({
+  letter,
+  isSurprise = false,
+  onClose,
+}: {
+  letter: LoveLetter;
+  isSurprise?: boolean;
+  onClose: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const { isLiked, toggleLike } = useLikes();
   const liked = isLiked('letter', letter.id);
@@ -68,6 +76,7 @@ function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => v
           <EnvelopeOpening
             title={letter.title}
             letterNum={letter.id}
+            isSurprise={isSurprise}
             onDone={() => {
               if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               setPhase('reading');
@@ -120,9 +129,12 @@ function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => v
 
 export default function LettersScreen() {
   const insets = useSafeAreaInsets();
-  const { letterId } = useLocalSearchParams<{ letterId?: string | string[] }>();
+  const { letterId, surprise } = useLocalSearchParams<{
+    letterId?: string | string[];
+    surprise?: string | string[];
+  }>();
   const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState<LoveLetter | null>(null);
+  const [selected, setSelected] = useState<{ letter: LoveLetter; isSurprise: boolean } | null>(null);
 
   const filteredLetters = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -136,17 +148,18 @@ export default function LettersScreen() {
     const rawId = Array.isArray(letterId) ? letterId[0] : letterId;
     if (!rawId) return;
     const requested = loveLetters.find((letter) => letter.id === Number(rawId));
-    if (requested) setSelected(requested);
-  }, [letterId]);
+    const rawSurprise = Array.isArray(surprise) ? surprise[0] : surprise;
+    if (requested) setSelected({ letter: requested, isSurprise: rawSurprise === '1' });
+  }, [letterId, surprise]);
 
-  const handlePress = (letter: LoveLetter) => {
+  const handlePress = (letter: LoveLetter, isSurprise = false) => {
     if (Platform.OS !== 'web') Haptics.selectionAsync();
-    setSelected(letter);
+    setSelected({ letter, isSurprise });
   };
 
   const openRandomLetter = () => {
     const pool = filteredLetters.length > 0 ? filteredLetters : loveLetters;
-    handlePress(pool[Math.floor(Math.random() * pool.length)]);
+    handlePress(pool[Math.floor(Math.random() * pool.length)], true);
   };
 
   return (
@@ -164,7 +177,7 @@ export default function LettersScreen() {
         {/* Header */}
         <View style={styles.header}>
           <Text style={styles.headerEmoji}>💌</Text>
-          <Text style={styles.headerTitle}>150 Love Letters</Text>
+          <Text style={styles.headerTitle}>{loveLetters.length} Love Letters</Text>
           <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
           <View style={styles.searchBox}>
             <Feather name="search" size={17} color="#FF8CCB" />
@@ -210,7 +223,11 @@ export default function LettersScreen() {
       </ScrollView>
 
       {selected && (
-        <LetterModal letter={selected} onClose={() => setSelected(null)} />
+        <LetterModal
+          letter={selected.letter}
+          isSurprise={selected.isSurprise}
+          onClose={() => setSelected(null)}
+        />
       )}
     </View>
   );

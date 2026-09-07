@@ -152,7 +152,7 @@ export default function ShayariScreen() {
         ListHeaderComponent={
           <View style={styles.header}>
             <Text style={styles.headerEmoji}>📜</Text>
-            <Text style={styles.headerTitle}>150 Shayaris</Text>
+            <Text style={styles.headerTitle}>{shayariList.length} Shayaris</Text>
             <Text style={styles.headerSub}>Words from the heart, just for you</Text>
             <View style={styles.searchBox}>
               <Feather name="search" size={17} color="#FF8CCB" />

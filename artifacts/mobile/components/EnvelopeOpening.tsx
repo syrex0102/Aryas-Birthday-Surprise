@@ -22,6 +22,7 @@ const PAPER_HEIGHT = ENVELOPE_HEIGHT - 12;
 type Props = {
   title: string;
   letterNum: number;
+  isSurprise?: boolean;
   onDone: () => void;
 };
 
@@ -82,11 +83,19 @@ function HeartParticle({ left, delay, symbol }: ParticleProps) {
   );
 }
 
-export default function EnvelopeOpening({ title, letterNum, onDone }: Props) {
+export default function EnvelopeOpening({
+  title,
+  letterNum,
+  isSurprise = false,
+  onDone,
+}: Props) {
   const sceneOpacity = useRef(new Animated.Value(0)).current;
   const sceneScale = useRef(new Animated.Value(0.92)).current;
   const envelopeScale = useRef(new Animated.Value(0.9)).current;
   const envelopeY = useRef(new Animated.Value(18)).current;
+  const surpriseOpacity = useRef(new Animated.Value(0)).current;
+  const surpriseY = useRef(new Animated.Value(10)).current;
+  const surpriseScale = useRef(new Animated.Value(0.92)).current;
   const sealScale = useRef(new Animated.Value(1)).current;
   const sealOpacity = useRef(new Animated.Value(1)).current;
   const sealGlow = useRef(new Animated.Value(0.4)).current;
@@ -152,6 +161,33 @@ export default function EnvelopeOpening({ title, letterNum, onDone }: Props) {
           easing: Easing.out(Easing.back(1.3)),
           useNativeDriver: true,
         }),
+        ...(isSurprise
+          ? [
+              Animated.sequence([
+                Animated.delay(220),
+                Animated.parallel([
+                  Animated.timing(surpriseOpacity, {
+                    toValue: 1,
+                    duration: 260,
+                    easing: Easing.out(Easing.quad),
+                    useNativeDriver: true,
+                  }),
+                  Animated.spring(surpriseScale, {
+                    toValue: 1,
+                    friction: 7,
+                    tension: 90,
+                    useNativeDriver: true,
+                  }),
+                  Animated.timing(surpriseY, {
+                    toValue: 0,
+                    duration: 300,
+                    easing: Easing.out(Easing.back(1.2)),
+                    useNativeDriver: true,
+                  }),
+                ]),
+              ]),
+            ]
+          : []),
       ]),
       Animated.delay(260),
 
@@ -247,6 +283,9 @@ export default function EnvelopeOpening({ title, letterNum, onDone }: Props) {
     sealGlow,
     sealOpacity,
     sealScale,
+    surpriseOpacity,
+    surpriseScale,
+    surpriseY,
   ]);
 
   return (
@@ -333,6 +372,19 @@ export default function EnvelopeOpening({ title, letterNum, onDone }: Props) {
       </Animated.View>
 
       <Animated.View style={styles.caption}>
+        {isSurprise && (
+          <Animated.View
+            style={[
+              styles.surpriseBadge,
+              {
+                opacity: surpriseOpacity,
+                transform: [{ translateY: surpriseY }, { scale: surpriseScale }],
+              },
+            ]}
+          >
+            <Text style={styles.surpriseBadgeText}>✨ A SURPRISE FOR ARYA ✨</Text>
+          </Animated.View>
+        )}
         <Text style={styles.captionNumber}>LETTER #{letterNum}</Text>
         <Text style={styles.captionTitle} numberOfLines={2}>{title}</Text>
         <Text style={styles.captionHint}>A little love, sealed just for you</Text>
@@ -491,6 +543,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 28,
     paddingHorizontal: 30,
+  },
+  surpriseBadge: {
+    marginBottom: 9,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 20, 147, 0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 105, 180, 0.65)',
+  },
+  surpriseBadgeText: {
+    color: '#FFD7EA',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1.1,
   },
   captionNumber: {
     color: '#FF56B7',

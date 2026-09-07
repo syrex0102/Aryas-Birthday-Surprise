@@ -19,6 +19,7 @@ import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
 import { loveLetters } from '@/data/loveLetters';
+import { shayariList } from '@/data/shayari';
 
 const { width } = Dimensions.get('window');
 
@@ -36,10 +37,10 @@ export default function HomeScreen() {
   const scrollY = useRef(new Animated.Value(0)).current;
   const todayLetter = loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length];
 
-  const openLetter = (letterId: number) => {
+  const openLetter = (letterId: number, isSurprise = false) => {
     router.push({
       pathname: '/(tabs)/letters',
-      params: { letterId: String(letterId) },
+      params: { letterId: String(letterId), surprise: isSurprise ? '1' : '0' },
     });
   };
 
@@ -105,7 +106,7 @@ export default function HomeScreen() {
         <TouchableOpacity
           activeOpacity={0.88}
           style={styles.surpriseCard}
-          onPress={() => openLetter(Math.floor(Math.random() * loveLetters.length) + 1)}
+          onPress={() => openLetter(Math.floor(Math.random() * loveLetters.length) + 1, true)}
         >
           <LinearGradient
             colors={['#FF1493', '#B00068']}
@@ -144,7 +145,7 @@ export default function HomeScreen() {
             {todayLetter.content.split('\n')[2] || todayLetter.content.slice(0, 90)}
           </Text>
           <View style={styles.todayFooter}>
-            <Text style={styles.progressText}>{loveLetters.length} letters waiting for you.</Text>
+              <Text style={styles.progressText}>{loveLetters.length} letters waiting for you.</Text>
             <View style={styles.todayArrow}>
               <Text style={styles.readTodayText}>Read it</Text>
               <Feather name="arrow-right" size={16} color="#FF69B4" />
@@ -157,13 +158,13 @@ export default function HomeScreen() {
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/letters')}>
             <LinearGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
               <Text style={styles.hintEmoji}>💌</Text>
-              <Text style={styles.hintLabel}>150 Love Letters</Text>
+              <Text style={styles.hintLabel}>{loveLetters.length} Love Letters</Text>
             </LinearGradient>
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/shayari')}>
             <LinearGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
               <Text style={styles.hintEmoji}>📜</Text>
-              <Text style={styles.hintLabel}>150 Shayaris</Text>
+              <Text style={styles.hintLabel}>{shayariList.length} Shayaris</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>
