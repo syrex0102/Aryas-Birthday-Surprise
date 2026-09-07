@@ -259,8 +259,6 @@ export default function EnvelopeOpening({ title, letterNum, onDone }: Props) {
         },
       ]}
     >
-      <View style={styles.ambientGlow} />
-
       <Animated.View
         style={[
           styles.envelopeStage,
@@ -296,21 +294,6 @@ export default function EnvelopeOpening({ title, letterNum, onDone }: Props) {
           <View style={styles.foldLeft} />
           <View style={styles.foldRight} />
 
-          <Animated.View
-            style={[
-              styles.sealGlow,
-              { opacity: glowOpacity, transform: [{ scale: glowScale }] },
-            ]}
-          />
-          <Animated.View
-            style={[
-              styles.seal,
-              { opacity: sealOpacity, transform: [{ scale: sealScale }] },
-            ]}
-          >
-            <Text style={styles.sealText}>💌</Text>
-          </Animated.View>
-
           <View style={styles.particles} pointerEvents="none">
             <HeartParticle left={-52} delay={0} symbol="❤️" />
             <HeartParticle left={-26} delay={70} symbol="💕" />
@@ -331,6 +314,22 @@ export default function EnvelopeOpening({ title, letterNum, onDone }: Props) {
         >
           <View style={styles.flapTriangle} />
         </Animated.View>
+
+        {/* Keep the round seal in front of the letter and flap. */}
+        <Animated.View
+          style={[
+            styles.sealGlow,
+            { opacity: glowOpacity, transform: [{ scale: glowScale }] },
+          ]}
+        />
+        <Animated.View
+          style={[
+            styles.seal,
+            { opacity: sealOpacity, transform: [{ scale: sealScale }] },
+          ]}
+        >
+          <Text style={styles.sealText}>💌</Text>
+        </Animated.View>
       </Animated.View>
 
       <Animated.View style={styles.caption}>
@@ -347,14 +346,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#08000F',
-  },
-  ambientGlow: {
-    position: 'absolute',
-    width: ENVELOPE_WIDTH * 1.35,
-    height: ENVELOPE_WIDTH * 1.35,
-    borderRadius: ENVELOPE_WIDTH,
-    backgroundColor: 'rgba(255, 20, 147, 0.1)',
+    backgroundColor: 'transparent',
   },
   envelopeStage: {
     width: ENVELOPE_WIDTH,
@@ -432,13 +424,19 @@ const styles = StyleSheet.create({
   },
   sealGlow: {
     position: 'absolute',
+    zIndex: 6,
+    left: ENVELOPE_WIDTH / 2 - 44,
+    top: ENVELOPE_HEIGHT / 2 - 44,
     width: 88,
     height: 88,
     borderRadius: 44,
     backgroundColor: '#FF1493',
   },
   seal: {
-    zIndex: 4,
+    position: 'absolute',
+    zIndex: 7,
+    left: ENVELOPE_WIDTH / 2 - 34,
+    top: ENVELOPE_HEIGHT / 2 - 34,
     width: 68,
     height: 68,
     borderRadius: 34,
