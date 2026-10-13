@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Dimensions,
+  FlatList,
   Modal,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -164,7 +164,17 @@ export default function LettersScreen() {
 
   return (
     <View style={styles.root}>
-      <ScrollView
+      <FlatList
+        data={filteredLetters}
+        keyExtractor={(letter) => letter.id.toString()}
+        numColumns={2}
+        columnWrapperStyle={styles.letterRow}
+        renderItem={({ item: letter }) => (
+          <LetterCard
+            letter={letter}
+            onPress={() => handlePress(letter)}
+          />
+        )}
         contentContainerStyle={[
           styles.scrollContent,
           {
@@ -173,54 +183,44 @@ export default function LettersScreen() {
           },
         ]}
         showsVerticalScrollIndicator={false}
-      >
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={styles.headerEmoji}>💌</Text>
-          <Text style={styles.headerTitle}>{loveLetters.length} Love Letters</Text>
-          <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
-          <View style={styles.searchBox}>
-            <Feather name="search" size={17} color="#FF8CCB" />
-            <TextInput
-              value={search}
-              onChangeText={setSearch}
-              placeholder="Search by title or text"
-              placeholderTextColor="#A86491"
-              style={styles.searchInput}
-              returnKeyType="search"
-            />
-            {search.length > 0 && (
-              <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
-                <Feather name="x-circle" size={17} color="#FF8CCB" />
-              </TouchableOpacity>
-            )}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <Text style={styles.headerEmoji}>💌</Text>
+            <Text style={styles.headerTitle}>{loveLetters.length} Love Letters</Text>
+            <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
+            <View style={styles.searchBox}>
+              <Feather name="search" size={17} color="#FF8CCB" />
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search by title or text"
+                placeholderTextColor="#A86491"
+                style={styles.searchInput}
+                returnKeyType="search"
+              />
+              {search.length > 0 && (
+                <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
+                  <Feather name="x-circle" size={17} color="#FF8CCB" />
+                </TouchableOpacity>
+              )}
+            </View>
+            <TouchableOpacity style={styles.surpriseButton} onPress={openRandomLetter} activeOpacity={0.85}>
+              <Text style={styles.surpriseButtonText}>✨ Surprise Me With a Letter</Text>
+            </TouchableOpacity>
+            <Text style={styles.resultCount}>
+              {filteredLetters.length} {filteredLetters.length === 1 ? 'letter' : 'letters'} found
+            </Text>
           </View>
-          <TouchableOpacity style={styles.surpriseButton} onPress={openRandomLetter} activeOpacity={0.85}>
-            <Text style={styles.surpriseButtonText}>✨ Surprise Me With a Letter</Text>
-          </TouchableOpacity>
-          <Text style={styles.resultCount}>
-            {filteredLetters.length} {filteredLetters.length === 1 ? 'letter' : 'letters'} found
-          </Text>
-        </View>
-
-        {/* Grid */}
-        <View style={styles.grid}>
-          {filteredLetters.map((letter) => (
-            <LetterCard
-              key={letter.id}
-              letter={letter}
-              onPress={() => handlePress(letter)}
-            />
-          ))}
-        </View>
-        {filteredLetters.length === 0 && (
+        }
+        ListEmptyComponent={
           <View style={styles.emptyState}>
             <Text style={styles.emptyEmoji}>💌</Text>
             <Text style={styles.emptyTitle}>No letter found</Text>
             <Text style={styles.emptyText}>Try another word or let the app surprise you.</Text>
           </View>
-        )}
-      </ScrollView>
+        }
+      />
 
       {selected && (
         <LetterModal
@@ -302,10 +302,10 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 10,
   },
-  grid: {
+  letterRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     justifyContent: 'space-between',
+    gap: 12,
   },
   card: {
     width: CARD_WIDTH,

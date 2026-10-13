@@ -1,10 +1,12 @@
+import { createExtendedLetters } from './extendedRomance';
+
 export interface LoveLetter {
   id: number;
   title: string;
   content: string;
 }
 
-export const loveLetters: LoveLetter[] = [
+const originalLoveLetters: LoveLetter[] = [
   {
     id: 1,
     title: "The Day I Found You",
@@ -1005,4 +1007,9 @@ export const loveLetters: LoveLetter[] = [
     title: "Two Hundred Little Love Notes",
     content: "My forever love,\n\nTwo hundred letters still cannot hold everything I feel for you. They can only point toward it — toward the gratitude, wonder, laughter, and tenderness you bring into my life.\n\nThank you for being my favourite story. I will keep writing us, one loving day at a time.\n\nForever yours, Anup. 💕"
   }
+];
+
+export const loveLetters: LoveLetter[] = [
+  ...originalLoveLetters,
+  ...createExtendedLetters(originalLoveLetters.map((letter) => letter.title)),
 ];

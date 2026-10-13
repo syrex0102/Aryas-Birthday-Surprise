@@ -9,9 +9,10 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Path } from 'react-native-svg';
 
 const { width } = Dimensions.get('window');
-const ENVELOPE_WIDTH = Math.min(width - 72, 286);
+const ENVELOPE_WIDTH = Math.max(0, Math.min(width - 40, 286));
 // The body is a complete rectangle. The flap sits on top of it rather than
 // extending the envelope's height, which keeps the envelope visually connected.
 const ENVELOPE_HEIGHT = Math.round(ENVELOPE_WIDTH * 0.66);
@@ -91,6 +92,8 @@ export default function EnvelopeOpening({
 }: Props) {
   const sceneOpacity = useRef(new Animated.Value(0)).current;
   const sceneScale = useRef(new Animated.Value(0.92)).current;
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
   const envelopeScale = useRef(new Animated.Value(0.9)).current;
   const envelopeY = useRef(new Animated.Value(18)).current;
   const surpriseOpacity = useRef(new Animated.Value(0)).current;
@@ -132,7 +135,6 @@ export default function EnvelopeOpening({
 
   useEffect(() => {
     let cancelled = false;
-    let particleTimer: ReturnType<typeof setTimeout> | undefined;
 
     const run = Animated.sequence([
       // Entrance: soft fade + spring-like scale.
@@ -157,8 +159,8 @@ export default function EnvelopeOpening({
         }),
         Animated.timing(envelopeY, {
           toValue: 0,
-          duration: 420,
-          easing: Easing.out(Easing.back(1.3)),
+          duration: 480,
+          easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
         ...(isSurprise
@@ -189,7 +191,7 @@ export default function EnvelopeOpening({
             ]
           : []),
       ]),
-      Animated.delay(260),
+      Animated.delay(220),
 
       // Seal: glow, pulse, then break.
       Animated.parallel([
@@ -215,7 +217,7 @@ export default function EnvelopeOpening({
         }),
         Animated.timing(flapProgress, {
           toValue: 1,
-          duration: 620,
+          duration: 700,
           easing: Easing.inOut(Easing.cubic),
           useNativeDriver: true,
         }),
@@ -224,19 +226,20 @@ export default function EnvelopeOpening({
           Animated.parallel([
             Animated.timing(paperOpacity, {
               toValue: 1,
-              duration: 260,
+              duration: 320,
+              easing: Easing.out(Easing.quad),
               useNativeDriver: true,
             }),
             Animated.timing(paperProgress, {
               toValue: 1,
-              duration: 720,
-              easing: Easing.out(Easing.back(1.08)),
+              duration: 820,
+              easing: Easing.out(Easing.cubic),
               useNativeDriver: true,
             }),
           ]),
         ]),
       ]),
-      Animated.delay(550),
+      Animated.delay(650),
 
       // Elegant handoff to the actual letter.
       Animated.parallel([
@@ -247,26 +250,20 @@ export default function EnvelopeOpening({
           useNativeDriver: true,
         }),
         Animated.timing(exitScale, {
-          toValue: 0.94,
-          duration: 300,
+          toValue: 0.97,
+          duration: 380,
           easing: Easing.in(Easing.quad),
           useNativeDriver: true,
         }),
       ]),
     ]);
 
-    particleTimer = setTimeout(() => {
-      // Particles are always mounted below; this timer only keeps the timing
-      // aligned with the seal break without changing layout during the run.
-    }, 860);
-
     run.start(({ finished }) => {
-      if (finished && !cancelled) onDone();
+      if (finished && !cancelled) onDoneRef.current();
     });
 
     return () => {
       cancelled = true;
-      if (particleTimer) clearTimeout(particleTimer);
       run.stop();
     };
   }, [
@@ -275,7 +272,6 @@ export default function EnvelopeOpening({
     exitOpacity,
     exitScale,
     flapProgress,
-    onDone,
     paperOpacity,
     paperProgress,
     sceneOpacity,
@@ -286,6 +282,7 @@ export default function EnvelopeOpening({
     surpriseOpacity,
     surpriseScale,
     surpriseY,
+    isSurprise,
   ]);
 
   return (
@@ -330,8 +327,32 @@ export default function EnvelopeOpening({
           colors={['#4A075F', '#250035']}
           style={styles.envelopeBody}
         >
-          <View style={styles.foldLeft} />
-          <View style={styles.foldRight} />
+          <Svg
+            pointerEvents="none"
+            width={ENVELOPE_WIDTH}
+            height={ENVELOPE_HEIGHT}
+            style={styles.envelopeSeams}
+            viewBox={`0 0 ${ENVELOPE_WIDTH} ${ENVELOPE_HEIGHT}`}
+          >
+            <Path
+              d={`M 0 ${ENVELOPE_HEIGHT * 0.38} L ${ENVELOPE_WIDTH / 2} ${
+                ENVELOPE_HEIGHT
+              } L ${ENVELOPE_WIDTH} ${ENVELOPE_HEIGHT * 0.38}`}
+              fill="rgba(255, 115, 204, 0.1)"
+              stroke="rgba(255, 115, 204, 0.6)"
+              strokeWidth={2}
+              strokeLinejoin="round"
+            />
+            <Path
+              d={`M 0 0 L ${ENVELOPE_WIDTH / 2} ${
+                ENVELOPE_HEIGHT * 0.62
+              } L ${ENVELOPE_WIDTH} 0`}
+              fill="none"
+              stroke="rgba(255, 115, 204, 0.42)"
+              strokeWidth={1.5}
+              strokeLinejoin="round"
+            />
+          </Svg>
 
           <View style={styles.particles} pointerEvents="none">
             <HeartParticle left={-52} delay={0} symbol="❤️" />
@@ -453,26 +474,11 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 10,
     borderBottomRightRadius: 10,
     overflow: 'visible',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  foldLeft: {
+  envelopeSeams: {
     position: 'absolute',
-    top: 0,
     left: 0,
-    width: ENVELOPE_WIDTH / 2,
-    height: 1,
-    backgroundColor: 'rgba(255, 115, 204, 0.38)',
-    transform: [{ rotate: '30deg' }, { translateY: 26 }],
-  },
-  foldRight: {
-    position: 'absolute',
     top: 0,
-    right: 0,
-    width: ENVELOPE_WIDTH / 2,
-    height: 1,
-    backgroundColor: 'rgba(255, 115, 204, 0.38)',
-    transform: [{ rotate: '-30deg' }, { translateY: 26 }],
   },
   sealGlow: {
     position: 'absolute',

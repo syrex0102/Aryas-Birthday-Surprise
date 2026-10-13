@@ -1,3 +1,5 @@
+import { createExtendedShayari } from './extendedRomance';
+
 export interface Shayari {
   id: number;
   title: string;
@@ -5,7 +7,7 @@ export interface Shayari {
   category: string;
 }
 
-export const shayariList: Shayari[] = [
+const originalShayariList: Shayari[] = [
   {
     id: 1,
     title: "Aankhon Ki Baat",
@@ -2206,4 +2208,9 @@ export const shayariList: Shayari[] = [
       "Tere janamdin har saal muskaate."
     ]
   }
+];
+
+export const shayariList: Shayari[] = [
+  ...originalShayariList,
+  ...createExtendedShayari(originalShayariList.map((shayari) => shayari.title)),
 ];
