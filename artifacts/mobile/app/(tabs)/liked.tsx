@@ -387,7 +387,7 @@ const styles = StyleSheet.create({
     elevation: 0,
     shadowOpacity: 0,
   },
-  cardGradient: { borderRadius: 16, padding: 14, minHeight: 150 },
+  cardGradient: { flex: 1, padding: 14, minHeight: 150 },
   cardTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   cardNum: { color: '#FF1493', fontSize: 11, fontWeight: '700' },
   cardHeart: {
