@@ -1,3 +1,5 @@
+import { createFinalLetters, createFinalShayari } from './finalRomance';
+
 export type ExtendedLetter = {
   id: number;
   title: string;
@@ -639,7 +641,11 @@ export function createExtendedLetters(existingTitles: string[]): ExtendedLetter[
     };
   });
 
-  const all = [...letters, ...createExtraLetters(201 + BASE_GENERATED_COUNT)];
+  const all = [
+    ...letters,
+    ...createExtraLetters(201 + BASE_GENERATED_COUNT),
+    ...createFinalLetters(201 + BASE_GENERATED_COUNT + EXTRA_COUNT),
+  ];
   ensureUniqueContent('letter', all, (letter) => letter.content);
   return ensureUniqueTitles('letter', existingTitles, all);
 }
@@ -660,7 +666,11 @@ export function createExtendedShayari(existingTitles: string[]): ExtendedShayari
     };
   });
 
-  const all = [...poems, ...createExtraShayari(201 + BASE_GENERATED_COUNT)];
+  const all = [
+    ...poems,
+    ...createExtraShayari(201 + BASE_GENERATED_COUNT),
+    ...createFinalShayari(201 + BASE_GENERATED_COUNT + EXTRA_COUNT),
+  ];
   ensureUniqueContent('shayari', all, (poem) => poem.lines.join('\n'));
   return ensureUniqueTitles('shayari', existingTitles, all);
 }
