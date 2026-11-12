@@ -184,8 +184,8 @@ export default function HomeScreen() {
 
         {/* Cake Section */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>🎂 Cut the Birthday Cake!</Text>
-          <Text style={styles.sectionSubtitle}>Tap below to celebrate your special day</Text>
+          <Text style={styles.sectionTitle}>Your Birthday Cake</Text>
+          <Text style={styles.sectionSubtitle}>Make a wish, blow out the candles, then cut the first slice</Text>
           <CakeAnimation />
         </View>
 

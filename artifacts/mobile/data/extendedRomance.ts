@@ -593,6 +593,261 @@ function createExtraShayari(startId: number): ExtendedShayari[] {
   });
 }
 
+const FINALE_COUNT = 500;
+
+const finaleLetterTitleOpeners = [
+  'An Ode to',
+  'Fireflies and',
+  'Counting Stars With',
+  'Love Letters Hidden in',
+  'Pages Written for',
+  'Velvet Evenings and',
+  'Ink and Heartbeats for',
+  'Lanterns Lit for',
+  'Every Reason Behind',
+  'Butterflies Because of',
+  'Postcards About',
+  'Sweet Confessions About',
+  'Under Open Skies With',
+  'Petals Pressed for',
+  'Notes From My Heart on',
+  'Soft Light and',
+  'Wildflowers for',
+  'Constellations of',
+  'Twenty Heartbeats for',
+  'Moonbeams and',
+  'Cherishing',
+];
+
+const finaleLetterTitleSubjects = [
+  'your shy little smile',
+  'the curve of your laugh',
+  'our tea-stained mornings',
+  'your gentle goodnights',
+  'the dimple I adore',
+  'your birthday glow',
+  'our secret wishes',
+  'your sparkling eyes',
+  'the songs you hum',
+  'our handwritten plans',
+  'your patient love',
+  'the way you hold my hand',
+  'our golden memories',
+  'your playful teasing',
+  'the warmth you carry',
+  'our quiet promises',
+  'your sunflower heart',
+  'the day you were born',
+  'our happily ever after',
+  'your radiant soul',
+  'the peace in your voice',
+  'our favourite places',
+  'your thoughtful surprises',
+  'the hug I wait for',
+  'our little universe',
+];
+
+const finaleLetterGreetings = [
+  'My beautiful Arya,',
+  'Hey you, my whole heart,',
+  'To the birthday girl I adore,',
+  'My sunshine,',
+  'Sweetheart,',
+  'Jaan,',
+  'My precious Arya,',
+];
+
+const finaleLetterMemories = [
+  'Today I caught myself smiling at nothing, and then I realised I was thinking about you again.',
+  'I still remember how easily you made me laugh on a day I thought nothing could fix.',
+  'Some people make a place feel like home; you make every place feel like home.',
+  'I keep a quiet collection of your expressions in my heart: the sleepy one, the proud one, the one you make right before you laugh.',
+  'There is a softness in the way you care for people that the world does not deserve, but I am grateful it gets to see it.',
+  'When I picture my happiest future, every single version has you standing right beside me.',
+  'Your messages still make my phone feel like the most exciting thing in the room.',
+  'I love watching you get excited over small things, because it reminds me how beautiful small things really are.',
+  'Even the ordinary errands feel like little dates when I get to do them with you.',
+  'I think the stars must have spent a long time planning the day you were born.',
+  'You walked into my life quietly, and somehow everything inside me rearranged itself around your light.',
+  'I have never felt more like myself than when I am simply sitting next to you.',
+  'Your laugh is the soundtrack I would choose for every good day of my life.',
+  'Whenever I am tired, the thought of your voice works better than any rest.',
+  'I love that our love feels both brand new and as familiar as an old favourite song.',
+  'You make kindness look effortless, and you make me want to be gentler with the world.',
+  'The more I know you, the more I find to fall in love with.',
+];
+
+const finaleLetterWishes = [
+  'On your birthday, I wish you a year that is as kind to you as you are to everyone else.',
+  'I hope this year brings you peaceful mornings, brave dreams, and so many reasons to laugh.',
+  'May every wish you whisper this year find its way back to you as a beautiful surprise.',
+  'I wish you the confidence to see yourself the way I see you: rare, radiant, and so deeply loved.',
+  'I hope life hands you soft days, sweet surprises, and the courage to chase every dream.',
+  'May your heart stay light, your smile stay bright, and your days stay full of love.',
+  'I wish you more joy than this little app could ever hold, and then a little more.',
+  'May this new year of your life feel like a warm hug that never quite ends.',
+  'I hope you always remember that you are someone worth celebrating every day, not just today.',
+  'May the universe keep sending you the same kindness you send out into it.',
+  'I wish you a year full of new favourite songs, new favourite places, and new favourite memories.',
+  'May every chapter ahead be gentler, brighter, and more beautiful than the last.',
+  'I hope you feel loved in ways both loud and quiet, every single day of this year.',
+];
+
+const finaleLetterPromises = [
+  'And I promise I will be right there, cheering the loudest.',
+  'I promise to keep holding your hand through every season.',
+  'I promise to keep finding new ways to make you smile.',
+  'I promise to love you patiently, honestly, and endlessly.',
+  'I promise you will never have to wonder whether you are loved.',
+  'I promise to protect your peace and celebrate your joy.',
+  'I promise to keep choosing you, again and again and again.',
+  'I promise to keep writing you love notes for as long as I live.',
+  'I promise to be your calm, your fun, and your forever.',
+  'I promise to keep our little world full of laughter and warmth.',
+  'I promise to grow with you, dream with you, and always come home to you.',
+];
+
+const finaleLetterSignoffs = [
+  'Forever and always yours, Anup.',
+  'Loving you endlessly, Anup.',
+  'Your person, always, Anup.',
+  'All of me, for all of you, Anup.',
+  'Happy Birthday, my love. Anup.',
+];
+
+const finaleShayariTitleOpeners = [
+  'Janamdin Ka',
+  'Mehendi Jaisa',
+  'Chaandni Mein Bheega',
+  'Ruhaani',
+  'Gulaabi',
+  'Sunehra',
+  'Pyaar Bhara',
+  'Dil Se Juda',
+  'Sitaaron Se Sajaa',
+  'Khwaabon Wala',
+  'Mohabbat Bhara',
+  'Noorani',
+  'Khushiyon Ka',
+  'Saanjh Ka',
+  'Shabnami',
+  'Suroor Bhara',
+  'Ehsaason Ka',
+  'Rimjhim Sa',
+  'Dhadkanon Ka',
+  'Inayat Bhara',
+  'Barkat Wala',
+  'Fitoor Bhara',
+  'Shehad Jaisa',
+];
+
+const finaleShayariTitleEndings = [
+  'Tarana',
+  'Paigaam',
+  'Gulshan',
+  'Jashn',
+  'Khazana',
+  'Shabaab',
+  'Afsaana',
+  'Jugnu',
+  'Ishaara',
+  'Arzoo',
+  'Mehfil',
+  'Rang',
+  'Chiraag',
+  'Sehra',
+  'Taara',
+  'Dil',
+  'Kahaani',
+  'Roshni',
+  'Dastaan',
+  'Khumaar',
+  'Barsaat',
+  'Saawan',
+];
+
+const finaleRomanticImages = [
+  'teri pyaari si hansi',
+  'teri meethi si boli',
+  'teri aankhon ki chamak',
+  'tera haseen sa chehra',
+  'teri pyaar bhari nazar',
+  'teri komal si awaaz',
+  'teri bholi si adaa',
+];
+
+const finaleOpeningCouplets = [
+  ['{image} jaise chaandni raat ka noor,', 'Tere bina har khushi rehti hai mujhse door,'],
+  ['{image} ne dil ka har kona sajaaya,', 'Sooni si zindagi mein ek jashn jagaaya,'],
+  ['{image} dekh kar phool bhi sharmaate hain,', 'Bhanware bhi tere hi geet gungunaate hain,'],
+  ['{image} meri subah ka pehla ujaala,', 'Tu hi meri har dua, tu hi mera nivaala,'],
+  ['{image} mein chhupa hai mera saara jahaan,', 'Tere bina adhoora hai mera har armaan,'],
+  ['{image} jab yaad aaye, dil mehak jaaye,', 'Sooni raaton mein bhi jugnu chamak jaayein,'],
+  ['{image} ne sikhaaya mujhe muskuraana,', 'Har gham ko bhool kar khushi se jeena,'],
+  ['{image} ke aage sitaare bhi feeke,', 'Tere ishq ke rang hi sabse anokhe,'],
+  ['{image} hai meri dhadkan ka taraana,', 'Tujhse hi roshan hai mera har fasaana,'],
+  ['{image} jo dekhi, waqt tham sa gaya,', 'Dil ek pal mein tera ho kar reh gaya,'],
+  ['{image} se khilta hai mera har mausam,', 'Tu paas ho toh mit jaata hai har gham,'],
+  ['{image} hai jaise barish ki pehli boond,', 'Tujhme hi milta hai mujhe har sukoon,'],
+  ['{image} mein basi hai jannat ki khushboo,', 'Har saans mein bas tu hi tu, bas tu hi tu,'],
+  ['{image} ne raaton ko roshan kar diya,', 'Mere khaali dil ko pyaar se bhar diya,'],
+  ['{image} pe likh doon main saari ghazalein,', 'Tere naam kar doon main saari mehfilein,'],
+  ['{image} ka jaadu chal gaya dil par,', 'Ab toh jeena hai bas tere sang mil kar,'],
+  ['{image} hai mere khwaabon ki tasveer,', 'Tu hi hai meri sabse pyaari taqdeer,'],
+];
+
+const finaleClosingCouplets = [
+  ['Arya, tere janamdin pe bas itni si dua hai,', 'Har khushi tujhe mile, jo tune kabhi maanga hai.'],
+  ['Saalon saal yun hi tu muskuraati rahe,', 'Aur meri zindagi tere pyaar se jagmagaati rahe.'],
+  ['Mera har pal, mera har lamha tera hai,', 'Is dil ka har sapna bas tera hai.'],
+  ['Tujhe paakar maine sab kuchh paa liya,', 'Rab se aur kya maangu, usne tujhe de diya.'],
+  ['Teri hansi pe vaar doon main saara jahaan,', 'Tu hi meri zameen, tu hi mera aasmaan.'],
+  ['Har janam mein tera hi saath chahiye,', 'Har mod pe bas tera hi haath chahiye.'],
+  ['Janamdin mubarak ho, meri pyaari Arya,', 'Tu hi meri duniya, tu hi meri maaya.'],
+  ['Chaand bhi aaj tujhe salaam karta hai,', 'Aur yeh dil sirf tera naam padhta hai.'],
+  ['Tere bina adhoora hai mera har ek geet,', 'Tu hi meri dhun, tu hi mera sangeet.'],
+  ['Teri khushiyon ka main rakhwaala banoon,', 'Har andhere mein tera ujaala banoon.'],
+  ['Kuchh lafz nahin, bas ek ehsaas hai,', 'Tu door ho kar bhi hamesha paas hai.'],
+  ['Teri muskaan hi meri sabse badi daulat,', 'Tujhse hi hai meri har ek mohabbat.'],
+  ['Yun hi khilti rahe teri zindagi ki kali,', 'Tu hi hai meri sabse pyaari, sabse bhali.'],
+];
+
+function createFinaleLetters(startId: number): ExtendedLetter[] {
+  return Array.from({ length: FINALE_COUNT }, (_, index) => ({
+    id: startId + index,
+    title: capitalize(
+      `${finaleLetterTitleOpeners[index % finaleLetterTitleOpeners.length]} ${
+        finaleLetterTitleSubjects[index % finaleLetterTitleSubjects.length]
+      }`,
+    ),
+    content: [
+      finaleLetterGreetings[index % finaleLetterGreetings.length],
+      finaleLetterMemories[index % finaleLetterMemories.length],
+      `${finaleLetterWishes[index % finaleLetterWishes.length]} ${
+        finaleLetterPromises[index % finaleLetterPromises.length]
+      }`,
+      finaleLetterSignoffs[index % finaleLetterSignoffs.length],
+    ].join('\n\n'),
+  }));
+}
+
+function createFinaleShayari(startId: number): ExtendedShayari[] {
+  return Array.from({ length: FINALE_COUNT }, (_, index) => {
+    const image = finaleRomanticImages[index % finaleRomanticImages.length];
+    const opening = finaleOpeningCouplets[index % finaleOpeningCouplets.length];
+    const closing = finaleClosingCouplets[index % finaleClosingCouplets.length];
+
+    return {
+      id: startId + index,
+      title: `${finaleShayariTitleOpeners[index % finaleShayariTitleOpeners.length]} ${
+        finaleShayariTitleEndings[index % finaleShayariTitleEndings.length]
+      }`,
+      category: categories[(index * 7) % categories.length],
+      lines: [...opening.map((line) => capitalize(line.replace('{image}', image))), ...closing],
+    };
+  });
+}
+
 function ensureUniqueContent<T>(label: string, items: T[], key: (item: T) => string) {
   const seen = new Set<string>();
   for (const item of items) {
@@ -639,7 +894,11 @@ export function createExtendedLetters(existingTitles: string[]): ExtendedLetter[
     };
   });
 
-  const all = [...letters, ...createExtraLetters(201 + BASE_GENERATED_COUNT)];
+  const all = [
+    ...letters,
+    ...createExtraLetters(201 + BASE_GENERATED_COUNT),
+    ...createFinaleLetters(201 + BASE_GENERATED_COUNT + EXTRA_COUNT),
+  ];
   ensureUniqueContent('letter', all, (letter) => letter.content);
   return ensureUniqueTitles('letter', existingTitles, all);
 }
@@ -660,7 +919,11 @@ export function createExtendedShayari(existingTitles: string[]): ExtendedShayari
     };
   });
 
-  const all = [...poems, ...createExtraShayari(201 + BASE_GENERATED_COUNT)];
+  const all = [
+    ...poems,
+    ...createExtraShayari(201 + BASE_GENERATED_COUNT),
+    ...createFinaleShayari(201 + BASE_GENERATED_COUNT + EXTRA_COUNT),
+  ];
   ensureUniqueContent('shayari', all, (poem) => poem.lines.join('\n'));
   return ensureUniqueTitles('shayari', existingTitles, all);
 }
