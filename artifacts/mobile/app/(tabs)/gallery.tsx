@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Feather, FontAwesome } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import FloatingHearts from '@/components/FloatingHearts';
 
 const USE_NATIVE = Platform.OS !== 'web';
 const MAX_CONTENT_W = 520;
@@ -476,10 +477,23 @@ export default function GalleryScreen() {
   }, []);
 
   const headerEntrance = useEntrance(0);
+  const halo = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(halo, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
+        Animated.timing(halo, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [halo]);
 
   return (
     <View style={styles.root}>
       <LinearGradient colors={['#2A0040', '#0D0018', '#0D0018']} style={StyleSheet.absoluteFill} />
+      <FloatingHearts count={12} />
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
@@ -506,7 +520,26 @@ export default function GalleryScreen() {
           </View>
         </Animated.View>
 
-        <FeaturedSlideshow width={contentW} onOpen={(index, autoplay) => setViewer({ index, autoplay })} />
+        <View>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.halo,
+              {
+                opacity: halo.interpolate({ inputRange: [0, 1], outputRange: [0.35, 0.9] }),
+                transform: [{ scale: halo.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1.03] }) }],
+              },
+            ]}
+          >
+            <LinearGradient
+              colors={['#FF1493', '#FFD700', '#B388FF', '#FF1493']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.haloFill}
+            />
+          </Animated.View>
+          <FeaturedSlideshow width={contentW} onOpen={(index, autoplay) => setViewer({ index, autoplay })} />
+        </View>
 
         <View style={styles.sectionLabelRow}>
           <View style={styles.sectionLine} />
@@ -615,6 +648,18 @@ const styles = StyleSheet.create({
     color: '#FFE8F0',
     fontSize: 12,
     fontWeight: '600',
+  },
+  halo: {
+    position: 'absolute',
+    top: -4,
+    left: -4,
+    right: -4,
+    bottom: -4,
+    borderRadius: 30,
+    overflow: 'hidden',
+  },
+  haloFill: {
+    flex: 1,
   },
   featured: {
     borderRadius: 26,
