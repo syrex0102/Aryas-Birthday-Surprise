@@ -4,6 +4,7 @@ import {
   FlatList,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -319,7 +320,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0,
   },
   cardGradient: {
-    borderRadius: 16,
+    flex: 1,
     padding: 14,
     minHeight: 150,
   },

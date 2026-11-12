@@ -319,6 +319,291 @@ const categories = [
   'Dua',
 ];
 
+const BASE_GENERATED_COUNT = 300;
+const EXTRA_COUNT = 550;
+
+const extraLetterTitleOpeners = [
+  'Grateful for',
+  'Dreaming Aloud About',
+  'Falling Again for',
+  'Quiet Notes on',
+  'A Love Song for',
+  'Soft Reminders of',
+  'Midnight Thoughts on',
+  'Golden Hours with',
+  'Little Prayers for',
+  'Handwritten Hopes for',
+  'Everyday Magic in',
+  'Holding On to',
+  'Smiling Because of',
+  'Celebrating',
+  'Forever Thankful for',
+  'A Birthday Wish for',
+  'Whispers About',
+  'Starlit Words for',
+  'Love Notes on',
+  'Treasuring',
+  'Rainy Day Thoughts of',
+  'A Heartbeat for',
+  'Moonlit Memories of',
+  'Sunrise Letters for',
+  'Falling Asleep Thinking of',
+  'Tender Words for',
+  'A Bouquet of Words for',
+  'Saving a Page for',
+  'Writing Poems About',
+  'Endlessly Proud of',
+  'Daydreams About',
+  'A Candle Lit for',
+  'Keeping Safe',
+  'Small Miracles in',
+  'Coming Home to',
+  'Always Choosing',
+  'Wrapped Up in',
+];
+
+const extraLetterTitleSubjects = [
+  'your morning voice',
+  'our late-night talks',
+  'your gentle hands',
+  'the way you say my name',
+  'our first hello',
+  'your brave heart',
+  'the light in your eyes',
+  'our silly inside jokes',
+  'your sleepy smile',
+  'the poems you inspire',
+  'our quiet walks',
+  'your sweet stubbornness',
+  'the stars we share',
+  'your favourite songs',
+  'our future home',
+  'your midnight messages',
+  'the way you care',
+  'our long phone calls',
+  'your beautiful mind',
+  'the colours you bring',
+  'our rainy evenings',
+  'your soft laughter',
+  'the moments we steal',
+  'your endless kindness',
+  'our birthday wishes',
+  'your dreamy eyes',
+  'the little notes we leave',
+  'your warm hugs',
+  'our forever',
+];
+
+const extraLetterMemories = [
+  'I was thinking today about the first time you trusted me with something that mattered to you, and how carefully I wanted to hold it.',
+  'Some evenings I replay our conversations in my head just to hear your words again.',
+  'I love the version of me that shows up when you are around: softer, braver, and a little more hopeful.',
+  'Every time you send me something small and silly, my whole day quietly rearranges itself around that smile.',
+  'I noticed again how you light up when you talk about the things you care about, and I could not look away.',
+  'There are songs I can no longer hear without thinking of you, and I would not trade a single one of them.',
+  'Some of my favourite memories are not big occasions at all, just ordinary hours that you made unforgettable.',
+  'When the world feels heavy, I remember your voice telling me it will be okay, and somehow it is.',
+  'I keep finding little pieces of you in my day: a colour, a phrase, a joke only you would make.',
+  'I love how you make plans sound like adventures and adventures feel like home.',
+  'Watching you be kind to others when you think no one is noticing has made me fall for you all over again.',
+  'Even our comfortable silences feel full, as if our hearts are still talking when we are not.',
+  'I remember the way you laughed until you could not breathe, and I wished I could keep that sound forever.',
+  'You have a way of turning my worries into something smaller and my hopes into something bigger.',
+  'Whenever I see the moon, I think about how the same sky holds both of us, no matter the distance.',
+  'I still get a little nervous before seeing you, the good kind of nervous that tells me this is real.',
+];
+
+const extraLetterReflections = [
+  'You have taught me that love is not only a feeling but a thousand small choices made with care.',
+  'Loving you has made me more patient, more honest, and more grateful for each day.',
+  'I do not need a perfect life; I only need a life where I get to keep choosing you.',
+  'You are the calm in my noise and the colour in my quiet.',
+  'With you I have learned that being understood is one of the rarest gifts in the world.',
+  'Your heart is the gentlest place I know, and I am honoured to have a home in it.',
+  'I used to think magic only lived in stories, and then I met you.',
+  'You make the future feel less like a question and more like a promise.',
+  'Every day with you reminds me that the best things in life are often the simplest.',
+  'You never asked me to change, yet loving you has made me want to grow.',
+  'Whatever is good in who I have become carries a little of your name.',
+];
+
+const extraLetterPromises = [
+  'I promise to keep celebrating you on the big days and the quiet ones alike.',
+  'I promise to hold your hand a little tighter whenever life gets uncertain.',
+  'I promise to keep making you laugh, even if it means telling the same terrible jokes.',
+  'I promise to be your safe place, your loudest cheerleader, and your softest landing.',
+  'I promise to keep learning you, chapter by chapter, for as long as you let me.',
+  'I promise to remember that your happiness matters to me as much as my own.',
+  'I promise to keep writing to you until the words run out, and then to keep loving you anyway.',
+];
+
+const extraShayariTitleOpeners = [
+  'Teri Yaad Ka',
+  'Mere Dil Ka',
+  'Saanson Mein Basa',
+  'Baarish Jaisa',
+  'Sitaaron Wala',
+  'Chandni Raat Ka',
+  'Meetha Sa',
+  'Gulabi Shaam Ka',
+  'Bekaraar Dil Ka',
+  'Tera Mera',
+  'Khushboo Bhara',
+  'Pehli Nazar Ka',
+  'Anokha Sa',
+  'Rangeen',
+  'Suhana',
+  'Dil Ki Kalam Ka',
+  'Jaadui',
+  'Masoom Sa',
+  'Roshan Raaton Ka',
+  'Mehka Hua',
+  'Saath Chalne Ka',
+  'Thandi Hawa Jaisa',
+  'Muskurata',
+  'Dhoop Jaisa',
+  'Halki Si Baarish Ka',
+  'Jannat Jaisa',
+  'Chamakta',
+  'Bheega Bheega',
+  'Nazuk Sa',
+  'Sapnon Wala',
+  'Sachcha',
+  'Pyaara Sa',
+  'Dil Mein Chhupa',
+  'Lafzon Mein Likha',
+  'Subah Ka',
+  'Phoolon Jaisa',
+  'Anmol',
+];
+
+const extraShayariTitleEndings = [
+  'Safar',
+  'Tohfa',
+  'Sapna',
+  'Geet',
+  'Waada',
+  'Ishaara',
+  'Jahaan',
+  'Mausam',
+  'Lamha',
+  'Raaz',
+  'Kinaara',
+  'Sitaara',
+  'Chaand',
+  'Fasaana',
+  'Silsila',
+  'Jazbaa',
+  'Saath',
+  'Pal',
+  'Dariya',
+  'Aasmaan',
+  'Junoon',
+  'Qaraar',
+  'Deewanapan',
+  'Taraana',
+  'Bandhan',
+  'Saahil',
+  'Noor',
+  'Andaaz',
+  'Qissa',
+];
+
+const extraRomanticImages = [
+  'teri chaahat',
+  'tera ehsaas',
+  'teri awaaz',
+  'teri nazar',
+  'tera chehra',
+  'teri khushboo',
+  'tera pyaar',
+  'teri baahen',
+  'teri adaa',
+  'tera khayaal',
+  'teri dhadkan',
+];
+
+const extraOpeningCouplets = [
+  ['{image} se roshan hai meri har ek raat,', 'Chaand bhi sharma jaaye dekh ke yeh baat,'],
+  ['{image} mein kho kar main khud ko bhool gaya,', 'Jo dil kabhi na jhuka, tere aage jhuk gaya,'],
+  ['{image} ke bina adhoori si lagti hai shaam,', 'Har dhadkan pe likha hai bas tera hi naam,'],
+  ['{image} jab bhi yaad aaye, mausam badal jaaye,', 'Sookhe pedon pe bhi naye phool khil jaayein,'],
+  ['{image} ne mujhe jeene ka matlab sikhaaya,', 'Andheri raahon mein bhi ek diya jalaaya,'],
+  ['{image} mein hai woh jaadu jo lafzon mein na aaye,', 'Dil kuchh kehna chaahe par zubaan ruk jaaye,'],
+  ['{image} se hi toh mera har din sajta hai,', 'Tere bina yeh jahaan bhi soona lagta hai,'],
+  ['{image} ko chhoo kar hawa jab guzarti hai,', 'Meri tanhaai bhi phir se muskuraati hai,'],
+  ['{image} ki ek jhalak ko taras jaata hoon,', 'Teri galiyon mein baar baar aa jaata hoon,'],
+  ['{image} mein basi hai meri saari khushi,', 'Tere sang hi poori hai meri zindagi,'],
+  ['{image} jaise sitaaron ki chamak ho koi,', 'Ya sooni raaton mein mehakti mehak ho koi,'],
+  ['{image} ke saaye mein sukoon milta hai,', 'Har murjhaaya sa phool phir se khilta hai,'],
+  ['{image} ka zikr ho toh dil machal jaata hai,', 'Har gham ka mausam pal mein badal jaata hai,'],
+];
+
+const extraClosingCouplets = [
+  ['Arya, tu hi meri dua, tu hi meri ibaadat,', 'Tujhse hi roshan hai meri har ek chaahat.'],
+  ['Chaahe duniya ruk jaaye ya waqt thahar jaaye,', 'Yeh dil tera tha, tera hi reh jaaye.'],
+  ['Har janam mein bas tera hi saath maangun,', 'Tere naam ki hi main har raat dua maangun.'],
+  ['Tu muskuraaye toh lagta hai jahaan mera hai,', 'Har subah, har shaam, bas pyaar tera hai.'],
+  ['Lafz kam pad jaate hain tujhe bayaan karne mein,', 'Umr beet jaaye bas tujhe pyaar karne mein.'],
+  ['Mere khwaabon ki rani, meri kahaani tu,', 'Is dil ki har dhadkan ki zubaani tu.'],
+  ['Tere bina adhoori hai yeh saari kahaani,', 'Tu hi hai meri sabse pyaari nishaani.'],
+  ['Janamdin mubarak ho meri jaan, meri shaan,', 'Tujh par hi qurbaan hai mera har armaan.'],
+  ['Bas itni si guzaarish hai us rab se meri,', 'Har khushi ho tere naam, har muskaan teri.'],
+];
+
+function capitalize(text: string) {
+  return text.charAt(0).toLocaleUpperCase() + text.slice(1);
+}
+
+// Pool sizes are pairwise coprime, so by the Chinese Remainder Theorem each index
+// below their product maps to a unique combination (no duplicate titles or content).
+function createExtraLetters(startId: number): ExtendedLetter[] {
+  return Array.from({ length: EXTRA_COUNT }, (_, index) => ({
+    id: startId + index,
+    title: capitalize(
+      `${extraLetterTitleOpeners[index % extraLetterTitleOpeners.length]} ${
+        extraLetterTitleSubjects[index % extraLetterTitleSubjects.length]
+      }`,
+    ),
+    content: [
+      letterOpenings[(index * 3) % letterOpenings.length],
+      extraLetterMemories[index % extraLetterMemories.length],
+      `${extraLetterReflections[index % extraLetterReflections.length]} ${
+        extraLetterPromises[index % extraLetterPromises.length]
+      }`,
+      letterClosings[(index * 4) % letterClosings.length],
+    ].join('\n\n'),
+  }));
+}
+
+function createExtraShayari(startId: number): ExtendedShayari[] {
+  return Array.from({ length: EXTRA_COUNT }, (_, index) => {
+    const image = extraRomanticImages[index % extraRomanticImages.length];
+    const opening = extraOpeningCouplets[index % extraOpeningCouplets.length];
+    const closing = extraClosingCouplets[index % extraClosingCouplets.length];
+
+    return {
+      id: startId + index,
+      title: `${extraShayariTitleOpeners[index % extraShayariTitleOpeners.length]} ${
+        extraShayariTitleEndings[index % extraShayariTitleEndings.length]
+      }`,
+      category: categories[(index * 3) % categories.length],
+      lines: [...opening.map((line) => capitalize(line.replace('{image}', image))), ...closing],
+    };
+  });
+}
+
+function ensureUniqueContent<T>(label: string, items: T[], key: (item: T) => string) {
+  const seen = new Set<string>();
+  for (const item of items) {
+    const value = key(item).trim().toLocaleLowerCase();
+    if (seen.has(value)) {
+      throw new Error(`Duplicate ${label} content found`);
+    }
+    seen.add(value);
+  }
+}
+
 function ensureUniqueTitles<T extends { title: string }>(
   label: string,
   existingTitles: string[],
@@ -338,7 +623,7 @@ function ensureUniqueTitles<T extends { title: string }>(
 }
 
 export function createExtendedLetters(existingTitles: string[]): ExtendedLetter[] {
-  const letters = Array.from({ length: 300 }, (_, index) => {
+  const letters = Array.from({ length: BASE_GENERATED_COUNT }, (_, index) => {
     const title = `${letterTitleOpeners[index % letterTitleOpeners.length]} ${
       letterTitleEndings[Math.floor(index / letterTitleOpeners.length)]
     }`;
@@ -354,11 +639,13 @@ export function createExtendedLetters(existingTitles: string[]): ExtendedLetter[
     };
   });
 
-  return ensureUniqueTitles('letter', existingTitles, letters);
+  const all = [...letters, ...createExtraLetters(201 + BASE_GENERATED_COUNT)];
+  ensureUniqueContent('letter', all, (letter) => letter.content);
+  return ensureUniqueTitles('letter', existingTitles, all);
 }
 
 export function createExtendedShayari(existingTitles: string[]): ExtendedShayari[] {
-  const poems = Array.from({ length: 300 }, (_, index) => {
+  const poems = Array.from({ length: BASE_GENERATED_COUNT }, (_, index) => {
     const verse = shayariVerses[index % shayariVerses.length];
     const image = romanticImages[Math.floor(index / shayariVerses.length)];
     const title = `${shayariTitleOpeners[index % shayariTitleOpeners.length]} ${
@@ -373,5 +660,7 @@ export function createExtendedShayari(existingTitles: string[]): ExtendedShayari
     };
   });
 
-  return ensureUniqueTitles('shayari', existingTitles, poems);
+  const all = [...poems, ...createExtraShayari(201 + BASE_GENERATED_COUNT)];
+  ensureUniqueContent('shayari', all, (poem) => poem.lines.join('\n'));
+  return ensureUniqueTitles('shayari', existingTitles, all);
 }
