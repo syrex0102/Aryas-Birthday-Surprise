@@ -693,7 +693,7 @@ function MemoryCard({
           accessibilityState={{ selected: loved }}
           accessibilityLabel={loved ? 'Unlove photo' : 'Love photo'}
         >
-          <FontAwesome name={loved ? 'heart' : 'heart-o'} size={16} color={loved ? '#FF5D9E' : '#F1C7D9'} />
+          <Text style={[styles.memoryHeartGlyph, loved && styles.memoryHeartGlyphActive]}>♥</Text>
         </TouchableOpacity>
       </View>
     </Animated.View>
@@ -1520,14 +1520,30 @@ const styles = StyleSheet.create({
     lineHeight: 14,
   },
   memoryLikeButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255,105,180,0.2)',
-    backgroundColor: 'rgba(255,105,180,0.09)',
+    borderColor: 'rgba(255,105,180,0.46)',
+    backgroundColor: 'rgba(255,105,180,0.15)',
+    shadowColor: '#FF69B4',
+    shadowOpacity: 0.24,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  memoryHeartGlyph: {
+    color: '#FFD3E5',
+    fontSize: 19,
+    lineHeight: 22,
+    fontWeight: '700',
+    includeFontPadding: false,
+    textAlign: 'center',
+  },
+  memoryHeartGlyphActive: {
+    color: '#FF4F98',
   },
   burstShadow: {
     textShadowColor: 'rgba(0,0,0,0.35)',
