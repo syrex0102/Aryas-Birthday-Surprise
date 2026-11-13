@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather, FontAwesome } from '@expo/vector-icons';
+import { FontAwesome } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import FloatingHearts from '@/components/FloatingHearts';
 import { galleryItems, GalleryItem } from '@/data/gallery';
@@ -322,7 +322,7 @@ function FeaturedReel({
                 accessibilityRole="button"
                 accessibilityLabel={show.playing ? 'Pause slideshow' : 'Play slideshow'}
               >
-                <Feather name={show.playing ? 'pause' : 'play'} size={14} color="#FFFFFF" />
+                <FontAwesome name={show.playing ? 'pause' : 'play'} size={14} color="#FFFFFF" />
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.playBtn}
@@ -333,7 +333,7 @@ function FeaturedReel({
                 accessibilityRole="button"
                 accessibilityLabel="Open full screen slideshow"
               >
-                <Feather name="maximize-2" size={13} color="#0D0018" />
+                <FontAwesome name="expand" size={13} color="#0D0018" />
                 <Text style={styles.playText}>Full screen</Text>
               </TouchableOpacity>
             </View>
@@ -469,7 +469,7 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
           accessibilityRole="button"
           accessibilityLabel="Previous memory"
         >
-          <Text style={styles.laneArrowText}>‹</Text>
+          <FontAwesome name="chevron-left" size={16} color="#FFFFFF" />
         </TouchableOpacity>
         <View style={styles.laneDots}>
           {galleryItems.map((g, i) => (
@@ -483,7 +483,7 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
           accessibilityRole="button"
           accessibilityLabel="Next memory"
         >
-          <Text style={styles.laneArrowText}>›</Text>
+          <FontAwesome name="chevron-right" size={16} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
     </View>
@@ -688,7 +688,7 @@ function PhotoViewer({
 
         <View style={[styles.viewerTop, { top: insets.top + 12 }]}>
           <TouchableOpacity style={styles.roundBtn} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close gallery">
-            <Feather name="x" size={20} color="#fff" />
+            <FontAwesome name="times" size={18} color="#fff" />
           </TouchableOpacity>
           <Text style={styles.counterText}>
             {show.index + 1} / {COUNT}
@@ -702,7 +702,7 @@ function PhotoViewer({
             accessibilityRole="button"
             accessibilityLabel={show.playing ? 'Pause slideshow' : 'Play slideshow'}
           >
-            <Feather name={show.playing ? 'pause' : 'play'} size={18} color="#fff" />
+            <FontAwesome name={show.playing ? 'pause' : 'play'} size={16} color="#fff" />
           </TouchableOpacity>
         </View>
 
@@ -719,7 +719,7 @@ function PhotoViewer({
           accessibilityRole="button"
           accessibilityLabel="Previous photo"
         >
-          <Feather name="chevron-left" size={26} color="#fff" />
+          <FontAwesome name="chevron-left" size={20} color="#fff" />
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.navBtn, styles.navRight]}
@@ -730,7 +730,7 @@ function PhotoViewer({
           accessibilityRole="button"
           accessibilityLabel="Next photo"
         >
-          <Feather name="chevron-right" size={26} color="#fff" />
+          <FontAwesome name="chevron-right" size={20} color="#fff" />
         </TouchableOpacity>
 
         <LinearGradient
@@ -816,7 +816,7 @@ export default function GalleryScreen() {
           <Text style={styles.headerSub}>Every picture of you is my favourite picture.</Text>
           <View style={styles.statsRow}>
             <View style={styles.stat}>
-              <Feather name="image" size={12} color="#FFD700" />
+              <FontAwesome name="image" size={12} color="#FFD700" />
               <Text style={styles.statText}>{COUNT} memories</Text>
             </View>
             <View style={styles.stat}>
@@ -1169,19 +1169,11 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'rgba(111,35,107,0.86)',
     borderWidth: 1,
-    borderColor: 'rgba(255,105,180,0.55)',
+    borderColor: 'rgba(255,105,180,0.78)',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  laneArrowText: {
-    color: '#FFFFFF',
-    fontSize: 30,
-    fontWeight: '700',
-    lineHeight: 32,
-    textAlign: 'center',
-    includeFontPadding: false,
   },
   laneDots: {
     flexDirection: 'row',
@@ -1304,7 +1296,9 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(111,35,107,0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.8)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1325,7 +1319,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.14)',
+    backgroundColor: 'rgba(111,35,107,0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.8)',
     alignItems: 'center',
     justifyContent: 'center',
   },
