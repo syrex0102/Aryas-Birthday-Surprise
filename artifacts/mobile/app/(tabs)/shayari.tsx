@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather, FontAwesome } from '@expo/vector-icons';
+import { Feather, FontAwesome } from '@/components/icons';
 import * as Haptics from 'expo-haptics';
 import { shayariList, Shayari } from '@/data/shayari';
 import { useLikes } from '@/context/LikesContext';
