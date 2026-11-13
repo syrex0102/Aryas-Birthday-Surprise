@@ -18,6 +18,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { FontAwesome } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
@@ -220,6 +221,47 @@ function HeartBurst({ trigger, size = 90 }: { trigger: number; size?: number }) 
   );
 }
 
+function StableSlideImage({
+  show,
+  resizeMode,
+  blurRadius = 0,
+}: {
+  show: Slideshow;
+  resizeMode: 'cover' | 'contain';
+  blurRadius?: number;
+}) {
+  const [loadedIndex, setLoadedIndex] = useState(-1);
+  const currentIndexRef = useRef(show.index);
+  currentIndexRef.current = show.index;
+
+  const item = galleryItems[show.index];
+  const previousItem = loadedIndex >= 0 && loadedIndex !== show.index ? galleryItems[loadedIndex] : null;
+  const handleLoad = () => {
+    if (currentIndexRef.current === show.index) setLoadedIndex(show.index);
+  };
+
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      {previousItem && (
+        <Image
+          source={previousItem.source}
+          style={styles.fill}
+          resizeMode={resizeMode}
+          blurRadius={blurRadius}
+        />
+      )}
+      <Image
+        key={item.id}
+        source={item.source}
+        style={styles.fill}
+        resizeMode={resizeMode}
+        blurRadius={blurRadius}
+        onLoad={handleLoad}
+      />
+    </View>
+  );
+}
+
 function SlideLayers({
   show,
   resizeMode,
@@ -229,8 +271,8 @@ function SlideLayers({
   resizeMode: 'cover' | 'contain';
   kenBurns?: boolean;
 }) {
-  if (USE_NATIVE) {
-    return <Image source={galleryItems[show.index].source} style={styles.fill} resizeMode={resizeMode} />;
+  if (USE_NATIVE || !kenBurns) {
+    return <StableSlideImage show={show} resizeMode={resizeMode} />;
   }
 
   return (
@@ -313,7 +355,7 @@ function FeaturedReel({
   return (
     <View>
       <View style={[styles.featured, { width, height }]}>
-        <SlideLayers show={show} resizeMode="cover" />
+        <SlideLayers show={show} resizeMode="cover" kenBurns={width > 480} />
         <LinearGradient
           pointerEvents="none"
           colors={['rgba(13,0,24,0.65)', 'transparent', 'transparent', 'rgba(13,0,24,0.96)']}
@@ -714,7 +756,7 @@ function PhotoViewer({
       <View style={styles.viewerBg}>
         <View style={[StyleSheet.absoluteFill, styles.viewerBlurWrap]}>
           {USE_NATIVE ? (
-            <Image source={current.source} style={styles.fill} blurRadius={30} resizeMode="cover" />
+            <StableSlideImage show={show} resizeMode="cover" blurRadius={30} />
           ) : (
             galleryItems.map((item, i) => (
               <Animated.View key={item.id} style={[StyleSheet.absoluteFill, { opacity: show.opacities[i] }]}>
@@ -827,6 +869,16 @@ export default function GalleryScreen() {
   const insets = useSafeAreaInsets();
   const { width: screenW } = useWindowDimensions();
   const [viewer, setViewer] = useState<{ index: number; autoplay: boolean } | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      const frame = requestAnimationFrame(() => {
+        scrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
+      });
+      return () => cancelAnimationFrame(frame);
+    }, []),
+  );
 
   const contentW = Math.min(screenW, MAX_CONTENT_W) - 32;
   const columnW = (contentW - 14) / 2;
@@ -857,7 +909,9 @@ export default function GalleryScreen() {
       <LinearGradient colors={['#2A0040', '#0D0018', '#0D0018']} style={StyleSheet.absoluteFill} />
       <FloatingHearts count={12} />
       <ScrollView
+        ref={scrollRef}
         style={styles.scrollView}
+        removeClippedSubviews={false}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scroll,
@@ -961,6 +1015,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scroll: {
+    flexGrow: 1,
     alignItems: 'center',
     paddingHorizontal: 16,
   },
