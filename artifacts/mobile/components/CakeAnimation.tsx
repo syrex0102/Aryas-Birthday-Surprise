@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 
@@ -135,18 +136,23 @@ const CakeTiers = React.memo(function CakeTiers() {
   return (
     <View style={styles.tiers}>
       <View style={[styles.tier, styles.topTier]}>
-        <LinearGradient colors={['#FFD3E8', '#FFA6CF', '#FF8DC0']} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={['#FFF4F8', '#F5BDD5', '#EFA0C4']} style={StyleSheet.absoluteFill} />
         <View style={styles.frosting} />
         <Scallops width={TOP_TIER_W} color="#FFF4F9" top={6} />
         {DRIPS.slice(1, 6).map((x, i) => (
           <View key={i} style={[styles.drip, { left: `${x * 100}%`, height: 14 + (i % 3) * 7 }]} />
         ))}
-        <Text style={styles.topTierText}>Arya</Text>
-        <Pearls width={TOP_TIER_W} bottom={3} />
+        <LinearGradient colors={['#FFF0C4', '#D9A64A', '#FFF0C4']} style={styles.topTierTrim} />
+        <View style={styles.topTierNameRow}>
+          <Feather name="heart" size={11} color="#C78C36" />
+          <Text style={styles.topTierText}>Arya</Text>
+          <Feather name="heart" size={11} color="#C78C36" />
+        </View>
+        <Pearls width={TOP_TIER_W} bottom={4} />
       </View>
 
       <View style={[styles.tier, styles.bottomTier]}>
-        <LinearGradient colors={['#FF6FB5', '#F0388F', '#C9166D']} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={['#F58DB7', '#D94788', '#A91D5E']} style={StyleSheet.absoluteFill} />
         <View style={styles.frosting} />
         <Scallops width={BOTTOM_TIER_W} color="#FFF4F9" top={6} />
         {DRIPS.map((x, i) => (
@@ -161,13 +167,18 @@ const CakeTiers = React.memo(function CakeTiers() {
             ]}
           />
         ))}
-        <Text style={styles.bottomTierText}>Happy Birthday</Text>
+        <View style={styles.bottomTierGreetingRow}>
+          <Feather name="star" size={11} color="#FFE7A2" />
+          <Text style={styles.bottomTierText}>Happy Birthday</Text>
+          <Feather name="star" size={11} color="#FFE7A2" />
+        </View>
         <LinearGradient
-          colors={['#FFE8A3', '#E8B04B', '#FFE8A3']}
+          colors={['#FFF1C4', '#D9A64A', '#FFF1C4']}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
           style={styles.ribbon}
         />
+        <View style={styles.ribbonGem} />
         <Pearls width={BOTTOM_TIER_W} bottom={2} />
       </View>
     </View>
@@ -379,6 +390,7 @@ function Firework({ progress, x, y, color }: { progress: Animated.Value; x: numb
 
 export default function CakeAnimation() {
   const [phase, setPhase] = useState<Phase>('idle');
+  const [showSlices, setShowSlices] = useState(false);
   const [particles, setParticles] = useState<Particle[]>([]);
   const [hearts, setHearts] = useState<RisingHeart[]>([]);
 
@@ -398,6 +410,7 @@ export default function CakeAnimation() {
   const gleam = useRef(new Animated.Value(0)).current;
   const cutA = useRef(new Animated.Value(0)).current;
   const cutB = useRef(new Animated.Value(0)).current;
+  const slicesVisible = useRef(false);
   const separate = useRef(new Animated.Value(0)).current;
   const slice = useRef(new Animated.Value(0)).current;
   const flash = useRef(new Animated.Value(0)).current;
@@ -406,6 +419,15 @@ export default function CakeAnimation() {
   const words = useRef(MESSAGE_WORDS.map(() => new Animated.Value(0))).current;
   const subMessage = useRef(new Animated.Value(0)).current;
   const buttonOpacity = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const listenerId = cutA.addListener(({ value }) => {
+      if (value <= 0 || slicesVisible.current) return;
+      slicesVisible.current = true;
+      setShowSlices(true);
+    });
+    return () => cutA.removeListener(listenerId);
+  }, [cutA]);
 
   const floatLoop = useRef<Animated.CompositeAnimation | null>(null);
   const heartLoops = useRef<Animated.CompositeAnimation[]>([]);
@@ -639,6 +661,8 @@ export default function CakeAnimation() {
       timing(cutB, 0, 400),
     ]).start(() => {
       if (!mounted.current) return;
+      slicesVisible.current = false;
+      setShowSlices(false);
       [gleam, bend, ring, ...smokes, ...fireworks].forEach((v) => v.setValue(0));
       knifeX.setValue(STAGE_W + 40);
       knifeY.setValue(CAKE_TOP - 80);
@@ -763,49 +787,56 @@ export default function CakeAnimation() {
             ]}
           />
 
-          <CakePiece
-            start={0}
-            end={CUT_A}
-            edges={['right']}
-            reveal={separate}
-            style={{
-              transform: [
-                { translateX: separate.interpolate({ inputRange: [0, 1], outputRange: [0, -16] }) },
-                { rotate: separate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-2.5deg'] }) },
-              ],
-            }}
-          />
-          <CakePiece
-            start={CUT_B}
-            end={CAKE_W}
-            edges={['left']}
-            reveal={separate}
-            style={{
-              transform: [
-                { translateX: separate.interpolate({ inputRange: [0, 1], outputRange: [0, 16] }) },
-                { rotate: separate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '2.5deg'] }) },
-              ],
-            }}
-          />
-          <CakePiece
-            start={CUT_A}
-            end={CUT_B}
-            edges={['left', 'right']}
-            reveal={separate}
-            style={[
-              styles.slice,
-              {
-                transform: [
-                  { translateY: slice.interpolate({ inputRange: [0, 1], outputRange: [0, SLICE_DROP] }) },
-                  { scale: slice.interpolate({ inputRange: [0, 1], outputRange: [1, 1.1] }) },
-                  { rotate: slice.interpolate({ inputRange: [0, 0.6, 1], outputRange: ['0deg', '-3deg', '0deg'] }) },
-                ],
-              },
-            ]}
-          />
-
-          <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
-          <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
+          {showSlices ? (
+            <>
+              <CakePiece
+                start={0}
+                end={CUT_A}
+                edges={['right']}
+                reveal={separate}
+                style={{
+                  transform: [
+                    { translateX: separate.interpolate({ inputRange: [0, 1], outputRange: [0, -16] }) },
+                    { rotate: separate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-2.5deg'] }) },
+                  ],
+                }}
+              />
+              <CakePiece
+                start={CUT_B}
+                end={CAKE_W}
+                edges={['left']}
+                reveal={separate}
+                style={{
+                  transform: [
+                    { translateX: separate.interpolate({ inputRange: [0, 1], outputRange: [0, 16] }) },
+                    { rotate: separate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '2.5deg'] }) },
+                  ],
+                }}
+              />
+              <CakePiece
+                start={CUT_A}
+                end={CUT_B}
+                edges={['left', 'right']}
+                reveal={separate}
+                style={[
+                  phase === 'done' && styles.slice,
+                  {
+                    transform: [
+                      { translateY: slice.interpolate({ inputRange: [0, 1], outputRange: [0, SLICE_DROP] }) },
+                      { scale: slice.interpolate({ inputRange: [0, 1], outputRange: [1, 1.1] }) },
+                      { rotate: slice.interpolate({ inputRange: [0, 0.6, 1], outputRange: ['0deg', '-3deg', '0deg'] }) },
+                    ],
+                  },
+                ]}
+              />
+              <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
+              <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
+            </>
+          ) : (
+            <View pointerEvents="none" style={styles.wholeCake}>
+              <CakeTiers />
+            </View>
+          )}
         </Animated.View>
 
         <Animated.View
@@ -1079,6 +1110,13 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: '#E8B04B',
   },
+  wholeCake: {
+    position: 'absolute',
+    top: CAKE_TOP,
+    left: CAKE_LEFT,
+    width: CAKE_W,
+    height: TIERS_H,
+  },
   piece: {
     position: 'absolute',
     top: CAKE_TOP,
@@ -1113,6 +1151,24 @@ const styles = StyleSheet.create({
     height: TOP_TIER_H,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
+    borderBottomLeftRadius: 5,
+    borderBottomRightRadius: 5,
+    borderWidth: 1,
+    borderColor: 'rgba(255,239,218,0.88)',
+  },
+  topTierTrim: {
+    position: 'absolute',
+    left: 8,
+    right: 8,
+    bottom: 0,
+    height: 3,
+    borderRadius: 2,
+  },
+  topTierNameRow: {
+    marginTop: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   bottomTier: {
     width: BOTTOM_TIER_W,
@@ -1121,6 +1177,15 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 14,
     borderBottomLeftRadius: 6,
     borderBottomRightRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255,222,161,0.9)',
+  },
+  bottomTierGreetingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: -2,
   },
   frosting: {
     position: 'absolute',
@@ -1171,7 +1236,6 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(200,160,90,0.5)',
   },
   topTierText: {
-    marginTop: 10,
     color: '#A0105A',
     fontWeight: '800',
     fontSize: 24,
@@ -1180,7 +1244,6 @@ const styles = StyleSheet.create({
     letterSpacing: 2,
   },
   bottomTierText: {
-    marginTop: -2,
     color: '#FFFFFF',
     fontWeight: '800',
     fontSize: 16,
@@ -1195,6 +1258,23 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 12,
     height: 8,
+  },
+  ribbonGem: {
+    position: 'absolute',
+    left: '50%',
+    bottom: 10,
+    width: 12,
+    height: 12,
+    marginLeft: -6,
+    borderRadius: 3,
+    transform: [{ rotate: '45deg' }],
+    backgroundColor: '#FFF9E5',
+    borderWidth: 2,
+    borderColor: '#D8A23E',
+    shadowColor: '#FFD76A',
+    shadowOpacity: 0.7,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 0 },
   },
   cutFace: {
     position: 'absolute',
