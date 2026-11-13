@@ -222,7 +222,7 @@ function HeartBurst({ trigger, size = 90 }: { trigger: number; size?: number }) 
   );
 }
 
-function NativeSlideImage({
+function StableSlideImage({
   show,
   resizeMode,
   blurRadius = 0,
@@ -291,8 +291,8 @@ function SlideLayers({
   resizeMode: 'cover' | 'contain';
   kenBurns?: boolean;
 }) {
-  if (USE_NATIVE) {
-    return <NativeSlideImage show={show} resizeMode={resizeMode} />;
+  if (USE_NATIVE || !kenBurns) {
+    return <StableSlideImage show={show} resizeMode={resizeMode} />;
   }
 
   return (
@@ -375,7 +375,7 @@ function FeaturedReel({
   return (
     <View>
       <View style={[styles.featured, { width, height }]}>
-        <SlideLayers show={show} resizeMode="cover" />
+        <SlideLayers show={show} resizeMode="cover" kenBurns={width > 480} />
         <LinearGradient
           pointerEvents="none"
           colors={['rgba(13,0,24,0.65)', 'transparent', 'transparent', 'rgba(13,0,24,0.96)']}
@@ -776,7 +776,7 @@ function PhotoViewer({
       <View style={styles.viewerBg}>
         <View style={[StyleSheet.absoluteFill, styles.viewerBlurWrap]}>
           {USE_NATIVE ? (
-            <NativeSlideImage show={show} resizeMode="cover" blurRadius={30} />
+            <StableSlideImage show={show} resizeMode="cover" blurRadius={30} />
           ) : (
             galleryItems.map((item, i) => (
               <Animated.View key={item.id} style={[StyleSheet.absoluteFill, { opacity: show.opacities[i] }]}>
