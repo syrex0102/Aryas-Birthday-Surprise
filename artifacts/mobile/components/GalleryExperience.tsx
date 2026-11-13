@@ -154,7 +154,12 @@ function GalleryCard({
         accessibilityLabel={`Open ${item.title}, memory ${index + 1}`}
         accessibilityHint="Opens a swipeable photo story"
       >
-        <Image source={item.source} style={StyleSheet.absoluteFillObject} resizeMode="cover" accessible={false} />
+        <Image
+          source={item.source}
+          style={styles.photoCardImage}
+          resizeMode={item.category === 'Keepsakes' ? 'cover' : 'contain'}
+          accessible={false}
+        />
         <LinearGradient
           colors={['rgba(13, 7, 20, 0.04)', 'rgba(13, 7, 20, 0.08)', 'rgba(13, 7, 20, 0.88)']}
           locations={[0, 0.43, 1]}
@@ -252,7 +257,7 @@ function PhotoViewer({
         <View style={[styles.viewerInner, { paddingTop: insets.top + 10 }]}>
           <View style={styles.viewerTopBar}>
             <TouchableOpacity style={styles.viewerIconButton} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close photo viewer">
-              <Feather name="x" size={20} color="#FFF7FB" />
+              <Text style={styles.viewerCloseGlyph}>×</Text>
             </TouchableOpacity>
             <View style={styles.viewerCounter}>
               <Text style={styles.viewerCounterNumber}>{String(activeIndex + 1).padStart(2, '0')}</Text>
@@ -282,7 +287,7 @@ function PhotoViewer({
             keyExtractor={(item) => String(item.id)}
             renderItem={({ item }) => (
               <View style={[styles.viewerPage, { width: pageWidth, height: imageHeight }]}>
-                <Image source={item.source} style={StyleSheet.absoluteFillObject} resizeMode="contain" accessibilityLabel={item.title} />
+                <Image source={item.source} style={styles.viewerImage} resizeMode="contain" accessibilityLabel={item.title} />
                 <LinearGradient
                   colors={['rgba(18, 8, 25, 0)', 'rgba(18, 8, 25, 0.04)', 'rgba(18, 8, 25, 0.22)']}
                   locations={[0, 0.65, 1]}
@@ -314,7 +319,7 @@ function PhotoViewer({
                 accessibilityRole="button"
                 accessibilityLabel="Previous memory"
               >
-                <Feather name="arrow-left" size={17} color={activeIndex === 0 ? '#715B6D' : '#FFE9F2'} />
+                <Text style={[styles.viewerArrowGlyph, activeIndex === 0 && styles.viewerArrowGlyphDisabled]}>‹</Text>
               </TouchableOpacity>
               <View style={styles.viewerProgressTrack}>
                 <View style={[styles.viewerProgressFill, { width: `${((activeIndex + 1) / items.length) * 100}%` }]} />
@@ -326,7 +331,7 @@ function PhotoViewer({
                 accessibilityRole="button"
                 accessibilityLabel="Next memory"
               >
-                <Feather name="arrow-right" size={17} color={activeIndex === items.length - 1 ? '#715B6D' : '#FFE9F2'} />
+                <Text style={[styles.viewerArrowGlyph, activeIndex === items.length - 1 && styles.viewerArrowGlyphDisabled]}>›</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -344,7 +349,7 @@ export default function GalleryExperience() {
   const [viewer, setViewer] = useState<{ items: GalleryItem[]; initialIndex: number } | null>(null);
   const contentWidth = Math.min(screenWidth, MAX_CONTENT_WIDTH);
   const tileWidth = (contentWidth - 48) / 2;
-  const tileHeight = tileWidth * 1.42;
+  const tileHeight = tileWidth * 1.58;
 
   const filteredItems = useMemo(() => {
     if (activeFilter === 'All') return galleryItems;
@@ -598,6 +603,11 @@ const styles = StyleSheet.create({
   photoCardPressable: {
     flex: 1,
     overflow: 'hidden',
+    position: 'relative',
+  },
+  photoCardImage: {
+    width: '100%',
+    height: '100%',
   },
   photoNumber: {
     position: 'absolute',
@@ -799,6 +809,14 @@ const styles = StyleSheet.create({
   viewerIconButtonLiked: {
     backgroundColor: '#F4B0CA',
   },
+  viewerCloseGlyph: {
+    color: '#FFF7FB',
+    fontSize: 28,
+    lineHeight: 32,
+    fontWeight: '400',
+    includeFontPadding: false,
+    marginTop: -2,
+  },
   viewerCounter: {
     flexDirection: 'row',
     alignItems: 'baseline',
@@ -831,6 +849,13 @@ const styles = StyleSheet.create({
   viewerPage: {
     backgroundColor: '#17101D',
     overflow: 'hidden',
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerImage: {
+    width: '100%',
+    height: '100%',
   },
   viewerDetails: {
     flex: 1,
@@ -886,6 +911,17 @@ const styles = StyleSheet.create({
   },
   viewerNavButtonDisabled: {
     opacity: 0.45,
+  },
+  viewerArrowGlyph: {
+    color: '#FFE9F2',
+    fontSize: 27,
+    lineHeight: 30,
+    fontWeight: '500',
+    includeFontPadding: false,
+    marginTop: -2,
+  },
+  viewerArrowGlyphDisabled: {
+    color: '#715B6D',
   },
   viewerProgressTrack: {
     flex: 1,
