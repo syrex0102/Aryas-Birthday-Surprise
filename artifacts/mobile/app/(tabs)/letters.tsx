@@ -17,7 +17,7 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
 import BookmarkButton from '@/components/BookmarkButton';
@@ -53,7 +53,7 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
           </View>
         </View>
         <View style={styles.cardIcon}>
-          <Feather name="mail" size={18} color="#F4A8C3" />
+          <AppIcon name="mail" size={18} color="#F4A8C3" />
         </View>
         <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
         <Text style={styles.cardPreview} numberOfLines={2}>
@@ -114,7 +114,7 @@ function LetterModal({
                 />
               </View>
               <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <Feather name="x" size={22} color="#FF1493" />
+                <AppIcon name="x" size={22} color="#FF1493" />
               </TouchableOpacity>
             </View>
 
@@ -125,7 +125,7 @@ function LetterModal({
               persistentScrollbar
             >
               <View style={styles.modalIllustration}>
-                <Feather name="mail" size={28} color="#F4A8C3" />
+                <AppIcon name="mail" size={28} color="#F4A8C3" />
               </View>
               {letter.content.split('\n').map((line, i) => (
                 <Text
@@ -230,12 +230,12 @@ export default function LettersScreen() {
         ListHeaderComponent={
           <View style={styles.header}>
             <View style={styles.headerIcon}>
-              <Feather name="mail" size={24} color="#F4A8C3" />
+              <AppIcon name="mail" size={24} color="#F4A8C3" />
             </View>
             <Text style={styles.headerTitle}>{loveLetters.length} Love Letters</Text>
             <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
             <View style={styles.searchBox}>
-              <Feather name="search" size={17} color="#FF8CCB" />
+              <AppIcon name="search" size={17} color="#FF8CCB" />
               <TextInput
                 value={search}
                 onChangeText={setSearch}
@@ -246,7 +246,7 @@ export default function LettersScreen() {
               />
               {search.length > 0 && (
                 <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
-                  <Feather name="x-circle" size={17} color="#FF8CCB" />
+                  <AppIcon name="x-circle" size={17} color="#FF8CCB" />
                 </TouchableOpacity>
               )}
             </View>
@@ -257,7 +257,7 @@ export default function LettersScreen() {
               accessibilityRole="button"
               accessibilityLabel="Surprise me with a letter"
             >
-              <Feather name="star" size={15} color="#FFFFFF" />
+              <AppIcon name="star" size={15} color="#FFFFFF" />
               <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
             </TouchableOpacity>
             <Text style={styles.resultCount}>
@@ -268,7 +268,7 @@ export default function LettersScreen() {
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <View style={styles.emptyIcon}>
-              <Feather name="mail" size={26} color="#F4A8C3" />
+              <AppIcon name="mail" size={26} color="#F4A8C3" />
             </View>
             <Text style={styles.emptyTitle}>No letter found</Text>
             <Text style={styles.emptyText}>Try another word or let the app surprise you.</Text>

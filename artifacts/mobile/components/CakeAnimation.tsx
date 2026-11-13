@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 
@@ -144,9 +144,9 @@ const CakeTiers = React.memo(function CakeTiers() {
         ))}
         <LinearGradient colors={['#FFF0C4', '#D9A64A', '#FFF0C4']} style={styles.topTierTrim} />
         <View style={styles.topTierNameRow}>
-          <Feather name="heart" size={11} color="#C78C36" />
+          <AppIcon name="heart" size={11} color="#C78C36" />
           <Text style={styles.topTierText}>Arya</Text>
-          <Feather name="heart" size={11} color="#C78C36" />
+          <AppIcon name="heart" size={11} color="#C78C36" />
         </View>
         <Pearls width={TOP_TIER_W} bottom={4} />
       </View>
@@ -168,9 +168,9 @@ const CakeTiers = React.memo(function CakeTiers() {
           />
         ))}
         <View style={styles.bottomTierGreetingRow}>
-          <Feather name="star" size={11} color="#FFE7A2" />
+          <AppIcon name="star" size={11} color="#FFE7A2" />
           <Text style={styles.bottomTierText}>Happy Birthday</Text>
-          <Feather name="star" size={11} color="#FFE7A2" />
+          <AppIcon name="star" size={11} color="#FFE7A2" />
         </View>
         <LinearGradient
           colors={['#FFF1C4', '#D9A64A', '#FFF1C4']}

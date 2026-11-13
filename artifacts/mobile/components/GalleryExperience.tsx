@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { useLikes } from '@/context/LikesContext';
 import { galleryItems, type GalleryItem } from '@/data/gallery';
@@ -120,7 +120,7 @@ function FilterBar({
               accessibilityState={{ selected }}
               accessibilityLabel={`${filter.label}, ${counts[filter.value]} photos`}
             >
-              <Feather name={filter.icon} size={14} color={selected ? '#2B122B' : '#EFC8DC'} />
+              <AppIcon name={filter.icon} size={14} color={selected ? '#2B122B' : '#EFC8DC'} />
               <Text style={[styles.filterText, selected && styles.filterTextSelected]}>{filter.label}</Text>
               <Text style={[styles.filterCount, selected && styles.filterCountSelected]}>{counts[filter.value]}</Text>
             </TouchableOpacity>
@@ -177,7 +177,7 @@ function GalleryCard({
           <Text style={styles.photoCaption} numberOfLines={2}>{item.caption}</Text>
           <View style={styles.openStory}>
             <Text style={styles.openStoryText}>OPEN MEMORY</Text>
-            <Feather name="arrow-up-right" size={13} color="#FFE8F1" />
+            <AppIcon name="arrow-up-right" size={13} color="#FFE8F1" />
           </View>
         </View>
       </Pressable>
@@ -207,7 +207,7 @@ function EmptyFavorites({ onBrowse }: { onBrowse: () => void }) {
       <Text style={styles.emptyCopy}>Tap the heart on any photo and it will be waiting for you in this collection.</Text>
       <TouchableOpacity style={styles.browseButton} onPress={onBrowse} accessibilityRole="button">
         <Text style={styles.browseButtonText}>Browse all memories</Text>
-        <Feather name="arrow-right" size={15} color="#2B122B" />
+        <AppIcon name="arrow-right" size={15} color="#2B122B" />
       </TouchableOpacity>
     </View>
   );

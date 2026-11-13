@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { shayariList, Shayari } from '@/data/shayari';
 import BookmarkButton from '@/components/BookmarkButton';
@@ -97,7 +97,7 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
               />
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Feather name="x" size={22} color="#FF1493" />
+              <AppIcon name="x" size={22} color="#FF1493" />
             </TouchableOpacity>
           </View>
 
@@ -191,12 +191,12 @@ export default function ShayariScreen() {
         ListHeaderComponent={
           <View style={styles.header}>
             <View style={styles.headerIcon}>
-              <Feather name="book-open" size={24} color="#F4A8C3" />
+              <AppIcon name="book-open" size={24} color="#F4A8C3" />
             </View>
             <Text style={styles.headerTitle}>{shayariList.length} Shayaris</Text>
             <Text style={styles.headerSub}>Words from the heart, just for you</Text>
             <View style={styles.searchBox}>
-              <Feather name="search" size={17} color="#FF8CCB" />
+              <AppIcon name="search" size={17} color="#FF8CCB" />
               <TextInput
                 value={search}
                 onChangeText={setSearch}
@@ -207,7 +207,7 @@ export default function ShayariScreen() {
               />
               {search.length > 0 && (
                 <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
-                  <Feather name="x-circle" size={17} color="#FF8CCB" />
+                  <AppIcon name="x-circle" size={17} color="#FF8CCB" />
                 </TouchableOpacity>
               )}
             </View>
@@ -241,7 +241,7 @@ export default function ShayariScreen() {
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <View style={styles.emptyIcon}>
-              <Feather name="book-open" size={26} color="#F4A8C3" />
+              <AppIcon name="book-open" size={26} color="#F4A8C3" />
             </View>
             <Text style={styles.emptyTitle}>No shayari found</Text>
             <Text style={styles.emptyText}>Try another word or choose a different category.</Text>

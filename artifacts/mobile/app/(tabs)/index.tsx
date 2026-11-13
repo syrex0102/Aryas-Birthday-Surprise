@@ -14,7 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { Feather } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
@@ -79,13 +79,13 @@ export default function HomeScreen() {
           />
           <View style={styles.heroTextContainer}>
             <View style={styles.heroSmallRow}>
-              <Feather name="gift" size={14} color="#FFB3D9" />
+              <AppIcon name="gift" size={14} color="#FFB3D9" />
               <Text style={styles.heroSmall}>A Special Gift for</Text>
             </View>
             <Text style={styles.heroName}>Arya</Text>
             <View style={styles.heroWishRow}>
               <Text style={styles.heroWish}>Happy Birthday, My Love</Text>
-              <Feather name="heart" size={15} color="#FF69B4" />
+              <AppIcon name="heart" size={15} color="#FF69B4" />
             </View>
           </View>
         </Animated.View>
@@ -101,7 +101,7 @@ export default function HomeScreen() {
           style={styles.messageCard}
         >
           <View style={styles.messageTitleRow}>
-            <Feather name="heart" size={16} color="#FF69B4" />
+            <AppIcon name="heart" size={16} color="#FF69B4" />
             <Text style={styles.messageTitle}>To My Dearest Arya</Text>
           </View>
           <Text style={styles.messageBody}>
@@ -110,7 +110,7 @@ export default function HomeScreen() {
           </Text>
           <View style={styles.messageSignatureRow}>
             <Text style={styles.messageSignature}>— Forever Yours Anup</Text>
-            <Feather name="heart" size={14} color="#FF69B4" />
+            <AppIcon name="heart" size={14} color="#FF69B4" />
           </View>
         </LinearGradient>
 
@@ -132,8 +132,8 @@ export default function HomeScreen() {
               <Text style={styles.surpriseSubtitle}>Let the next love note find you.</Text>
             </View>
             <View style={styles.surpriseIcon}>
-              <Feather name="mail" size={28} color="#FFFFFF" />
-              <Feather name="star" size={14} color="#FFD700" style={styles.sparkleIcon} />
+              <AppIcon name="mail" size={28} color="#FFFFFF" />
+              <AppIcon name="star" size={14} color="#FFD700" style={styles.sparkleIcon} />
             </View>
           </LinearGradient>
         </TouchableOpacity>
@@ -160,7 +160,7 @@ export default function HomeScreen() {
               <Text style={styles.progressText}>{loveLetters.length} letters waiting for you.</Text>
             <View style={styles.todayArrow}>
               <Text style={styles.readTodayText}>Read it</Text>
-              <Feather name="arrow-right" size={16} color="#FF69B4" />
+              <AppIcon name="arrow-right" size={16} color="#FF69B4" />
             </View>
           </View>
         </TouchableOpacity>
@@ -169,20 +169,20 @@ export default function HomeScreen() {
         <View style={styles.hintRow}>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/letters')}>
             <LinearGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
-              <View style={styles.hintIcon}><Feather name="mail" size={18} color="#FF8CCB" /></View>
+              <View style={styles.hintIcon}><AppIcon name="mail" size={18} color="#FF8CCB" /></View>
               <Text style={styles.hintLabel}>{loveLetters.length} Love Letters</Text>
             </LinearGradient>
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/shayari')}>
             <LinearGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
-              <View style={styles.hintIcon}><Feather name="book-open" size={18} color="#FFD700" /></View>
+              <View style={styles.hintIcon}><AppIcon name="book-open" size={18} color="#FFD700" /></View>
               <Text style={styles.hintLabel}>{shayariList.length} Shayaris</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>
         <TouchableOpacity activeOpacity={0.8} style={styles.hintCardFull} onPress={() => router.push('/(tabs)/gallery')}>
           <LinearGradient colors={['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.03)']} style={styles.hintCardInner}>
-            <View style={styles.hintIcon}><Feather name="image" size={18} color="#FF8CCB" /></View>
+            <View style={styles.hintIcon}><AppIcon name="image" size={18} color="#FF8CCB" /></View>
             <Text style={styles.hintLabel}>Our Beautiful Gallery</Text>
           </LinearGradient>
         </TouchableOpacity>
@@ -191,7 +191,7 @@ export default function HomeScreen() {
         <View style={styles.divider}>
           <View style={styles.dividerLine} />
           <View style={styles.dividerIcon}>
-            <Feather name="gift" size={17} color="#FFD700" />
+            <AppIcon name="gift" size={17} color="#FFD700" />
           </View>
           <View style={styles.dividerLine} />
         </View>
@@ -199,9 +199,9 @@ export default function HomeScreen() {
         {/* Cake Section */}
         <View style={styles.section}>
           <View style={styles.cakeTitleRow}>
-            <Feather name="gift" size={18} color="#FFD700" />
+            <AppIcon name="gift" size={18} color="#FFD700" />
             <Text style={styles.sectionTitle}>Cut the Birthday Cake!</Text>
-            <Feather name="gift" size={18} color="#FFD700" />
+            <AppIcon name="gift" size={18} color="#FFD700" />
           </View>
           <Text style={styles.sectionSubtitle}>Tap below to celebrate your special day</Text>
           <CakeAnimation />

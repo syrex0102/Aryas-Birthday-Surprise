@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, StyleProp, TouchableOpacity, ViewStyle } from 'react-native';
-import { Feather, FontAwesome } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { BookmarkKind, useBookmarks } from '@/context/BookmarksContext';
 
@@ -37,11 +37,11 @@ export default function BookmarkButton({
         toggleBookmark(kind, id);
       }}
     >
-      {bookmarked ? (
-        <FontAwesome name="bookmark" size={Math.max(iconSize, 16)} color="#FF5FA5" />
-      ) : (
-        <Feather name="bookmark" size={Math.max(iconSize, 16)} color="#FFE5F1" />
-      )}
+      <AppIcon
+        name={bookmarked ? 'bookmark-filled' : 'bookmark'}
+        size={Math.max(iconSize, 16)}
+        color={bookmarked ? '#FF5FA5' : '#FFE5F1'}
+      />
     </TouchableOpacity>
   );
 }

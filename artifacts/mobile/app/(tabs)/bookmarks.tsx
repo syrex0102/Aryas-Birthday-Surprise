@@ -2,7 +2,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { LayoutChangeEvent, Modal, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather, FontAwesome } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 import { useBookmarks, BookmarkKind } from '@/context/BookmarksContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
@@ -36,13 +36,13 @@ function ReaderModal({ saved, onClose }: { saved: SavedItem; onClose: () => void
             </View>
             <BookmarkButton kind={saved.kind} id={saved.item.id} title={title} buttonStyle={styles.actionButton} />
             <TouchableOpacity onPress={onClose} style={styles.actionButton} accessibilityRole="button" accessibilityLabel="Close reader">
-              <Feather name="x" size={21} color="#FF1493" />
+              <AppIcon name="x" size={21} color="#FF1493" />
             </TouchableOpacity>
           </View>
           <ScrollView style={styles.reader} contentContainerStyle={styles.readerContent} showsVerticalScrollIndicator>
             {isLetter ? (
               <>
-                <View style={styles.readerIcon}><Feather name="mail" size={26} color="#F4A8C3" /></View>
+                <View style={styles.readerIcon}><AppIcon name="mail" size={26} color="#F4A8C3" /></View>
                 {(saved.item as LoveLetter).content.split('\n').map((line, index) => (
                   <Text key={index} style={line.trim() ? styles.letterLine : { height: 10 }}>{line}</Text>
                 ))}
@@ -97,7 +97,7 @@ export default function BookmarksScreen() {
       >
         <View style={styles.header}>
           <View style={styles.titleRow}>
-            <View style={styles.titleIcon}><FontAwesome name="bookmark" size={20} color="#F4A8C3" /></View>
+            <View style={styles.titleIcon}><AppIcon name="bookmark-filled" size={20} color="#F4A8C3" /></View>
             <Text style={styles.title}>Bookmarks</Text>
             <View style={styles.count}><Text style={styles.countText}>{total}</Text></View>
           </View>
@@ -117,7 +117,7 @@ export default function BookmarksScreen() {
 
         {total === 0 && (
           <View style={styles.empty}>
-            <View style={styles.emptyIcon}><Feather name="bookmark" size={26} color="#F4A8C3" /></View>
+            <View style={styles.emptyIcon}><AppIcon name="bookmark" size={26} color="#F4A8C3" /></View>
             <Text style={styles.emptyTitle}>No bookmarks yet</Text>
             <Text style={styles.emptyText}>Tap the bookmark icon on any letter or shayari to keep it here. Likes are collected separately in the Liked tab.</Text>
           </View>
@@ -132,7 +132,7 @@ export default function BookmarksScreen() {
                   <View style={styles.cardTop}><Text style={styles.cardNum}>LETTER #{letter.id}</Text><BookmarkButton kind="letter" id={letter.id} title={letter.title} buttonStyle={styles.cardBookmark} /></View>
                   <Text style={styles.cardTitle}>{letter.title}</Text>
                   <Text style={styles.cardPreview} numberOfLines={3}>{letter.content.split('\n').filter(Boolean).slice(0, 2).join(' ') || letter.content.slice(0, 120)}</Text>
-                  <View style={styles.readHint}><Text style={styles.readHintText}>Tap to read letter</Text><Feather name="arrow-up-right" size={14} color="#FF8CCB" /></View>
+                  <View style={styles.readHint}><Text style={styles.readHintText}>Tap to read letter</Text><AppIcon name="arrow-up-right" size={14} color="#FF8CCB" /></View>
                 </LinearGradient>
               </TouchableOpacity>
             ))}
@@ -150,7 +150,7 @@ export default function BookmarksScreen() {
                     <View style={styles.cardTop}><Text style={styles.cardNum}>SHAYARI #{item.id}</Text><View style={styles.shayariActions}><View style={[styles.categoryBadge, { backgroundColor: colors[0] }]}><Text style={styles.categoryText}>{item.category}</Text></View><BookmarkButton kind="shayari" id={item.id} title={item.title} buttonStyle={styles.cardBookmark} /></View></View>
                     <Text style={styles.cardTitle}>{item.title}</Text>
                     {item.lines.slice(0, 3).map((line, index) => <Text key={index} style={styles.poemPreview} numberOfLines={1}>{line}</Text>)}
-                    <View style={styles.readHint}><Text style={styles.readHintText}>Tap to read shayari</Text><Feather name="arrow-up-right" size={14} color="#FF8CCB" /></View>
+                    <View style={styles.readHint}><Text style={styles.readHintText}>Tap to read shayari</Text><AppIcon name="arrow-up-right" size={14} color="#FF8CCB" /></View>
                   </LinearGradient>
                 </TouchableOpacity>
               );
