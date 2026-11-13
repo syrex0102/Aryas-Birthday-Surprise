@@ -78,9 +78,15 @@ export default function HomeScreen() {
             style={styles.bannerGradient}
           />
           <View style={styles.heroTextContainer}>
-            <Text style={styles.heroSmall}>🌹 A Special Gift for</Text>
+            <View style={styles.heroSmallRow}>
+              <Feather name="gift" size={14} color="#FFB3D9" />
+              <Text style={styles.heroSmall}>A Special Gift for</Text>
+            </View>
             <Text style={styles.heroName}>Arya</Text>
-            <Text style={styles.heroWish}>Happy Birthday, My Love 💕</Text>
+            <View style={styles.heroWishRow}>
+              <Text style={styles.heroWish}>Happy Birthday, My Love</Text>
+              <Feather name="heart" size={15} color="#FF69B4" />
+            </View>
           </View>
         </Animated.View>
 
@@ -94,12 +100,18 @@ export default function HomeScreen() {
           colors={['rgba(255,20,147,0.12)', 'rgba(255,20,147,0.04)']}
           style={styles.messageCard}
         >
-          <Text style={styles.messageTitle}>To My Dearest Arya 🌹</Text>
+          <View style={styles.messageTitleRow}>
+            <Feather name="heart" size={16} color="#FF69B4" />
+            <Text style={styles.messageTitle}>To My Dearest Arya</Text>
+          </View>
           <Text style={styles.messageBody}>
             I made you a little world of words, memories, music, and love — everything my heart
             wants to say to you, Arya.
           </Text>
-          <Text style={styles.messageSignature}>— Forever Yours Anup 💕</Text>
+          <View style={styles.messageSignatureRow}>
+            <Text style={styles.messageSignature}>— Forever Yours Anup</Text>
+            <Feather name="heart" size={14} color="#FF69B4" />
+          </View>
         </LinearGradient>
 
         {/* Surprise Letter */}
@@ -157,20 +169,20 @@ export default function HomeScreen() {
         <View style={styles.hintRow}>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/letters')}>
             <LinearGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
-              <Text style={styles.hintEmoji}>💌</Text>
+              <View style={styles.hintIcon}><Feather name="mail" size={18} color="#FF8CCB" /></View>
               <Text style={styles.hintLabel}>{loveLetters.length} Love Letters</Text>
             </LinearGradient>
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/shayari')}>
             <LinearGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
-              <Text style={styles.hintEmoji}>📜</Text>
+              <View style={styles.hintIcon}><Feather name="book-open" size={18} color="#FFD700" /></View>
               <Text style={styles.hintLabel}>{shayariList.length} Shayaris</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>
         <TouchableOpacity activeOpacity={0.8} style={styles.hintCardFull} onPress={() => router.push('/(tabs)/gallery')}>
           <LinearGradient colors={['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.03)']} style={styles.hintCardInner}>
-            <Text style={styles.hintEmoji}>🖼️</Text>
+            <View style={styles.hintIcon}><Feather name="image" size={18} color="#FF8CCB" /></View>
             <Text style={styles.hintLabel}>Our Beautiful Gallery</Text>
           </LinearGradient>
         </TouchableOpacity>
@@ -178,13 +190,19 @@ export default function HomeScreen() {
         {/* Divider */}
         <View style={styles.divider}>
           <View style={styles.dividerLine} />
-          <Text style={styles.dividerText}>🎂</Text>
+          <View style={styles.dividerIcon}>
+            <Feather name="gift" size={17} color="#FFD700" />
+          </View>
           <View style={styles.dividerLine} />
         </View>
 
         {/* Cake Section */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>🎂 Cut the Birthday Cake!</Text>
+          <View style={styles.cakeTitleRow}>
+            <Feather name="gift" size={18} color="#FFD700" />
+            <Text style={styles.sectionTitle}>Cut the Birthday Cake!</Text>
+            <Feather name="gift" size={18} color="#FFD700" />
+          </View>
           <Text style={styles.sectionSubtitle}>Tap below to celebrate your special day</Text>
           <CakeAnimation />
         </View>
@@ -230,6 +248,11 @@ const styles = StyleSheet.create({
     right: 0,
     alignItems: 'center',
   },
+  heroSmallRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
   heroSmall: {
     color: '#FFB3D9',
     fontSize: 14,
@@ -245,23 +268,34 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 20,
   },
+  heroWishRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
   heroWish: {
     color: '#FFE8F0',
     fontSize: 15,
     fontWeight: '600',
-    marginTop: 4,
     letterSpacing: 0.5,
   },
   section: {
     paddingHorizontal: 20,
     marginTop: 20,
   },
+  cakeTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 4,
+  },
   sectionTitle: {
     color: '#FFD700',
     fontSize: 20,
     fontWeight: '700',
     textAlign: 'center',
-    marginBottom: 4,
   },
   sectionSubtitle: {
     color: '#CC88AA',
@@ -277,11 +311,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.25)',
   },
+  messageTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    marginBottom: 10,
+  },
   messageTitle: {
     color: '#FFD700',
     fontSize: 17,
     fontWeight: '700',
-    marginBottom: 10,
     textAlign: 'center',
   },
   messageBody: {
@@ -290,12 +330,18 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     marginBottom: 8,
   },
+  messageSignatureRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+    marginTop: 4,
+  },
   messageSignature: {
     color: '#FF69B4',
     fontSize: 15,
     fontWeight: '600',
     textAlign: 'right',
-    marginTop: 4,
   },
   surpriseCard: {
     marginHorizontal: 20,
@@ -429,9 +475,16 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: 'rgba(255,20,147,0.25)',
   },
-  dividerText: {
-    fontSize: 24,
-    marginHorizontal: 12,
+  dividerIcon: {
+    width: 34,
+    height: 34,
+    marginHorizontal: 10,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,215,0,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,215,0,0.24)',
   },
   hintRow: {
     flexDirection: 'row',
@@ -461,9 +514,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
   },
-  hintEmoji: {
-    fontSize: 28,
-    marginBottom: 4,
+  hintIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.08)',
   },
   hintLabel: {
     color: '#FFE8F0',

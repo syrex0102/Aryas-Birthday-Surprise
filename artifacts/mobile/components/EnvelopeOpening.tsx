@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Feather } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
 
 const { width } = Dimensions.get('window');
@@ -30,10 +31,10 @@ type Props = {
 type ParticleProps = {
   left: number;
   delay: number;
-  symbol: string;
+  icon: 'heart' | 'star';
 };
 
-function HeartParticle({ left, delay, symbol }: ParticleProps) {
+function HeartParticle({ left, delay, icon }: ParticleProps) {
   const progress = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -68,7 +69,7 @@ function HeartParticle({ left, delay, symbol }: ParticleProps) {
   });
 
   return (
-    <Animated.Text
+    <Animated.View
       pointerEvents="none"
       style={[
         styles.particle,
@@ -79,8 +80,8 @@ function HeartParticle({ left, delay, symbol }: ParticleProps) {
         },
       ]}
     >
-      {symbol}
-    </Animated.Text>
+      <Feather name={icon} size={18} color={icon === 'star' ? '#FFD77A' : '#FF78B8'} />
+    </Animated.View>
   );
 }
 
@@ -319,7 +320,9 @@ export default function EnvelopeOpening({
             <View style={[styles.paperRule, { width: '90%' }]} />
             <View style={[styles.paperRule, { width: '66%' }]} />
             <View style={[styles.paperRule, { width: '82%' }]} />
-            <Text style={styles.paperHeart}>💕</Text>
+            <View style={styles.paperHeart}>
+              <Feather name="heart" size={19} color="#E63E8B" />
+            </View>
           </View>
         </Animated.View>
 
@@ -355,11 +358,11 @@ export default function EnvelopeOpening({
           </Svg>
 
           <View style={styles.particles} pointerEvents="none">
-            <HeartParticle left={-52} delay={0} symbol="❤️" />
-            <HeartParticle left={-26} delay={70} symbol="💕" />
-            <HeartParticle left={0} delay={140} symbol="✨" />
-            <HeartParticle left={26} delay={210} symbol="💖" />
-            <HeartParticle left={52} delay={280} symbol="🌸" />
+            <HeartParticle left={-52} delay={0} icon="heart" />
+            <HeartParticle left={-26} delay={70} icon="heart" />
+            <HeartParticle left={0} delay={140} icon="star" />
+            <HeartParticle left={26} delay={210} icon="heart" />
+            <HeartParticle left={52} delay={280} icon="star" />
           </View>
         </LinearGradient>
 
@@ -388,7 +391,7 @@ export default function EnvelopeOpening({
             { opacity: sealOpacity, transform: [{ scale: sealScale }] },
           ]}
         >
-          <Text style={styles.sealText}>💌</Text>
+          <Feather name="mail" size={26} color="#FFF2FA" />
         </Animated.View>
       </Animated.View>
 
@@ -403,7 +406,11 @@ export default function EnvelopeOpening({
               },
             ]}
           >
-            <Text style={styles.surpriseBadgeText}>✨ A SURPRISE FOR ARYA ✨</Text>
+            <View style={styles.surpriseBadgeContent}>
+              <Feather name="star" size={12} color="#FFD77A" />
+              <Text style={styles.surpriseBadgeText}>A SURPRISE FOR ARYA</Text>
+              <Feather name="star" size={12} color="#FFD77A" />
+            </View>
           </Animated.View>
         )}
         <Text style={styles.captionNumber}>LETTER #{letterNum}</Text>
@@ -459,8 +466,7 @@ const styles = StyleSheet.create({
   },
   paperHeart: {
     marginTop: 5,
-    fontSize: 22,
-    textAlign: 'center',
+    alignItems: 'center',
   },
   envelopeBody: {
     position: 'absolute',
@@ -509,9 +515,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 0 },
     elevation: 8,
   },
-  sealText: {
-    fontSize: 30,
-  },
+
   particles: {
     position: 'absolute',
     zIndex: 8,
@@ -523,7 +527,6 @@ const styles = StyleSheet.create({
   particle: {
     position: 'absolute',
     top: 0,
-    fontSize: 18,
   },
   flap: {
     position: 'absolute',
@@ -558,6 +561,11 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 20, 147, 0.2)',
     borderWidth: 1,
     borderColor: 'rgba(255, 105, 180, 0.65)',
+  },
+  surpriseBadgeContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
   surpriseBadgeText: {
     color: '#FFD7EA',

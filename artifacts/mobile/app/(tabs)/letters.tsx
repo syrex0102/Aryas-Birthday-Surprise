@@ -250,8 +250,15 @@ export default function LettersScreen() {
                 </TouchableOpacity>
               )}
             </View>
-            <TouchableOpacity style={styles.surpriseButton} onPress={openRandomLetter} activeOpacity={0.85}>
-              <Text style={styles.surpriseButtonText}>✨ Surprise Me With a Letter</Text>
+            <TouchableOpacity
+              style={styles.surpriseButton}
+              onPress={openRandomLetter}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Surprise me with a letter"
+            >
+              <Feather name="star" size={15} color="#FFFFFF" />
+              <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
             </TouchableOpacity>
             <Text style={styles.resultCount}>
               {filteredLetters.length} {filteredLetters.length === 1 ? 'letter' : 'letters'} found
@@ -349,6 +356,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 11,
     borderRadius: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
     backgroundColor: '#FF1493',
     shadowColor: '#FF1493',
     shadowOpacity: 0.45,

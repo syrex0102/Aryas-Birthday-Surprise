@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Audio, AVPlaybackStatus } from 'expo-av';
+import { Feather } from '@expo/vector-icons';
 
 const MUSIC_FILE = require('../assets/audio/music.m4a');
 
@@ -106,7 +107,7 @@ export default function MusicPlayer() {
   return (
     <View style={styles.container}>
       <Animated.View style={[styles.disc, { transform: [{ rotate }] }]}>
-        <Text style={styles.discEmoji}>🎵</Text>
+        <Feather name="music" size={21} color="#FFE8F0" />
       </Animated.View>
 
       <View style={styles.info}>
@@ -129,12 +130,16 @@ export default function MusicPlayer() {
         style={styles.playBtn}
         disabled={playbackState === 'loading'}
         activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: playbackState === 'loading', selected: isPlaying }}
         accessibilityLabel={playbackState === 'playing' ? 'Pause Sab Tere' : 'Play Sab Tere'}
       >
         <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
-          <Text style={styles.playIcon}>
-            {playbackState === 'loading' ? '⏳' : isPlaying ? '⏸️' : '▶️'}
-          </Text>
+          {playbackState === 'loading' ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Feather name={isPlaying ? 'pause' : 'play'} size={19} color="#FFFFFF" />
+          )}
         </Animated.View>
       </TouchableOpacity>
     </View>
@@ -160,9 +165,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 20, 147, 0.3)',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  discEmoji: {
-    fontSize: 22,
   },
   info: {
     flex: 1,
