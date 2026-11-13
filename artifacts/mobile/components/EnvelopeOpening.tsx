@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 import Svg, { Path } from 'react-native-svg';
 
 const { width } = Dimensions.get('window');
@@ -80,7 +80,7 @@ function HeartParticle({ left, delay, icon }: ParticleProps) {
         },
       ]}
     >
-      <Feather name={icon} size={18} color={icon === 'star' ? '#FFD77A' : '#FF78B8'} />
+      <AppIcon name={icon} size={18} color={icon === 'star' ? '#FFD77A' : '#FF78B8'} />
     </Animated.View>
   );
 }
@@ -321,7 +321,7 @@ export default function EnvelopeOpening({
             <View style={[styles.paperRule, { width: '66%' }]} />
             <View style={[styles.paperRule, { width: '82%' }]} />
             <View style={styles.paperHeart}>
-              <Feather name="heart" size={19} color="#E63E8B" />
+              <AppIcon name="heart" size={19} color="#E63E8B" />
             </View>
           </View>
         </Animated.View>
@@ -391,7 +391,7 @@ export default function EnvelopeOpening({
             { opacity: sealOpacity, transform: [{ scale: sealScale }] },
           ]}
         >
-          <Feather name="mail" size={26} color="#FFF2FA" />
+          <AppIcon name="mail" size={26} color="#FFF2FA" />
         </Animated.View>
       </Animated.View>
 
@@ -407,9 +407,9 @@ export default function EnvelopeOpening({
             ]}
           >
             <View style={styles.surpriseBadgeContent}>
-              <Feather name="star" size={12} color="#FFD77A" />
+              <AppIcon name="star" size={12} color="#FFD77A" />
               <Text style={styles.surpriseBadgeText}>A SURPRISE FOR ARYA</Text>
-              <Feather name="star" size={12} color="#FFD77A" />
+              <AppIcon name="star" size={12} color="#FFD77A" />
             </View>
           </Animated.View>
         )}

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Audio, AVPlaybackStatus } from 'expo-av';
-import { Feather } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 
 const MUSIC_FILE = require('../assets/audio/music.m4a');
 
@@ -107,7 +107,7 @@ export default function MusicPlayer() {
   return (
     <View style={styles.container}>
       <Animated.View style={[styles.disc, { transform: [{ rotate }] }]}>
-        <Feather name="music" size={21} color="#FFE8F0" />
+        <AppIcon name="music" size={21} color="#FFE8F0" />
       </Animated.View>
 
       <View style={styles.info}>
@@ -138,7 +138,7 @@ export default function MusicPlayer() {
           {playbackState === 'loading' ? (
             <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
-            <Feather name={isPlaying ? 'pause' : 'play'} size={19} color="#FFFFFF" />
+            <AppIcon name={isPlaying ? 'pause' : 'play'} size={19} color="#FFFFFF" />
           )}
         </Animated.View>
       </TouchableOpacity>

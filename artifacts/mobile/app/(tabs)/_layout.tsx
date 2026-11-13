@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, StyleSheet, useColorScheme, View } from 'react-native';
-import { Feather, FontAwesome } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 import { BlurView } from 'expo-blur';
 import { Tabs } from 'expo-router';
 
@@ -57,7 +57,7 @@ export default function TabLayout() {
         options={{
           title: 'Home',
           tabBarIcon: ({ color, size }) => (
-            <Feather name="home" size={size} color={color} />
+            <AppIcon name="home" size={size} color={color} />
           ),
         }}
       />
@@ -66,7 +66,7 @@ export default function TabLayout() {
         options={{
           title: 'Letters',
           tabBarIcon: ({ color, size }) => (
-            <Feather name="mail" size={size} color={color} />
+            <AppIcon name="mail" size={size} color={color} />
           ),
         }}
       />
@@ -75,7 +75,7 @@ export default function TabLayout() {
         options={{
           title: 'Shayari',
           tabBarIcon: ({ color, size }) => (
-            <Feather name="book-open" size={size} color={color} />
+            <AppIcon name="book-open" size={size} color={color} />
           ),
         }}
       />
@@ -84,7 +84,7 @@ export default function TabLayout() {
         options={{
           title: 'Gallery',
           tabBarIcon: ({ color, size }) => (
-            <Feather name="image" size={size} color={color} />
+            <AppIcon name="image" size={size} color={color} />
           ),
         }}
       />
@@ -92,8 +92,9 @@ export default function TabLayout() {
         name="bookmarks"
         options={{
           title: 'Bookmarks',
+          tabBarLabel: 'Saved',
           tabBarIcon: ({ color, focused }) => (
-            <FontAwesome name={focused ? 'bookmark' : 'bookmark-o'} size={20} color={color} />
+            <AppIcon name={focused ? 'bookmark-filled' : 'bookmark'} size={20} color={color} />
           ),
         }}
       />
@@ -102,7 +103,7 @@ export default function TabLayout() {
         options={{
           title: 'Liked',
           tabBarIcon: ({ color, focused }) => (
-            <FontAwesome name={focused ? 'heart' : 'heart-o'} size={20} color={color} />
+            <AppIcon name={focused ? 'heart-filled' : 'heart'} size={20} color={color} />
           ),
         }}
       />

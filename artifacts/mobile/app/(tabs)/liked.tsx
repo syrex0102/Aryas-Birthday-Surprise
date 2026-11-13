@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather, FontAwesome } from '@expo/vector-icons';
+import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { useLikes } from '@/context/LikesContext';
 import BookmarkButton from '@/components/BookmarkButton';
@@ -81,7 +81,7 @@ function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => v
                 buttonStyle={styles.bookmarkButton}
               />
               <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <Feather name="x" size={22} color="#FF1493" />
+                <AppIcon name="x" size={22} color="#FF1493" />
               </TouchableOpacity>
             </View>
             <ScrollView
@@ -91,7 +91,7 @@ function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => v
               persistentScrollbar
             >
               <View style={styles.modalIllustration}>
-                <Feather name="mail" size={28} color="#F4A8C3" />
+                <AppIcon name="mail" size={28} color="#F4A8C3" />
               </View>
               {letter.content.split('\n').map((line, i) => (
                 <Text key={i} style={line.trim() === '' ? { height: 10 } : styles.modalContent}>{line}</Text>
@@ -131,7 +131,7 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
               buttonStyle={styles.bookmarkButton}
             />
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Feather name="x" size={22} color="#FF1493" />
+              <AppIcon name="x" size={22} color="#FF1493" />
             </TouchableOpacity>
           </View>
           <ScrollView
@@ -228,7 +228,7 @@ export default function LikedScreen() {
         <View style={styles.header}>
           <View style={styles.titleRow}>
             <View style={styles.titleBookmark}>
-              <FontAwesome name="heart" size={20} color="#F4A8C3" />
+              <AppIcon name="heart-filled" size={20} color="#F4A8C3" />
             </View>
             <Text style={styles.headerTitle}>Liked</Text>
             <View style={styles.countBadge}>
@@ -265,7 +265,7 @@ export default function LikedScreen() {
         {visibleCount === 0 && (
           <View style={styles.emptyBox}>
             <View style={styles.emptyIcon}>
-              <FontAwesome name="heart" size={24} color="#F4A8C3" />
+              <AppIcon name="heart-filled" size={24} color="#F4A8C3" />
             </View>
             <Text style={styles.emptyText}>
               {totalCount === 0
@@ -304,7 +304,7 @@ export default function LikedScreen() {
                       />
                     </View>
                     <View style={styles.cardIcon}>
-                      <Feather name="mail" size={18} color="#F4A8C3" />
+                      <AppIcon name="mail" size={18} color="#F4A8C3" />
                     </View>
                     <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
                     <Text style={styles.cardPreview} numberOfLines={3}>
@@ -332,7 +332,7 @@ export default function LikedScreen() {
                       accessibilityLabel={`Remove ${photo.title} from liked photos`}
                       hitSlop={8}
                     >
-                      <FontAwesome name="heart" size={16} color="#FF1493" />
+                      <AppIcon name="heart-filled" size={16} color="#FF1493" />
                     </TouchableOpacity>
                   </View>
                 </View>
