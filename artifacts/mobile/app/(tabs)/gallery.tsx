@@ -185,9 +185,17 @@ function useSlideshow(initial: number, autoplay: boolean) {
 
 type Slideshow = ReturnType<typeof useSlideshow>;
 
-function useEntrance(index: number) {
-  const value = useRef(new Animated.Value(0)).current;
+/**
+ * Fade-up entrance for web only. On Android's new architecture, native-driven opacity that
+ * starts at 0 can be stuck invisible after a re-render, which blanked the whole gallery.
+ */
+function useEntrance(index: number): {
+  opacity?: Animated.Value;
+  transform?: { translateY: Animated.AnimatedInterpolation<number> }[];
+} {
+  const value = useRef(new Animated.Value(USE_NATIVE ? 1 : 0)).current;
   useEffect(() => {
+    if (USE_NATIVE) return;
     Animated.timing(value, {
       toValue: 1,
       duration: 650,
@@ -196,6 +204,7 @@ function useEntrance(index: number) {
       useNativeDriver: USE_NATIVE,
     }).start();
   }, [value, index]);
+  if (USE_NATIVE) return {};
   return {
     opacity: value,
     transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [28, 0] }) }],
@@ -455,27 +464,30 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
         snapToInterval={itemW}
         decelerationRate="fast"
         contentContainerStyle={{ paddingHorizontal: sidePad - gap / 2, paddingVertical: 18 }}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: USE_NATIVE })}
+        onScroll={
+          USE_NATIVE ? undefined : Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: false })
+        }
         onMomentumScrollEnd={onScrollEnd}
         onScrollEndDrag={onScrollEnd}
         scrollEventThrottle={16}
       >
         {galleryItems.map((item, i) => {
           const inputRange = [(i - 1) * itemW, i * itemW, (i + 1) * itemW];
-          return (
-            <Animated.View
-              key={item.id}
-              style={{
+          // The 3D perspective/rotateY effect renders blank on Android's new architecture, so native uses a flat focus effect.
+          const cardStyle = USE_NATIVE
+            ? { width: itemW, alignItems: 'center' as const, opacity: i === active ? 1 : 0.6, transform: [{ scale: i === active ? 1 : 0.88 }] }
+            : {
                 width: itemW,
-                alignItems: 'center',
+                alignItems: 'center' as const,
                 opacity: scrollX.interpolate({ inputRange, outputRange: [0.5, 1, 0.5], extrapolate: 'clamp' }),
                 transform: [
                   { perspective: 900 },
                   { rotateY: scrollX.interpolate({ inputRange, outputRange: ['38deg', '0deg', '-38deg'], extrapolate: 'clamp' }) },
                   { scale: scrollX.interpolate({ inputRange, outputRange: [0.82, 1, 0.82], extrapolate: 'clamp' }) },
                 ],
-              }}
-            >
+              };
+          return (
+            <Animated.View key={item.id} style={cardStyle}>
               <Pressable
                 onPress={() => {
                   tap();
@@ -548,28 +560,17 @@ function Polaroid({
 }) {
   const entrance = useEntrance(index);
   const press = useRef(new Animated.Value(0)).current;
-  const sway = useRef(new Animated.Value(0)).current;
   const [loved, setLoved] = useState(false);
   const [burst, setBurst] = useState(0);
   const lastTap = useRef(0);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    // Web has no native driver; eight JS-driven sway loops make the page janky, so web keeps a static tilt.
-    const loop = USE_NATIVE
-      ? Animated.loop(
-          Animated.sequence([
-            Animated.timing(sway, { toValue: 1, duration: 2600 + index * 180, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-            Animated.timing(sway, { toValue: 0, duration: 2600 + index * 180, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-          ]),
-        )
-      : null;
-    loop?.start();
-    return () => {
-      loop?.stop();
+  useEffect(
+    () => () => {
       if (openTimer.current) clearTimeout(openTimer.current);
-    };
-  }, [sway, index]);
+    },
+    [],
+  );
 
   const handlePress = () => {
     const now = Date.now();
@@ -594,15 +595,10 @@ function Polaroid({
   return (
     <Animated.View
       style={{
-        opacity: entrance.opacity,
+        opacity: entrance.opacity ?? 1,
         transform: [
-          ...entrance.transform,
-          {
-            rotate: sway.interpolate({
-              inputRange: [0, 1],
-              outputRange: [`${baseTilt}deg`, `${baseTilt * -0.4}deg`],
-            }),
-          },
+          ...(entrance.transform ?? []),
+          { rotate: `${baseTilt}deg` },
           { scale: press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.95] }) },
         ],
       }}
