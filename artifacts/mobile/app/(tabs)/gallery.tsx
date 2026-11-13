@@ -20,6 +20,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { FontAwesome } from '@expo/vector-icons';
+import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import FloatingHearts from '@/components/FloatingHearts';
 import { galleryItems, GalleryItem } from '@/data/gallery';
@@ -41,6 +42,42 @@ const KEN_BURNS = [
   { x: 10, y: 10 },
   { x: -10, y: -10 },
 ];
+
+type ControlIconName = 'chevron-left' | 'chevron-right' | 'close' | 'play' | 'pause' | 'expand';
+
+const CONTROL_ICON_PATHS: Record<ControlIconName, string> = {
+  'chevron-left': 'M15 18 9 12l6-6',
+  'chevron-right': 'm9 18 6-6-6-6',
+  close: 'm18 6-12 12M6 6l12 12',
+  play: 'M8 5.5v13L18 12 8 5.5Z',
+  pause: 'M7 5h4v14H7zM13 5h4v14h-4z',
+  expand: 'M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3',
+};
+
+function GalleryControlIcon({
+  name,
+  color = '#FFFFFF',
+  size = 18,
+}: {
+  name: ControlIconName;
+  color?: string;
+  size?: number;
+}) {
+  const filled = name === 'play' || name === 'pause';
+
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        d={CONTROL_ICON_PATHS[name]}
+        fill={filled ? color : 'none'}
+        stroke={filled ? 'none' : color}
+        strokeWidth={2.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
 
 function tap() {
   if (Platform.OS !== 'web') Haptics.selectionAsync();
@@ -322,7 +359,7 @@ function FeaturedReel({
                 accessibilityRole="button"
                 accessibilityLabel={show.playing ? 'Pause slideshow' : 'Play slideshow'}
               >
-                <FontAwesome name={show.playing ? 'pause' : 'play'} size={14} color="#FFFFFF" />
+                <GalleryControlIcon name={show.playing ? 'pause' : 'play'} size={14} />
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.playBtn}
@@ -333,7 +370,7 @@ function FeaturedReel({
                 accessibilityRole="button"
                 accessibilityLabel="Open full screen slideshow"
               >
-                <FontAwesome name="expand" size={13} color="#0D0018" />
+                <GalleryControlIcon name="expand" size={13} color="#0D0018" />
                 <Text style={styles.playText}>Full screen</Text>
               </TouchableOpacity>
             </View>
@@ -469,7 +506,7 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
           accessibilityRole="button"
           accessibilityLabel="Previous memory"
         >
-          <FontAwesome name="chevron-left" size={16} color="#FFFFFF" />
+          <GalleryControlIcon name="chevron-left" size={16} />
         </TouchableOpacity>
         <View style={styles.laneDots}>
           {galleryItems.map((g, i) => (
@@ -483,7 +520,7 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
           accessibilityRole="button"
           accessibilityLabel="Next memory"
         >
-          <FontAwesome name="chevron-right" size={16} color="#FFFFFF" />
+          <GalleryControlIcon name="chevron-right" size={16} />
         </TouchableOpacity>
       </View>
     </View>
@@ -688,7 +725,7 @@ function PhotoViewer({
 
         <View style={[styles.viewerTop, { top: insets.top + 12 }]}>
           <TouchableOpacity style={styles.roundBtn} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close gallery">
-            <FontAwesome name="times" size={18} color="#fff" />
+            <GalleryControlIcon name="close" size={18} />
           </TouchableOpacity>
           <Text style={styles.counterText}>
             {show.index + 1} / {COUNT}
@@ -702,7 +739,7 @@ function PhotoViewer({
             accessibilityRole="button"
             accessibilityLabel={show.playing ? 'Pause slideshow' : 'Play slideshow'}
           >
-            <FontAwesome name={show.playing ? 'pause' : 'play'} size={16} color="#fff" />
+            <GalleryControlIcon name={show.playing ? 'pause' : 'play'} size={16} />
           </TouchableOpacity>
         </View>
 
@@ -719,7 +756,7 @@ function PhotoViewer({
           accessibilityRole="button"
           accessibilityLabel="Previous photo"
         >
-          <FontAwesome name="chevron-left" size={20} color="#fff" />
+          <GalleryControlIcon name="chevron-left" size={20} />
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.navBtn, styles.navRight]}
@@ -730,7 +767,7 @@ function PhotoViewer({
           accessibilityRole="button"
           accessibilityLabel="Next photo"
         >
-          <FontAwesome name="chevron-right" size={20} color="#fff" />
+          <GalleryControlIcon name="chevron-right" size={20} />
         </TouchableOpacity>
 
         <LinearGradient
@@ -1288,6 +1325,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
+    zIndex: 30,
+    elevation: 30,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1312,10 +1351,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
+    zIndex: 30,
+    elevation: 30,
   },
   navBtn: {
     position: 'absolute',
     top: '46%',
+    zIndex: 30,
+    elevation: 30,
     width: 44,
     height: 44,
     borderRadius: 22,
