@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Animated,
   Easing,
-  FlatList,
   Image,
   ImageSourcePropType,
   Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -26,7 +26,11 @@ import FloatingHearts from '@/components/FloatingHearts';
 
 const USE_NATIVE = Platform.OS !== 'web';
 const MAX_CONTENT_W = 520;
-const SLIDESHOW_MS = 3800;
+/** Every photo stays on screen for exactly this long, in both the featured reel and the full-screen viewer. */
+const SLIDE_MS = 4000;
+const FADE_MS = 1000;
+const THUMB = 58;
+const THUMB_GAP = 10;
 
 interface GalleryItem {
   id: number;
@@ -86,11 +90,100 @@ const galleryItems: GalleryItem[] = [
   },
 ];
 
+const COUNT = galleryItems.length;
 const TILTS = ['-2.5deg', '2deg', '1.5deg', '-1.8deg', '-1deg', '2.4deg', '1deg', '-2deg'];
+const KEN_BURNS = [
+  { x: 14, y: -8 },
+  { x: -14, y: 6 },
+  { x: 10, y: 10 },
+  { x: -10, y: -10 },
+];
 
 function tap() {
   if (Platform.OS !== 'web') Haptics.selectionAsync();
 }
+
+function wrap(i: number) {
+  return ((i % COUNT) + COUNT) % COUNT;
+}
+
+/**
+ * Crossfading slideshow engine. All slides share one fixed SLIDE_MS timer, so each
+ * photo gets identical screen time regardless of how it was reached.
+ */
+function useSlideshow(initial: number, autoplay: boolean) {
+  const [index, setIndex] = useState(initial);
+  const [playing, setPlaying] = useState(autoplay);
+  const opacities = useRef(galleryItems.map((_, i) => new Animated.Value(i === initial ? 1 : 0))).current;
+  const zooms = useRef(galleryItems.map(() => new Animated.Value(0))).current;
+  const caption = useRef(new Animated.Value(1)).current;
+  const progress = useRef(new Animated.Value(0)).current;
+  const progressValue = useRef(0);
+  const shownIndex = useRef(-1);
+  const [prevIndex, setPrevIndex] = useState(-1);
+
+  useEffect(() => {
+    const id = progress.addListener(({ value }) => {
+      progressValue.current = value;
+    });
+    return () => progress.removeListener(id);
+  }, [progress]);
+
+  useEffect(() => {
+    if (shownIndex.current === index) return;
+    setPrevIndex(shownIndex.current);
+    shownIndex.current = index;
+    zooms[index].setValue(0);
+    Animated.timing(zooms[index], {
+      toValue: 1,
+      duration: SLIDE_MS + FADE_MS * 2,
+      easing: Easing.linear,
+      useNativeDriver: USE_NATIVE,
+    }).start();
+    caption.setValue(0);
+    Animated.parallel([
+      ...opacities.map((o, i) =>
+        Animated.timing(o, {
+          toValue: i === index ? 1 : 0,
+          duration: FADE_MS,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: USE_NATIVE,
+        }),
+      ),
+      Animated.sequence([
+        Animated.delay(FADE_MS * 0.35),
+        Animated.timing(caption, { toValue: 1, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: USE_NATIVE }),
+      ]),
+    ]).start();
+  }, [index, opacities, zooms, caption]);
+
+  const lastTimedIndex = useRef(index);
+  useEffect(() => {
+    if (lastTimedIndex.current !== index) {
+      lastTimedIndex.current = index;
+      progress.setValue(0);
+      progressValue.current = 0;
+    }
+    if (!playing) return;
+    const remaining = Math.max(0, 1 - progressValue.current);
+    const anim = Animated.timing(progress, {
+      toValue: 1,
+      duration: SLIDE_MS * remaining,
+      easing: Easing.linear,
+      useNativeDriver: false,
+    });
+    anim.start(({ finished }) => {
+      if (finished) setIndex((i) => wrap(i + 1));
+    });
+    return () => anim.stop();
+  }, [index, playing, progress]);
+
+  const goTo = useCallback((next: number) => setIndex(wrap(next)), []);
+
+  return { index, prevIndex, goTo, playing, setPlaying, opacities, zooms, caption, progress };
+}
+
+type Slideshow = ReturnType<typeof useSlideshow>;
 
 function useEntrance(index: number) {
   const value = useRef(new Animated.Value(0)).current;
@@ -133,97 +226,310 @@ function HeartBurst({ trigger, size = 90 }: { trigger: number; size?: number }) 
   );
 }
 
-function FeaturedSlideshow({
+function SlideLayers({
+  show,
+  resizeMode,
+  kenBurns = true,
+}: {
+  show: Slideshow;
+  resizeMode: 'cover' | 'contain';
+  kenBurns?: boolean;
+}) {
+  return (
+    <>
+      {galleryItems.map((item, i) => {
+        if (i !== show.index && i !== show.prevIndex) return null;
+        const dir = KEN_BURNS[i % KEN_BURNS.length];
+        return (
+          <Animated.View
+            key={item.id}
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                opacity: show.opacities[i],
+                transform: kenBurns
+                  ? [
+                      { scale: show.zooms[i].interpolate({ inputRange: [0, 1], outputRange: [1.02, 1.14] }) },
+                      { translateX: show.zooms[i].interpolate({ inputRange: [0, 1], outputRange: [0, dir.x] }) },
+                      { translateY: show.zooms[i].interpolate({ inputRange: [0, 1], outputRange: [0, dir.y] }) },
+                    ]
+                  : [],
+              },
+            ]}
+          >
+            <Image source={item.source} style={styles.fill} resizeMode={resizeMode} />
+          </Animated.View>
+        );
+      })}
+    </>
+  );
+}
+
+function ProgressSegments({ show }: { show: Slideshow }) {
+  return (
+    <View style={styles.segments}>
+      {galleryItems.map((g, i) => (
+        <View key={g.id} style={styles.segmentTrack}>
+          {i < show.index && <View style={[styles.segmentFill, { width: '100%' }]} />}
+          {i === show.index && (
+            <Animated.View
+              style={[
+                styles.segmentFill,
+                { width: show.progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) },
+              ]}
+            />
+          )}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function FeaturedReel({
   width,
   onOpen,
 }: {
   width: number;
   onOpen: (index: number, autoplay: boolean) => void;
 }) {
-  const [index, setIndex] = useState(0);
-  const fade = useRef(new Animated.Value(1)).current;
-  const zoom = useRef(new Animated.Value(0)).current;
-  const height = width * 1.15;
+  const show = useSlideshow(0, true);
+  const height = width * 1.2;
+  const item = galleryItems[show.index];
+  const stripRef = useRef<ScrollView>(null);
 
   useEffect(() => {
-    zoom.setValue(0);
-    const kenBurns = Animated.timing(zoom, {
-      toValue: 1,
-      duration: SLIDESHOW_MS + 600,
-      easing: Easing.linear,
-      useNativeDriver: USE_NATIVE,
-    });
-    kenBurns.start();
-    const timer = setTimeout(() => {
-      Animated.timing(fade, { toValue: 0, duration: 450, easing: Easing.in(Easing.quad), useNativeDriver: USE_NATIVE }).start(() => {
-        setIndex((i) => (i + 1) % galleryItems.length);
-        Animated.timing(fade, { toValue: 1, duration: 650, easing: Easing.out(Easing.quad), useNativeDriver: USE_NATIVE }).start();
-      });
-    }, SLIDESHOW_MS);
-    return () => {
-      clearTimeout(timer);
-      kenBurns.stop();
-    };
-  }, [index, fade, zoom]);
+    const x = show.index * (THUMB + THUMB_GAP) - (width - THUMB) / 2;
+    stripRef.current?.scrollTo({ x: Math.max(0, x), animated: true });
+  }, [show.index, width]);
 
-  const item = galleryItems[index];
+  const captionStyle = {
+    opacity: show.caption,
+    transform: [{ translateY: show.caption.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
+  };
 
   return (
-    <Pressable
-      onPress={() => {
-        tap();
-        onOpen(index, false);
-      }}
-      accessibilityRole="imagebutton"
-      accessibilityLabel={`Featured photo: ${item.title}. Tap to view full screen.`}
-      style={[styles.featured, { width, height }]}
-    >
-      <Animated.View
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            opacity: fade,
-            transform: [{ scale: zoom.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) }],
-          },
-        ]}
-      >
-        <Image source={item.source} style={styles.fill} resizeMode="cover" />
-      </Animated.View>
-      <LinearGradient
-        colors={['rgba(13,0,24,0.55)', 'transparent', 'transparent', 'rgba(13,0,24,0.95)']}
-        locations={[0, 0.22, 0.5, 1]}
-        style={StyleSheet.absoluteFill}
-      />
-      <View style={styles.featuredTop}>
-        <View style={styles.pill}>
-          <FontAwesome name="heart" size={11} color="#FF69B4" />
-          <Text style={styles.pillText}>Memory of the moment</Text>
+    <View>
+      <View style={[styles.featured, { width, height }]}>
+        <SlideLayers show={show} resizeMode="cover" />
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(13,0,24,0.65)', 'transparent', 'transparent', 'rgba(13,0,24,0.96)']}
+          locations={[0, 0.24, 0.5, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+
+        <View style={styles.tapZones}>
+          <Pressable
+            style={styles.tapSide}
+            onPress={() => {
+              tap();
+              show.goTo(show.index - 1);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Previous photo"
+          />
+          <Pressable
+            style={styles.tapCenter}
+            onPress={() => {
+              tap();
+              onOpen(show.index, false);
+            }}
+            accessibilityRole="imagebutton"
+            accessibilityLabel={`${item.title}. Open full screen.`}
+          />
+          <Pressable
+            style={styles.tapSide}
+            onPress={() => {
+              tap();
+              show.goTo(show.index + 1);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Next photo"
+          />
         </View>
-        <TouchableOpacity
-          style={styles.playBtn}
-          onPress={() => {
-            tap();
-            onOpen(index, true);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Play slideshow"
-        >
-          <Feather name="play" size={14} color="#0D0018" />
-          <Text style={styles.playText}>Slideshow</Text>
-        </TouchableOpacity>
+
+        <View style={styles.featuredTop} pointerEvents="box-none">
+          <ProgressSegments show={show} />
+          <View style={styles.featuredTopRow} pointerEvents="box-none">
+            <View style={styles.pill}>
+              <FontAwesome name="heart" size={11} color="#FF69B4" />
+              <Text style={styles.pillText}>
+                {show.index + 1} of {COUNT}
+              </Text>
+            </View>
+            <View style={styles.topActions}>
+              <TouchableOpacity
+                style={styles.iconBtn}
+                onPress={() => {
+                  tap();
+                  show.setPlaying((p) => !p);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={show.playing ? 'Pause slideshow' : 'Play slideshow'}
+              >
+                <Feather name={show.playing ? 'pause' : 'play'} size={14} color="#FFFFFF" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.playBtn}
+                onPress={() => {
+                  tap();
+                  onOpen(show.index, true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Open full screen slideshow"
+              >
+                <Feather name="maximize-2" size={13} color="#0D0018" />
+                <Text style={styles.playText}>Full screen</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+
+        <Animated.View pointerEvents="none" style={[styles.featuredBottom, captionStyle]}>
+          <Text style={styles.featuredKicker}>Memory No. {String(show.index + 1).padStart(2, '0')}</Text>
+          <Text style={styles.featuredTitle}>{item.title}</Text>
+          <Text style={styles.featuredCaption} numberOfLines={3}>
+            {item.caption}
+          </Text>
+        </Animated.View>
       </View>
-      <Animated.View style={[styles.featuredBottom, { opacity: fade }]}>
-        <Text style={styles.featuredTitle}>{item.title}</Text>
-        <Text style={styles.featuredCaption} numberOfLines={2}>
-          {item.caption}
-        </Text>
-        <View style={styles.dots}>
+
+      <ScrollView
+        ref={stripRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={[styles.strip, { width }]}
+        contentContainerStyle={styles.stripContent}
+      >
+        {galleryItems.map((g, i) => {
+          const active = i === show.index;
+          return (
+            <Pressable
+              key={g.id}
+              onPress={() => {
+                tap();
+                show.goTo(i);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Show ${g.title}`}
+              accessibilityState={{ selected: active }}
+              style={[styles.thumb, active && styles.thumbActive]}
+            >
+              <Image source={g.source} style={styles.fill} resizeMode="cover" />
+              {!active && <View style={styles.thumbDim} />}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
+function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) => void }) {
+  const cardW = Math.min(width * 0.62, 260);
+  const gap = 14;
+  const itemW = cardW + gap;
+  const sidePad = (width - cardW) / 2;
+  const scrollX = useRef(new Animated.Value(0)).current;
+  const scrollRef = useRef<ScrollView>(null);
+  const [active, setActive] = useState(0);
+
+  const scrollTo = (i: number) => {
+    const target = Math.max(0, Math.min(COUNT - 1, i));
+    scrollRef.current?.scrollTo({ x: target * itemW, animated: true });
+    setActive(target);
+  };
+
+  const onScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const i = Math.round(e.nativeEvent.contentOffset.x / itemW);
+    setActive(Math.max(0, Math.min(COUNT - 1, i)));
+  };
+
+  return (
+    <View style={{ width }}>
+      <Animated.ScrollView
+        ref={scrollRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        snapToInterval={itemW}
+        decelerationRate="fast"
+        contentContainerStyle={{ paddingHorizontal: sidePad - gap / 2, paddingVertical: 18 }}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: USE_NATIVE })}
+        onMomentumScrollEnd={onScrollEnd}
+        onScrollEndDrag={onScrollEnd}
+        scrollEventThrottle={16}
+      >
+        {galleryItems.map((item, i) => {
+          const inputRange = [(i - 1) * itemW, i * itemW, (i + 1) * itemW];
+          return (
+            <Animated.View
+              key={item.id}
+              style={{
+                width: itemW,
+                alignItems: 'center',
+                opacity: scrollX.interpolate({ inputRange, outputRange: [0.5, 1, 0.5], extrapolate: 'clamp' }),
+                transform: [
+                  { perspective: 900 },
+                  { rotateY: scrollX.interpolate({ inputRange, outputRange: ['38deg', '0deg', '-38deg'], extrapolate: 'clamp' }) },
+                  { scale: scrollX.interpolate({ inputRange, outputRange: [0.82, 1, 0.82], extrapolate: 'clamp' }) },
+                ],
+              }}
+            >
+              <Pressable
+                onPress={() => {
+                  tap();
+                  if (i === active) onOpen(i);
+                  else scrollTo(i);
+                }}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={item.title}
+                style={[styles.laneCard, { width: cardW, height: cardW * 1.32 }]}
+              >
+                <Image source={item.source} style={styles.fill} resizeMode="cover" />
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={['transparent', 'rgba(13,0,24,0.9)']}
+                  locations={[0.55, 1]}
+                  style={StyleSheet.absoluteFill}
+                />
+                <View style={styles.laneCaption} pointerEvents="none">
+                  <Text style={styles.laneTitle} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                </View>
+              </Pressable>
+            </Animated.View>
+          );
+        })}
+      </Animated.ScrollView>
+
+      <View style={styles.laneControls}>
+        <TouchableOpacity
+          style={[styles.laneArrow, active === 0 && styles.disabled]}
+          disabled={active === 0}
+          onPress={() => scrollTo(active - 1)}
+          accessibilityRole="button"
+          accessibilityLabel="Previous memory"
+        >
+          <Feather name="chevron-left" size={20} color="#FFFFFF" />
+        </TouchableOpacity>
+        <View style={styles.laneDots}>
           {galleryItems.map((g, i) => (
-            <View key={g.id} style={[styles.dot, i === index && styles.dotActive]} />
+            <View key={g.id} style={[styles.laneDot, i === active && styles.laneDotActive]} />
           ))}
         </View>
-      </Animated.View>
-    </Pressable>
+        <TouchableOpacity
+          style={[styles.laneArrow, active === COUNT - 1 && styles.disabled]}
+          disabled={active === COUNT - 1}
+          onPress={() => scrollTo(active + 1)}
+          accessibilityRole="button"
+          accessibilityLabel="Next memory"
+        >
+          <Feather name="chevron-right" size={20} color="#FFFFFF" />
+        </TouchableOpacity>
+      </View>
+    </View>
   );
 }
 
@@ -242,14 +548,28 @@ function Polaroid({
 }) {
   const entrance = useEntrance(index);
   const press = useRef(new Animated.Value(0)).current;
+  const sway = useRef(new Animated.Value(0)).current;
   const [loved, setLoved] = useState(false);
   const [burst, setBurst] = useState(0);
   const lastTap = useRef(0);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => () => {
-    if (openTimer.current) clearTimeout(openTimer.current);
-  }, []);
+  useEffect(() => {
+    // Web has no native driver; eight JS-driven sway loops make the page janky, so web keeps a static tilt.
+    const loop = USE_NATIVE
+      ? Animated.loop(
+          Animated.sequence([
+            Animated.timing(sway, { toValue: 1, duration: 2600 + index * 180, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            Animated.timing(sway, { toValue: 0, duration: 2600 + index * 180, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+          ]),
+        )
+      : null;
+    loop?.start();
+    return () => {
+      loop?.stop();
+      if (openTimer.current) clearTimeout(openTimer.current);
+    };
+  }, [sway, index]);
 
   const handlePress = () => {
     const now = Date.now();
@@ -269,19 +589,23 @@ function Polaroid({
     Animated.spring(press, { toValue: to, friction: 6, tension: 120, useNativeDriver: USE_NATIVE }).start();
 
   const photoH = (width - 16) * (tall ? 1.35 : 1);
+  const baseTilt = parseFloat(TILTS[index % TILTS.length]);
 
   return (
     <Animated.View
-      style={[
-        entrance,
-        {
-          transform: [
-            ...entrance.transform,
-            { rotate: TILTS[index % TILTS.length] },
-            { scale: press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.96] }) },
-          ],
-        },
-      ]}
+      style={{
+        opacity: entrance.opacity,
+        transform: [
+          ...entrance.transform,
+          {
+            rotate: sway.interpolate({
+              inputRange: [0, 1],
+              outputRange: [`${baseTilt}deg`, `${baseTilt * -0.4}deg`],
+            }),
+          },
+          { scale: press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.95] }) },
+        ],
+      }}
     >
       <Pressable
         onPress={handlePress}
@@ -304,8 +628,8 @@ function Polaroid({
             hitSlop={10}
             onPress={() => {
               tap();
-              setLoved((l) => !l);
               if (!loved) setBurst((b) => b + 1);
+              setLoved((l) => !l);
             }}
             accessibilityRole="button"
             accessibilityLabel={loved ? 'Unlove photo' : 'Love photo'}
@@ -320,7 +644,7 @@ function Polaroid({
 
 function PhotoViewer({
   startIndex,
-  autoplay: initialAutoplay,
+  autoplay,
   onClose,
 }: {
   startIndex: number;
@@ -329,41 +653,30 @@ function PhotoViewer({
 }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const listRef = useRef<FlatList<GalleryItem>>(null);
-  const [index, setIndex] = useState(startIndex);
-  const [autoplay, setAutoplay] = useState(initialAutoplay);
+  const show = useSlideshow(startIndex, autoplay);
   const [burst, setBurst] = useState(0);
   const lastTap = useRef(0);
-  const progress = useRef(new Animated.Value(0)).current;
+  const drag = useRef(new Animated.Value(0)).current;
+  const showRef = useRef(show);
+  showRef.current = show;
 
-  const goTo = useCallback(
-    (next: number) => {
-      const target = (next + galleryItems.length) % galleryItems.length;
-      listRef.current?.scrollToIndex({ index: target, animated: true });
-      setIndex(target);
-    },
-    [],
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy),
+        onPanResponderMove: (_, g) => drag.setValue(g.dx),
+        onPanResponderRelease: (_, g) => {
+          const s = showRef.current;
+          if (g.dx < -50) s.goTo(s.index + 1);
+          else if (g.dx > 50) s.goTo(s.index - 1);
+          Animated.spring(drag, { toValue: 0, friction: 7, useNativeDriver: USE_NATIVE }).start();
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(drag, { toValue: 0, friction: 7, useNativeDriver: USE_NATIVE }).start();
+        },
+      }),
+    [drag],
   );
-
-  useEffect(() => {
-    progress.setValue(0);
-    if (!autoplay) return;
-    const anim = Animated.timing(progress, {
-      toValue: 1,
-      duration: SLIDESHOW_MS,
-      easing: Easing.linear,
-      useNativeDriver: false,
-    });
-    anim.start(({ finished }) => {
-      if (finished) goTo(index + 1);
-    });
-    return () => anim.stop();
-  }, [autoplay, index, goTo, progress]);
-
-  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const next = Math.round(e.nativeEvent.contentOffset.x / width);
-    if (next !== index && next >= 0 && next < galleryItems.length) setIndex(next);
-  };
 
   const handleImageTap = () => {
     const now = Date.now();
@@ -376,32 +689,34 @@ function PhotoViewer({
     }
   };
 
-  const current = galleryItems[index];
+  const current = galleryItems[show.index];
+  const photoW = Math.min(width - 24, 720);
+  const photoH = height * 0.62;
 
   return (
     <Modal visible animationType="fade" transparent onRequestClose={onClose} statusBarTranslucent>
       <StatusBar barStyle="light-content" />
       <View style={styles.viewerBg}>
-        <Image source={current.source} style={[StyleSheet.absoluteFill, styles.viewerBlur]} blurRadius={30} resizeMode="cover" />
+        <View style={[StyleSheet.absoluteFill, styles.viewerBlurWrap]}>
+          {galleryItems.map((item, i) => (
+            <Animated.View key={item.id} style={[StyleSheet.absoluteFill, { opacity: show.opacities[i] }]}>
+              <Image source={item.source} style={styles.fill} blurRadius={30} resizeMode="cover" />
+            </Animated.View>
+          ))}
+        </View>
         <View style={[StyleSheet.absoluteFill, styles.viewerDim]} />
+        <FloatingHearts count={8} />
 
-        <FlatList
-          ref={listRef}
-          data={galleryItems}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          initialScrollIndex={startIndex}
-          getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
-          keyExtractor={(item) => item.id.toString()}
-          onScroll={onScroll}
-          scrollEventThrottle={32}
-          renderItem={({ item }) => (
-            <Pressable onPress={handleImageTap} style={[styles.center, { width, height }]} accessibilityLabel={item.title}>
-              <Image source={item.source} style={{ width: width - 24, height: height * 0.66 }} resizeMode="contain" />
-            </Pressable>
-          )}
-        />
+        <Animated.View
+          {...pan.panHandlers}
+          style={[StyleSheet.absoluteFill, styles.center, { transform: [{ translateX: Animated.multiply(drag, 0.35) }] }]}
+        >
+          <Pressable onPress={handleImageTap} accessibilityLabel={`${current.title}. Double tap to send love.`}>
+            <View style={[styles.viewerFrame, { width: photoW, height: photoH }]}>
+              <SlideLayers show={show} resizeMode="contain" kenBurns />
+            </View>
+          </Pressable>
+        </Animated.View>
         <HeartBurst trigger={burst} size={120} />
 
         <View style={[styles.viewerTop, { top: insets.top + 12 }]}>
@@ -409,41 +724,45 @@ function PhotoViewer({
             <Feather name="x" size={20} color="#fff" />
           </TouchableOpacity>
           <Text style={styles.counterText}>
-            {index + 1} / {galleryItems.length}
+            {show.index + 1} / {COUNT}
           </Text>
           <TouchableOpacity
             style={styles.roundBtn}
             onPress={() => {
               tap();
-              setAutoplay((a) => !a);
+              show.setPlaying((p) => !p);
             }}
             accessibilityRole="button"
-            accessibilityLabel={autoplay ? 'Pause slideshow' : 'Play slideshow'}
+            accessibilityLabel={show.playing ? 'Pause slideshow' : 'Play slideshow'}
           >
-            <Feather name={autoplay ? 'pause' : 'play'} size={18} color="#fff" />
+            <Feather name={show.playing ? 'pause' : 'play'} size={18} color="#fff" />
           </TouchableOpacity>
         </View>
 
-        <View style={[styles.progressRow, { top: insets.top + 64 }]}>
-          {galleryItems.map((g, i) => (
-            <View key={g.id} style={styles.progressTrack}>
-              {i < index && <View style={[styles.progressFill, { width: '100%' }]} />}
-              {i === index && (
-                <Animated.View
-                  style={[
-                    styles.progressFill,
-                    { width: autoplay ? progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) : '100%' },
-                  ]}
-                />
-              )}
-            </View>
-          ))}
+        <View style={[styles.viewerProgress, { top: insets.top + 64 }]}>
+          <ProgressSegments show={show} />
         </View>
 
-        <TouchableOpacity style={[styles.navBtn, styles.navLeft]} onPress={() => goTo(index - 1)} accessibilityLabel="Previous photo">
+        <TouchableOpacity
+          style={[styles.navBtn, styles.navLeft]}
+          onPress={() => {
+            tap();
+            show.goTo(show.index - 1);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Previous photo"
+        >
           <Feather name="chevron-left" size={26} color="#fff" />
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.navBtn, styles.navRight]} onPress={() => goTo(index + 1)} accessibilityLabel="Next photo">
+        <TouchableOpacity
+          style={[styles.navBtn, styles.navRight]}
+          onPress={() => {
+            tap();
+            show.goTo(show.index + 1);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Next photo"
+        >
           <Feather name="chevron-right" size={26} color="#fff" />
         </TouchableOpacity>
 
@@ -452,12 +771,32 @@ function PhotoViewer({
           colors={['transparent', 'rgba(13,0,24,0.96)']}
           style={[styles.captionBox, { paddingBottom: insets.bottom + 28 }]}
         >
-          <Text style={styles.captionTitle}>{current.title}</Text>
-          <Text style={styles.captionText}>{current.caption}</Text>
-          <Text style={styles.captionHint}>Double tap to send love</Text>
+          <Animated.View
+            style={{
+              alignItems: 'center',
+              opacity: show.caption,
+              transform: [{ translateY: show.caption.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
+            }}
+          >
+            <Text style={styles.captionTitle}>{current.title}</Text>
+            <Text style={styles.captionText}>{current.caption}</Text>
+          </Animated.View>
+          <Text style={styles.captionHint}>Swipe to browse, double tap to send love</Text>
         </LinearGradient>
       </View>
     </Modal>
+  );
+}
+
+function SectionLabel({ children }: { children: string }) {
+  return (
+    <View style={styles.sectionLabelRow}>
+      <View style={styles.sectionLine} />
+      <FontAwesome name="heart" size={10} color="#FF69B4" />
+      <Text style={styles.sectionLabel}>{children}</Text>
+      <FontAwesome name="heart" size={10} color="#FF69B4" />
+      <View style={styles.sectionLine} />
+    </View>
   );
 }
 
@@ -482,8 +821,8 @@ export default function GalleryScreen() {
   useEffect(() => {
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(halo, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
-        Animated.timing(halo, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
+        Animated.timing(halo, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
+        Animated.timing(halo, { toValue: 0, duration: 1800, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
       ]),
     );
     loop.start();
@@ -511,7 +850,7 @@ export default function GalleryScreen() {
           <View style={styles.statsRow}>
             <View style={styles.stat}>
               <Feather name="image" size={12} color="#FFD700" />
-              <Text style={styles.statText}>{galleryItems.length} memories</Text>
+              <Text style={styles.statText}>{COUNT} memories</Text>
             </View>
             <View style={styles.stat}>
               <FontAwesome name="heart" size={11} color="#FF69B4" />
@@ -526,8 +865,9 @@ export default function GalleryScreen() {
             style={[
               styles.halo,
               {
+                height: contentW * 1.2 + 8,
                 opacity: halo.interpolate({ inputRange: [0, 1], outputRange: [0.35, 0.9] }),
-                transform: [{ scale: halo.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1.03] }) }],
+                transform: [{ scale: halo.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1.02] }) }],
               },
             ]}
           >
@@ -538,15 +878,13 @@ export default function GalleryScreen() {
               style={styles.haloFill}
             />
           </Animated.View>
-          <FeaturedSlideshow width={contentW} onOpen={(index, autoplay) => setViewer({ index, autoplay })} />
+          <FeaturedReel width={contentW} onOpen={(index, autoplay) => setViewer({ index, autoplay })} />
         </View>
 
-        <View style={styles.sectionLabelRow}>
-          <View style={styles.sectionLine} />
-          <Text style={styles.sectionLabel}>Our little moments</Text>
-          <View style={styles.sectionLine} />
-        </View>
+        <SectionLabel>Memory lane</SectionLabel>
+        <MemoryLane width={contentW} onOpen={(index) => setViewer({ index, autoplay: false })} />
 
+        <SectionLabel>Our little moments</SectionLabel>
         <View style={[styles.masonry, { width: contentW }]}>
           {columns.map((col, c) => (
             <View key={c} style={[styles.column, c === 1 && styles.columnOffset]}>
@@ -581,9 +919,7 @@ export default function GalleryScreen() {
         </LinearGradient>
       </ScrollView>
 
-      {viewer && (
-        <PhotoViewer startIndex={viewer.index} autoplay={viewer.autoplay} onClose={() => setViewer(null)} />
-      )}
+      {viewer && <PhotoViewer startIndex={viewer.index} autoplay={viewer.autoplay} onClose={() => setViewer(null)} />}
     </View>
   );
 }
@@ -605,6 +941,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  disabled: {
+    opacity: 0.35,
+  },
   header: {
     alignItems: 'center',
     marginBottom: 20,
@@ -617,10 +956,14 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     color: '#FFD700',
-    fontSize: 32,
+    fontSize: 34,
     fontWeight: '800',
     letterSpacing: 0.5,
     marginTop: 6,
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    textShadowColor: 'rgba(255,20,147,0.6)',
+    textShadowRadius: 16,
+    textShadowOffset: { width: 0, height: 0 },
   },
   headerSub: {
     color: '#CC88AA',
@@ -654,7 +997,6 @@ const styles = StyleSheet.create({
     top: -4,
     left: -4,
     right: -4,
-    bottom: -4,
     borderRadius: 30,
     overflow: 'hidden',
   },
@@ -673,14 +1015,42 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     elevation: 12,
   },
+  tapZones: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: 'row',
+  },
+  tapSide: {
+    flex: 1,
+  },
+  tapCenter: {
+    flex: 2,
+  },
   featuredTop: {
     position: 'absolute',
-    top: 14,
+    top: 12,
     left: 14,
     right: 14,
+    gap: 12,
+  },
+  featuredTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  segments: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  segmentTrack: {
+    flex: 1,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+    overflow: 'hidden',
+  },
+  segmentFill: {
+    height: '100%',
+    backgroundColor: '#FF69B4',
   },
   pill: {
     flexDirection: 'row',
@@ -697,12 +1067,25 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.5,
   },
+  topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  iconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(13,0,24,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   playBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 16,
     backgroundColor: '#FFD700',
   },
@@ -715,40 +1098,58 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 18,
     right: 18,
-    bottom: 18,
+    bottom: 20,
+  },
+  featuredKicker: {
+    color: '#FFD700',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 2,
+    textTransform: 'uppercase',
   },
   featuredTitle: {
     color: '#FFFFFF',
-    fontSize: 24,
+    fontSize: 26,
     fontWeight: '800',
+    marginTop: 4,
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
   },
   featuredCaption: {
     color: '#FFD6EA',
     fontSize: 14,
     lineHeight: 20,
-    marginTop: 4,
+    marginTop: 6,
   },
-  dots: {
-    flexDirection: 'row',
-    gap: 5,
-    marginTop: 12,
+  strip: {
+    marginTop: 14,
   },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(255,255,255,0.35)',
+  stripContent: {
+    gap: THUMB_GAP,
+    paddingVertical: 4,
+    paddingHorizontal: 2,
   },
-  dotActive: {
-    width: 18,
-    backgroundColor: '#FF69B4',
+  thumb: {
+    width: THUMB,
+    height: THUMB,
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  thumbActive: {
+    borderColor: '#FF69B4',
+    transform: [{ scale: 1.06 }],
+  },
+  thumbDim: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(13,0,24,0.45)',
   },
   sectionLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     marginTop: 30,
-    marginBottom: 18,
+    marginBottom: 14,
     alignSelf: 'stretch',
   },
   sectionLine: {
@@ -763,9 +1164,64 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5,
     textTransform: 'uppercase',
   },
+  laneCard: {
+    borderRadius: 22,
+    overflow: 'hidden',
+    backgroundColor: '#1A002A',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,215,0,0.4)',
+    shadowColor: '#FF1493',
+    shadowOpacity: 0.5,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 10,
+  },
+  laneCaption: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 14,
+  },
+  laneTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '800',
+    fontStyle: 'italic',
+  },
+  laneControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+  },
+  laneArrow: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  laneDots: {
+    flexDirection: 'row',
+    gap: 5,
+  },
+  laneDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.3)',
+  },
+  laneDotActive: {
+    width: 18,
+    backgroundColor: '#FFD700',
+  },
   masonry: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    marginTop: 6,
   },
   column: {
     gap: 22,
@@ -847,13 +1303,15 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#000',
   },
-  viewerBlur: {
-    width: '100%',
-    height: '100%',
+  viewerBlurWrap: {
     opacity: 0.55,
   },
   viewerDim: {
     backgroundColor: 'rgba(13,0,24,0.6)',
+  },
+  viewerFrame: {
+    overflow: 'hidden',
+    borderRadius: 18,
   },
   viewerTop: {
     position: 'absolute',
@@ -877,23 +1335,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 1,
   },
-  progressRow: {
+  viewerProgress: {
     position: 'absolute',
     left: 16,
     right: 16,
-    flexDirection: 'row',
-    gap: 4,
-  },
-  progressTrack: {
-    flex: 1,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.25)',
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: '#FF69B4',
   },
   navBtn: {
     position: 'absolute',

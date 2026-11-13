@@ -13,32 +13,61 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 
 const { width: SCREEN_W } = Dimensions.get('window');
-const CAKE_W = Math.min(SCREEN_W * 0.72, 280);
-const HALF_W = CAKE_W / 2;
-const TOP_TIER_W = CAKE_W * 0.66;
-const TOP_TIER_H = 72;
-const BOTTOM_TIER_H = 92;
-const PLATE_H = 14;
-const CAKE_H = TOP_TIER_H + BOTTOM_TIER_H + PLATE_H;
-const CANDLE_AREA_H = 58;
-const STAGE_W = CAKE_W + 60;
-const STAGE_H = CAKE_H + CANDLE_AREA_H + 90;
-const CAKE_TOP = STAGE_H - CAKE_H - 10;
-const CAKE_CENTER_Y = CAKE_TOP + CAKE_H / 2;
 const USE_NATIVE = Platform.OS !== 'web';
+
+const CAKE_W = Math.min(SCREEN_W * 0.74, 290);
+const TOP_TIER_W = CAKE_W * 0.66;
+const TOP_TIER_L = (CAKE_W - TOP_TIER_W) / 2;
+const TOP_TIER_H = 74;
+const BOTTOM_TIER_W = CAKE_W - 12;
+const BOTTOM_TIER_H = 96;
+const TIERS_H = TOP_TIER_H + BOTTOM_TIER_H;
+const PLATE_H = 16;
+const CANDLE_AREA_H = 66;
+const HEADROOM = 120;
+const SLICE_DROP = 54;
+const STAGE_W = CAKE_W + 70;
+const STAGE_H = HEADROOM + CANDLE_AREA_H + TIERS_H + PLATE_H + SLICE_DROP + 26;
+const CAKE_TOP = HEADROOM + CANDLE_AREA_H;
+const CAKE_LEFT = (STAGE_W - CAKE_W) / 2;
+const CUT_A = CAKE_W * 0.4;
+const CUT_B = CAKE_W * 0.6;
+const KNIFE_W = 20;
+const KNIFE_H = 152;
+const BURST_X = STAGE_W / 2;
+const BURST_Y = CAKE_TOP + 24;
 
 const CONFETTI_COLORS = ['#FF1493', '#FFD700', '#FF69B4', '#FFFFFF', '#B388FF', '#FF8A80', '#FFB6D9'];
 const SPRINKLES = [
-  { x: 0.12, y: 0.62, c: '#FFD700', r: 12 },
-  { x: 0.26, y: 0.78, c: '#FFFFFF', r: -20 },
-  { x: 0.4, y: 0.66, c: '#B388FF', r: 35 },
-  { x: 0.6, y: 0.8, c: '#FFD700', r: -10 },
-  { x: 0.74, y: 0.64, c: '#FFFFFF', r: 25 },
-  { x: 0.88, y: 0.76, c: '#B388FF', r: -30 },
+  { x: 0.12, y: 0.6, c: '#FFD700', r: 12 },
+  { x: 0.24, y: 0.74, c: '#FFFFFF', r: -20 },
+  { x: 0.36, y: 0.62, c: '#B388FF', r: 35 },
+  { x: 0.64, y: 0.76, c: '#FFD700', r: -10 },
+  { x: 0.76, y: 0.62, c: '#FFFFFF', r: 25 },
+  { x: 0.88, y: 0.74, c: '#B388FF', r: -30 },
 ];
 const DRIPS = [0.08, 0.2, 0.33, 0.47, 0.6, 0.74, 0.87];
+const SPARKLE_SPOTS = [
+  { x: 0.06, y: 0.42, s: 14, c: '#FFD700' },
+  { x: 0.94, y: 0.38, s: 12, c: '#FFB6D9' },
+  { x: 0.14, y: 0.24, s: 10, c: '#FFFFFF' },
+  { x: 0.86, y: 0.2, s: 15, c: '#FFD700' },
+  { x: 0.02, y: 0.68, s: 11, c: '#FF69B4' },
+  { x: 0.98, y: 0.64, s: 13, c: '#FFFFFF' },
+  { x: 0.3, y: 0.12, s: 9, c: '#FFB6D9' },
+  { x: 0.7, y: 0.1, s: 11, c: '#FFFFFF' },
+  { x: 0.08, y: 0.86, s: 9, c: '#FFD700' },
+  { x: 0.92, y: 0.84, s: 10, c: '#FF69B4' },
+];
+const FIREWORKS = [
+  { x: 0.18, y: 0.2, color: '#FFD700', delay: 0 },
+  { x: 0.82, y: 0.16, color: '#FF69B4', delay: 260 },
+  { x: 0.5, y: 0.05, color: '#FFFFFF', delay: 520 },
+];
+const FIREWORK_RAYS = 12;
+const MESSAGE_WORDS = ['Happy', 'Birthday,', 'my', 'Arya!'];
 
-type Phase = 'idle' | 'cutting' | 'done';
+type Phase = 'idle' | 'wishing' | 'cutting' | 'done';
 
 interface Particle {
   id: number;
@@ -48,8 +77,9 @@ interface Particle {
   fall: number;
   spin: number;
   color: string;
-  heart: boolean;
+  kind: 'rect' | 'heart' | 'star';
   size: number;
+  duration: number;
 }
 
 interface RisingHeart {
@@ -63,31 +93,64 @@ interface RisingHeart {
   delay: number;
 }
 
-function haptic(kind: 'light' | 'success') {
+function haptic(kind: 'light' | 'medium' | 'success') {
   if (Platform.OS === 'web') return;
   if (kind === 'light') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  else if (kind === 'medium') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   else Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 }
 
-function CakeBody() {
+function timing(
+  value: Animated.Value,
+  toValue: number,
+  duration: number,
+  easing: (t: number) => number = Easing.inOut(Easing.cubic),
+) {
+  return Animated.timing(value, { toValue, duration, easing, useNativeDriver: USE_NATIVE });
+}
+
+function Scallops({ width, color, top }: { width: number; color: string; top: number }) {
+  const count = Math.floor(width / 13);
   return (
-    <View style={styles.cakeBody}>
-      {/* Top tier */}
+    <View style={[styles.scallopRow, { top, width }]}>
+      {Array.from({ length: count }, (_, i) => (
+        <View key={i} style={[styles.scallop, { backgroundColor: color }]} />
+      ))}
+    </View>
+  );
+}
+
+function Pearls({ width, bottom }: { width: number; bottom: number }) {
+  const count = Math.floor(width / 11);
+  return (
+    <View style={[styles.pearlRow, { bottom, width }]}>
+      {Array.from({ length: count }, (_, i) => (
+        <View key={i} style={styles.pearl} />
+      ))}
+    </View>
+  );
+}
+
+const CakeTiers = React.memo(function CakeTiers() {
+  return (
+    <View style={styles.tiers}>
       <View style={[styles.tier, styles.topTier]}>
-        <LinearGradient colors={['#FFC6E2', '#FF9FCB']} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={['#FFD3E8', '#FFA6CF', '#FF8DC0']} style={StyleSheet.absoluteFill} />
         <View style={styles.frosting} />
+        <Scallops width={TOP_TIER_W} color="#FFF4F9" top={6} />
         {DRIPS.slice(1, 6).map((x, i) => (
-          <View key={i} style={[styles.drip, { left: `${x * 100}%`, height: 10 + (i % 3) * 6 }]} />
+          <View key={i} style={[styles.drip, { left: `${x * 100}%`, height: 14 + (i % 3) * 7 }]} />
         ))}
         <Text style={styles.topTierText}>Arya</Text>
+        <Pearls width={TOP_TIER_W} bottom={3} />
       </View>
 
-      {/* Bottom tier */}
       <View style={[styles.tier, styles.bottomTier]}>
-        <LinearGradient colors={['#FF5FAE', '#E0287F']} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={['#FF6FB5', '#F0388F', '#C9166D']} style={StyleSheet.absoluteFill} />
         <View style={styles.frosting} />
+        <Scallops width={BOTTOM_TIER_W} color="#FFF4F9" top={6} />
         {DRIPS.map((x, i) => (
-          <View key={i} style={[styles.drip, { left: `${x * 100}%`, height: 12 + ((i * 2) % 3) * 7 }]} />
+          <View key={i} style={[styles.drip, { left: `${x * 100}%`, height: 16 + ((i * 2) % 3) * 8 }]} />
         ))}
         {SPRINKLES.map((s, i) => (
           <View
@@ -99,30 +162,63 @@ function CakeBody() {
           />
         ))}
         <Text style={styles.bottomTierText}>Happy Birthday</Text>
+        <LinearGradient
+          colors={['#FFE8A3', '#E8B04B', '#FFE8A3']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={styles.ribbon}
+        />
+        <Pearls width={BOTTOM_TIER_W} bottom={2} />
       </View>
+    </View>
+  );
+});
 
-      {/* Plate */}
-      <LinearGradient colors={['#FFE29A', '#E8B04B']} style={styles.plate} />
+function CutFace({ edge }: { edge: 'left' | 'right' }) {
+  return (
+    <View style={[styles.cutFace, edge === 'left' ? { left: 0 } : { right: 0 }]}>
+      <View style={[styles.cutLayer, { top: 12, height: TOP_TIER_H - 14 }]}>
+        <View style={styles.sponge} />
+        <View style={styles.jam} />
+        <View style={styles.cream} />
+        <View style={styles.sponge} />
+      </View>
+      <View style={[styles.cutLayer, { top: TOP_TIER_H + 12, height: BOTTOM_TIER_H - 16 }]}>
+        <View style={styles.sponge} />
+        <View style={styles.jam} />
+        <View style={styles.cream} />
+        <View style={styles.sponge} />
+        <View style={styles.jam} />
+        <View style={styles.sponge} />
+      </View>
     </View>
   );
 }
 
-function CutFace({ side }: { side: 'left' | 'right' }) {
+function CakePiece({
+  start,
+  end,
+  edges,
+  reveal,
+  style,
+}: {
+  start: number;
+  end: number;
+  edges: ('left' | 'right')[];
+  reveal: Animated.Value;
+  style?: object;
+}) {
   return (
-    <View style={[styles.cutFace, side === 'left' ? { right: 0 } : { left: 0 }]}>
-      <View style={[styles.cutLayer, { top: 0, height: TOP_TIER_H, left: side === 'left' ? 0 : undefined }]}>
-        <View style={styles.sponge} />
-        <View style={styles.jam} />
-        <View style={styles.sponge} />
+    <Animated.View style={[styles.piece, { left: CAKE_LEFT + start, width: end - start }, style]}>
+      <View style={[styles.pieceInner, { left: -start }]}>
+        <CakeTiers />
       </View>
-      <View style={[styles.cutLayer, { top: TOP_TIER_H, height: BOTTOM_TIER_H }]}>
-        <View style={styles.sponge} />
-        <View style={styles.jam} />
-        <View style={styles.sponge} />
-        <View style={styles.jam} />
-        <View style={styles.sponge} />
-      </View>
-    </View>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: reveal }]}>
+        {edges.map((e) => (
+          <CutFace key={e} edge={e} />
+        ))}
+      </Animated.View>
+    </Animated.View>
   );
 }
 
@@ -130,10 +226,14 @@ function Candle({
   flicker,
   flameOut,
   smoke,
+  bend,
+  stripe,
 }: {
   flicker: Animated.Value;
   flameOut: Animated.Value;
   smoke: Animated.Value;
+  bend: Animated.Value;
+  stripe: string;
 }) {
   const flameScale = Animated.multiply(flicker, flameOut);
   return (
@@ -142,37 +242,137 @@ function Candle({
         style={[
           styles.smoke,
           {
-            opacity: smoke.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0, 0.55, 0] }),
+            opacity: smoke.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0, 0.6, 0] }),
             transform: [
-              { translateY: smoke.interpolate({ inputRange: [0, 1], outputRange: [0, -44] }) },
-              { translateX: smoke.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 5, -3] }) },
-              { scale: smoke.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1.8] }) },
+              { translateY: smoke.interpolate({ inputRange: [0, 1], outputRange: [0, -56] }) },
+              { translateX: smoke.interpolate({ inputRange: [0, 0.35, 0.7, 1], outputRange: [0, 6, -4, 3] }) },
+              { scale: smoke.interpolate({ inputRange: [0, 1], outputRange: [0.4, 2.2] }) },
             ],
           },
         ]}
       />
-      <Animated.View style={[styles.flameGlow, { opacity: flameOut, transform: [{ scale: flameScale }] }]} />
-      <Animated.View style={[styles.flame, { opacity: flameOut, transform: [{ scaleY: flameScale }, { scaleX: flameOut }] }]}>
+      <Animated.View
+        style={[
+          styles.flameGlow,
+          {
+            opacity: Animated.multiply(flameOut, flicker.interpolate({ inputRange: [0.8, 1.1], outputRange: [0.6, 1] })),
+            transform: [{ scale: flameScale }],
+          },
+        ]}
+      />
+      <Animated.View
+        style={[
+          styles.flame,
+          {
+            opacity: flameOut,
+            transform: [
+              { translateX: bend.interpolate({ inputRange: [0, 1], outputRange: [0, -3] }) },
+              { rotate: bend.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-32deg'] }) },
+              { scaleY: flameScale },
+              { scaleX: flameOut },
+            ],
+          },
+        ]}
+      >
+        <LinearGradient colors={['#FFF59D', '#FFB300', '#FF6F00']} style={styles.flameFill} />
         <View style={styles.flameCore} />
       </Animated.View>
       <View style={styles.wick} />
-      <LinearGradient colors={['#FFFFFF', '#FFD1E8']} style={styles.candleStick}>
-        <View style={styles.candleStripe} />
-        <View style={[styles.candleStripe, { top: 14 }]} />
+      <LinearGradient colors={['#FFFFFF', '#FFE3F1']} style={styles.candleStick}>
+        {[2, 12, 22].map((t) => (
+          <View key={t} style={[styles.candleStripe, { top: t, backgroundColor: stripe }]} />
+        ))}
       </LinearGradient>
     </View>
   );
 }
 
-function Knife() {
+function Knife({ gleam }: { gleam: Animated.Value }) {
   return (
     <View style={styles.knife}>
-      <View style={styles.knifeHandle}>
+      <LinearGradient colors={['#A0522D', '#6D3517']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.knifeHandle}>
         <View style={styles.rivet} />
         <View style={[styles.rivet, { marginTop: 10 }]} />
+      </LinearGradient>
+      <LinearGradient colors={['#FFE8A3', '#C9A04B']} style={styles.knifeBolster} />
+      <View style={styles.knifeBladeWrap}>
+        <LinearGradient
+          colors={['#FFFFFF', '#C9D3DF', '#EEF2F7']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <Animated.View
+          style={[
+            styles.knifeGleam,
+            { transform: [{ translateY: gleam.interpolate({ inputRange: [0, 1], outputRange: [-40, 110] }) }, { rotate: '-30deg' }] },
+          ]}
+        />
       </View>
-      <View style={styles.knifeBolster} />
-      <LinearGradient colors={['#FFFFFF', '#C9D3DF', '#EEF2F7']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.knifeBlade} />
+    </View>
+  );
+}
+
+function Sparkle({ spot, index }: { spot: (typeof SPARKLE_SPOTS)[number]; index: number }) {
+  const twinkle = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(index * 170),
+        timing(twinkle, 1, 900 + (index % 4) * 220, Easing.inOut(Easing.sin)),
+        timing(twinkle, 0, 900 + (index % 3) * 260, Easing.inOut(Easing.sin)),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [twinkle, index]);
+  return (
+    <Animated.Text
+      pointerEvents="none"
+      style={[
+        styles.sparkle,
+        {
+          left: spot.x * STAGE_W - spot.s / 2,
+          top: spot.y * (CAKE_TOP + TIERS_H) + 20,
+          fontSize: spot.s,
+          color: spot.c,
+          opacity: twinkle.interpolate({ inputRange: [0, 1], outputRange: [0.15, 1] }),
+          transform: [
+            { scale: twinkle.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1.25] }) },
+            { rotate: twinkle.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '90deg'] }) },
+          ],
+        },
+      ]}
+    >
+      {'\u2726'}
+    </Animated.Text>
+  );
+}
+
+function Firework({ progress, x, y, color }: { progress: Animated.Value; x: number; y: number; color: string }) {
+  return (
+    <View pointerEvents="none" style={[styles.fireworkOrigin, { left: x * STAGE_W, top: y * STAGE_H + 40 }]}>
+      {Array.from({ length: FIREWORK_RAYS }, (_, i) => {
+        const angle = (i / FIREWORK_RAYS) * Math.PI * 2;
+        const r = 44;
+        return (
+          <Animated.View
+            key={i}
+            style={[
+              styles.fireworkDot,
+              {
+                backgroundColor: color,
+                opacity: progress.interpolate({ inputRange: [0, 0.1, 0.7, 1], outputRange: [0, 1, 0.8, 0] }),
+                transform: [
+                  { translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [0, Math.cos(angle) * r] }) },
+                  { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [0, Math.sin(angle) * r + 10] }) },
+                  { scale: progress.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0.4, 1.2, 0.3] }) },
+                ],
+              },
+            ]}
+          />
+        );
+      })}
     </View>
   );
 }
@@ -188,108 +388,133 @@ export default function CakeAnimation() {
   const flickers = useRef([0, 1, 2].map(() => new Animated.Value(1))).current;
   const flameOuts = useRef([0, 1, 2].map(() => new Animated.Value(1))).current;
   const smokes = useRef([0, 1, 2].map(() => new Animated.Value(0))).current;
+  const bend = useRef(new Animated.Value(0)).current;
   const candlesOpacity = useRef(new Animated.Value(1)).current;
-  const knife = useRef(new Animated.Value(0)).current;
-  const knifeSlice = useRef(new Animated.Value(0)).current;
-  const knifeExit = useRef(new Animated.Value(0)).current;
-  const cutLine = useRef(new Animated.Value(0)).current;
-  const split = useRef(new Animated.Value(0)).current;
+  const wish = useRef(new Animated.Value(0)).current;
+  const knifeX = useRef(new Animated.Value(STAGE_W + 40)).current;
+  const knifeY = useRef(new Animated.Value(CAKE_TOP - 80)).current;
+  const knifeRot = useRef(new Animated.Value(1)).current;
+  const knifeOpacity = useRef(new Animated.Value(0)).current;
+  const gleam = useRef(new Animated.Value(0)).current;
+  const cutA = useRef(new Animated.Value(0)).current;
+  const cutB = useRef(new Animated.Value(0)).current;
+  const separate = useRef(new Animated.Value(0)).current;
+  const slice = useRef(new Animated.Value(0)).current;
   const flash = useRef(new Animated.Value(0)).current;
-  const message = useRef(new Animated.Value(0)).current;
+  const ring = useRef(new Animated.Value(0)).current;
+  const fireworks = useRef(FIREWORKS.map(() => new Animated.Value(0))).current;
+  const words = useRef(MESSAGE_WORDS.map(() => new Animated.Value(0))).current;
+  const subMessage = useRef(new Animated.Value(0)).current;
   const buttonOpacity = useRef(new Animated.Value(1)).current;
+
+  const floatLoop = useRef<Animated.CompositeAnimation | null>(null);
   const heartLoops = useRef<Animated.CompositeAnimation[]>([]);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const mounted = useRef(true);
+
+  const startFloat = useCallback(() => {
+    floatLoop.current?.stop();
+    floatLoop.current = Animated.loop(
+      Animated.sequence([
+        timing(float, 1, 2000, Easing.inOut(Easing.sin)),
+        timing(float, 0, 2000, Easing.inOut(Easing.sin)),
+      ]),
+    );
+    floatLoop.current.start();
+  }, [float]);
 
   useEffect(() => {
+    mounted.current = true;
     const loops: Animated.CompositeAnimation[] = [
       Animated.loop(
         Animated.sequence([
-          Animated.timing(float, { toValue: 1, duration: 1900, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
-          Animated.timing(float, { toValue: 0, duration: 1900, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
+          timing(glow, 1, 2400, Easing.inOut(Easing.sin)),
+          timing(glow, 0, 2400, Easing.inOut(Easing.sin)),
         ]),
       ),
       Animated.loop(
         Animated.sequence([
-          Animated.timing(glow, { toValue: 1, duration: 2200, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
-          Animated.timing(glow, { toValue: 0, duration: 2200, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
-        ]),
-      ),
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(buttonPulse, { toValue: 1, duration: 1100, easing: Easing.inOut(Easing.quad), useNativeDriver: USE_NATIVE }),
-          Animated.timing(buttonPulse, { toValue: 0, duration: 1100, easing: Easing.inOut(Easing.quad), useNativeDriver: USE_NATIVE }),
+          timing(buttonPulse, 1, 1200, Easing.inOut(Easing.quad)),
+          timing(buttonPulse, 0, 1200, Easing.inOut(Easing.quad)),
         ]),
       ),
       ...flickers.map((f, i) =>
         Animated.loop(
           Animated.sequence([
             Animated.delay(i * 130),
-            Animated.timing(f, { toValue: 0.82, duration: 260 + i * 40, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
-            Animated.timing(f, { toValue: 1.08, duration: 320 + i * 30, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
-            Animated.timing(f, { toValue: 0.92, duration: 240, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
-            Animated.timing(f, { toValue: 1, duration: 280, easing: Easing.inOut(Easing.sin), useNativeDriver: USE_NATIVE }),
+            timing(f, 0.84, 260 + i * 40, Easing.inOut(Easing.sin)),
+            timing(f, 1.08, 320 + i * 30, Easing.inOut(Easing.sin)),
+            timing(f, 0.93, 240, Easing.inOut(Easing.sin)),
+            timing(f, 1, 280, Easing.inOut(Easing.sin)),
           ]),
         ),
       ),
     ];
     loops.forEach((l) => l.start());
+    startFloat();
     const pendingTimers = timers.current;
-    const pendingHearts = heartLoops.current;
     return () => {
+      mounted.current = false;
       loops.forEach((l) => l.stop());
-      pendingHearts.forEach((l) => l.stop());
+      floatLoop.current?.stop();
+      heartLoops.current.forEach((l) => l.stop());
       pendingTimers.forEach(clearTimeout);
     };
-  }, [float, glow, buttonPulse, flickers]);
+  }, [glow, buttonPulse, flickers, startFloat]);
+
+  const later = useCallback((fn: () => void, ms: number) => {
+    timers.current.push(
+      setTimeout(() => {
+        if (mounted.current) fn();
+      }, ms),
+    );
+  }, []);
 
   const burstConfetti = useCallback(() => {
-    const next: Particle[] = Array.from({ length: 44 }, (_, i) => {
-      const angle = (i / 44) * Math.PI * 2 + Math.random() * 0.3;
-      const power = 70 + Math.random() * 110;
+    const count = 56;
+    const next: Particle[] = Array.from({ length: count }, (_, i) => {
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.3;
+      const power = 80 + Math.random() * 120;
       return {
         id: Date.now() + i,
         progress: new Animated.Value(0),
         dx: Math.cos(angle) * power,
-        peak: -(60 + Math.random() * 120) + Math.sin(angle) * 30,
-        fall: 90 + Math.random() * 120,
+        peak: -(70 + Math.random() * 130) + Math.sin(angle) * 30,
+        fall: 110 + Math.random() * 140,
         spin: (Math.random() > 0.5 ? 1 : -1) * (180 + Math.random() * 540),
         color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-        heart: i % 4 === 0,
+        kind: i % 5 === 0 ? 'heart' : i % 7 === 0 ? 'star' : 'rect',
         size: 7 + Math.random() * 7,
+        duration: 1900 + Math.random() * 900,
       };
     });
     setParticles(next);
     Animated.stagger(
-      8,
-      next.map((p) =>
-        Animated.timing(p.progress, {
-          toValue: 1,
-          duration: 1700 + Math.random() * 700,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: USE_NATIVE,
-        }),
-      ),
-    ).start(() => setParticles([]));
+      6,
+      next.map((p) => timing(p.progress, 1, p.duration, Easing.out(Easing.quad))),
+    ).start(({ finished }) => {
+      if (finished && mounted.current) setParticles([]);
+    });
   }, []);
 
   const startRisingHearts = useCallback(() => {
-    const next: RisingHeart[] = Array.from({ length: 9 }, (_, i) => ({
+    const next: RisingHeart[] = Array.from({ length: 10 }, (_, i) => ({
       id: i,
       progress: new Animated.Value(0),
-      x: (i / 8 - 0.5) * CAKE_W * 0.9,
+      x: (i / 9 - 0.5) * CAKE_W,
       sway: 8 + Math.random() * 14,
       size: 14 + Math.random() * 14,
       color: i % 3 === 0 ? '#FFD700' : i % 2 === 0 ? '#FF69B4' : '#FF1493',
-      duration: 3200 + Math.random() * 1800,
-      delay: i * 380,
+      duration: 3400 + Math.random() * 1800,
+      delay: i * 340,
     }));
     setHearts(next);
     heartLoops.current = next.map((h) => {
       const loop = Animated.loop(
         Animated.sequence([
           Animated.delay(h.delay),
-          Animated.timing(h.progress, { toValue: 1, duration: h.duration, easing: Easing.out(Easing.sin), useNativeDriver: USE_NATIVE }),
-          Animated.timing(h.progress, { toValue: 0, duration: 0, useNativeDriver: USE_NATIVE }),
+          timing(h.progress, 1, h.duration, Easing.out(Easing.sin)),
+          timing(h.progress, 0, 0),
         ]),
       );
       loop.start();
@@ -297,54 +522,104 @@ export default function CakeAnimation() {
     });
   }, []);
 
+  const celebrate = useCallback(() => {
+    haptic('success');
+    burstConfetti();
+    ring.setValue(0);
+    fireworks.forEach((f) => f.setValue(0));
+
+    Animated.parallel([
+      Animated.spring(separate, { toValue: 1, friction: 6, tension: 50, useNativeDriver: USE_NATIVE }),
+      Animated.sequence([
+        Animated.delay(120),
+        Animated.spring(slice, { toValue: 1, friction: 7, tension: 40, useNativeDriver: USE_NATIVE }),
+      ]),
+      Animated.sequence([
+        timing(flash, 1, 160, Easing.out(Easing.quad)),
+        timing(flash, 0, 900, Easing.out(Easing.quad)),
+      ]),
+      timing(ring, 1, 1100, Easing.out(Easing.cubic)),
+      ...fireworks.map((f, i) =>
+        Animated.sequence([Animated.delay(300 + FIREWORKS[i].delay), timing(f, 1, 1300, Easing.out(Easing.cubic))]),
+      ),
+    ]).start();
+
+    later(() => {
+      setPhase('done');
+      startRisingHearts();
+      Animated.sequence([
+        Animated.stagger(
+          160,
+          words.map((w) => Animated.spring(w, { toValue: 1, friction: 6, tension: 80, useNativeDriver: USE_NATIVE })),
+        ),
+        timing(subMessage, 1, 600, Easing.out(Easing.cubic)),
+      ]).start();
+    }, 650);
+  }, [burstConfetti, ring, fireworks, separate, slice, flash, later, startRisingHearts, words, subMessage]);
+
   const handleCut = useCallback(() => {
     if (phase !== 'idle') return;
-    setPhase('cutting');
+    setPhase('wishing');
     haptic('light');
 
-    Animated.timing(buttonOpacity, { toValue: 0, duration: 250, useNativeDriver: USE_NATIVE }).start();
+    floatLoop.current?.stop();
+    timing(float, 0, 400).start();
+    timing(buttonOpacity, 0, 300).start();
 
-    const blowOut = Animated.stagger(
-      140,
-      flameOuts.map((f, i) =>
-        Animated.parallel([
-          Animated.timing(f, { toValue: 0, duration: 320, easing: Easing.in(Easing.quad), useNativeDriver: USE_NATIVE }),
-          Animated.timing(smokes[i], { toValue: 1, duration: 1300, easing: Easing.out(Easing.quad), useNativeDriver: USE_NATIVE }),
-        ]),
+    const blowOut = Animated.parallel([
+      timing(bend, 1, 420, Easing.out(Easing.quad)),
+      Animated.stagger(
+        160,
+        flameOuts.map((f, i) =>
+          Animated.parallel([
+            timing(f, 0, 360, Easing.in(Easing.quad)),
+            timing(smokes[i], 1, 1500, Easing.out(Easing.quad)),
+          ]),
+        ),
       ),
-    );
+    ]);
+
+    const knifeCut = (cut: Animated.Value) =>
+      Animated.parallel([
+        timing(knifeY, CAKE_TOP + TIERS_H - 2, 680, Easing.inOut(Easing.cubic)),
+        timing(cut, 1, 680, Easing.inOut(Easing.cubic)),
+      ]);
 
     Animated.sequence([
+      timing(wish, 1, 600, Easing.out(Easing.cubic)),
+      Animated.delay(1500),
       blowOut,
-      Animated.timing(candlesOpacity, { toValue: 0, duration: 380, easing: Easing.inOut(Easing.quad), useNativeDriver: USE_NATIVE }),
-      Animated.timing(knife, { toValue: 1, duration: 760, easing: Easing.out(Easing.cubic), useNativeDriver: USE_NATIVE }),
-      Animated.delay(160),
+      Animated.delay(250),
       Animated.parallel([
-        Animated.timing(knifeSlice, { toValue: 1, duration: 560, easing: Easing.inOut(Easing.cubic), useNativeDriver: USE_NATIVE }),
-        Animated.timing(cutLine, { toValue: 1, duration: 560, easing: Easing.inOut(Easing.cubic), useNativeDriver: USE_NATIVE }),
+        timing(wish, 0, 500),
+        timing(candlesOpacity, 0, 500, Easing.inOut(Easing.quad)),
+        timing(knifeOpacity, 1, 400),
+        timing(knifeX, CAKE_LEFT + CUT_A, 900, Easing.out(Easing.cubic)),
+        timing(knifeY, CAKE_TOP - 8, 900, Easing.out(Easing.cubic)),
+        timing(knifeRot, 0, 900, Easing.out(Easing.back(1.4))),
       ]),
-    ]).start(() => {
-      haptic('success');
-      burstConfetti();
-
+      timing(gleam, 1, 520, Easing.inOut(Easing.quad)),
+      knifeCut(cutA),
       Animated.parallel([
-        Animated.timing(knifeExit, { toValue: 1, duration: 520, easing: Easing.in(Easing.cubic), useNativeDriver: USE_NATIVE }),
-        Animated.spring(split, { toValue: 1, friction: 5, tension: 60, useNativeDriver: USE_NATIVE }),
-        Animated.sequence([
-          Animated.timing(flash, { toValue: 1, duration: 140, useNativeDriver: USE_NATIVE }),
-          Animated.timing(flash, { toValue: 0, duration: 700, easing: Easing.out(Easing.quad), useNativeDriver: USE_NATIVE }),
-        ]),
+        timing(knifeY, CAKE_TOP - 16, 480, Easing.inOut(Easing.cubic)),
+        timing(knifeX, CAKE_LEFT + CUT_B, 520, Easing.inOut(Easing.cubic)),
+      ]),
+      knifeCut(cutB),
+      Animated.delay(120),
+    ]).start(({ finished }) => {
+      if (!finished || !mounted.current) return;
+      Animated.parallel([
+        timing(knifeX, STAGE_W + 60, 700, Easing.in(Easing.cubic)),
+        timing(knifeY, CAKE_TOP - 140, 700, Easing.in(Easing.cubic)),
+        timing(knifeRot, -1, 700, Easing.in(Easing.cubic)),
+        timing(knifeOpacity, 0, 700, Easing.in(Easing.quad)),
       ]).start();
-
-      timers.current.push(
-        setTimeout(() => {
-          setPhase('done');
-          startRisingHearts();
-          Animated.spring(message, { toValue: 1, friction: 6, tension: 70, useNativeDriver: USE_NATIVE }).start();
-        }, 450),
-      );
+      celebrate();
     });
-  }, [phase, buttonOpacity, flameOuts, smokes, candlesOpacity, knife, knifeSlice, cutLine, knifeExit, split, flash, message, burstConfetti, startRisingHearts]);
+
+    later(() => setPhase('cutting'), 2100);
+    later(() => haptic('medium'), 4500);
+  }, [phase, float, buttonOpacity, bend, flameOuts, smokes, knifeY, knifeX, knifeRot, knifeOpacity, wish, candlesOpacity, gleam, cutA, cutB, later, celebrate]);
 
   const handleReset = useCallback(() => {
     haptic('light');
@@ -353,67 +628,89 @@ export default function CakeAnimation() {
     setHearts([]);
     setParticles([]);
     Animated.parallel([
-      Animated.timing(message, { toValue: 0, duration: 250, useNativeDriver: USE_NATIVE }),
-      Animated.spring(split, { toValue: 0, friction: 7, tension: 50, useNativeDriver: USE_NATIVE }),
-      Animated.timing(cutLine, { toValue: 0, duration: 300, useNativeDriver: USE_NATIVE }),
+      ...words.map((w) => timing(w, 0, 250)),
+      timing(subMessage, 0, 250),
+      Animated.spring(slice, { toValue: 0, friction: 8, tension: 50, useNativeDriver: USE_NATIVE }),
+      Animated.sequence([
+        Animated.delay(200),
+        Animated.spring(separate, { toValue: 0, friction: 8, tension: 50, useNativeDriver: USE_NATIVE }),
+      ]),
+      timing(cutA, 0, 400),
+      timing(cutB, 0, 400),
     ]).start(() => {
-      [knife, knifeSlice, knifeExit, ...smokes].forEach((v) => v.setValue(0));
+      if (!mounted.current) return;
+      [gleam, bend, ring, ...smokes, ...fireworks].forEach((v) => v.setValue(0));
+      knifeX.setValue(STAGE_W + 40);
+      knifeY.setValue(CAKE_TOP - 80);
+      knifeRot.setValue(1);
+      knifeOpacity.setValue(0);
       flameOuts.forEach((f) => f.setValue(0));
       setPhase('idle');
+      startFloat();
       Animated.parallel([
-        Animated.timing(candlesOpacity, { toValue: 1, duration: 400, useNativeDriver: USE_NATIVE }),
-        Animated.timing(buttonOpacity, { toValue: 1, duration: 400, useNativeDriver: USE_NATIVE }),
+        timing(candlesOpacity, 1, 450),
+        timing(buttonOpacity, 1, 450),
         Animated.stagger(
-          120,
+          140,
           flameOuts.map((f) => Animated.spring(f, { toValue: 1, friction: 4, useNativeDriver: USE_NATIVE })),
         ),
       ]).start();
     });
-  }, [message, split, cutLine, knife, knifeSlice, knifeExit, smokes, flameOuts, candlesOpacity, buttonOpacity]);
+  }, [words, subMessage, slice, separate, cutA, cutB, gleam, bend, ring, smokes, fireworks, knifeX, knifeY, knifeRot, knifeOpacity, flameOuts, startFloat, candlesOpacity, buttonOpacity]);
 
-  const floatY = float.interpolate({ inputRange: [0, 1], outputRange: [0, -6] });
-  const leftX = split.interpolate({ inputRange: [0, 1], outputRange: [0, -18] });
-  const rightX = split.interpolate({ inputRange: [0, 1], outputRange: [0, 18] });
-  const leftRot = split.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-4deg'] });
-  const rightRot = split.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '4deg'] });
+  const floatY = float.interpolate({ inputRange: [0, 1], outputRange: [0, -7] });
+  const knifeRotate = knifeRot.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-40deg', '0deg', '36deg'] });
+  const busy = phase === 'wishing' || phase === 'cutting';
 
-  const knifeTranslateX = knife.interpolate({ inputRange: [0, 1], outputRange: [120, 0] });
-  const knifeTranslateY = Animated.add(
-    Animated.add(
-      knife.interpolate({ inputRange: [0, 1], outputRange: [-80, 0] }),
-      knifeSlice.interpolate({ inputRange: [0, 1], outputRange: [0, CAKE_H * 0.72] }),
-    ),
-    knifeExit.interpolate({ inputRange: [0, 1], outputRange: [0, -CAKE_H * 1.4] }),
-  );
-  const knifeRotate = knife.interpolate({ inputRange: [0, 1], outputRange: ['32deg', '0deg'] });
-  const knifeOpacity = Animated.multiply(
-    knife.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 1, 1] }),
-    knifeExit.interpolate({ inputRange: [0, 0.6, 1], outputRange: [1, 1, 0] }),
-  );
-
-  const isCutting = phase !== 'idle';
+  const cutLineStyle = (cut: Animated.Value, x: number) => ({
+    left: CAKE_LEFT + x - 1.5,
+    opacity: Animated.multiply(cut, separate.interpolate({ inputRange: [0, 0.3], outputRange: [1, 0], extrapolate: 'clamp' })),
+    transform: [
+      { translateY: cut.interpolate({ inputRange: [0, 1], outputRange: [-TIERS_H / 2, 0] }) },
+      { scaleY: cut },
+    ],
+  });
 
   return (
     <View style={styles.container}>
       <View style={styles.stage}>
-        {/* Glow */}
         <Animated.View
           pointerEvents="none"
           style={[
             styles.glow,
             {
               opacity: Animated.add(
-                glow.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }),
-                flash.interpolate({ inputRange: [0, 1], outputRange: [0, 0.8] }),
+                glow.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }),
+                flash.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
               ),
               transform: [
-                { scale: glow.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1.12] }) },
+                { scale: Animated.add(glow.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1.1] }), flash.interpolate({ inputRange: [0, 1], outputRange: [0, 0.25] })) },
               ],
             },
           ]}
         />
 
-        {/* Rising hearts */}
+        {SPARKLE_SPOTS.map((spot, i) => (
+          <Sparkle key={i} spot={spot} index={i} />
+        ))}
+
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.wishBox,
+            {
+              opacity: wish,
+              transform: [
+                { translateY: wish.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) },
+                { scale: wish.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) },
+              ],
+            },
+          ]}
+        >
+          <Text style={styles.wishText}>Close your eyes, my love...</Text>
+          <Text style={styles.wishSub}>and make a wish</Text>
+        </Animated.View>
+
         {hearts.map((h) => (
           <Animated.Text
             key={h.id}
@@ -427,7 +724,7 @@ export default function CakeAnimation() {
                 opacity: h.progress.interpolate({ inputRange: [0, 0.15, 0.75, 1], outputRange: [0, 1, 0.9, 0] }),
                 transform: [
                   { translateX: h.progress.interpolate({ inputRange: [0, 0.25, 0.5, 0.75, 1], outputRange: [0, h.sway, 0, -h.sway, 0] }) },
-                  { translateY: h.progress.interpolate({ inputRange: [0, 1], outputRange: [0, -STAGE_H * 0.85] }) },
+                  { translateY: h.progress.interpolate({ inputRange: [0, 1], outputRange: [0, -CAKE_TOP * 0.95] }) },
                   { scale: h.progress.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0.4, 1, 0.8] }) },
                 ],
               },
@@ -437,68 +734,110 @@ export default function CakeAnimation() {
           </Animated.Text>
         ))}
 
-        {/* Cake with candles, floating */}
-        <Animated.View style={[styles.cakeGroup, { transform: [{ translateY: floatY }] }]}>
+        <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateY: floatY }] }]}>
           <Animated.View style={[styles.candlesRow, { opacity: candlesOpacity }]}>
             {flickers.map((f, i) => (
-              <Candle key={i} flicker={f} flameOut={flameOuts[i]} smoke={smokes[i]} />
+              <Candle
+                key={i}
+                flicker={f}
+                flameOut={flameOuts[i]}
+                smoke={smokes[i]}
+                bend={bend}
+                stripe={i === 1 ? '#FFD700' : '#FF69B4'}
+              />
             ))}
           </Animated.View>
 
-          <View style={styles.cakeHalves}>
-            <Animated.View style={[styles.half, { transform: [{ translateX: leftX }, { rotate: leftRot }] }]}>
-              <View style={[styles.halfInner, { left: 0 }]}>
-                <CakeBody />
-              </View>
-              <Animated.View style={{ opacity: split, ...StyleSheet.absoluteFillObject }}>
-                <CutFace side="left" />
-              </Animated.View>
-            </Animated.View>
-            <Animated.View style={[styles.half, { transform: [{ translateX: rightX }, { rotate: rightRot }] }]}>
-              <View style={[styles.halfInner, { left: -HALF_W }]}>
-                <CakeBody />
-              </View>
-              <Animated.View style={{ opacity: split, ...StyleSheet.absoluteFillObject }}>
-                <CutFace side="right" />
-              </Animated.View>
-            </Animated.View>
+          <LinearGradient colors={['#FFF1C4', '#E8B04B', '#C98F2E']} style={styles.plate}>
+            <View style={styles.plateShine} />
+          </LinearGradient>
 
-            {/* Glowing slice line */}
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                styles.cutLine,
-                {
-                  opacity: Animated.multiply(cutLine, split.interpolate({ inputRange: [0, 0.4], outputRange: [1, 0], extrapolate: 'clamp' })),
-                  transform: [
-                    { translateY: cutLine.interpolate({ inputRange: [0, 1], outputRange: [-(CAKE_H - PLATE_H) / 2, 0] }) },
-                    { scaleY: cutLine },
-                  ],
-                },
-              ]}
-            />
-          </View>
-        </Animated.View>
-
-        {/* Knife */}
-        {isCutting && (
           <Animated.View
             pointerEvents="none"
             style={[
-              styles.knifeWrap,
+              styles.slicePlate,
               {
-                opacity: knifeOpacity,
-                transform: [{ translateX: knifeTranslateX }, { translateY: knifeTranslateY }, { rotate: knifeRotate }],
+                opacity: slice,
+                transform: [{ scaleX: slice.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }) }],
               },
             ]}
-          >
-            <Knife />
-          </Animated.View>
-        )}
+          />
 
-        {/* Confetti */}
+          <CakePiece
+            start={0}
+            end={CUT_A}
+            edges={['right']}
+            reveal={separate}
+            style={{
+              transform: [
+                { translateX: separate.interpolate({ inputRange: [0, 1], outputRange: [0, -16] }) },
+                { rotate: separate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-2.5deg'] }) },
+              ],
+            }}
+          />
+          <CakePiece
+            start={CUT_B}
+            end={CAKE_W}
+            edges={['left']}
+            reveal={separate}
+            style={{
+              transform: [
+                { translateX: separate.interpolate({ inputRange: [0, 1], outputRange: [0, 16] }) },
+                { rotate: separate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '2.5deg'] }) },
+              ],
+            }}
+          />
+          <CakePiece
+            start={CUT_A}
+            end={CUT_B}
+            edges={['left', 'right']}
+            reveal={separate}
+            style={[
+              styles.slice,
+              {
+                transform: [
+                  { translateY: slice.interpolate({ inputRange: [0, 1], outputRange: [0, SLICE_DROP] }) },
+                  { scale: slice.interpolate({ inputRange: [0, 1], outputRange: [1, 1.1] }) },
+                  { rotate: slice.interpolate({ inputRange: [0, 0.6, 1], outputRange: ['0deg', '-3deg', '0deg'] }) },
+                ],
+              },
+            ]}
+          />
+
+          <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
+          <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
+        </Animated.View>
+
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.knifeWrap,
+            {
+              opacity: knifeOpacity,
+              transform: [{ translateX: knifeX }, { translateY: knifeY }, { rotate: knifeRotate }],
+            },
+          ]}
+        >
+          <Knife gleam={gleam} />
+        </Animated.View>
+
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.ring,
+            {
+              opacity: ring.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 1, 0] }),
+              transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [0.2, 3] }) }],
+            },
+          ]}
+        />
+
+        {FIREWORKS.map((f, i) => (
+          <Firework key={i} progress={fireworks[i]} x={f.x} y={f.y} color={f.color} />
+        ))}
+
         {particles.map((p) => {
-          const style = {
+          const motion = {
             opacity: p.progress.interpolate({ inputRange: [0, 0.05, 0.75, 1], outputRange: [0, 1, 1, 0] }),
             transform: [
               { translateX: p.progress.interpolate({ inputRange: [0, 1], outputRange: [0, p.dx] }) },
@@ -506,21 +845,27 @@ export default function CakeAnimation() {
               { rotate: p.progress.interpolate({ inputRange: [0, 1], outputRange: ['0deg', `${p.spin}deg`] }) },
             ],
           };
-          return p.heart ? (
-            <Animated.Text key={p.id} pointerEvents="none" style={[styles.particle, { color: p.color, fontSize: p.size * 2 }, style]}>
-              {'\u2665'}
-            </Animated.Text>
-          ) : (
-            <Animated.View
+          if (p.kind === 'rect') {
+            return (
+              <Animated.View
+                key={p.id}
+                pointerEvents="none"
+                style={[styles.particle, { width: p.size, height: p.size * 0.55, backgroundColor: p.color, borderRadius: 2 }, motion]}
+              />
+            );
+          }
+          return (
+            <Animated.Text
               key={p.id}
               pointerEvents="none"
-              style={[styles.particle, { width: p.size, height: p.size * 0.55, backgroundColor: p.color, borderRadius: 2 }, style]}
-            />
+              style={[styles.particle, { color: p.kind === 'star' ? '#FFD700' : p.color, fontSize: p.size * 2 }, motion]}
+            >
+              {p.kind === 'star' ? '\u2726' : '\u2665'}
+            </Animated.Text>
           );
         })}
       </View>
 
-      {/* Action area */}
       <View style={styles.actionArea}>
         {phase !== 'done' && (
           <Animated.View
@@ -532,9 +877,9 @@ export default function CakeAnimation() {
             <TouchableOpacity
               onPress={handleCut}
               activeOpacity={0.85}
-              disabled={isCutting}
+              disabled={busy}
               accessibilityRole="button"
-              accessibilityLabel="Blow the candles and cut the birthday cake"
+              accessibilityLabel="Make a wish, blow the candles and cut the birthday cake"
             >
               <LinearGradient colors={['#FF4FA3', '#FF1493', '#C2185B']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cutButton}>
                 <Text style={styles.cutButtonText}>Make a wish & cut the cake</Text>
@@ -544,26 +889,42 @@ export default function CakeAnimation() {
         )}
 
         {phase === 'done' && (
-          <Animated.View
-            style={[
-              styles.messageBox,
-              {
-                opacity: message,
-                transform: [
-                  { scale: message.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }) },
-                  { translateY: message.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) },
-                ],
-              },
-            ]}
-          >
-            <Text style={styles.messageText}>Happy Birthday, my Arya!</Text>
-            <Text style={styles.messageSubText}>
-              May every wish you just made come true. I love you more than all the cake in the world.
-            </Text>
-            <TouchableOpacity onPress={handleReset} style={styles.againButton} accessibilityRole="button">
-              <Text style={styles.againText}>Light the candles again</Text>
-            </TouchableOpacity>
-          </Animated.View>
+          <View style={styles.messageBox}>
+            <View style={styles.wordsRow}>
+              {MESSAGE_WORDS.map((w, i) => (
+                <Animated.Text
+                  key={w}
+                  style={[
+                    styles.messageWord,
+                    i === MESSAGE_WORDS.length - 1 && styles.messageName,
+                    {
+                      opacity: words[i],
+                      transform: [
+                        { translateY: words[i].interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
+                        { scale: words[i].interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) },
+                      ],
+                    },
+                  ]}
+                >
+                  {w}
+                </Animated.Text>
+              ))}
+            </View>
+            <Animated.View
+              style={{
+                opacity: subMessage,
+                transform: [{ translateY: subMessage.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+                alignItems: 'center',
+              }}
+            >
+              <Text style={styles.messageSubText}>
+                May every wish you just made come true. This first slice is yours, just like my heart.
+              </Text>
+              <TouchableOpacity onPress={handleReset} style={styles.againButton} accessibilityRole="button">
+                <Text style={styles.againText}>Light the candles again</Text>
+              </TouchableOpacity>
+            </Animated.View>
+          </View>
         )}
       </View>
     </View>
@@ -578,23 +939,47 @@ const styles = StyleSheet.create({
   stage: {
     width: STAGE_W,
     height: STAGE_H,
-    alignItems: 'center',
   },
   glow: {
     position: 'absolute',
-    top: CAKE_CENTER_Y - CAKE_W * 0.65,
-    width: CAKE_W * 1.3,
-    height: CAKE_W * 1.3,
+    left: STAGE_W / 2 - CAKE_W * 0.68,
+    top: CAKE_TOP + TIERS_H / 2 - CAKE_W * 0.68,
+    width: CAKE_W * 1.36,
+    height: CAKE_W * 1.36,
     borderRadius: CAKE_W,
     backgroundColor: 'rgba(255, 20, 147, 0.16)',
   },
-  cakeGroup: {
+  sparkle: {
     position: 'absolute',
-    top: CAKE_TOP - CANDLE_AREA_H,
-    width: CAKE_W,
+  },
+  wishBox: {
+    position: 'absolute',
+    top: 18,
+    left: 0,
+    right: 0,
     alignItems: 'center',
   },
+  wishText: {
+    color: '#FFE8F0',
+    fontSize: 18,
+    fontStyle: 'italic',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    textShadowColor: 'rgba(255,20,147,0.8)',
+    textShadowRadius: 12,
+    textShadowOffset: { width: 0, height: 0 },
+  },
+  wishSub: {
+    color: '#FFD700',
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 3,
+    marginTop: 4,
+    textTransform: 'uppercase',
+  },
   candlesRow: {
+    position: 'absolute',
+    top: CAKE_TOP - CANDLE_AREA_H,
+    left: CAKE_LEFT + TOP_TIER_L,
     height: CANDLE_AREA_H,
     width: TOP_TIER_W,
     flexDirection: 'row',
@@ -603,7 +988,7 @@ const styles = StyleSheet.create({
   },
   candleWrap: {
     alignItems: 'center',
-    width: 24,
+    width: 26,
   },
   smoke: {
     position: 'absolute',
@@ -611,33 +996,37 @@ const styles = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: 'rgba(220,210,230,0.8)',
+    backgroundColor: 'rgba(225,215,235,0.8)',
   },
   flameGlow: {
     position: 'absolute',
-    top: -4,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: 'rgba(255,200,80,0.35)',
+    top: -8,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,200,80,0.32)',
   },
   flame: {
-    width: 11,
-    height: 18,
-    borderTopLeftRadius: 6,
-    borderTopRightRadius: 6,
+    width: 12,
+    height: 20,
+    borderTopLeftRadius: 7,
+    borderTopRightRadius: 7,
     borderBottomLeftRadius: 6,
     borderBottomRightRadius: 6,
-    backgroundColor: '#FFB300',
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'flex-end',
     paddingBottom: 2,
+    transformOrigin: 'bottom',
+  },
+  flameFill: {
+    ...StyleSheet.absoluteFillObject,
   },
   flameCore: {
     width: 5,
     height: 8,
     borderRadius: 3,
-    backgroundColor: '#FFF8E1',
+    backgroundColor: '#FFFDE7',
   },
   wick: {
     width: 2,
@@ -646,39 +1035,72 @@ const styles = StyleSheet.create({
   },
   candleStick: {
     width: 10,
-    height: 28,
+    height: 32,
     borderTopLeftRadius: 3,
     borderTopRightRadius: 3,
     overflow: 'hidden',
   },
   candleStripe: {
     position: 'absolute',
-    top: 4,
     left: -2,
     width: 14,
     height: 4,
-    backgroundColor: '#FF69B4',
     transform: [{ rotate: '-25deg' }],
   },
-  cakeHalves: {
-    width: CAKE_W,
-    height: CAKE_H,
-    flexDirection: 'row',
+  plate: {
+    position: 'absolute',
+    top: CAKE_TOP + TIERS_H - 2,
+    left: CAKE_LEFT - 10,
+    width: CAKE_W + 20,
+    height: PLATE_H,
+    borderRadius: PLATE_H / 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 6 },
   },
-  half: {
-    width: HALF_W,
-    height: CAKE_H,
+  plateShine: {
+    position: 'absolute',
+    top: 3,
+    left: 18,
+    right: 18,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: 'rgba(255,255,255,0.7)',
+  },
+  slicePlate: {
+    position: 'absolute',
+    top: CAKE_TOP + TIERS_H + SLICE_DROP + TIERS_H * 0.05 - 4,
+    left: STAGE_W / 2 - (CUT_B - CUT_A) * 0.95,
+    width: (CUT_B - CUT_A) * 1.9,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#FFF7FB',
+    borderWidth: 2,
+    borderColor: '#E8B04B',
+  },
+  piece: {
+    position: 'absolute',
+    top: CAKE_TOP,
+    height: TIERS_H,
     overflow: 'hidden',
   },
-  halfInner: {
+  pieceInner: {
     position: 'absolute',
     top: 0,
     width: CAKE_W,
-    height: CAKE_H,
+    height: TIERS_H,
   },
-  cakeBody: {
+  slice: {
+    zIndex: 3,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+  },
+  tiers: {
     width: CAKE_W,
-    height: CAKE_H,
+    height: TIERS_H,
     alignItems: 'center',
   },
   tier: {
@@ -693,7 +1115,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 16,
   },
   bottomTier: {
-    width: CAKE_W - 12,
+    width: BOTTOM_TIER_W,
     height: BOTTOM_TIER_H,
     borderTopLeftRadius: 14,
     borderTopRightRadius: 14,
@@ -705,16 +1127,28 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: 12,
-    backgroundColor: '#FFF0F6',
+    height: 10,
+    backgroundColor: '#FFF4F9',
+  },
+  scallopRow: {
+    position: 'absolute',
+    left: 0,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  scallop: {
+    width: 13,
+    height: 9,
+    borderBottomLeftRadius: 7,
+    borderBottomRightRadius: 7,
   },
   drip: {
     position: 'absolute',
-    top: 8,
-    width: 10,
+    top: 10,
+    width: 9,
     borderBottomLeftRadius: 5,
     borderBottomRightRadius: 5,
-    backgroundColor: '#FFF0F6',
+    backgroundColor: '#FFF4F9',
   },
   sprinkle: {
     position: 'absolute',
@@ -722,15 +1156,31 @@ const styles = StyleSheet.create({
     height: 3,
     borderRadius: 2,
   },
+  pearlRow: {
+    position: 'absolute',
+    left: 0,
+    flexDirection: 'row',
+    justifyContent: 'space-evenly',
+  },
+  pearl: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FFFDF5',
+    borderWidth: 0.5,
+    borderColor: 'rgba(200,160,90,0.5)',
+  },
   topTierText: {
     marginTop: 10,
     color: '#A0105A',
     fontWeight: '800',
-    fontSize: 22,
-    letterSpacing: 3,
+    fontSize: 24,
+    fontStyle: 'italic',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    letterSpacing: 2,
   },
   bottomTierText: {
-    marginTop: 4,
+    marginTop: -2,
     color: '#FFFFFF',
     fontWeight: '800',
     fontSize: 16,
@@ -739,22 +1189,23 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
   },
-  plate: {
-    width: CAKE_W,
-    height: PLATE_H,
-    borderRadius: PLATE_H / 2,
+  ribbon: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 12,
+    height: 8,
   },
   cutFace: {
     position: 'absolute',
     top: 0,
-    width: 7,
-    height: TOP_TIER_H + BOTTOM_TIER_H,
+    width: 8,
+    height: TIERS_H,
   },
   cutLayer: {
     position: 'absolute',
-    width: 7,
     left: 0,
-    paddingTop: 12,
+    width: 8,
   },
   sponge: {
     flex: 1,
@@ -764,23 +1215,30 @@ const styles = StyleSheet.create({
     height: 4,
     backgroundColor: '#E91E63',
   },
+  cream: {
+    height: 3,
+    backgroundColor: '#FFFFFF',
+  },
   cutLine: {
     position: 'absolute',
-    left: HALF_W - 1.5,
-    top: 0,
+    top: CAKE_TOP,
     width: 3,
-    height: CAKE_H - PLATE_H,
+    height: TIERS_H,
     borderRadius: 2,
     backgroundColor: '#FFFFFF',
     shadowColor: '#FFD700',
     shadowOpacity: 1,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 0 },
+    zIndex: 4,
   },
   knifeWrap: {
     position: 'absolute',
-    top: CAKE_TOP - 150,
-    alignItems: 'center',
+    left: -KNIFE_W / 2,
+    top: -KNIFE_H,
+    width: KNIFE_W,
+    height: KNIFE_H,
+    zIndex: 5,
   },
   knife: {
     alignItems: 'center',
@@ -789,7 +1247,6 @@ const styles = StyleSheet.create({
     width: 16,
     height: 50,
     borderRadius: 7,
-    backgroundColor: '#7B3F1E',
     alignItems: 'center',
     paddingTop: 12,
   },
@@ -800,32 +1257,63 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFD27A',
   },
   knifeBolster: {
-    width: 20,
+    width: 22,
     height: 6,
     borderRadius: 2,
-    backgroundColor: '#B0BEC5',
   },
-  knifeBlade: {
-    width: 20,
+  knifeBladeWrap: {
+    width: KNIFE_W,
     height: 96,
     borderBottomLeftRadius: 20,
     borderBottomRightRadius: 3,
+    overflow: 'hidden',
+  },
+  knifeGleam: {
+    position: 'absolute',
+    left: -10,
+    width: 40,
+    height: 10,
+    backgroundColor: 'rgba(255,255,255,0.95)',
+  },
+  ring: {
+    position: 'absolute',
+    left: BURST_X - 50,
+    top: BURST_Y - 50,
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    borderWidth: 3,
+    borderColor: '#FFD700',
+    zIndex: 6,
+  },
+  fireworkOrigin: {
+    position: 'absolute',
+    width: 0,
+    height: 0,
+  },
+  fireworkDot: {
+    position: 'absolute',
+    left: -3,
+    top: -3,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   particle: {
     position: 'absolute',
-    top: CAKE_CENTER_Y,
-    left: STAGE_W / 2,
+    top: BURST_Y,
+    left: BURST_X,
+    zIndex: 7,
   },
   risingHeart: {
     position: 'absolute',
     top: CAKE_TOP,
-    left: STAGE_W / 2 - 8,
   },
   actionArea: {
-    minHeight: 130,
+    minHeight: 150,
     alignItems: 'center',
     justifyContent: 'flex-start',
-    paddingTop: 12,
+    paddingTop: 4,
   },
   cutButton: {
     paddingHorizontal: 30,
@@ -847,11 +1335,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 24,
   },
-  messageText: {
+  wordsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'baseline',
+    gap: 7,
+  },
+  messageWord: {
     color: '#FFD700',
     fontWeight: '800',
-    fontSize: 22,
-    textAlign: 'center',
+    fontSize: 24,
+    textShadowColor: 'rgba(255,20,147,0.6)',
+    textShadowRadius: 10,
+    textShadowOffset: { width: 0, height: 0 },
+  },
+  messageName: {
+    color: '#FF69B4',
+    fontSize: 28,
+    fontStyle: 'italic',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
   },
   messageSubText: {
     color: '#FFB3D9',

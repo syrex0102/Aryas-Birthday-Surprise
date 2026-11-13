@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, Dimensions, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Animated, Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
 
 const { width, height } = Dimensions.get('window');
+const USE_NATIVE = Platform.OS !== 'web';
 
 interface Heart {
   id: number;
@@ -9,6 +10,10 @@ interface Heart {
   size: number;
   emoji: string;
   delay: number;
+  duration: number;
+  hold: number;
+  scaleTo: number;
+  spin: number;
 }
 
 const heartEmojis = ['❤️', '💕', '💖', '💗', '💓', '💞', '🌹', '✨'];
@@ -20,43 +25,40 @@ function SingleHeart({ heart }: { heart: Heart }) {
   const rotate = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    const startAnimation = () => {
+    let cancelled = false;
+    let current: Animated.CompositeAnimation | null = null;
+
+    const startAnimation = (delay: number) => {
+      if (cancelled) return;
       translateY.setValue(height + 50);
       opacity.setValue(0);
       scale.setValue(0.5);
       rotate.setValue(0);
 
-      Animated.sequence([
-        Animated.delay(heart.delay),
+      current = Animated.sequence([
+        Animated.delay(delay),
         Animated.parallel([
-          Animated.timing(translateY, {
-            toValue: -100,
-            duration: 6000 + Math.random() * 3000,
-            useNativeDriver: true,
-          }),
+          Animated.timing(translateY, { toValue: -100, duration: heart.duration, useNativeDriver: USE_NATIVE }),
           Animated.sequence([
-            Animated.timing(opacity, { toValue: 1, duration: 500, useNativeDriver: true }),
-            Animated.delay(4000 + Math.random() * 2000),
-            Animated.timing(opacity, { toValue: 0, duration: 1000, useNativeDriver: true }),
+            Animated.timing(opacity, { toValue: 1, duration: 500, useNativeDriver: USE_NATIVE }),
+            Animated.delay(heart.hold),
+            Animated.timing(opacity, { toValue: 0, duration: 1000, useNativeDriver: USE_NATIVE }),
           ]),
-          Animated.timing(scale, {
-            toValue: 1 + Math.random() * 0.5,
-            duration: 6000 + Math.random() * 3000,
-            useNativeDriver: true,
-          }),
-          Animated.timing(rotate, {
-            toValue: Math.random() > 0.5 ? 1 : -1,
-            duration: 6000 + Math.random() * 3000,
-            useNativeDriver: true,
-          }),
+          Animated.timing(scale, { toValue: heart.scaleTo, duration: heart.duration, useNativeDriver: USE_NATIVE }),
+          Animated.timing(rotate, { toValue: heart.spin, duration: heart.duration, useNativeDriver: USE_NATIVE }),
         ]),
-      ]).start(() => {
-        startAnimation();
+      ]);
+      current.start(({ finished }) => {
+        if (finished) startAnimation(0);
       });
     };
 
-    startAnimation();
-  }, []);
+    startAnimation(heart.delay);
+    return () => {
+      cancelled = true;
+      current?.stop();
+    };
+  }, [heart, translateY, opacity, scale, rotate]);
 
   const rotateInterpolate = rotate.interpolate({
     inputRange: [-1, 1],
@@ -69,11 +71,7 @@ function SingleHeart({ heart }: { heart: Heart }) {
         styles.heart,
         {
           left: heart.x,
-          transform: [
-            { translateY },
-            { scale },
-            { rotate: rotateInterpolate },
-          ],
+          transform: [{ translateY }, { scale }, { rotate: rotateInterpolate }],
           opacity,
         },
       ]}
@@ -84,13 +82,21 @@ function SingleHeart({ heart }: { heart: Heart }) {
 }
 
 export default function FloatingHearts({ count = 12 }: { count?: number }) {
-  const hearts: Heart[] = Array.from({ length: count }, (_, i) => ({
-    id: i,
-    x: Math.random() * (width - 40),
-    size: 16 + Math.random() * 20,
-    emoji: heartEmojis[Math.floor(Math.random() * heartEmojis.length)],
-    delay: Math.random() * 5000,
-  }));
+  const hearts = useMemo<Heart[]>(
+    () =>
+      Array.from({ length: count }, (_, i) => ({
+        id: i,
+        x: Math.random() * (width - 40),
+        size: 16 + Math.random() * 20,
+        emoji: heartEmojis[Math.floor(Math.random() * heartEmojis.length)],
+        delay: Math.random() * 5000,
+        duration: 6000 + Math.random() * 3000,
+        hold: 4000 + Math.random() * 2000,
+        scaleTo: 1 + Math.random() * 0.5,
+        spin: Math.random() > 0.5 ? 1 : -1,
+      })),
+    [count],
+  );
 
   return (
     <View style={styles.container} pointerEvents="none">
