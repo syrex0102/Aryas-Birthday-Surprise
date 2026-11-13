@@ -3,7 +3,6 @@ import {
   Animated,
   Easing,
   Image,
-  ImageSourcePropType,
   Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -23,6 +22,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Feather, FontAwesome } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import FloatingHearts from '@/components/FloatingHearts';
+import { galleryItems, GalleryItem } from '@/data/gallery';
+import { useLikes } from '@/context/LikesContext';
 
 const USE_NATIVE = Platform.OS !== 'web';
 const MAX_CONTENT_W = 520;
@@ -31,64 +32,6 @@ const SLIDE_MS = 4000;
 const FADE_MS = 1000;
 const THUMB = 58;
 const THUMB_GAP = 10;
-
-interface GalleryItem {
-  id: number;
-  source: ImageSourcePropType;
-  title: string;
-  caption: string;
-}
-
-const galleryItems: GalleryItem[] = [
-  {
-    id: 1,
-    source: require('../../assets/images/photo1.jpg'),
-    title: 'My Saree Queen',
-    caption: 'My beautiful Arya in a stunning saree. You take my breath away every single time.',
-  },
-  {
-    id: 2,
-    source: require('../../assets/images/photo2.jpg'),
-    title: 'That Smile',
-    caption: 'The smile that melts my heart. I would cross every ocean just to see it again.',
-  },
-  {
-    id: 3,
-    source: require('../../assets/images/photo3.jpg'),
-    title: 'Gorgeous Always',
-    caption: 'Gorgeous as always, my love. The camera is lucky, but I am luckier.',
-  },
-  {
-    id: 4,
-    source: require('../../assets/images/photo4.jpg'),
-    title: 'My Garden Flower',
-    caption: 'Arya in the garden, and somehow still the most beautiful flower there.',
-  },
-  {
-    id: 5,
-    source: require('../../assets/images/photo5.jpg'),
-    title: 'Traditional Beauty',
-    caption: 'Traditional and stunning. My queen, my pride, my whole heart.',
-  },
-  {
-    id: 6,
-    source: require('../../assets/images/photo6.png'),
-    title: 'Anup & Arya',
-    caption: 'Us, forever. Every chapter of my story has your name written on it.',
-  },
-  {
-    id: 7,
-    source: require('../../assets/images/roses.png'),
-    title: 'Roses for My Rose',
-    caption: 'A bouquet for the girl who made my whole life bloom. Happy Birthday, Arya.',
-  },
-  {
-    id: 8,
-    source: require('../../assets/images/banner.png'),
-    title: 'Our Love Story',
-    caption: 'Our love story is my favourite story ever told, and it is only just beginning.',
-  },
-];
 
 const COUNT = galleryItems.length;
 const TILTS = ['-2.5deg', '2deg', '1.5deg', '-1.8deg', '-1deg', '2.4deg', '1deg', '-2deg'];
@@ -111,7 +54,7 @@ function wrap(i: number) {
  * Crossfading slideshow engine. All slides share one fixed SLIDE_MS timer, so each
  * photo gets identical screen time regardless of how it was reached.
  */
-function useSlideshow(initial: number, autoplay: boolean) {
+function useSlideshow(initial: number, autoplay: boolean, enabled = true) {
   const [index, setIndex] = useState(initial);
   const [playing, setPlaying] = useState(autoplay);
   const opacities = useRef(galleryItems.map((_, i) => new Animated.Value(i === initial ? 1 : 0))).current;
@@ -164,7 +107,7 @@ function useSlideshow(initial: number, autoplay: boolean) {
       progress.setValue(0);
       progressValue.current = 0;
     }
-    if (!playing) return;
+    if (!playing || !enabled) return;
     const remaining = Math.max(0, 1 - progressValue.current);
     const anim = Animated.timing(progress, {
       toValue: 1,
@@ -176,7 +119,7 @@ function useSlideshow(initial: number, autoplay: boolean) {
       if (finished) setIndex((i) => wrap(i + 1));
     });
     return () => anim.stop();
-  }, [index, playing, progress]);
+  }, [index, playing, progress, enabled]);
 
   const goTo = useCallback((next: number) => setIndex(wrap(next)), []);
 
@@ -297,12 +240,14 @@ function ProgressSegments({ show }: { show: Slideshow }) {
 
 function FeaturedReel({
   width,
+  enabled,
   onOpen,
 }: {
   width: number;
+  enabled: boolean;
   onOpen: (index: number, autoplay: boolean) => void;
 }) {
-  const show = useSlideshow(0, true);
+  const show = useSlideshow(0, true, enabled);
   const height = width * 1.2;
   const item = galleryItems[show.index];
   const stripRef = useRef<ScrollView>(null);
@@ -524,7 +469,7 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
           accessibilityRole="button"
           accessibilityLabel="Previous memory"
         >
-          <Feather name="chevron-left" size={20} color="#FFFFFF" />
+          <Text style={styles.laneArrowText}>‹</Text>
         </TouchableOpacity>
         <View style={styles.laneDots}>
           {galleryItems.map((g, i) => (
@@ -538,7 +483,7 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
           accessibilityRole="button"
           accessibilityLabel="Next memory"
         >
-          <Feather name="chevron-right" size={20} color="#FFFFFF" />
+          <Text style={styles.laneArrowText}>›</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -560,7 +505,8 @@ function Polaroid({
 }) {
   const entrance = useEntrance(index);
   const press = useRef(new Animated.Value(0)).current;
-  const [loved, setLoved] = useState(false);
+  const { isLiked, toggleLike } = useLikes();
+  const loved = isLiked('photo', item.id);
   const [burst, setBurst] = useState(0);
   const lastTap = useRef(0);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -578,8 +524,10 @@ function Polaroid({
       if (openTimer.current) clearTimeout(openTimer.current);
       lastTap.current = 0;
       tap();
-      setLoved(true);
-      setBurst((b) => b + 1);
+      if (!loved) {
+        toggleLike('photo', item.id);
+        setBurst((b) => b + 1);
+      }
       return;
     }
     lastTap.current = now;
@@ -625,7 +573,7 @@ function Polaroid({
             onPress={() => {
               tap();
               if (!loved) setBurst((b) => b + 1);
-              setLoved((l) => !l);
+              toggleLike('photo', item.id);
             }}
             accessibilityRole="button"
             accessibilityLabel={loved ? 'Unlove photo' : 'Love photo'}
@@ -655,6 +603,29 @@ function PhotoViewer({
   const drag = useRef(new Animated.Value(0)).current;
   const showRef = useRef(show);
   showRef.current = show;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const current = showRef.current;
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        current.goTo(current.index + 1);
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        current.goTo(current.index - 1);
+      } else if (event.code === 'Space') {
+        event.preventDefault();
+        current.setPlaying(!current.playing);
+      } else if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const pan = useMemo(
     () =>
@@ -874,7 +845,11 @@ export default function GalleryScreen() {
               style={styles.haloFill}
             />
           </Animated.View>
-          <FeaturedReel width={contentW} onOpen={(index, autoplay) => setViewer({ index, autoplay })} />
+          <FeaturedReel
+            width={contentW}
+            enabled={!viewer}
+            onOpen={(index, autoplay) => setViewer({ index, autoplay })}
+          />
         </View>
 
         <SectionLabel>Memory lane</SectionLabel>
@@ -1196,9 +1171,17 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     backgroundColor: 'rgba(255,255,255,0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(255,105,180,0.35)',
+    borderColor: 'rgba(255,105,180,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  laneArrowText: {
+    color: '#FFFFFF',
+    fontSize: 30,
+    fontWeight: '700',
+    lineHeight: 32,
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   laneDots: {
     flexDirection: 'row',

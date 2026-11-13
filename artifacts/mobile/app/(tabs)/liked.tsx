@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Dimensions,
+  Image,
   Modal,
   Platform,
   ScrollView,
@@ -16,6 +17,7 @@ import * as Haptics from 'expo-haptics';
 import { useLikes } from '@/context/LikesContext';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
 import { shayariList, Shayari } from '@/data/shayari';
+import { galleryItems } from '@/data/gallery';
 import EnvelopeOpening from '@/components/EnvelopeOpening';
 
 const { width } = Dimensions.get('window');
@@ -142,7 +144,7 @@ type ActiveModal =
   | { kind: 'shayari'; item: Shayari }
   | null;
 
-type LikedFilter = 'all' | 'letters' | 'shayaris';
+type LikedFilter = 'all' | 'letters' | 'shayaris' | 'photos';
 
 export default function LikedScreen() {
   const insets = useSafeAreaInsets();
@@ -152,10 +154,15 @@ export default function LikedScreen() {
 
   const likedLetters = loveLetters.filter(l => likedIds.letter.includes(l.id));
   const likedShayaris = shayariList.filter(s => likedIds.shayari.includes(s.id));
-  const totalCount = likedLetters.length + likedShayaris.length;
-  const showLetters = filter !== 'shayaris';
-  const showShayaris = filter !== 'letters';
-  const visibleCount = (showLetters ? likedLetters.length : 0) + (showShayaris ? likedShayaris.length : 0);
+  const likedPhotos = galleryItems.filter(photo => likedIds.photo.includes(photo.id));
+  const totalCount = likedLetters.length + likedShayaris.length + likedPhotos.length;
+  const showLetters = filter === 'all' || filter === 'letters';
+  const showShayaris = filter === 'all' || filter === 'shayaris';
+  const showPhotos = filter === 'all' || filter === 'photos';
+  const visibleCount =
+    (showLetters ? likedLetters.length : 0) +
+    (showShayaris ? likedShayaris.length : 0) +
+    (showPhotos ? likedPhotos.length : 0);
 
   const open = (m: ActiveModal) => {
     if (Platform.OS !== 'web') Haptics.selectionAsync();
@@ -195,6 +202,7 @@ export default function LikedScreen() {
             ['all', 'All', totalCount],
             ['letters', 'Letters', likedLetters.length],
             ['shayaris', 'Shayaris', likedShayaris.length],
+            ['photos', 'Photos', likedPhotos.length],
           ] as const).map(([value, label, count]) => (
             <TouchableOpacity
               key={value}
@@ -216,7 +224,7 @@ export default function LikedScreen() {
             <Text style={styles.emptyEmoji}>🤍</Text>
             <Text style={styles.emptyText}>
               {totalCount === 0
-                ? 'Tap the solid heart on any letter or shayari to save it here.'
+                ? 'Tap the heart on any letter, shayari, or gallery photo to save it here.'
                 : 'Nothing saved in this view yet.'}
             </Text>
           </View>
@@ -255,6 +263,30 @@ export default function LikedScreen() {
                     </Text>
                   </LinearGradient>
                 </TouchableOpacity>
+              ))}
+            </View>
+          </>
+        )}
+
+        {showPhotos && likedPhotos.length > 0 && (
+          <>
+            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length + likedShayaris.length > 0 ? 20 : 0 }]}>Photos</Text>
+            <View style={styles.grid}>
+              {likedPhotos.map(photo => (
+                <View key={photo.id} style={styles.photoCard}>
+                  <Image source={photo.source} style={styles.photoImage} resizeMode="cover" accessibilityLabel={photo.title} />
+                  <View style={styles.photoFooter}>
+                    <Text style={styles.photoTitle} numberOfLines={1}>{photo.title}</Text>
+                    <TouchableOpacity
+                      onPress={() => toggleLike('photo', photo.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${photo.title} from liked photos`}
+                      hitSlop={8}
+                    >
+                      <FontAwesome name="heart" size={16} color="#FF1493" />
+                    </TouchableOpacity>
+                  </View>
+                </View>
               ))}
             </View>
           </>
@@ -376,6 +408,34 @@ const styles = StyleSheet.create({
   emptyText: { color: '#CC88AA', fontSize: 14, textAlign: 'center', lineHeight: 22 },
   sectionTitle: { color: '#FFD700', fontSize: 16, fontWeight: '800', marginBottom: 12 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  photoCard: {
+    width: CARD_WIDTH,
+    marginBottom: 12,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#FFF7FB',
+    borderWidth: 1,
+    borderColor: 'rgba(255,20,147,0.3)',
+  },
+  photoImage: {
+    width: '100%',
+    height: 150,
+    backgroundColor: '#2A0140',
+  },
+  photoFooter: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  photoTitle: {
+    flex: 1,
+    color: '#5A0F3C',
+    fontSize: 12,
+    fontWeight: '700',
+  },
   card: {
     width: CARD_WIDTH,
     borderRadius: 16,
