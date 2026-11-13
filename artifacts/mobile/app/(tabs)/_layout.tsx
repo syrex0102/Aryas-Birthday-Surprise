@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, StyleSheet, useColorScheme, View } from 'react-native';
-import { Feather, FontAwesome } from '@expo/vector-icons';
+import { Feather, FontAwesome } from '@/components/icons';
 import { BlurView } from 'expo-blur';
 import { Tabs } from 'expo-router';
 
