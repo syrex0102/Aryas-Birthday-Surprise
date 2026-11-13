@@ -91,11 +91,11 @@ export default function TabLayout() {
       <Tabs.Screen
         name="liked"
         options={{
-          title: 'Liked',
+          title: 'Bookmarks',
           tabBarIcon: ({ color, focused }) => (
             <FontAwesome
-              name={focused ? 'heart' : 'heart-o'}
-              size={22}
+              name={focused ? 'bookmark' : 'bookmark-o'}
+              size={20}
               color={color}
             />
           ),

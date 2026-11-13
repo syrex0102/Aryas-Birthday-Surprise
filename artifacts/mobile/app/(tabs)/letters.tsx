@@ -14,18 +14,16 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather, FontAwesome } from '@expo/vector-icons';
+import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
-import { useLikes } from '@/context/LikesContext';
+import BookmarkButton from '@/components/BookmarkButton';
 import EnvelopeOpening from '@/components/EnvelopeOpening';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
 
 function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => void }) {
-  const { isLiked, toggleLike } = useLikes();
-  const liked = isLiked('letter', letter.id);
   return (
     <TouchableOpacity
       style={styles.card}
@@ -38,14 +36,17 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
       >
         <View style={styles.cardTopRow}>
           <Text style={styles.cardNum}>#{letter.id}</Text>
-          <TouchableOpacity
-            onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <FontAwesome name={liked ? 'heart' : 'heart-o'} size={14} color={liked ? '#FF1493' : '#6B3060'} />
-          </TouchableOpacity>
+          <BookmarkButton
+            kind="letter"
+            id={letter.id}
+            title={letter.title}
+            iconSize={14}
+            buttonStyle={styles.cardBookmark}
+          />
         </View>
-        <Text style={styles.cardEmoji}>💌</Text>
+        <View style={styles.cardIcon}>
+          <Feather name="mail" size={18} color="#F4A8C3" />
+        </View>
         <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
         <Text style={styles.cardPreview} numberOfLines={2}>
           {letter.content.split('\n')[2] || letter.content.slice(0, 60) + '...'}
@@ -65,8 +66,6 @@ function LetterModal({
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const { isLiked, toggleLike } = useLikes();
-  const liked = isLiked('letter', letter.id);
   const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
 
   return (
@@ -96,19 +95,27 @@ function LetterModal({
                 <Text style={styles.modalNum}>Letter #{letter.id}</Text>
                 <Text style={styles.modalTitle}>{letter.title}</Text>
               </View>
-              <TouchableOpacity
-                onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('letter', letter.id); }}
-                style={[styles.closeBtn, { marginRight: 8, backgroundColor: liked ? 'rgba(255,20,147,0.25)' : 'rgba(255,20,147,0.1)' }]}
-              >
-                <FontAwesome name={liked ? 'heart' : 'heart-o'} size={20} color={liked ? '#FF1493' : '#6B3060'} />
-              </TouchableOpacity>
+              <BookmarkButton
+                kind="letter"
+                id={letter.id}
+                title={letter.title}
+                iconSize={17}
+                buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
+              />
               <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
                 <Feather name="x" size={22} color="#FF1493" />
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
-              <Text style={styles.modalEmoji}>💌</Text>
+            <ScrollView
+              style={styles.modalScroll}
+              showsVerticalScrollIndicator
+              indicatorStyle="white"
+              persistentScrollbar
+            >
+              <View style={styles.modalIllustration}>
+                <Feather name="mail" size={28} color="#F4A8C3" />
+              </View>
               {letter.content.split('\n').map((line, i) => (
                 <Text
                   key={i}
@@ -118,7 +125,7 @@ function LetterModal({
                 </Text>
               ))}
               <View style={styles.modalFooter}>
-                <Text style={styles.modalFooterText}>🌹 With all my love 🌹</Text>
+                <Text style={styles.modalFooterText}>With all my love</Text>
               </View>
             </ScrollView>
           </LinearGradient>
@@ -184,11 +191,15 @@ export default function LettersScreen() {
             paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
           },
         ]}
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator
+        indicatorStyle="white"
+        persistentScrollbar
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View style={styles.header}>
-            <Text style={styles.headerEmoji}>💌</Text>
+            <View style={styles.headerIcon}>
+              <Feather name="mail" size={24} color="#F4A8C3" />
+            </View>
             <Text style={styles.headerTitle}>{loveLetters.length} Love Letters</Text>
             <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
             <View style={styles.searchBox}>
@@ -217,7 +228,9 @@ export default function LettersScreen() {
         }
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <Text style={styles.emptyEmoji}>💌</Text>
+            <View style={styles.emptyIcon}>
+              <Feather name="mail" size={26} color="#F4A8C3" />
+            </View>
             <Text style={styles.emptyTitle}>No letter found</Text>
             <Text style={styles.emptyText}>Try another word or let the app surprise you.</Text>
           </View>
@@ -250,9 +263,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 20,
   },
-  headerEmoji: {
-    fontSize: 40,
-    marginBottom: 6,
+  headerIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,20,147,0.12)',
+    marginBottom: 8,
   },
   headerTitle: {
     color: '#FFD700',
@@ -334,15 +352,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 6,
   },
+  cardBookmark: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  readerBookmarkButton: {
+    marginRight: 8,
+    backgroundColor: 'rgba(255,20,147,0.12)',
+  },
   cardNum: {
     color: '#FF1493',
     fontSize: 11,
     fontWeight: '700',
     marginBottom: 6,
   },
-  cardEmoji: {
-    fontSize: 28,
-    marginBottom: 6,
+  cardIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,20,147,0.12)',
+    marginBottom: 8,
   },
   cardTitle: {
     color: '#FFD700',
@@ -361,8 +396,13 @@ const styles = StyleSheet.create({
     paddingVertical: 46,
     paddingHorizontal: 24,
   },
-  emptyEmoji: {
-    fontSize: 46,
+  emptyIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,20,147,0.12)',
     marginBottom: 10,
   },
   emptyTitle: {
@@ -391,6 +431,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     maxHeight: '90%',
+    minHeight: '65%',
     paddingTop: 8,
   },
   modalHeader: {
@@ -424,11 +465,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   modalScroll: {
+    flex: 1,
+    minHeight: 0,
     paddingHorizontal: 24,
   },
-  modalEmoji: {
-    fontSize: 44,
-    textAlign: 'center',
+  modalIllustration: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignSelf: 'center',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,20,147,0.12)',
     marginTop: 20,
     marginBottom: 16,
   },

@@ -13,10 +13,10 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather, FontAwesome } from '@expo/vector-icons';
+import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { shayariList, Shayari } from '@/data/shayari';
-import { useLikes } from '@/context/LikesContext';
+import BookmarkButton from '@/components/BookmarkButton';
 
 const { width } = Dimensions.get('window');
 const CATEGORIES = ['All', ...Array.from(new Set(shayariList.map((item) => item.category)))];
@@ -38,8 +38,6 @@ const CATEGORY_COLORS: Record<string, [string, string]> = {
 
 function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) {
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
-  const { isLiked, toggleLike } = useLikes();
-  const liked = isLiked('shayari', item.id);
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.85} style={styles.card}>
       <LinearGradient colors={colors} style={styles.cardInner}>
@@ -49,12 +47,13 @@ function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) 
             <View style={styles.categoryBadge}>
               <Text style={styles.categoryText}>{item.category}</Text>
             </View>
-            <TouchableOpacity
-              onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <FontAwesome name={liked ? 'heart' : 'heart-o'} size={15} color={liked ? '#FF1493' : '#6B3060'} />
-            </TouchableOpacity>
+            <BookmarkButton
+              kind="shayari"
+              id={item.id}
+              title={item.title}
+              iconSize={14}
+              buttonStyle={styles.cardBookmark}
+            />
           </View>
         </View>
         <Text style={styles.cardTitle}>{item.title}</Text>
@@ -68,8 +67,6 @@ function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) 
 
 function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void }) {
   const insets = useSafeAreaInsets();
-  const { isLiked, toggleLike } = useLikes();
-  const liked = isLiked('shayari', item.id);
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
 
   return (
@@ -83,29 +80,38 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
             <View style={[styles.categoryBadgeLarge, { backgroundColor: colors[0] }]}>
               <Text style={styles.categoryTextLarge}>{item.category}</Text>
             </View>
-            <TouchableOpacity
-              onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); toggleLike('shayari', item.id); }}
-              style={[styles.closeBtn, { marginRight: 8, backgroundColor: liked ? 'rgba(255,20,147,0.25)' : 'rgba(255,20,147,0.1)' }]}
-            >
-              <FontAwesome name={liked ? 'heart' : 'heart-o'} size={20} color={liked ? '#FF1493' : '#6B3060'} />
-            </TouchableOpacity>
+            <BookmarkButton
+              kind="shayari"
+              id={item.id}
+              title={item.title}
+              iconSize={17}
+              buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
+            />
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Feather name="x" size={22} color="#FF1493" />
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.modalNum}>Shayari #{item.id}</Text>
-          <Text style={styles.modalTitle}>{item.title}</Text>
+          <ScrollView
+            style={styles.readerScroll}
+            contentContainerStyle={styles.readerScrollContent}
+            showsVerticalScrollIndicator
+            indicatorStyle="white"
+            persistentScrollbar
+          >
+            <Text style={styles.modalNum}>Shayari #{item.id}</Text>
+            <Text style={styles.modalTitle}>{item.title}</Text>
 
-          <LinearGradient colors={colors} style={styles.shayariBox}>
-            <Text style={styles.quoteTop}>"</Text>
-            {item.lines.map((line, i) => (
-              <Text key={i} style={styles.shayariLine}>{line}</Text>
-            ))}
-            <Text style={styles.quoteBottom}>"</Text>
-          </LinearGradient>
+            <LinearGradient colors={colors} style={styles.shayariBox}>
+              <Text style={styles.quoteTop}>"</Text>
+              {item.lines.map((line, i) => (
+                <Text key={i} style={styles.shayariLine}>{line}</Text>
+              ))}
+              <Text style={styles.quoteBottom}>"</Text>
+            </LinearGradient>
 
-          <Text style={styles.modalSignature}>— Tere Liye, Hamesha 💕</Text>
+            <Text style={styles.modalSignature}>— Tere Liye, Hamesha</Text>
+          </ScrollView>
         </LinearGradient>
       </View>
     </Modal>
@@ -148,11 +154,15 @@ export default function ShayariScreen() {
             paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
           },
         ]}
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator
+        indicatorStyle="white"
+        persistentScrollbar
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View style={styles.header}>
-            <Text style={styles.headerEmoji}>📜</Text>
+            <View style={styles.headerIcon}>
+              <Feather name="book-open" size={24} color="#F4A8C3" />
+            </View>
             <Text style={styles.headerTitle}>{shayariList.length} Shayaris</Text>
             <Text style={styles.headerSub}>Words from the heart, just for you</Text>
             <View style={styles.searchBox}>
@@ -200,7 +210,9 @@ export default function ShayariScreen() {
         }
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <Text style={styles.emptyEmoji}>📜</Text>
+            <View style={styles.emptyIcon}>
+              <Feather name="book-open" size={26} color="#F4A8C3" />
+            </View>
             <Text style={styles.emptyTitle}>No shayari found</Text>
             <Text style={styles.emptyText}>Try another word or choose a different category.</Text>
           </View>
@@ -231,9 +243,14 @@ const styles = StyleSheet.create({
     paddingVertical: 20,
     marginBottom: 4,
   },
-  headerEmoji: {
-    fontSize: 40,
-    marginBottom: 6,
+  headerIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,20,147,0.12)',
+    marginBottom: 8,
   },
   headerTitle: {
     color: '#FFD700',
@@ -312,6 +329,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 8,
   },
+  cardBookmark: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
   cardNum: {
     color: '#FF1493',
     fontWeight: '700',
@@ -353,8 +378,13 @@ const styles = StyleSheet.create({
     paddingVertical: 48,
     paddingHorizontal: 24,
   },
-  emptyEmoji: {
-    fontSize: 46,
+  emptyIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,20,147,0.12)',
     marginBottom: 10,
   },
   emptyTitle: {
@@ -379,6 +409,13 @@ const styles = StyleSheet.create({
     padding: 24,
     maxHeight: '85%',
   },
+  readerScroll: {
+    flexShrink: 1,
+    minHeight: 0,
+  },
+  readerScrollContent: {
+    paddingBottom: 8,
+  },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -402,6 +439,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,20,147,0.15)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  readerBookmarkButton: {
+    marginRight: 8,
   },
   modalNum: {
     color: '#FF1493',
