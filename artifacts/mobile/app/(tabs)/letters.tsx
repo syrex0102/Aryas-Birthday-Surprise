@@ -166,6 +166,7 @@ export default function LettersScreen() {
   return (
     <View style={styles.root}>
       <FlatList
+        style={styles.list}
         data={filteredLetters}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
@@ -238,6 +239,9 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#0D0018',
+  },
+  list: {
+    flex: 1,
   },
   scrollContent: {
     paddingHorizontal: 16,

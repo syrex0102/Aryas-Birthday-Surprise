@@ -172,6 +172,7 @@ export default function LikedScreen() {
   return (
     <View style={styles.root}>
       <ScrollView
+        style={styles.scrollView}
         contentContainerStyle={[
           styles.scroll,
           {
@@ -344,6 +345,7 @@ export default function LikedScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0D0018' },
+  scrollView: { flex: 1 },
   scroll: { paddingHorizontal: 16 },
   header: { alignItems: 'center', paddingVertical: 20 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },

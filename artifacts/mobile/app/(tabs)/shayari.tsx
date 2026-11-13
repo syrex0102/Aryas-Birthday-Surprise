@@ -135,6 +135,7 @@ export default function ShayariScreen() {
   return (
     <View style={styles.root}>
       <FlatList
+        style={styles.list}
         data={filteredShayaris}
         keyExtractor={(item) => item.id.toString()}
         renderItem={({ item }) => (
@@ -217,6 +218,9 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#0D0018',
+  },
+  list: {
+    flex: 1,
   },
   listContent: {
     paddingHorizontal: 16,

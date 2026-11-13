@@ -111,6 +111,11 @@ function useSlideshow(initial: number, autoplay: boolean, enabled = true) {
 
   useEffect(() => {
     if (shownIndex.current === index) return;
+    if (USE_NATIVE) {
+      shownIndex.current = index;
+      setPrevIndex(-1);
+      return;
+    }
     setPrevIndex(shownIndex.current);
     shownIndex.current = index;
     zooms[index].setValue(0);
@@ -224,6 +229,10 @@ function SlideLayers({
   resizeMode: 'cover' | 'contain';
   kenBurns?: boolean;
 }) {
+  if (USE_NATIVE) {
+    return <Image source={galleryItems[show.index].source} style={styles.fill} resizeMode={resizeMode} />;
+  }
+
   return (
     <>
       {galleryItems.map((item, i) => {
@@ -294,10 +303,12 @@ function FeaturedReel({
     stripRef.current?.scrollTo({ x: Math.max(0, x), animated: true });
   }, [show.index, width]);
 
-  const captionStyle = {
-    opacity: show.caption,
-    transform: [{ translateY: show.caption.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
-  };
+  const captionStyle = USE_NATIVE
+    ? undefined
+    : {
+        opacity: show.caption,
+        transform: [{ translateY: show.caption.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
+      };
 
   return (
     <View>
@@ -702,11 +713,15 @@ function PhotoViewer({
       <StatusBar barStyle="light-content" />
       <View style={styles.viewerBg}>
         <View style={[StyleSheet.absoluteFill, styles.viewerBlurWrap]}>
-          {galleryItems.map((item, i) => (
-            <Animated.View key={item.id} style={[StyleSheet.absoluteFill, { opacity: show.opacities[i] }]}>
-              <Image source={item.source} style={styles.fill} blurRadius={30} resizeMode="cover" />
-            </Animated.View>
-          ))}
+          {USE_NATIVE ? (
+            <Image source={current.source} style={styles.fill} blurRadius={30} resizeMode="cover" />
+          ) : (
+            galleryItems.map((item, i) => (
+              <Animated.View key={item.id} style={[StyleSheet.absoluteFill, { opacity: show.opacities[i] }]}>
+                <Image source={item.source} style={styles.fill} blurRadius={30} resizeMode="cover" />
+              </Animated.View>
+            ))
+          )}
         </View>
         <View style={[StyleSheet.absoluteFill, styles.viewerDim]} />
         <FloatingHearts count={8} />
@@ -778,8 +793,12 @@ function PhotoViewer({
           <Animated.View
             style={{
               alignItems: 'center',
-              opacity: show.caption,
-              transform: [{ translateY: show.caption.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
+              ...(USE_NATIVE
+                ? {}
+                : {
+                    opacity: show.caption,
+                    transform: [{ translateY: show.caption.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
+                  }),
             }}
           >
             <Text style={styles.captionTitle}>{current.title}</Text>
@@ -838,6 +857,7 @@ export default function GalleryScreen() {
       <LinearGradient colors={['#2A0040', '#0D0018', '#0D0018']} style={StyleSheet.absoluteFill} />
       <FloatingHearts count={12} />
       <ScrollView
+        style={styles.scrollView}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scroll,
@@ -936,6 +956,9 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#0D0018',
+  },
+  scrollView: {
+    flex: 1,
   },
   scroll: {
     alignItems: 'center',
