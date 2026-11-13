@@ -18,6 +18,8 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
+import { Image as CachedImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { FontAwesome } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
@@ -220,6 +222,66 @@ function HeartBurst({ trigger, size = 90 }: { trigger: number; size?: number }) 
   );
 }
 
+function NativeSlideImage({
+  show,
+  resizeMode,
+  blurRadius = 0,
+}: {
+  show: Slideshow;
+  resizeMode: 'cover' | 'contain';
+  blurRadius?: number;
+}) {
+  const [loadedIndex, setLoadedIndex] = useState(-1);
+  const [failedIndex, setFailedIndex] = useState(-1);
+  const currentIndexRef = useRef(show.index);
+  currentIndexRef.current = show.index;
+
+  const item = galleryItems[show.index];
+  const previousItem = loadedIndex >= 0 && loadedIndex !== show.index ? galleryItems[loadedIndex] : null;
+  const handleLoad = () => {
+    if (currentIndexRef.current === show.index) setLoadedIndex(show.index);
+  };
+  const handleError = () => {
+    if (currentIndexRef.current === show.index) setFailedIndex(show.index);
+  };
+
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      {previousItem && (
+        <CachedImage
+          source={previousItem.source}
+          style={styles.fill}
+          contentFit={resizeMode}
+          blurRadius={blurRadius}
+          cachePolicy="memory-disk"
+        />
+      )}
+      {failedIndex === show.index ? (
+        <Image
+          source={item.source}
+          style={styles.fill}
+          resizeMode={resizeMode}
+          blurRadius={blurRadius}
+          onLoad={handleLoad}
+        />
+      ) : (
+        <CachedImage
+          key={item.id}
+          source={item.source}
+          style={styles.fill}
+          contentFit={resizeMode}
+          blurRadius={blurRadius}
+          cachePolicy="memory-disk"
+          transition={FADE_MS}
+          priority="high"
+          onLoad={handleLoad}
+          onError={handleError}
+        />
+      )}
+    </View>
+  );
+}
+
 function SlideLayers({
   show,
   resizeMode,
@@ -230,7 +292,7 @@ function SlideLayers({
   kenBurns?: boolean;
 }) {
   if (USE_NATIVE) {
-    return <Image source={galleryItems[show.index].source} style={styles.fill} resizeMode={resizeMode} />;
+    return <NativeSlideImage show={show} resizeMode={resizeMode} />;
   }
 
   return (
@@ -714,7 +776,7 @@ function PhotoViewer({
       <View style={styles.viewerBg}>
         <View style={[StyleSheet.absoluteFill, styles.viewerBlurWrap]}>
           {USE_NATIVE ? (
-            <Image source={current.source} style={styles.fill} blurRadius={30} resizeMode="cover" />
+            <NativeSlideImage show={show} resizeMode="cover" blurRadius={30} />
           ) : (
             galleryItems.map((item, i) => (
               <Animated.View key={item.id} style={[StyleSheet.absoluteFill, { opacity: show.opacities[i] }]}>
@@ -827,6 +889,16 @@ export default function GalleryScreen() {
   const insets = useSafeAreaInsets();
   const { width: screenW } = useWindowDimensions();
   const [viewer, setViewer] = useState<{ index: number; autoplay: boolean } | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      const frame = requestAnimationFrame(() => {
+        scrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
+      });
+      return () => cancelAnimationFrame(frame);
+    }, []),
+  );
 
   const contentW = Math.min(screenW, MAX_CONTENT_W) - 32;
   const columnW = (contentW - 14) / 2;
@@ -857,7 +929,9 @@ export default function GalleryScreen() {
       <LinearGradient colors={['#2A0040', '#0D0018', '#0D0018']} style={StyleSheet.absoluteFill} />
       <FloatingHearts count={12} />
       <ScrollView
+        ref={scrollRef}
         style={styles.scrollView}
+        removeClippedSubviews={false}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scroll,
@@ -961,6 +1035,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scroll: {
+    flexGrow: 1,
     alignItems: 'center',
     paddingHorizontal: 16,
   },
