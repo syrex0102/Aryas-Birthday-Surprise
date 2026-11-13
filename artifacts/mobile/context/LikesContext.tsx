@@ -3,24 +3,25 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const STORAGE_KEY = 'arya-birthday-liked-items-v1';
 
-export type LikedKind = 'letter' | 'shayari';
+export type LikedKind = 'letter' | 'shayari' | 'photo';
 
 interface LikesState {
   letter: Set<number>;
   shayari: Set<number>;
+  photo: Set<number>;
 }
 
 interface LikesContextValue {
   isLiked: (kind: LikedKind, id: number) => boolean;
   toggleLike: (kind: LikedKind, id: number) => void;
-  likedIds: { letter: number[]; shayari: number[] };
+  likedIds: { letter: number[]; shayari: number[]; photo: number[] };
   isLoaded: boolean;
 }
 
 const LikesContext = createContext<LikesContextValue | undefined>(undefined);
 
 export function LikesProvider({ children }: { children: React.ReactNode }) {
-  const [likes, setLikes] = useState<LikesState>({ letter: new Set(), shayari: new Set() });
+  const [likes, setLikes] = useState<LikesState>({ letter: new Set(), shayari: new Set(), photo: new Set() });
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
@@ -28,10 +29,11 @@ export function LikesProvider({ children }: { children: React.ReactNode }) {
       try {
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
         if (raw) {
-          const parsed = JSON.parse(raw) as { letter: number[]; shayari: number[] };
+          const parsed = JSON.parse(raw) as { letter?: number[]; shayari?: number[]; photo?: number[] };
           setLikes({
             letter: new Set(parsed.letter || []),
             shayari: new Set(parsed.shayari || []),
+            photo: new Set(parsed.photo || []),
           });
         }
       } catch (e) {
@@ -45,7 +47,11 @@ export function LikesProvider({ children }: { children: React.ReactNode }) {
   const persist = useCallback((next: LikesState) => {
     AsyncStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ letter: Array.from(next.letter), shayari: Array.from(next.shayari) })
+      JSON.stringify({
+        letter: Array.from(next.letter),
+        shayari: Array.from(next.shayari),
+        photo: Array.from(next.photo),
+      })
     ).catch(() => {});
   }, []);
 
@@ -69,7 +75,11 @@ export function LikesProvider({ children }: { children: React.ReactNode }) {
   const isLiked = useCallback((kind: LikedKind, id: number) => likes[kind].has(id), [likes]);
 
   const likedIds = useMemo(
-    () => ({ letter: Array.from(likes.letter), shayari: Array.from(likes.shayari) }),
+    () => ({
+      letter: Array.from(likes.letter),
+      shayari: Array.from(likes.shayari),
+      photo: Array.from(likes.photo),
+    }),
     [likes]
   );
 

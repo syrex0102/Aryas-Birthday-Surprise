@@ -3,7 +3,6 @@ import {
   Animated,
   Easing,
   Image,
-  ImageSourcePropType,
   Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -20,9 +19,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather, FontAwesome } from '@expo/vector-icons';
+import { FontAwesome } from '@expo/vector-icons';
+import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import FloatingHearts from '@/components/FloatingHearts';
+import { galleryItems, GalleryItem } from '@/data/gallery';
+import { useLikes } from '@/context/LikesContext';
 
 const USE_NATIVE = Platform.OS !== 'web';
 const MAX_CONTENT_W = 520;
@@ -32,64 +34,6 @@ const FADE_MS = 1000;
 const THUMB = 58;
 const THUMB_GAP = 10;
 
-interface GalleryItem {
-  id: number;
-  source: ImageSourcePropType;
-  title: string;
-  caption: string;
-}
-
-const galleryItems: GalleryItem[] = [
-  {
-    id: 1,
-    source: require('../../assets/images/photo1.jpg'),
-    title: 'My Saree Queen',
-    caption: 'My beautiful Arya in a stunning saree. You take my breath away every single time.',
-  },
-  {
-    id: 2,
-    source: require('../../assets/images/photo2.jpg'),
-    title: 'That Smile',
-    caption: 'The smile that melts my heart. I would cross every ocean just to see it again.',
-  },
-  {
-    id: 3,
-    source: require('../../assets/images/photo3.jpg'),
-    title: 'Gorgeous Always',
-    caption: 'Gorgeous as always, my love. The camera is lucky, but I am luckier.',
-  },
-  {
-    id: 4,
-    source: require('../../assets/images/photo4.jpg'),
-    title: 'My Garden Flower',
-    caption: 'Arya in the garden, and somehow still the most beautiful flower there.',
-  },
-  {
-    id: 5,
-    source: require('../../assets/images/photo5.jpg'),
-    title: 'Traditional Beauty',
-    caption: 'Traditional and stunning. My queen, my pride, my whole heart.',
-  },
-  {
-    id: 6,
-    source: require('../../assets/images/photo6.png'),
-    title: 'Anup & Arya',
-    caption: 'Us, forever. Every chapter of my story has your name written on it.',
-  },
-  {
-    id: 7,
-    source: require('../../assets/images/roses.png'),
-    title: 'Roses for My Rose',
-    caption: 'A bouquet for the girl who made my whole life bloom. Happy Birthday, Arya.',
-  },
-  {
-    id: 8,
-    source: require('../../assets/images/banner.png'),
-    title: 'Our Love Story',
-    caption: 'Our love story is my favourite story ever told, and it is only just beginning.',
-  },
-];
-
 const COUNT = galleryItems.length;
 const TILTS = ['-2.5deg', '2deg', '1.5deg', '-1.8deg', '-1deg', '2.4deg', '1deg', '-2deg'];
 const KEN_BURNS = [
@@ -98,6 +42,42 @@ const KEN_BURNS = [
   { x: 10, y: 10 },
   { x: -10, y: -10 },
 ];
+
+type ControlIconName = 'chevron-left' | 'chevron-right' | 'close' | 'play' | 'pause' | 'expand';
+
+const CONTROL_ICON_PATHS: Record<ControlIconName, string> = {
+  'chevron-left': 'M15 18 9 12l6-6',
+  'chevron-right': 'm9 18 6-6-6-6',
+  close: 'm18 6-12 12M6 6l12 12',
+  play: 'M8 5.5v13L18 12 8 5.5Z',
+  pause: 'M7 5h4v14H7zM13 5h4v14h-4z',
+  expand: 'M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3',
+};
+
+function GalleryControlIcon({
+  name,
+  color = '#FFFFFF',
+  size = 18,
+}: {
+  name: ControlIconName;
+  color?: string;
+  size?: number;
+}) {
+  const filled = name === 'play' || name === 'pause';
+
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        d={CONTROL_ICON_PATHS[name]}
+        fill={filled ? color : 'none'}
+        stroke={filled ? 'none' : color}
+        strokeWidth={2.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
 
 function tap() {
   if (Platform.OS !== 'web') Haptics.selectionAsync();
@@ -111,7 +91,7 @@ function wrap(i: number) {
  * Crossfading slideshow engine. All slides share one fixed SLIDE_MS timer, so each
  * photo gets identical screen time regardless of how it was reached.
  */
-function useSlideshow(initial: number, autoplay: boolean) {
+function useSlideshow(initial: number, autoplay: boolean, enabled = true) {
   const [index, setIndex] = useState(initial);
   const [playing, setPlaying] = useState(autoplay);
   const opacities = useRef(galleryItems.map((_, i) => new Animated.Value(i === initial ? 1 : 0))).current;
@@ -164,7 +144,7 @@ function useSlideshow(initial: number, autoplay: boolean) {
       progress.setValue(0);
       progressValue.current = 0;
     }
-    if (!playing) return;
+    if (!playing || !enabled) return;
     const remaining = Math.max(0, 1 - progressValue.current);
     const anim = Animated.timing(progress, {
       toValue: 1,
@@ -176,7 +156,7 @@ function useSlideshow(initial: number, autoplay: boolean) {
       if (finished) setIndex((i) => wrap(i + 1));
     });
     return () => anim.stop();
-  }, [index, playing, progress]);
+  }, [index, playing, progress, enabled]);
 
   const goTo = useCallback((next: number) => setIndex(wrap(next)), []);
 
@@ -297,12 +277,14 @@ function ProgressSegments({ show }: { show: Slideshow }) {
 
 function FeaturedReel({
   width,
+  enabled,
   onOpen,
 }: {
   width: number;
+  enabled: boolean;
   onOpen: (index: number, autoplay: boolean) => void;
 }) {
-  const show = useSlideshow(0, true);
+  const show = useSlideshow(0, true, enabled);
   const height = width * 1.2;
   const item = galleryItems[show.index];
   const stripRef = useRef<ScrollView>(null);
@@ -377,7 +359,7 @@ function FeaturedReel({
                 accessibilityRole="button"
                 accessibilityLabel={show.playing ? 'Pause slideshow' : 'Play slideshow'}
               >
-                <Feather name={show.playing ? 'pause' : 'play'} size={14} color="#FFFFFF" />
+                <GalleryControlIcon name={show.playing ? 'pause' : 'play'} size={14} />
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.playBtn}
@@ -388,7 +370,7 @@ function FeaturedReel({
                 accessibilityRole="button"
                 accessibilityLabel="Open full screen slideshow"
               >
-                <Feather name="maximize-2" size={13} color="#0D0018" />
+                <GalleryControlIcon name="expand" size={13} color="#0D0018" />
                 <Text style={styles.playText}>Full screen</Text>
               </TouchableOpacity>
             </View>
@@ -524,7 +506,7 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
           accessibilityRole="button"
           accessibilityLabel="Previous memory"
         >
-          <Feather name="chevron-left" size={20} color="#FFFFFF" />
+          <GalleryControlIcon name="chevron-left" size={16} />
         </TouchableOpacity>
         <View style={styles.laneDots}>
           {galleryItems.map((g, i) => (
@@ -538,7 +520,7 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
           accessibilityRole="button"
           accessibilityLabel="Next memory"
         >
-          <Feather name="chevron-right" size={20} color="#FFFFFF" />
+          <GalleryControlIcon name="chevron-right" size={16} />
         </TouchableOpacity>
       </View>
     </View>
@@ -560,7 +542,8 @@ function Polaroid({
 }) {
   const entrance = useEntrance(index);
   const press = useRef(new Animated.Value(0)).current;
-  const [loved, setLoved] = useState(false);
+  const { isLiked, toggleLike } = useLikes();
+  const loved = isLiked('photo', item.id);
   const [burst, setBurst] = useState(0);
   const lastTap = useRef(0);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -578,8 +561,10 @@ function Polaroid({
       if (openTimer.current) clearTimeout(openTimer.current);
       lastTap.current = 0;
       tap();
-      setLoved(true);
-      setBurst((b) => b + 1);
+      if (!loved) {
+        toggleLike('photo', item.id);
+        setBurst((b) => b + 1);
+      }
       return;
     }
     lastTap.current = now;
@@ -625,7 +610,7 @@ function Polaroid({
             onPress={() => {
               tap();
               if (!loved) setBurst((b) => b + 1);
-              setLoved((l) => !l);
+              toggleLike('photo', item.id);
             }}
             accessibilityRole="button"
             accessibilityLabel={loved ? 'Unlove photo' : 'Love photo'}
@@ -655,6 +640,29 @@ function PhotoViewer({
   const drag = useRef(new Animated.Value(0)).current;
   const showRef = useRef(show);
   showRef.current = show;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const current = showRef.current;
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        current.goTo(current.index + 1);
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        current.goTo(current.index - 1);
+      } else if (event.code === 'Space') {
+        event.preventDefault();
+        current.setPlaying(!current.playing);
+      } else if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const pan = useMemo(
     () =>
@@ -717,7 +725,7 @@ function PhotoViewer({
 
         <View style={[styles.viewerTop, { top: insets.top + 12 }]}>
           <TouchableOpacity style={styles.roundBtn} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close gallery">
-            <Feather name="x" size={20} color="#fff" />
+            <GalleryControlIcon name="close" size={18} />
           </TouchableOpacity>
           <Text style={styles.counterText}>
             {show.index + 1} / {COUNT}
@@ -731,7 +739,7 @@ function PhotoViewer({
             accessibilityRole="button"
             accessibilityLabel={show.playing ? 'Pause slideshow' : 'Play slideshow'}
           >
-            <Feather name={show.playing ? 'pause' : 'play'} size={18} color="#fff" />
+            <GalleryControlIcon name={show.playing ? 'pause' : 'play'} size={16} />
           </TouchableOpacity>
         </View>
 
@@ -748,7 +756,7 @@ function PhotoViewer({
           accessibilityRole="button"
           accessibilityLabel="Previous photo"
         >
-          <Feather name="chevron-left" size={26} color="#fff" />
+          <GalleryControlIcon name="chevron-left" size={20} />
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.navBtn, styles.navRight]}
@@ -759,7 +767,7 @@ function PhotoViewer({
           accessibilityRole="button"
           accessibilityLabel="Next photo"
         >
-          <Feather name="chevron-right" size={26} color="#fff" />
+          <GalleryControlIcon name="chevron-right" size={20} />
         </TouchableOpacity>
 
         <LinearGradient
@@ -845,7 +853,7 @@ export default function GalleryScreen() {
           <Text style={styles.headerSub}>Every picture of you is my favourite picture.</Text>
           <View style={styles.statsRow}>
             <View style={styles.stat}>
-              <Feather name="image" size={12} color="#FFD700" />
+              <FontAwesome name="image" size={12} color="#FFD700" />
               <Text style={styles.statText}>{COUNT} memories</Text>
             </View>
             <View style={styles.stat}>
@@ -874,7 +882,11 @@ export default function GalleryScreen() {
               style={styles.haloFill}
             />
           </Animated.View>
-          <FeaturedReel width={contentW} onOpen={(index, autoplay) => setViewer({ index, autoplay })} />
+          <FeaturedReel
+            width={contentW}
+            enabled={!viewer}
+            onOpen={(index, autoplay) => setViewer({ index, autoplay })}
+          />
         </View>
 
         <SectionLabel>Memory lane</SectionLabel>
@@ -1194,9 +1206,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'rgba(111,35,107,0.86)',
     borderWidth: 1,
-    borderColor: 'rgba(255,105,180,0.35)',
+    borderColor: 'rgba(255,105,180,0.78)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1313,6 +1325,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
+    zIndex: 30,
+    elevation: 30,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1321,7 +1335,9 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(111,35,107,0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.8)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1335,14 +1351,20 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
+    zIndex: 30,
+    elevation: 30,
   },
   navBtn: {
     position: 'absolute',
     top: '46%',
+    zIndex: 30,
+    elevation: 30,
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.14)',
+    backgroundColor: 'rgba(111,35,107,0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.8)',
     alignItems: 'center',
     justifyContent: 'center',
   },
