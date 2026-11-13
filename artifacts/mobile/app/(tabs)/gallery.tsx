@@ -337,6 +337,8 @@ function FeaturedReel({
   const show = useSlideshow(0, true, enabled);
   const height = width * 1.2;
   const item = galleryItems[show.index];
+  const { isLiked, toggleLike } = useLikes();
+  const isFavorite = isLiked('photo', item.id);
   const stripRef = useRef<ScrollView>(null);
 
   useEffect(() => {
@@ -402,6 +404,18 @@ function FeaturedReel({
               </Text>
             </View>
             <View style={styles.topActions}>
+              <TouchableOpacity
+                style={[styles.iconBtn, isFavorite && styles.iconBtnLiked]}
+                onPress={() => {
+                  tap();
+                  toggleLike('photo', item.id);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isFavorite }}
+                accessibilityLabel={isFavorite ? 'Remove this memory from Liked' : 'Add this memory to Liked'}
+              >
+                <FontAwesome name={isFavorite ? 'heart' : 'heart-o'} size={15} color={isFavorite ? '#FF69B4' : '#FFF1F7'} />
+              </TouchableOpacity>
               <TouchableOpacity
                 style={styles.iconBtn}
                 onPress={() => {
@@ -1241,6 +1255,11 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(13,0,24,0.6)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  iconBtnLiked: {
+    backgroundColor: 'rgba(255,105,180,0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.55)',
   },
   playBtn: {
     flexDirection: 'row',
