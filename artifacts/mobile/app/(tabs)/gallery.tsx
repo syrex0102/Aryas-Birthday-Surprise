@@ -36,7 +36,6 @@ const THUMB = 58;
 const THUMB_GAP = 10;
 
 const COUNT = galleryItems.length;
-const TILTS = ['-2.5deg', '2deg', '1.5deg', '-1.8deg', '-1deg', '2.4deg', '1deg', '-2deg'];
 const KEN_BURNS = [
   { x: 14, y: -8 },
   { x: -14, y: 6 },
@@ -338,6 +337,8 @@ function FeaturedReel({
   const show = useSlideshow(0, true, enabled);
   const height = width * 1.2;
   const item = galleryItems[show.index];
+  const { isLiked, toggleLike } = useLikes();
+  const isFavorite = isLiked('photo', item.id);
   const stripRef = useRef<ScrollView>(null);
 
   useEffect(() => {
@@ -404,6 +405,18 @@ function FeaturedReel({
             </View>
             <View style={styles.topActions}>
               <TouchableOpacity
+                style={[styles.iconBtn, isFavorite && styles.iconBtnLiked]}
+                onPress={() => {
+                  tap();
+                  toggleLike('photo', item.id);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isFavorite }}
+                accessibilityLabel={isFavorite ? 'Remove this memory from Liked' : 'Add this memory to Liked'}
+              >
+                <Text style={[styles.featuredHeartGlyph, isFavorite && styles.featuredHeartGlyphActive]}>♥</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
                 style={styles.iconBtn}
                 onPress={() => {
                   tap();
@@ -442,6 +455,7 @@ function FeaturedReel({
       <ScrollView
         ref={stripRef}
         horizontal
+        nestedScrollEnabled
         showsHorizontalScrollIndicator={false}
         style={[styles.strip, { width }]}
         contentContainerStyle={styles.stripContent}
@@ -495,6 +509,7 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
       <Animated.ScrollView
         ref={scrollRef}
         horizontal
+        nestedScrollEnabled
         showsHorizontalScrollIndicator={false}
         snapToInterval={itemW}
         decelerationRate="fast"
@@ -580,7 +595,7 @@ function MemoryLane({ width, onOpen }: { width: number; onOpen: (index: number) 
   );
 }
 
-function Polaroid({
+function MemoryCard({
   item,
   index,
   width,
@@ -626,20 +641,20 @@ function Polaroid({
 
   const animatePress = (to: number) =>
     Animated.spring(press, { toValue: to, friction: 6, tension: 120, useNativeDriver: USE_NATIVE }).start();
-
-  const photoH = (width - 16) * (tall ? 1.35 : 1);
-  const baseTilt = parseFloat(TILTS[index % TILTS.length]);
+  const photoH = width * (tall ? 1.28 : 1.08);
 
   return (
     <Animated.View
-      style={{
-        opacity: entrance.opacity ?? 1,
-        transform: [
-          ...(entrance.transform ?? []),
-          { rotate: `${baseTilt}deg` },
-          { scale: press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.95] }) },
-        ],
-      }}
+      style={[
+        styles.memoryCard,
+        { width, opacity: entrance.opacity ?? 1 },
+        {
+          transform: [
+            ...(entrance.transform ?? []),
+            { scale: press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.97] }) },
+          ],
+        },
+      ]}
     >
       <Pressable
         onPress={handlePress}
@@ -647,31 +662,40 @@ function Polaroid({
         onPressOut={() => animatePress(0)}
         accessibilityRole="imagebutton"
         accessibilityLabel={`${item.title}. Tap to open, double tap to send love.`}
-        style={[styles.polaroid, { width }]}
+        style={[styles.memoryCardPhoto, { height: photoH }]}
       >
-        <View style={styles.tape} />
-        <View style={[styles.polaroidPhoto, { height: photoH }]}>
-          <Image source={item.source} style={styles.fill} resizeMode="cover" />
-          <HeartBurst trigger={burst} size={56} />
+        <Image source={item.source} style={styles.fill} resizeMode="cover" />
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(13,0,24,0.04)', 'rgba(13,0,24,0.72)']}
+          locations={[0.4, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+        <View style={styles.memoryNumber} pointerEvents="none">
+          <Text style={styles.memoryNumberText}>NO. {String(index + 1).padStart(2, '0')}</Text>
         </View>
-        <View style={styles.polaroidFooter}>
-          <Text style={styles.polaroidTitle} numberOfLines={1}>
-            {item.title}
-          </Text>
-          <TouchableOpacity
-            hitSlop={10}
-            onPress={() => {
-              tap();
-              if (!loved) setBurst((b) => b + 1);
-              toggleLike('photo', item.id);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={loved ? 'Unlove photo' : 'Love photo'}
-          >
-            <FontAwesome name={loved ? 'heart' : 'heart-o'} size={16} color="#FF1493" />
-          </TouchableOpacity>
-        </View>
+        <HeartBurst trigger={burst} size={56} />
       </Pressable>
+      <View style={styles.memoryCardFooter}>
+        <View style={styles.memoryCardCopy}>
+          <Text style={styles.memoryCardTitle} numberOfLines={1}>{item.title}</Text>
+          <Text style={styles.memoryCardCaption} numberOfLines={2}>{item.caption}</Text>
+        </View>
+        <TouchableOpacity
+          hitSlop={10}
+          style={styles.memoryLikeButton}
+          onPress={() => {
+            tap();
+            if (!loved) setBurst((b) => b + 1);
+            toggleLike('photo', item.id);
+          }}
+          accessibilityRole="button"
+          accessibilityState={{ selected: loved }}
+          accessibilityLabel={loved ? 'Unlove photo' : 'Love photo'}
+        >
+          <Text style={[styles.memoryHeartGlyph, loved && styles.memoryHeartGlyphActive]}>♥</Text>
+        </TouchableOpacity>
+      </View>
     </Animated.View>
   );
 }
@@ -853,14 +877,28 @@ function PhotoViewer({
   );
 }
 
-function SectionLabel({ children }: { children: string }) {
+function SectionHeading({
+  eyebrow,
+  title,
+  subtitle,
+  count,
+}: {
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+  count: string;
+}) {
   return (
-    <View style={styles.sectionLabelRow}>
-      <View style={styles.sectionLine} />
-      <FontAwesome name="heart" size={10} color="#FF69B4" />
-      <Text style={styles.sectionLabel}>{children}</Text>
-      <FontAwesome name="heart" size={10} color="#FF69B4" />
-      <View style={styles.sectionLine} />
+    <View style={styles.sectionHeading}>
+      <View style={styles.sectionHeadingTop}>
+        <Text style={styles.sectionEyebrow}>{eyebrow}</Text>
+        <View style={styles.sectionCount}>
+          <FontAwesome name="heart" size={10} color="#FF69B4" />
+          <Text style={styles.sectionCountText}>{count}</Text>
+        </View>
+      </View>
+      <Text style={styles.sectionTitle} accessibilityRole="header">{title}</Text>
+      <Text style={styles.sectionSubtitle}>{subtitle}</Text>
     </View>
   );
 }
@@ -870,6 +908,11 @@ export default function GalleryScreen() {
   const { width: screenW } = useWindowDimensions();
   const [viewer, setViewer] = useState<{ index: number; autoplay: boolean } | null>(null);
   const scrollRef = useRef<ScrollView>(null);
+  const sectionTops = useRef<{ lane: number; memories: number }>({ lane: 0, memories: 0 });
+
+  const scrollToSection = (section: 'lane' | 'memories') => {
+    scrollRef.current?.scrollTo({ y: sectionTops.current[section], animated: true });
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -907,10 +950,10 @@ export default function GalleryScreen() {
   return (
     <View style={styles.root}>
       <LinearGradient colors={['#2A0040', '#0D0018', '#0D0018']} style={StyleSheet.absoluteFill} />
-      <FloatingHearts count={12} />
       <ScrollView
         ref={scrollRef}
         style={styles.scrollView}
+        nestedScrollEnabled
         removeClippedSubviews={false}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
@@ -963,28 +1006,75 @@ export default function GalleryScreen() {
           />
         </View>
 
-        <SectionLabel>Memory lane</SectionLabel>
-        <MemoryLane width={contentW} onOpen={(index) => setViewer({ index, autoplay: false })} />
+        <View style={[styles.sectionJumps, { width: contentW }]}>
+          <TouchableOpacity
+            style={styles.sectionJumpButton}
+            onPress={() => scrollToSection('lane')}
+            accessibilityRole="button"
+            accessibilityLabel="Jump to memory lane"
+          >
+            <FontAwesome name="clock-o" size={14} color="#FF9AC8" />
+            <Text style={styles.sectionJumpText}>Memory lane</Text>
+            <FontAwesome name="angle-down" size={14} color="#FF9AC8" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.sectionJumpButton}
+            onPress={() => scrollToSection('memories')}
+            accessibilityRole="button"
+            accessibilityLabel="Jump to beautiful memories"
+          >
+            <FontAwesome name="image" size={14} color="#FF9AC8" />
+            <Text style={styles.sectionJumpText}>Photo wall</Text>
+            <FontAwesome name="angle-down" size={14} color="#FF9AC8" />
+          </TouchableOpacity>
+        </View>
 
-        <SectionLabel>Our little moments</SectionLabel>
-        <View style={[styles.masonry, { width: contentW }]}>
-          {columns.map((col, c) => (
-            <View key={c} style={[styles.column, c === 1 && styles.columnOffset]}>
-              {col.map(({ item, index }, i) => (
-                <Polaroid
-                  key={item.id}
-                  item={item}
-                  index={index}
-                  width={columnW}
-                  tall={(i + c) % 2 === 0}
-                  onOpen={() => {
-                    tap();
-                    setViewer({ index, autoplay: false });
-                  }}
-                />
-              ))}
-            </View>
-          ))}
+        <View
+          style={[styles.sectionBlock, { width: contentW }]}
+          onLayout={(event) => {
+            sectionTops.current.lane = event.nativeEvent.layout.y;
+          }}
+        >
+          <SectionHeading
+            eyebrow="THE STORIES WE KEEP"
+            title="Memory lane"
+            subtitle="Swipe through the moments that feel like home."
+            count={`${COUNT} stories`}
+          />
+          <MemoryLane width={contentW} onOpen={(index) => setViewer({ index, autoplay: false })} />
+        </View>
+
+        <View
+          style={[styles.sectionBlock, { width: contentW }]}
+          onLayout={(event) => {
+            sectionTops.current.memories = event.nativeEvent.layout.y;
+          }}
+        >
+          <SectionHeading
+            eyebrow="A LITTLE COLLECTION OF US"
+            title="Our beautiful memories"
+            subtitle="Every favorite moment, kept close."
+            count={`${COUNT} photos`}
+          />
+          <View style={[styles.masonry, { width: contentW }]}>
+            {columns.map((col, c) => (
+              <View key={c} style={[styles.column, { width: columnW }]}>
+                {col.map(({ item, index }, i) => (
+                  <MemoryCard
+                    key={item.id}
+                    item={item}
+                    index={index}
+                    width={columnW}
+                    tall={(i + c) % 2 === 0}
+                    onOpen={() => {
+                      tap();
+                      setViewer({ index, autoplay: false });
+                    }}
+                  />
+                ))}
+              </View>
+            ))}
+          </View>
         </View>
 
         <LinearGradient
@@ -1159,12 +1249,29 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(13,0,24,0.6)',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(13,0,24,0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  iconBtnLiked: {
+    backgroundColor: 'rgba(255,105,180,0.22)',
+    borderColor: 'rgba(255,105,180,0.75)',
+  },
+  featuredHeartGlyph: {
+    color: '#FFD3E5',
+    fontSize: 19,
+    lineHeight: 22,
+    fontWeight: '700',
+    includeFontPadding: false,
+    textAlign: 'center',
+  },
+  featuredHeartGlyphActive: {
+    color: '#FF4F98',
   },
   playBtn: {
     flexDirection: 'row',
@@ -1230,25 +1337,77 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(13,0,24,0.45)',
   },
-  sectionLabelRow: {
+  sectionJumps: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 16,
+    marginBottom: 4,
+  },
+  sectionJumpButton: {
+    flex: 1,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
-    marginTop: 30,
-    marginBottom: 14,
-    alignSelf: 'stretch',
+    paddingHorizontal: 10,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.28)',
+    backgroundColor: 'rgba(255,255,255,0.045)',
   },
-  sectionLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: 'rgba(255,105,180,0.3)',
-  },
-  sectionLabel: {
-    color: '#FFB3D9',
-    fontSize: 13,
+  sectionJumpText: {
+    color: '#FFE7F1',
+    fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 1.5,
+  },
+  sectionBlock: {
+    marginTop: 18,
+  },
+  sectionHeading: {
+    marginTop: 10,
+    marginBottom: 14,
+  },
+  sectionHeadingTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 7,
+  },
+  sectionEyebrow: {
+    color: '#FF9AC8',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.8,
     textTransform: 'uppercase',
+  },
+  sectionCount: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.24)',
+    backgroundColor: 'rgba(255,105,180,0.08)',
+  },
+  sectionCountText: {
+    color: '#F8DCE9',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  sectionTitle: {
+    color: '#FFF7FB',
+    fontSize: 25,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+  },
+  sectionSubtitle: {
+    color: '#CDB3C2',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 4,
   },
   laneCard: {
     borderRadius: 22,
@@ -1305,58 +1464,98 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFD700',
   },
   masonry: {
+    width: '100%',
     flexDirection: 'row',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    marginTop: 6,
+    marginTop: 4,
   },
   column: {
-    gap: 22,
+    flexShrink: 0,
+    gap: 16,
   },
-  columnOffset: {
-    marginTop: 34,
-  },
-  polaroid: {
-    backgroundColor: '#FFF7FB',
-    padding: 8,
-    paddingBottom: 0,
-    borderRadius: 6,
-    shadowColor: '#000',
-    shadowOpacity: 0.45,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
-  },
-  tape: {
-    position: 'absolute',
-    top: -9,
-    alignSelf: 'center',
-    width: 46,
-    height: 16,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,182,217,0.85)',
-    zIndex: 2,
-    transform: [{ rotate: '-4deg' }],
-  },
-  polaroidPhoto: {
-    width: '100%',
-    borderRadius: 3,
+  memoryCard: {
     overflow: 'hidden',
-    backgroundColor: '#E9D6E2',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.11)',
+    backgroundColor: '#200D24',
+    shadowColor: '#000',
+    shadowOpacity: 0.28,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 7 },
+    elevation: 7,
   },
-  polaroidFooter: {
+  memoryCardPhoto: {
+    width: '100%',
+    overflow: 'hidden',
+    backgroundColor: '#31172F',
+  },
+  memoryNumber: {
+    position: 'absolute',
+    top: 11,
+    left: 11,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'rgba(13,0,24,0.7)',
+  },
+  memoryNumberText: {
+    color: '#FFF0F7',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  memoryCardFooter: {
+    minHeight: 72,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-    paddingHorizontal: 2,
-    gap: 6,
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    backgroundColor: '#200D24',
   },
-  polaroidTitle: {
+  memoryCardCopy: {
     flex: 1,
-    color: '#5A0F3C',
+    gap: 4,
+  },
+  memoryCardTitle: {
+    color: '#FFF6FA',
     fontSize: 13,
     fontWeight: '700',
-    fontStyle: 'italic',
+  },
+  memoryCardCaption: {
+    color: '#CDB3C2',
+    fontSize: 10,
+    lineHeight: 14,
+  },
+  memoryLikeButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.46)',
+    backgroundColor: 'rgba(255,105,180,0.15)',
+    shadowColor: '#FF69B4',
+    shadowOpacity: 0.24,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  memoryHeartGlyph: {
+    color: '#FFD3E5',
+    fontSize: 19,
+    lineHeight: 22,
+    fontWeight: '700',
+    includeFontPadding: false,
+    textAlign: 'center',
+  },
+  memoryHeartGlyphActive: {
+    color: '#FF4F98',
   },
   burstShadow: {
     textShadowColor: 'rgba(0,0,0,0.35)',
@@ -1364,7 +1563,7 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 2 },
   },
   noteCard: {
-    marginTop: 34,
+    marginTop: 26,
     padding: 22,
     borderRadius: 22,
     borderWidth: 1,
