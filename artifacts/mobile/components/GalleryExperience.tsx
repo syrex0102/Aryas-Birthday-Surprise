@@ -72,7 +72,10 @@ function GalleryHeader() {
       <Text style={styles.headerTitle}>
         Our story, <Text style={styles.headerTitleAccent}>in frames.</Text>
       </Text>
-      <Text style={styles.headerSubtitle}>A little collection of the moments that feel like home.</Text>
+      <View style={styles.emotionalLine}>
+        <View style={styles.emotionalRule} />
+        <Text style={styles.headerSubtitle}>“In every little moment, I find my forever with you.”</Text>
+      </View>
 
     </LinearGradient>
   );
@@ -525,11 +528,25 @@ const styles = StyleSheet.create({
     color: '#FF8AB8',
     fontStyle: 'italic',
   },
+  emotionalLine: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 10,
+    marginTop: 8,
+  },
+  emotionalRule: {
+    width: 2,
+    borderRadius: 2,
+    backgroundColor: '#FF8AB8',
+    opacity: 0.85,
+  },
   headerSubtitle: {
-    color: '#D6C0CF',
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 7,
+    flex: 1,
+    color: '#EAC8D8',
+    fontSize: 13,
+    lineHeight: 19,
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    fontStyle: 'italic',
   },
   filterSection: {
     gap: 12,
@@ -910,7 +927,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   viewerNavButtonDisabled: {
-    opacity: 0.45,
+    opacity: 0.8,
   },
   viewerArrowGlyph: {
     color: '#FFE9F2',
@@ -921,7 +938,7 @@ const styles = StyleSheet.create({
     marginTop: -2,
   },
   viewerArrowGlyphDisabled: {
-    color: '#715B6D',
+    color: '#C7AFC1',
   },
   viewerProgressTrack: {
     flex: 1,
