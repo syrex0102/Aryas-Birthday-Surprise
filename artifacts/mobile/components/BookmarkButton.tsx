@@ -1,10 +1,8 @@
 import React from 'react';
 import { Platform, StyleProp, TouchableOpacity, ViewStyle } from 'react-native';
-import { FontAwesome } from '@expo/vector-icons';
+import { Feather, FontAwesome } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useLikes } from '@/context/LikesContext';
-
-type BookmarkKind = 'letter' | 'shayari';
+import { BookmarkKind, useBookmarks } from '@/context/BookmarksContext';
 
 interface BookmarkButtonProps {
   kind: BookmarkKind;
@@ -21,8 +19,8 @@ export default function BookmarkButton({
   iconSize = 16,
   buttonStyle,
 }: BookmarkButtonProps) {
-  const { isLiked, toggleLike } = useLikes();
-  const isBookmarked = isLiked(kind, id);
+  const { isBookmarked, toggleBookmark } = useBookmarks();
+  const bookmarked = isBookmarked(kind, id);
   const itemType = kind === 'letter' ? 'letter' : 'shayari';
 
   return (
@@ -31,19 +29,19 @@ export default function BookmarkButton({
       activeOpacity={0.75}
       hitSlop={8}
       accessibilityRole="button"
-      accessibilityLabel={`${isBookmarked ? 'Remove bookmark for' : 'Bookmark'} ${itemType}: ${title}`}
-      accessibilityState={{ selected: isBookmarked }}
+      accessibilityLabel={`${bookmarked ? 'Remove bookmark for' : 'Bookmark'} ${itemType}: ${title}`}
+      accessibilityState={{ selected: bookmarked }}
       onPress={(event) => {
         event.stopPropagation();
         if (Platform.OS !== 'web') Haptics.selectionAsync();
-        toggleLike(kind, id);
+        toggleBookmark(kind, id);
       }}
     >
-      <FontAwesome
-        name={isBookmarked ? 'bookmark' : 'bookmark-o'}
-        size={iconSize}
-        color={isBookmarked ? '#F4A8C3' : '#C7AFC1'}
-      />
+      {bookmarked ? (
+        <FontAwesome name="bookmark" size={Math.max(iconSize, 16)} color="#FF5FA5" />
+      ) : (
+        <Feather name="bookmark" size={Math.max(iconSize, 16)} color="#FFE5F1" />
+      )}
     </TouchableOpacity>
   );
 }

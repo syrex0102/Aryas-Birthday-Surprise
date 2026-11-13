@@ -1,8 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
   FlatList,
+  LayoutChangeEvent,
   Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   ScrollView,
   StyleSheet,
@@ -18,6 +21,8 @@ import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
 import BookmarkButton from '@/components/BookmarkButton';
+import LikeButton from '@/components/LikeButton';
+import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
 import EnvelopeOpening from '@/components/EnvelopeOpening';
 
 const { width } = Dimensions.get('window');
@@ -36,13 +41,16 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
       >
         <View style={styles.cardTopRow}>
           <Text style={styles.cardNum}>#{letter.id}</Text>
-          <BookmarkButton
-            kind="letter"
-            id={letter.id}
-            title={letter.title}
-            iconSize={14}
-            buttonStyle={styles.cardBookmark}
-          />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={14} buttonStyle={styles.cardBookmark} />
+            <BookmarkButton
+              kind="letter"
+              id={letter.id}
+              title={letter.title}
+              iconSize={14}
+              buttonStyle={styles.cardBookmark}
+            />
+          </View>
         </View>
         <View style={styles.cardIcon}>
           <Feather name="mail" size={18} color="#F4A8C3" />
@@ -95,13 +103,16 @@ function LetterModal({
                 <Text style={styles.modalNum}>Letter #{letter.id}</Text>
                 <Text style={styles.modalTitle}>{letter.title}</Text>
               </View>
-              <BookmarkButton
-                kind="letter"
-                id={letter.id}
-                title={letter.title}
-                iconSize={17}
-                buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
-              />
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={17} buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]} />
+                <BookmarkButton
+                  kind="letter"
+                  id={letter.id}
+                  title={letter.title}
+                  iconSize={17}
+                  buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
+                />
+              </View>
               <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
                 <Feather name="x" size={22} color="#FF1493" />
               </TouchableOpacity>
@@ -143,6 +154,22 @@ export default function LettersScreen() {
   }>();
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<{ letter: LoveLetter; isSurprise: boolean } | null>(null);
+  const [listContentHeight, setListContentHeight] = useState(0);
+  const [listViewportHeight, setListViewportHeight] = useState(0);
+  const listRef = useRef<FlatList<LoveLetter> | null>(null);
+  const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
+  const scrollToOffset = useCallback((offset: number) => {
+    listRef.current?.scrollToOffset({ offset, animated: false });
+  }, []);
+  const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
+  }, []);
+  const handleListLayout = useCallback((event: LayoutChangeEvent) => {
+    setListViewportHeight(event.nativeEvent.layout.height);
+  }, []);
+  const handleContentSizeChange = useCallback((_contentWidth: number, height: number) => {
+    setListContentHeight(height);
+  }, []);
 
   const filteredLetters = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -173,8 +200,13 @@ export default function LettersScreen() {
   return (
     <View style={styles.root}>
       <FlatList
+        ref={listRef}
         style={styles.list}
         data={filteredLetters}
+        onLayout={handleListLayout}
+        onContentSizeChange={handleContentSizeChange}
+        onScroll={handleListScroll}
+        scrollEventThrottle={16}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
         columnWrapperStyle={styles.letterRow}
@@ -236,6 +268,15 @@ export default function LettersScreen() {
           </View>
         }
       />
+      {!selected && (
+        <DraggableScrollBar
+          ref={scrollbarRef}
+          contentHeight={listContentHeight}
+          viewportHeight={listViewportHeight}
+          onScrollTo={scrollToOffset}
+          accessibilityLabel="Scroll through letters"
+        />
+      )}
 
       {selected && (
         <LetterModal

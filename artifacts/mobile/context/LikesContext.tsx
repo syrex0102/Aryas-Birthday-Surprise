@@ -1,7 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const STORAGE_KEY = 'arya-birthday-liked-items-v1';
+const STORAGE_KEY = 'arya-birthday-liked-items-v2';
+const LEGACY_STORAGE_KEY = 'arya-birthday-liked-items-v1';
 
 export type LikedKind = 'letter' | 'shayari' | 'photo';
 
@@ -27,14 +28,22 @@ export function LikesProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       try {
-        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        const current = await AsyncStorage.getItem(STORAGE_KEY);
+        const legacy = current ? null : await AsyncStorage.getItem(LEGACY_STORAGE_KEY);
+        const raw = current || legacy;
         if (raw) {
           const parsed = JSON.parse(raw) as { letter?: number[]; shayari?: number[]; photo?: number[] };
+          const migratedLikes = {
+            letter: current ? parsed.letter || [] : [],
+            shayari: current ? parsed.shayari || [] : [],
+            photo: parsed.photo || [],
+          };
           setLikes({
-            letter: new Set(parsed.letter || []),
-            shayari: new Set(parsed.shayari || []),
-            photo: new Set(parsed.photo || []),
+            letter: new Set(migratedLikes.letter),
+            shayari: new Set(migratedLikes.shayari),
+            photo: new Set(migratedLikes.photo),
           });
+          if (!current) await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(migratedLikes));
         }
       } catch (e) {
         // Ignore corrupt storage, start fresh.

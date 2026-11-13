@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   Dimensions,
   Image,
+  LayoutChangeEvent,
   Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   ScrollView,
   StyleSheet,
@@ -16,6 +19,8 @@ import { Feather, FontAwesome } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useLikes } from '@/context/LikesContext';
 import BookmarkButton from '@/components/BookmarkButton';
+import LikeButton from '@/components/LikeButton';
+import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
 import { shayariList, Shayari } from '@/data/shayari';
 import { galleryItems } from '@/data/gallery';
@@ -165,6 +170,22 @@ export default function LikedScreen() {
   const { likedIds, toggleLike } = useLikes();
   const [active, setActive] = useState<ActiveModal>(null);
   const [filter, setFilter] = useState<LikedFilter>('all');
+  const [scrollContentHeight, setScrollContentHeight] = useState(0);
+  const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
+  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
+  const scrollToOffset = useCallback((offset: number) => {
+    scrollRef.current?.scrollTo({ y: offset, animated: false });
+  }, []);
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
+  }, []);
+  const handleScrollLayout = useCallback((event: LayoutChangeEvent) => {
+    setScrollViewportHeight(event.nativeEvent.layout.height);
+  }, []);
+  const handleContentSizeChange = useCallback((_contentWidth: number, height: number) => {
+    setScrollContentHeight(height);
+  }, []);
 
   const likedLetters = loveLetters.filter(l => likedIds.letter.includes(l.id));
   const likedShayaris = shayariList.filter(s => likedIds.shayari.includes(s.id));
@@ -186,7 +207,12 @@ export default function LikedScreen() {
   return (
     <View style={styles.root}>
       <ScrollView
+        ref={scrollRef}
         style={styles.scrollView}
+        onLayout={handleScrollLayout}
+        onContentSizeChange={handleContentSizeChange}
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={[
           styles.scroll,
           {
@@ -202,15 +228,15 @@ export default function LikedScreen() {
         <View style={styles.header}>
           <View style={styles.titleRow}>
             <View style={styles.titleBookmark}>
-              <FontAwesome name="bookmark" size={20} color="#F4A8C3" />
+              <FontAwesome name="heart" size={20} color="#F4A8C3" />
             </View>
-            <Text style={styles.headerTitle}>Bookmarks</Text>
+            <Text style={styles.headerTitle}>Liked</Text>
             <View style={styles.countBadge}>
               <Text style={styles.countBadgeText}>{totalCount}</Text>
             </View>
           </View>
           <Text style={styles.headerSub}>
-            {totalCount === 0 ? 'Save letters and shayari to come back to them anytime.' : `${totalCount} item${totalCount !== 1 ? 's' : ''} saved for later`}
+            {totalCount === 0 ? 'Keep your favorite letters, shayari, and photos close.' : `${totalCount} favorite${totalCount !== 1 ? 's' : ''} liked`}
           </Text>
         </View>
 
@@ -218,7 +244,7 @@ export default function LikedScreen() {
           {([
             ['all', 'All', totalCount],
             ['letters', 'Letters', likedLetters.length],
-            ['shayaris', 'Shayaris', likedShayaris.length],
+            ['shayaris', 'Shayari', likedShayaris.length],
             ['photos', 'Photos', likedPhotos.length],
           ] as const).map(([value, label, count]) => (
             <TouchableOpacity
@@ -239,11 +265,11 @@ export default function LikedScreen() {
         {visibleCount === 0 && (
           <View style={styles.emptyBox}>
             <View style={styles.emptyIcon}>
-              <Feather name="bookmark" size={26} color="#F4A8C3" />
+              <FontAwesome name="heart" size={24} color="#F4A8C3" />
             </View>
             <Text style={styles.emptyText}>
               {totalCount === 0
-                ? 'Tap the bookmark on a letter or shayari, or the heart on a photo, to keep it here.'
+                ? 'Tap the heart on any letter, shayari, or photo to add it to your liked collection. Bookmarks are saved separately.'
                 : 'Nothing saved in this view yet.'}
             </Text>
           </View>
@@ -252,12 +278,14 @@ export default function LikedScreen() {
         {/* Liked Letters */}
         {showLetters && likedLetters.length > 0 && (
           <>
-            <Text style={styles.sectionTitle}>Letters</Text>
+            <Text style={styles.sectionTitle}>
+              Letters <Text style={styles.sectionCount}>({likedLetters.length})</Text>
+            </Text>
             <View style={styles.grid}>
               {likedLetters.map(letter => (
                 <TouchableOpacity
                   key={letter.id}
-                  style={styles.card}
+                  style={[styles.card, styles.bookmarkLetterCard]}
                   onPress={() => open({ kind: 'letter', item: letter })}
                   activeOpacity={0.85}
                 >
@@ -267,7 +295,7 @@ export default function LikedScreen() {
                   >
                     <View style={styles.cardTopRow}>
                       <Text style={styles.cardNum}>#{letter.id}</Text>
-                      <BookmarkButton
+                      <LikeButton
                         kind="letter"
                         id={letter.id}
                         title={letter.title}
@@ -279,8 +307,8 @@ export default function LikedScreen() {
                       <Feather name="mail" size={18} color="#F4A8C3" />
                     </View>
                     <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
-                    <Text style={styles.cardPreview} numberOfLines={2}>
-                      {letter.content.split('\n')[2] || letter.content.slice(0, 60) + '...'}
+                    <Text style={styles.cardPreview} numberOfLines={3}>
+                      {letter.content.split('\n')[2] || letter.content.slice(0, 120) + '...'}
                     </Text>
                   </LinearGradient>
                 </TouchableOpacity>
@@ -316,7 +344,9 @@ export default function LikedScreen() {
         {/* Liked Shayaris */}
         {showShayaris && likedShayaris.length > 0 && (
           <>
-            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length > 0 ? 20 : 0 }]}>Shayaris</Text>
+            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length > 0 ? 20 : 0 }]}>
+              Shayari <Text style={styles.sectionCount}>({likedShayaris.length})</Text>
+            </Text>
             {likedShayaris.map(item => {
               const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
               return (
@@ -333,7 +363,7 @@ export default function LikedScreen() {
                         <View style={styles.catBadge}>
                           <Text style={styles.catText}>{item.category}</Text>
                         </View>
-                        <BookmarkButton
+                        <LikeButton
                           kind="shayari"
                           id={item.id}
                           title={item.title}
@@ -343,8 +373,11 @@ export default function LikedScreen() {
                       </View>
                     </View>
                     <Text style={styles.shayariTitle}>{item.title}</Text>
-                    <Text style={styles.shayariPreviewLine} numberOfLines={1}>{item.lines[0]}</Text>
-                    <Text style={styles.shayariPreviewLine} numberOfLines={1}>{item.lines[1]}</Text>
+                    {item.lines.slice(0, 3).map((line, index) => (
+                      <Text key={`${item.id}-preview-${index}`} style={styles.shayariPreviewLine} numberOfLines={1}>
+                        {line}
+                      </Text>
+                    ))}
                   </LinearGradient>
                 </TouchableOpacity>
               );
@@ -352,6 +385,16 @@ export default function LikedScreen() {
           </>
         )}
       </ScrollView>
+      {!active && (
+        <DraggableScrollBar
+          ref={scrollbarRef}
+          contentHeight={scrollContentHeight}
+          viewportHeight={scrollViewportHeight}
+          onScrollTo={scrollToOffset}
+          accessibilityLabel="Scroll through bookmarks"
+          style={styles.scrollbar}
+        />
+      )}
 
       {active?.kind === 'letter' && (
         <LetterModal letter={active.item} onClose={() => setActive(null)} />
@@ -367,6 +410,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0D0018' },
   scrollView: { flex: 1 },
   scroll: { paddingHorizontal: 16 },
+  scrollbar: { top: 88, bottom: 92 },
   header: { alignItems: 'center', paddingVertical: 20 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   titleBookmark: {
@@ -437,6 +481,7 @@ const styles = StyleSheet.create({
   },
   emptyText: { color: '#CC88AA', fontSize: 14, textAlign: 'center', lineHeight: 22 },
   sectionTitle: { color: '#FFD700', fontSize: 16, fontWeight: '800', marginBottom: 12 },
+  sectionCount: { color: '#FF8CCB', fontSize: 13, fontWeight: '700' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   photoCard: {
     width: CARD_WIDTH,
@@ -477,7 +522,8 @@ const styles = StyleSheet.create({
     elevation: 0,
     shadowOpacity: 0,
   },
-  cardGradient: { flex: 1, padding: 14, minHeight: 150 },
+  bookmarkLetterCard: { width: '100%' },
+  cardGradient: { flex: 1, padding: 16, minHeight: 150 },
   cardTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   cardNum: { color: '#FF1493', fontSize: 11, fontWeight: '700' },
   cardBookmark: {
@@ -498,7 +544,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   cardTitle: { color: '#FFD700', fontWeight: '700', fontSize: 13, lineHeight: 18, marginBottom: 6 },
-  cardPreview: { color: '#CC88AA', fontSize: 11, lineHeight: 16 },
+  cardPreview: { color: '#E2A9C6', fontSize: 13, lineHeight: 19 },
   shayariCard: { borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,20,147,0.2)', marginBottom: 12 },
   shayariCardInner: { padding: 16 },
   shayariTitle: { color: '#FFE8F0', fontWeight: '700', fontSize: 16, marginBottom: 8 },

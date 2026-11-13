@@ -1,8 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
   FlatList,
+  LayoutChangeEvent,
   Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   ScrollView,
   StyleSheet,
@@ -17,6 +20,8 @@ import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { shayariList, Shayari } from '@/data/shayari';
 import BookmarkButton from '@/components/BookmarkButton';
+import LikeButton from '@/components/LikeButton';
+import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
 
 const { width } = Dimensions.get('window');
 const CATEGORIES = ['All', ...Array.from(new Set(shayariList.map((item) => item.category)))];
@@ -47,6 +52,7 @@ function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) 
             <View style={styles.categoryBadge}>
               <Text style={styles.categoryText}>{item.category}</Text>
             </View>
+            <LikeButton kind="shayari" id={item.id} title={item.title} iconSize={14} buttonStyle={styles.cardBookmark} />
             <BookmarkButton
               kind="shayari"
               id={item.id}
@@ -80,13 +86,16 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
             <View style={[styles.categoryBadgeLarge, { backgroundColor: colors[0] }]}>
               <Text style={styles.categoryTextLarge}>{item.category}</Text>
             </View>
-            <BookmarkButton
-              kind="shayari"
-              id={item.id}
-              title={item.title}
-              iconSize={17}
-              buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
-            />
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <LikeButton kind="shayari" id={item.id} title={item.title} iconSize={17} buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]} />
+              <BookmarkButton
+                kind="shayari"
+                id={item.id}
+                title={item.title}
+                iconSize={17}
+                buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
+              />
+            </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Feather name="x" size={22} color="#FF1493" />
             </TouchableOpacity>
@@ -123,6 +132,22 @@ export default function ShayariScreen() {
   const [selected, setSelected] = useState<Shayari | null>(null);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const [listContentHeight, setListContentHeight] = useState(0);
+  const [listViewportHeight, setListViewportHeight] = useState(0);
+  const listRef = useRef<FlatList<Shayari> | null>(null);
+  const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
+  const scrollToOffset = useCallback((offset: number) => {
+    listRef.current?.scrollToOffset({ offset, animated: false });
+  }, []);
+  const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
+  }, []);
+  const handleListLayout = useCallback((event: LayoutChangeEvent) => {
+    setListViewportHeight(event.nativeEvent.layout.height);
+  }, []);
+  const handleContentSizeChange = useCallback((_contentWidth: number, height: number) => {
+    setListContentHeight(height);
+  }, []);
 
   const filteredShayaris = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -141,8 +166,13 @@ export default function ShayariScreen() {
   return (
     <View style={styles.root}>
       <FlatList
+        ref={listRef}
         style={styles.list}
         data={filteredShayaris}
+        onLayout={handleListLayout}
+        onContentSizeChange={handleContentSizeChange}
+        onScroll={handleListScroll}
+        scrollEventThrottle={16}
         keyExtractor={(item) => item.id.toString()}
         renderItem={({ item }) => (
           <ShayariCard item={item} onPress={() => handlePress(item)} />
@@ -218,6 +248,15 @@ export default function ShayariScreen() {
           </View>
         }
       />
+      {!selected && (
+        <DraggableScrollBar
+          ref={scrollbarRef}
+          contentHeight={listContentHeight}
+          viewportHeight={listViewportHeight}
+          onScrollTo={scrollToOffset}
+          accessibilityLabel="Scroll through shayari"
+        />
+      )}
 
       {selected && (
         <ShayariModal item={selected} onClose={() => setSelected(null)} />

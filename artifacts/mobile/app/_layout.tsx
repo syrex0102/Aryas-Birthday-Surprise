@@ -5,6 +5,7 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { LikesProvider } from '@/context/LikesContext';
+import { BookmarksProvider } from '@/context/BookmarksContext';
 import {
   Inter_400Regular,
   Inter_500Medium,
@@ -56,9 +57,11 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0D0018' }}>
             <LikesProvider>
-              <KeyboardProvider>
-                <RootLayoutNav />
-              </KeyboardProvider>
+              <BookmarksProvider>
+                <KeyboardProvider>
+                  <RootLayoutNav />
+                </KeyboardProvider>
+              </BookmarksProvider>
             </LikesProvider>
           </GestureHandlerRootView>
         </QueryClientProvider>
