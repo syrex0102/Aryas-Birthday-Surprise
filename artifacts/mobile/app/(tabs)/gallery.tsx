@@ -19,7 +19,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
-import { Image as CachedImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { FontAwesome } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
@@ -232,7 +231,6 @@ function StableSlideImage({
   blurRadius?: number;
 }) {
   const [loadedIndex, setLoadedIndex] = useState(-1);
-  const [failedIndex, setFailedIndex] = useState(-1);
   const currentIndexRef = useRef(show.index);
   currentIndexRef.current = show.index;
 
@@ -241,43 +239,25 @@ function StableSlideImage({
   const handleLoad = () => {
     if (currentIndexRef.current === show.index) setLoadedIndex(show.index);
   };
-  const handleError = () => {
-    if (currentIndexRef.current === show.index) setFailedIndex(show.index);
-  };
 
   return (
     <View style={StyleSheet.absoluteFill}>
       {previousItem && (
-        <CachedImage
-          source={previousItem.source}
-          style={styles.fill}
-          contentFit={resizeMode}
-          blurRadius={blurRadius}
-          cachePolicy="memory-disk"
-        />
-      )}
-      {failedIndex === show.index ? (
         <Image
-          source={item.source}
+          source={previousItem.source}
           style={styles.fill}
           resizeMode={resizeMode}
           blurRadius={blurRadius}
-          onLoad={handleLoad}
-        />
-      ) : (
-        <CachedImage
-          key={item.id}
-          source={item.source}
-          style={styles.fill}
-          contentFit={resizeMode}
-          blurRadius={blurRadius}
-          cachePolicy="memory-disk"
-          transition={FADE_MS}
-          priority="high"
-          onLoad={handleLoad}
-          onError={handleError}
         />
       )}
+      <Image
+        key={item.id}
+        source={item.source}
+        style={styles.fill}
+        resizeMode={resizeMode}
+        blurRadius={blurRadius}
+        onLoad={handleLoad}
+      />
     </View>
   );
 }
