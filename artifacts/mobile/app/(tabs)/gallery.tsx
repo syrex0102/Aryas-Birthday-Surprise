@@ -414,7 +414,7 @@ function FeaturedReel({
                 accessibilityState={{ selected: isFavorite }}
                 accessibilityLabel={isFavorite ? 'Remove this memory from Liked' : 'Add this memory to Liked'}
               >
-                <FontAwesome name={isFavorite ? 'heart' : 'heart-o'} size={15} color={isFavorite ? '#FF69B4' : '#FFF1F7'} />
+                <Text style={[styles.featuredHeartGlyph, isFavorite && styles.featuredHeartGlyphActive]}>♥</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.iconBtn}
@@ -1249,17 +1249,29 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(13,0,24,0.6)',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(13,0,24,0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   iconBtnLiked: {
-    backgroundColor: 'rgba(255,105,180,0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,105,180,0.55)',
+    backgroundColor: 'rgba(255,105,180,0.22)',
+    borderColor: 'rgba(255,105,180,0.75)',
+  },
+  featuredHeartGlyph: {
+    color: '#FFD3E5',
+    fontSize: 19,
+    lineHeight: 22,
+    fontWeight: '700',
+    includeFontPadding: false,
+    textAlign: 'center',
+  },
+  featuredHeartGlyphActive: {
+    color: '#FF4F98',
   },
   playBtn: {
     flexDirection: 'row',
