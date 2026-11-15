@@ -83,6 +83,28 @@ function GalleryHeader() {
   );
 }
 
+function SlideshowSection({ onStart }: { onStart: () => void }) {
+  return (
+    <View style={styles.slideshowCard}>
+      <View style={styles.slideshowCopy}>
+        <Text style={styles.slideshowEyebrow}>A LITTLE MOVIE OF US</Text>
+        <Text style={styles.slideshowTitle}>Relive every moment</Text>
+        <Text style={styles.slideshowDescription}>Sit back and enjoy each photo for five seconds.</Text>
+      </View>
+      <TouchableOpacity
+        style={styles.slideshowButton}
+        onPress={onStart}
+        accessibilityRole="button"
+        accessibilityLabel="Play gallery slideshow"
+        accessibilityHint="Starts a slideshow of all ten memories, five seconds per photo"
+      >
+        <AppIcon name="play" size={16} color="#2B122B" />
+        <Text style={styles.slideshowButtonText}>Play slideshow</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 function FilterBar({
   activeFilter,
   onSelect,
@@ -281,7 +303,7 @@ function PhotoViewer({
   }, [items.length]);
 
   return (
-    <Modal visible transparent={false} animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible transparent={false} animationType="none" onRequestClose={onClose} statusBarTranslucent>
       <View style={styles.viewerRoot}>
         <StatusBar barStyle="light-content" backgroundColor="#120819" />
         <View style={[styles.viewerInner, { paddingTop: insets.top + 10 }]}>
@@ -430,6 +452,10 @@ export default function GalleryExperience() {
   const listHeader = (
     <View style={styles.listHeader}>
       <GalleryHeader />
+      <SlideshowSection onStart={() => {
+        selectionFeedback();
+        setViewer({ items: galleryItems, initialIndex: 0 });
+      }} />
       <FilterBar activeFilter={activeFilter} onSelect={setActiveFilter} counts={filterCounts} />
     </View>
   );
@@ -591,6 +617,53 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
     fontStyle: 'italic',
+  },
+  slideshowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    padding: 15,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 174, 210, 0.24)',
+    backgroundColor: '#27162C',
+  },
+  slideshowCopy: {
+    flex: 1,
+    gap: 4,
+  },
+  slideshowEyebrow: {
+    color: '#F0AFCB',
+    fontSize: 8,
+    fontWeight: '800',
+    letterSpacing: 1.25,
+  },
+  slideshowTitle: {
+    color: '#FFF6FA',
+    fontSize: 16,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+  },
+  slideshowDescription: {
+    color: '#C9AFC0',
+    fontSize: 10,
+    lineHeight: 15,
+  },
+  slideshowButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 42,
+    paddingHorizontal: 11,
+    borderRadius: 16,
+    backgroundColor: '#F4B0CA',
+  },
+  slideshowButtonText: {
+    color: '#2B122B',
+    fontSize: 10,
+    fontWeight: '800',
   },
   filterSection: {
     gap: 12,
@@ -840,7 +913,13 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   viewerRoot: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 9999,
+    elevation: 9999,
     backgroundColor: '#120819',
   },
   viewerInner: {
