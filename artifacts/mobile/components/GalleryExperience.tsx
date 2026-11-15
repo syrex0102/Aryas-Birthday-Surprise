@@ -96,11 +96,49 @@ function SlideshowSection({ onStart }: { onStart: () => void }) {
         onPress={onStart}
         accessibilityRole="button"
         accessibilityLabel="Play gallery slideshow"
-        accessibilityHint="Starts a slideshow of all ten memories, five seconds per photo"
+        accessibilityHint={`Starts a slideshow of all ${galleryItems.length} keepsakes, five seconds per photo`}
       >
         <AppIcon name="play" size={16} color="#2B122B" />
         <Text style={styles.slideshowButtonText}>Play slideshow</Text>
       </TouchableOpacity>
+    </View>
+  );
+}
+
+function CollectionNote() {
+  const chapterCount = new Set(galleryItems.map((item) => item.category)).size;
+
+  return (
+    <View style={styles.collectionCard}>
+      <View style={styles.collectionHeader}>
+        <View style={styles.collectionSeal}>
+          <Text style={styles.collectionSealGlyph}>♥</Text>
+        </View>
+        <View style={styles.collectionCopy}>
+          <Text style={styles.collectionEyebrow}>A KEEPSAKE, JUST FOR YOU</Text>
+          <Text style={styles.collectionTitle}>Little moments. A lifetime of us.</Text>
+        </View>
+      </View>
+      <Text style={styles.collectionDescription}>
+        Every frame holds a piece of our story — saved here, with all my love.
+      </Text>
+      <View style={styles.collectionDivider} />
+      <View style={styles.collectionStats}>
+        <View style={styles.collectionStat}>
+          <Text style={styles.collectionStatValue}>{String(galleryItems.length).padStart(2, '0')}</Text>
+          <Text style={styles.collectionStatLabel}>KEEPSAKES</Text>
+        </View>
+        <View style={styles.collectionStatRule} />
+        <View style={styles.collectionStat}>
+          <Text style={styles.collectionStatValue}>{String(chapterCount).padStart(2, '0')}</Text>
+          <Text style={styles.collectionStatLabel}>CHAPTERS</Text>
+        </View>
+        <View style={styles.collectionStatRule} />
+        <View style={styles.collectionStat}>
+          <Text style={styles.collectionStatValue}>∞</Text>
+          <Text style={styles.collectionStatLabel}>US, ALWAYS</Text>
+        </View>
+      </View>
     </View>
   );
 }
@@ -475,7 +513,12 @@ export default function GalleryExperience() {
           ListHeaderComponent={listHeader}
           ListHeaderComponentStyle={styles.listHeaderContainer}
           ListEmptyComponent={activeFilter === 'Loved' ? <EmptyFavorites onBrowse={() => setActiveFilter('All')} /> : null}
-          ListFooterComponent={<ClosingNote />}
+          ListFooterComponent={(
+            <View style={styles.listFooter}>
+              <CollectionNote />
+              <ClosingNote />
+            </View>
+          )}
           contentContainerStyle={[
             styles.listContent,
             { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) + 104 },
@@ -518,6 +561,9 @@ const styles = StyleSheet.create({
   },
   listHeader: {
     gap: 17,
+  },
+  listFooter: {
+    gap: 4,
   },
   headerCard: {
     overflow: 'hidden',
@@ -664,6 +710,88 @@ const styles = StyleSheet.create({
     color: '#2B122B',
     fontSize: 10,
     fontWeight: '800',
+  },
+  collectionCard: {
+    padding: 17,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(236, 204, 154, 0.26)',
+    backgroundColor: '#201724',
+  },
+  collectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  collectionSeal: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(236, 204, 154, 0.38)',
+    backgroundColor: 'rgba(236, 204, 154, 0.09)',
+  },
+  collectionSealGlyph: {
+    color: '#E9CA93',
+    fontSize: 19,
+  },
+  collectionCopy: {
+    flex: 1,
+    gap: 5,
+  },
+  collectionEyebrow: {
+    color: '#E9CA93',
+    fontSize: 8,
+    fontWeight: '800',
+    letterSpacing: 1.4,
+  },
+  collectionTitle: {
+    color: '#FFF6FA',
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+  },
+  collectionDescription: {
+    color: '#D1BECD',
+    fontSize: 11,
+    lineHeight: 17,
+    marginTop: 13,
+  },
+  collectionDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255, 230, 210, 0.12)',
+    marginVertical: 14,
+  },
+  collectionStats: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  collectionStat: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 4,
+  },
+  collectionStatValue: {
+    color: '#F3D8AE',
+    fontSize: 16,
+    lineHeight: 19,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+  },
+  collectionStatLabel: {
+    color: '#B99FB3',
+    fontSize: 7,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  collectionStatRule: {
+    width: 1,
+    height: 26,
+    backgroundColor: 'rgba(236, 204, 154, 0.2)',
   },
   filterSection: {
     gap: 12,
