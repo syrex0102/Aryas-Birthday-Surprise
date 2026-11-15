@@ -67,4 +67,18 @@ export const galleryItems: GalleryItem[] = [
     caption: 'Our love story is my favourite story ever told, and it is only just beginning.',
     category: 'Keepsakes',
   },
+  {
+    id: 9,
+    source: require('../assets/images/memory9.jpg'),
+    title: 'A Little Daydream',
+    caption: 'A little smile, a favorite outfit, and a moment I never want to forget.',
+    category: 'Portraits',
+  },
+  {
+    id: 10,
+    source: require('../assets/images/memory10.jpg'),
+    title: 'Golden Hour Glow',
+    caption: 'The kind of sunshine that follows you long after the day is done.',
+    category: 'Portraits',
+  },
 ];

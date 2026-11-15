@@ -1,5 +1,6 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   FlatList,
   Image,
   Modal,
@@ -40,6 +41,7 @@ const FILTERS: FilterOption[] = [
 ];
 
 const MAX_CONTENT_WIDTH = 560;
+const SLIDE_DURATION_MS = 5000;
 
 function selectionFeedback() {
   if (Platform.OS !== 'web') {
@@ -160,7 +162,7 @@ function GalleryCard({
         <Image
           source={item.source}
           style={styles.photoCardImage}
-          resizeMode={item.category === 'Keepsakes' ? 'cover' : 'contain'}
+          resizeMode="contain"
           accessible={false}
         />
         <LinearGradient
@@ -239,9 +241,34 @@ function PhotoViewer({
   const pageWidth = Math.min(width, MAX_CONTENT_WIDTH);
   const imageHeight = Math.min(height * 0.52, 520);
   const listRef = useRef<FlatList<GalleryItem>>(null);
+  const slideProgress = useRef(new Animated.Value(0)).current;
   const [activeIndex, setActiveIndex] = useState(initialIndex);
+  const [isPlaying, setIsPlaying] = useState(true);
   const activeItem = items[activeIndex];
   const liked = isLiked('photo', activeItem.id);
+
+  useEffect(() => {
+    slideProgress.stopAnimation();
+    slideProgress.setValue(0);
+    if (!isPlaying || items.length < 2) return;
+
+    const animation = Animated.timing(slideProgress, {
+      toValue: 1,
+      duration: SLIDE_DURATION_MS,
+      useNativeDriver: false,
+    });
+    animation.start();
+    const timer = setTimeout(() => {
+      const nextIndex = (activeIndex + 1) % items.length;
+      listRef.current?.scrollToIndex({ index: nextIndex, animated: true });
+      setActiveIndex(nextIndex);
+    }, SLIDE_DURATION_MS);
+
+    return () => {
+      clearTimeout(timer);
+      animation.stop();
+    };
+  }, [activeIndex, isPlaying, items.length, slideProgress]);
 
   const onMomentumScrollEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     setActiveIndex(Math.min(items.length - 1, Math.max(0, Math.round(event.nativeEvent.contentOffset.x / pageWidth))));
@@ -324,9 +351,26 @@ function PhotoViewer({
               >
                 <Text style={[styles.viewerArrowGlyph, activeIndex === 0 && styles.viewerArrowGlyphDisabled]}>‹</Text>
               </TouchableOpacity>
-              <View style={styles.viewerProgressTrack}>
-                <View style={[styles.viewerProgressFill, { width: `${((activeIndex + 1) / items.length) * 100}%` }]} />
+              <View style={styles.viewerProgressTrack} accessibilityLabel={`Photo ${activeIndex + 1} of ${items.length}; each photo displays for five seconds`}>
+                <Animated.View
+                  style={[
+                    styles.viewerProgressFill,
+                    { width: slideProgress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) },
+                  ]}
+                />
               </View>
+              <TouchableOpacity
+                style={styles.viewerPlayButton}
+                onPress={() => {
+                  selectionFeedback();
+                  setIsPlaying((playing) => !playing);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={isPlaying ? 'Pause slideshow' : 'Play slideshow'}
+                accessibilityHint="Each photo stays on screen for five seconds"
+              >
+                <AppIcon name={isPlaying ? 'pause' : 'play'} size={15} color="#FFE9F2" />
+              </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.viewerNavButton, activeIndex === items.length - 1 && styles.viewerNavButtonDisabled]}
                 onPress={() => goTo(activeIndex + 1)}
@@ -942,14 +986,24 @@ const styles = StyleSheet.create({
   },
   viewerProgressTrack: {
     flex: 1,
-    height: 3,
-    borderRadius: 2,
+    height: 6,
+    borderRadius: 4,
     backgroundColor: 'rgba(255,255,255,0.15)',
     overflow: 'hidden',
   },
   viewerProgressFill: {
     height: '100%',
-    borderRadius: 2,
+    borderRadius: 4,
     backgroundColor: '#F4B0CA',
+  },
+  viewerPlayButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 226, 239, 0.2)',
+    backgroundColor: '#332238',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
