@@ -55,7 +55,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
       toValue: 1,
       duration: FADE_MS,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
+      useNativeDriver: false,
     });
     animation.start();
     return () => animation.stop();
@@ -84,14 +84,14 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
     if (layers.current >= total && total > 0) setLayers({ current: 0, previous: 0 });
   }, [total, layers]);
 
+  useEffect(() => {
+    stripRef.current?.scrollTo({ x: Math.max(0, index * 64 - width / 2 + 27), animated: true });
+  }, [index, width]);
+
   if (!item) return null;
 
   const previousItem = items[Math.min(layers.previous, total - 1)];
   const liked = isLiked(item.id);
-
-  useEffect(() => {
-    stripRef.current?.scrollTo({ x: Math.max(0, index * 64 - width / 2 + 27), animated: true });
-  }, [index, width]);
 
   return (
     <View style={{ width, alignSelf: 'center', gap: 16 }}>

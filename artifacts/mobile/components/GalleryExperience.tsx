@@ -9,6 +9,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon, { type AppIconName } from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
@@ -218,7 +219,7 @@ export default function GalleryExperience() {
       </ScrollView>
 
       <View style={[styles.floatingBar, { top: barTop }]} pointerEvents="box-none">
-        <GlassView radius={28} intensity={60} floating tintColor="rgba(40,10,50,0.28)" style={[styles.modeBar, { maxWidth: pageWidth - 24 }]}>
+        <GlassView radius={28} intensity={60} floating tintColor="rgba(59,25,66,0.58)" style={[styles.modeBar, { width: Math.min(contentWidth, 400) }]}>
           {MODES.map((entry) => {
             const selected = entry.value === mode;
             return (
@@ -231,10 +232,11 @@ export default function GalleryExperience() {
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
                 accessibilityLabel={`${entry.label} view`}
-                style={[styles.modeButton, selected && styles.modeButtonSelected]}
+                style={({ pressed }) => [styles.modeButton, selected && styles.modeButtonSelected, pressed && { opacity: 0.8 }]}
               >
-                <AppIcon name={entry.icon} size={15} color={selected ? '#3B0F2A' : '#FFD9E8'} />
-                {selected && <Text style={styles.modeLabel}>{entry.label}</Text>}
+                {selected && <LinearGradient pointerEvents="none" colors={['rgba(255,247,252,0.45)', 'rgba(255,200,225,0.12)', 'rgba(255,174,212,0.30)']} locations={[0, 0.48, 1]} style={StyleSheet.absoluteFill} />}
+                <AppIcon name={entry.icon} size={16} color={selected ? '#FFFFFF' : '#F3CBDF'} />
+                <Text style={[styles.modeLabel, selected && { color: '#FFFFFF' }]}>{entry.label}</Text>
               </Pressable>
             );
           })}
@@ -391,19 +393,22 @@ const styles = StyleSheet.create({
   modeButton: {
     minHeight: 44,
     minWidth: 44,
-    paddingHorizontal: 14,
+    flex: 1,
     borderRadius: 22,
-    flexDirection: 'row',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
+    gap: 2,
   },
   modeButtonSelected: {
-    backgroundColor: 'rgba(255,236,245,0.95)',
+    backgroundColor: 'rgba(165,62,118,0.52)',
+    borderColor: 'rgba(255,224,240,0.62)',
   },
   modeLabel: {
-    color: '#3B0F2A',
-    fontSize: 12,
+    color: '#F3CBDF',
+    fontSize: 11,
     fontWeight: '800',
   },
 });

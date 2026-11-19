@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleProp, ViewStyle } from 'react-native';
+import { Platform, StyleProp, ViewStyle } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 export type AppIconName =
@@ -48,7 +48,7 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
       strokeLinecap="round"
       strokeLinejoin="round"
       style={style}
-      accessible={false}
+      {...(Platform.OS === 'web' ? { 'aria-hidden': true } : { accessible: false })}
     >
       {iconName === 'alert-circle' && (
         <>
