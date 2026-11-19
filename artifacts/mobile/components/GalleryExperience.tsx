@@ -9,6 +9,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon, { type AppIconName } from '@/components/AppIcon';
@@ -31,6 +32,8 @@ import {
 
 type ViewMode = 'slideshow' | 'collage' | 'masonry' | 'prints';
 type GalleryFilter = 'All' | GalleryItem['category'] | 'Loved';
+
+const featuredPhoto = galleryItems.find(photo => photo.id === 12);
 
 const MODES: { value: ViewMode; label: string; icon: AppIconName }[] = [
   { value: 'slideshow', label: 'Slideshow', icon: 'play' },
@@ -132,6 +135,22 @@ export default function GalleryExperience() {
             </Text>
             <Text style={styles.heroQuote}>“In every little moment, I find my forever with you.”</Text>
           </View>
+
+          {featuredPhoto && (filter === 'All' || filter === 'Portraits') && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Open featured photo: ${featuredPhoto.title}`}
+              onPress={() => open(items.indexOf(featuredPhoto))}
+              style={styles.featured}
+            >
+              <Image source={featuredPhoto.source} contentFit="cover" contentPosition={{ top: '35%' }} style={styles.featuredImage} />
+              <View style={styles.featuredCopy}>
+                <Text style={styles.heroEyebrow}>FEATURED PHOTO</Text>
+                <Text style={styles.emptyTitle}>{featuredPhoto.title}</Text>
+                <Text style={styles.heroQuote}>{featuredPhoto.caption}</Text>
+              </View>
+            </Pressable>
+          )}
 
           <ScrollView
             horizontal
@@ -317,6 +336,9 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     fontStyle: 'italic',
   },
+  featured: { flexDirection: 'row', overflow: 'hidden', borderRadius: 20, backgroundColor: '#271425', borderWidth: 1, borderColor: 'rgba(255,184,211,0.25)' },
+  featuredImage: { width: '36%', maxWidth: 180, minHeight: 176, alignSelf: 'stretch' },
+  featuredCopy: { flex: 1, padding: 16, justifyContent: 'center', gap: 8 },
   filters: {
     gap: 8,
     paddingVertical: 2,
