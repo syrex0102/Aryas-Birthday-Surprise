@@ -111,19 +111,27 @@ export default function EnvelopeOpening({
 
   const flapTranslateY = flapProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -FLAP_HEIGHT * 0.72],
+    outputRange: [0, -FLAP_HEIGHT * 0.08],
   });
-  const flapScaleY = flapProgress.interpolate({
+  const flapRotateX = flapProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 0.34],
+    outputRange: ['0deg', '-165deg'],
   });
   const flapOpacity = flapProgress.interpolate({
-    inputRange: [0, 0.6, 1],
-    outputRange: [1, 0.9, 0],
+    inputRange: [0, 0.72, 1],
+    outputRange: [1, 0.94, 0.32],
   });
   const paperTranslateY = paperProgress.interpolate({
     inputRange: [0, 1],
     outputRange: [0, -(PAPER_HEIGHT * 0.78)],
+  });
+  const paperScale = paperProgress.interpolate({
+    inputRange: [0, 0.65, 1],
+    outputRange: [0.94, 1.015, 1],
+  });
+  const paperRotate = paperProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['1.2deg', '0deg'],
   });
   const glowScale = sealGlow.interpolate({
     inputRange: [0, 1],
@@ -240,7 +248,7 @@ export default function EnvelopeOpening({
           ]),
         ]),
       ]),
-      Animated.delay(650),
+      Animated.delay(850),
 
       // Elegant handoff to the actual letter.
       Animated.parallel([
@@ -309,7 +317,11 @@ export default function EnvelopeOpening({
             styles.paper,
             {
               opacity: paperOpacity,
-              transform: [{ translateY: paperTranslateY }],
+              transform: [
+                { translateY: paperTranslateY },
+                { scale: paperScale },
+                { rotate: paperRotate },
+              ],
             },
           ]}
         >
@@ -371,7 +383,11 @@ export default function EnvelopeOpening({
             styles.flap,
             {
               opacity: flapOpacity,
-              transform: [{ translateY: flapTranslateY }, { scaleY: flapScaleY }],
+              transform: [
+                { perspective: 900 },
+                { rotateX: flapRotateX },
+                { translateY: flapTranslateY },
+              ],
             },
           ]}
         >
@@ -391,7 +407,7 @@ export default function EnvelopeOpening({
             { opacity: sealOpacity, transform: [{ scale: sealScale }] },
           ]}
         >
-          <AppIcon name="mail" size={26} color="#FFF2FA" />
+          <AppIcon name="heart" size={26} color="#FFF2FA" />
         </Animated.View>
       </Animated.View>
 
@@ -506,9 +522,9 @@ const styles = StyleSheet.create({
     borderRadius: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#190025',
+    backgroundColor: '#A91F5D',
     borderWidth: 2,
-    borderColor: '#FF4EB2',
+    borderColor: '#FFB6D9',
     shadowColor: '#FF1493',
     shadowOpacity: 0.8,
     shadowRadius: 11,
@@ -536,6 +552,8 @@ const styles = StyleSheet.create({
     width: ENVELOPE_WIDTH,
     height: FLAP_HEIGHT,
     alignItems: 'center',
+    backfaceVisibility: 'hidden',
+    transformOrigin: 'top center',
   },
   flapTriangle: {
     width: 0,
