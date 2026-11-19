@@ -69,6 +69,10 @@ export default function TabLayout() {
         screenOptions={{
           headerShown: false,
           sceneStyle: { backgroundColor: 'transparent' },
+          // Scenes are transparent so the backdrop shows through; on web the
+          // inactive ones would otherwise stay visible stacked under the active tab.
+          animation: 'fade',
+          transitionSpec: { animation: 'timing', config: { duration: 160 } },
         }}
       >
         <Tabs.Screen

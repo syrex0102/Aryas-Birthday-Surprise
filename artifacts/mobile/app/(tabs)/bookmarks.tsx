@@ -1,3 +1,4 @@
+import TabScene from '@/components/TabScene';
 import React, { useCallback, useRef, useState } from 'react';
 import { LayoutChangeEvent, Modal, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -64,7 +65,7 @@ function ReaderModal({ saved, onClose }: { saved: SavedItem; onClose: () => void
   );
 }
 
-export default function BookmarksScreen() {
+function BookmarksScreenContent() {
   const insets = useSafeAreaInsets();
   const { bookmarkedIds } = useBookmarks();
   const [filter, setFilter] = useState<'all' | BookmarkKind>('all');
@@ -189,3 +190,11 @@ const styles = StyleSheet.create({
   actionButton: { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,20,147,0.13)', alignItems: 'center', justifyContent: 'center', marginLeft: 8 }, reader: { flex: 1, paddingHorizontal: 24 }, readerContent: { paddingTop: 22, paddingBottom: 26 }, readerIcon: { width: 58, height: 58, borderRadius: 29, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,20,147,0.12)', marginBottom: 18 }, letterLine: { color: '#FFE0EE', fontSize: 15, lineHeight: 26 },
   poemBox: { borderRadius: 18, padding: 20, marginTop: 20 }, poemLine: { color: '#FFE0EE', fontSize: 15, lineHeight: 28, fontStyle: 'italic' }, signature: { color: '#FF69B4', fontSize: 14, fontWeight: '600', textAlign: 'center', marginTop: 18 }, scrollbar: { top: 88, bottom: 92 },
 });
+
+export default function BookmarksScreen() {
+  return (
+    <TabScene>
+      <BookmarksScreenContent />
+    </TabScene>
+  );
+}

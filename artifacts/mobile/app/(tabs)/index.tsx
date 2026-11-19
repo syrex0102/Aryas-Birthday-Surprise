@@ -1,3 +1,4 @@
+import TabScene from '@/components/TabScene';
 import React, { useRef } from 'react';
 import {
   Animated,
@@ -32,7 +33,7 @@ function getDayOfYear(date: Date) {
   return Math.floor(diff / (1000 * 60 * 60 * 24));
 }
 
-export default function HomeScreen() {
+function HomeScreenContent() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -530,3 +531,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 });
+
+export default function HomeScreen() {
+  return (
+    <TabScene>
+      <HomeScreenContent />
+    </TabScene>
+  );
+}

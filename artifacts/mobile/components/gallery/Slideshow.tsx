@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
 import AppIcon from '@/components/AppIcon';
@@ -27,6 +28,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
   const [focused, setFocused] = useState(true);
   const fade = useRef(new Animated.Value(1)).current;
   const progress = useRef(new Animated.Value(0)).current;
+  const stripRef = useRef<ScrollView>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -87,14 +89,28 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
   const previousItem = items[Math.min(layers.previous, total - 1)];
   const liked = isLiked(item.id);
 
+  useEffect(() => {
+    stripRef.current?.scrollTo({ x: Math.max(0, index * 64 - width / 2 + 27), animated: true });
+  }, [index, width]);
+
   return (
+    <View style={{ width, alignSelf: 'center', gap: 16 }}>
+    <View style={[styles.glow, { width: width - 24, top: 24, height: height - 40 }]} pointerEvents="none" />
     <View style={[styles.frame, { width, height }]}>
       {previousItem && previousItem.id !== item.id && (
         <View style={StyleSheet.absoluteFill}>
           <Photo item={previousItem} transition={0} />
         </View>
       )}
-      <Animated.View style={[StyleSheet.absoluteFill, { opacity: fade }]}>
+      <Animated.View
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            opacity: fade,
+            transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) }],
+          },
+        ]}
+      >
         <Photo item={item} transition={0} />
       </Animated.View>
 
@@ -165,10 +181,65 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
         </GlassView>
       </View>
     </View>
+
+    <ScrollView
+      ref={stripRef}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.filmstrip}
+      accessibilityLabel="Slideshow thumbnails"
+    >
+      {items.map((entry, thumb) => {
+        const active = thumb === index;
+        return (
+          <Pressable
+            key={entry.id}
+            onPress={() => {
+              selectionFeedback();
+              goTo(thumb);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Show ${entry.title}`}
+            style={[styles.thumb, active && styles.thumbActive]}
+          >
+            <Image source={entry.source} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" accessible={false} />
+            {!active && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,2,20,0.35)' }]} />}
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  glow: {
+    position: 'absolute',
+    alignSelf: 'center',
+    borderRadius: 40,
+    backgroundColor: 'rgba(255,70,150,0.45)',
+    boxShadow: '0 30px 80px 20px rgba(255,70,150,0.55)',
+  },
+  filmstrip: {
+    gap: 10,
+    paddingHorizontal: 4,
+    paddingVertical: 6,
+  },
+  thumb: {
+    width: 54,
+    height: 70,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.18)',
+    opacity: 0.9,
+  },
+  thumbActive: {
+    borderColor: '#FF8DBA',
+    borderWidth: 2.5,
+    transform: [{ scale: 1.08 }],
+    opacity: 1,
+  },
   frame: {
     alignSelf: 'center',
     borderRadius: 32,

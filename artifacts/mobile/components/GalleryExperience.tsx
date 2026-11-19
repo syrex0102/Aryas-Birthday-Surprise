@@ -14,6 +14,7 @@ import AppIcon, { type AppIconName } from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import { useLikes } from '@/context/LikesContext';
 import { galleryItems, type GalleryItem } from '@/data/gallery';
+import EmotionalLines from '@/components/gallery/EmotionalLines';
 import Collage from '@/components/gallery/Collage';
 import Masonry from '@/components/gallery/Masonry';
 import Polaroids from '@/components/gallery/Polaroids';
@@ -205,6 +206,10 @@ export default function GalleryExperience() {
             )}
           </View>
         )}
+
+        <View style={[styles.page, { width: pageWidth }]}>
+          <EmotionalLines width={contentWidth} />
+        </View>
 
         <View style={[styles.page, styles.closing, { width: pageWidth }]}>
           <Text style={styles.closingQuote}>Every picture is a little piece of forever.</Text>

@@ -1,3 +1,4 @@
+import TabScene from '@/components/TabScene';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
@@ -128,7 +129,7 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
   );
 }
 
-export default function ShayariScreen() {
+function ShayariScreenContent() {
   const insets = useSafeAreaInsets();
   const [selected, setSelected] = useState<Shayari | null>(null);
   const [search, setSearch] = useState('');
@@ -533,3 +534,11 @@ const styles = StyleSheet.create({
     marginTop: 20,
   },
 });
+
+export default function ShayariScreen() {
+  return (
+    <TabScene>
+      <ShayariScreenContent />
+    </TabScene>
+  );
+}

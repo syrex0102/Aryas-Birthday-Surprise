@@ -3,7 +3,7 @@ import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { GlassView } from '@/components/Glass';
 
 type GlassGradientProps = {
-  /** Same shape as LinearGradient colours; the first stop becomes the glass tint. */
+  /** Same shape as LinearGradient colours; the last stop becomes the glass tint over a mostly opaque base so text stays readable. */
   colors: readonly string[];
   style?: StyleProp<ViewStyle>;
   radius?: number;
@@ -16,7 +16,12 @@ export default function GlassGradient({ colors, style, radius, children }: Glass
   const cornerRadius = radius ?? (typeof flat.borderRadius === 'number' ? flat.borderRadius : 16);
 
   return (
-    <GlassView radius={cornerRadius} intensity={30} tintColor={colors[0]} style={style}>
+    <GlassView
+      radius={cornerRadius}
+      intensity={22}
+      tintColor={colors[colors.length - 1]}
+      style={[{ backgroundColor: 'rgba(16, 2, 30, 0.82)' }, style]}
+    >
       {children}
     </GlassView>
   );

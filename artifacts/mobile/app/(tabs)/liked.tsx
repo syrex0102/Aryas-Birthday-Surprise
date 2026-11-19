@@ -1,3 +1,4 @@
+import TabScene from '@/components/TabScene';
 import React, { useCallback, useRef, useState } from 'react';
 import {
   Dimensions,
@@ -166,7 +167,7 @@ type ActiveModal =
 
 type LikedFilter = 'all' | 'letters' | 'shayaris' | 'photos';
 
-export default function LikedScreen() {
+function LikedScreenContent() {
   const insets = useSafeAreaInsets();
   const { likedIds, toggleLike } = useLikes();
   const [active, setActive] = useState<ActiveModal>(null);
@@ -586,3 +587,11 @@ const styles = StyleSheet.create({
   quoteBottom: { color: '#FF1493', fontSize: 36, fontWeight: '900', textAlign: 'right', lineHeight: 32, marginTop: 8, fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif' },
   signature: { color: '#FF69B4', fontSize: 14, fontWeight: '600', textAlign: 'center', marginTop: 20 },
 });
+
+export default function LikedScreen() {
+  return (
+    <TabScene>
+      <LikedScreenContent />
+    </TabScene>
+  );
+}

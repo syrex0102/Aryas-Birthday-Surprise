@@ -24,7 +24,7 @@ export function GlassView({
   style,
   radius = 24,
   intensity = 38,
-  tintColor = 'rgba(255, 255, 255, 0.06)',
+  tintColor = 'rgba(22, 4, 40, 0.72)',
   floating = false,
 }: GlassViewProps) {
   return (
@@ -46,7 +46,7 @@ export function GlassView({
       <View style={[StyleSheet.absoluteFill, { backgroundColor: tintColor }]} />
       <LinearGradient
         pointerEvents="none"
-        colors={['rgba(255,255,255,0.20)', 'rgba(255,255,255,0.03)', 'rgba(255,170,215,0.10)']}
+        colors={['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.02)', 'rgba(255,170,215,0.07)']}
         locations={[0, 0.5, 1]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}

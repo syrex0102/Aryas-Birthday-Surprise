@@ -1,3 +1,4 @@
+import TabScene from '@/components/TabScene';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
@@ -37,7 +38,7 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
       activeOpacity={0.85}
     >
       <GlassGradient
-        colors={['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']}
+        colors={['rgba(255,20,147,0.18)', 'rgba(70,6,92,0.72)']}
         style={styles.cardGradient}
       >
         <View style={styles.cardTopRow}>
@@ -147,7 +148,7 @@ function LetterModal({
   );
 }
 
-export default function LettersScreen() {
+function LettersScreenContent() {
   const insets = useSafeAreaInsets();
   const { letterId, surprise } = useLocalSearchParams<{
     letterId?: string | string[];
@@ -551,3 +552,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 });
+
+export default function LettersScreen() {
+  return (
+    <TabScene>
+      <LettersScreenContent />
+    </TabScene>
+  );
+}
