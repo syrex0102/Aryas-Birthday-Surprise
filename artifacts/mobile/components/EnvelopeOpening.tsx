@@ -3,6 +3,7 @@ import {
   Animated,
   Dimensions,
   Easing,
+  useWindowDimensions,
   Platform,
   StyleSheet,
   Text,
@@ -14,6 +15,7 @@ import Svg, { Path } from 'react-native-svg';
 
 const { width } = Dimensions.get('window');
 const ENVELOPE_WIDTH = Math.max(0, Math.min(width - 40, 286));
+const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 // The body is a complete rectangle. The flap sits on top of it rather than
 // extending the envelope's height, which keeps the envelope visually connected.
 const ENVELOPE_HEIGHT = Math.round(ENVELOPE_WIDTH * 0.66);
@@ -42,9 +44,9 @@ function HeartParticle({ left, delay, icon }: ParticleProps) {
       Animated.delay(delay),
       Animated.timing(progress, {
         toValue: 1,
-        duration: 850,
+        duration: 760,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: USE_NATIVE_DRIVER,
       }),
     ]);
     animation.start();
@@ -91,6 +93,8 @@ export default function EnvelopeOpening({
   isSurprise = false,
   onDone,
 }: Props) {
+  const { width: viewportWidth } = useWindowDimensions();
+  const responsiveScale = Math.max(0.5, Math.min(1, (viewportWidth - 40) / Math.max(1, ENVELOPE_WIDTH)));
   const sceneOpacity = useRef(new Animated.Value(0)).current;
   const sceneScale = useRef(new Animated.Value(0.92)).current;
   const onDoneRef = useRef(onDone);
@@ -111,19 +115,31 @@ export default function EnvelopeOpening({
 
   const flapTranslateY = flapProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -FLAP_HEIGHT * 0.72],
+    outputRange: [0, -FLAP_HEIGHT * 0.08],
   });
-  const flapScaleY = flapProgress.interpolate({
+  const flapRotateX = flapProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 0.34],
+    outputRange: ['0deg', '-178deg'],
   });
   const flapOpacity = flapProgress.interpolate({
-    inputRange: [0, 0.6, 1],
-    outputRange: [1, 0.9, 0],
+    inputRange: [0, 0.72, 1],
+    outputRange: [1, 0.88, 0.14],
   });
   const paperTranslateY = paperProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -(PAPER_HEIGHT * 0.78)],
+    outputRange: [0, -(PAPER_HEIGHT * 0.84)],
+  });
+  const paperScale = paperProgress.interpolate({
+    inputRange: [0, 0.68, 1],
+    outputRange: [0.94, 1.025, 1],
+  });
+  const paperUnfold = paperProgress.interpolate({
+    inputRange: [0, 0.35, 1],
+    outputRange: [0.82, 1.035, 1],
+  });
+  const paperRotate = paperProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['1.2deg', '0deg'],
   });
   const glowScale = sealGlow.interpolate({
     inputRange: [0, 1],
@@ -144,25 +160,25 @@ export default function EnvelopeOpening({
           toValue: 1,
           duration: 240,
           easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.spring(sceneScale, {
           toValue: 1,
           friction: 8,
           tension: 70,
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.spring(envelopeScale, {
           toValue: 1,
           friction: 7,
           tension: 65,
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(envelopeY, {
           toValue: 0,
           duration: 480,
           easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
         ...(isSurprise
           ? [
@@ -173,19 +189,19 @@ export default function EnvelopeOpening({
                     toValue: 1,
                     duration: 260,
                     easing: Easing.out(Easing.quad),
-                    useNativeDriver: true,
+                    useNativeDriver: USE_NATIVE_DRIVER,
                   }),
                   Animated.spring(surpriseScale, {
                     toValue: 1,
                     friction: 7,
                     tension: 90,
-                    useNativeDriver: true,
+                    useNativeDriver: USE_NATIVE_DRIVER,
                   }),
                   Animated.timing(surpriseY, {
                     toValue: 0,
                     duration: 300,
                     easing: Easing.out(Easing.back(1.2)),
-                    useNativeDriver: true,
+                    useNativeDriver: USE_NATIVE_DRIVER,
                   }),
                 ]),
               ]),
@@ -197,14 +213,14 @@ export default function EnvelopeOpening({
       // Seal: glow, pulse, then break.
       Animated.parallel([
         Animated.sequence([
-          Animated.timing(sealGlow, { toValue: 1, duration: 160, useNativeDriver: true }),
-          Animated.timing(sealGlow, { toValue: 0, duration: 440, useNativeDriver: true }),
+          Animated.timing(sealGlow, { toValue: 1, duration: 160, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(sealGlow, { toValue: 0, duration: 440, useNativeDriver: USE_NATIVE_DRIVER }),
         ]),
         Animated.sequence([
-          Animated.timing(sealScale, { toValue: 1.22, duration: 130, useNativeDriver: true }),
-          Animated.timing(sealScale, { toValue: 0.86, duration: 90, useNativeDriver: true }),
-          Animated.timing(sealScale, { toValue: 1.08, duration: 80, useNativeDriver: true }),
-          Animated.timing(sealScale, { toValue: 1, duration: 70, useNativeDriver: true }),
+          Animated.timing(sealScale, { toValue: 1.22, duration: 130, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(sealScale, { toValue: 0.86, duration: 90, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(sealScale, { toValue: 1.08, duration: 80, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(sealScale, { toValue: 1, duration: 70, useNativeDriver: USE_NATIVE_DRIVER }),
         ]),
       ]),
 
@@ -214,33 +230,33 @@ export default function EnvelopeOpening({
           toValue: 0,
           duration: 230,
           easing: Easing.in(Easing.quad),
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(flapProgress, {
           toValue: 1,
-          duration: 700,
-          easing: Easing.inOut(Easing.cubic),
-          useNativeDriver: true,
+          duration: 760,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.sequence([
           Animated.delay(180),
           Animated.parallel([
             Animated.timing(paperOpacity, {
               toValue: 1,
-              duration: 320,
+              duration: 420,
               easing: Easing.out(Easing.quad),
-              useNativeDriver: true,
+              useNativeDriver: USE_NATIVE_DRIVER,
             }),
-            Animated.timing(paperProgress, {
+            Animated.spring(paperProgress, {
               toValue: 1,
-              duration: 820,
-              easing: Easing.out(Easing.cubic),
-              useNativeDriver: true,
+              friction: 8,
+              tension: 42,
+              useNativeDriver: USE_NATIVE_DRIVER,
             }),
           ]),
         ]),
       ]),
-      Animated.delay(650),
+      Animated.delay(850),
 
       // Elegant handoff to the actual letter.
       Animated.parallel([
@@ -248,13 +264,13 @@ export default function EnvelopeOpening({
           toValue: 0,
           duration: 300,
           easing: Easing.in(Easing.quad),
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(exitScale, {
           toValue: 0.97,
           duration: 380,
           easing: Easing.in(Easing.quad),
-          useNativeDriver: true,
+          useNativeDriver: USE_NATIVE_DRIVER,
         }),
       ]),
     ]);
@@ -292,7 +308,7 @@ export default function EnvelopeOpening({
         styles.scene,
         {
           opacity: Animated.multiply(sceneOpacity, exitOpacity),
-          transform: [{ scale: Animated.multiply(sceneScale, exitScale) }],
+          transform: [{ scale: Animated.multiply(Animated.multiply(sceneScale, exitScale), responsiveScale) }],
         },
       ]}
     >
@@ -309,7 +325,12 @@ export default function EnvelopeOpening({
             styles.paper,
             {
               opacity: paperOpacity,
-              transform: [{ translateY: paperTranslateY }],
+              transform: [
+                { translateY: paperTranslateY },
+                { scaleX: paperUnfold },
+                { scale: paperScale },
+                { rotate: paperRotate },
+              ],
             },
           ]}
         >
@@ -327,7 +348,7 @@ export default function EnvelopeOpening({
         </Animated.View>
 
         <LinearGradient
-          colors={['#4A075F', '#250035']}
+          colors={['#572342', '#24142C']}
           style={styles.envelopeBody}
         >
           <Svg
@@ -341,8 +362,8 @@ export default function EnvelopeOpening({
               d={`M 0 ${ENVELOPE_HEIGHT * 0.38} L ${ENVELOPE_WIDTH / 2} ${
                 ENVELOPE_HEIGHT
               } L ${ENVELOPE_WIDTH} ${ENVELOPE_HEIGHT * 0.38}`}
-              fill="rgba(255, 115, 204, 0.1)"
-              stroke="rgba(255, 115, 204, 0.6)"
+              fill="rgba(238, 190, 128, 0.1)"
+              stroke="rgba(238, 190, 128, 0.72)"
               strokeWidth={2}
               strokeLinejoin="round"
             />
@@ -351,18 +372,18 @@ export default function EnvelopeOpening({
                 ENVELOPE_HEIGHT * 0.62
               } L ${ENVELOPE_WIDTH} 0`}
               fill="none"
-              stroke="rgba(255, 115, 204, 0.42)"
+              stroke="rgba(255, 224, 185, 0.58)"
               strokeWidth={1.5}
               strokeLinejoin="round"
             />
           </Svg>
 
           <View style={styles.particles} pointerEvents="none">
-            <HeartParticle left={-52} delay={0} icon="heart" />
-            <HeartParticle left={-26} delay={70} icon="heart" />
-            <HeartParticle left={0} delay={140} icon="star" />
-            <HeartParticle left={26} delay={210} icon="heart" />
-            <HeartParticle left={52} delay={280} icon="star" />
+            <HeartParticle left={-52} delay={720} icon="heart" />
+            <HeartParticle left={-26} delay={810} icon="heart" />
+            <HeartParticle left={0} delay={900} icon="star" />
+            <HeartParticle left={26} delay={990} icon="heart" />
+            <HeartParticle left={52} delay={1080} icon="star" />
           </View>
         </LinearGradient>
 
@@ -371,7 +392,13 @@ export default function EnvelopeOpening({
             styles.flap,
             {
               opacity: flapOpacity,
-              transform: [{ translateY: flapTranslateY }, { scaleY: flapScaleY }],
+              transform: [
+                { perspective: 900 },
+                { translateY: FLAP_HEIGHT / 2 },
+                { rotateX: flapRotateX },
+                { translateY: -FLAP_HEIGHT / 2 },
+                { translateY: flapTranslateY },
+              ],
             },
           ]}
         >
@@ -391,7 +418,7 @@ export default function EnvelopeOpening({
             { opacity: sealOpacity, transform: [{ scale: sealScale }] },
           ]}
         >
-          <AppIcon name="mail" size={26} color="#FFF2FA" />
+          <AppIcon name="heart" size={26} color="#FFF2FA" />
         </Animated.View>
       </Animated.View>
 
@@ -476,7 +503,7 @@ const styles = StyleSheet.create({
     width: ENVELOPE_WIDTH,
     height: ENVELOPE_HEIGHT,
     borderWidth: 1.5,
-    borderColor: 'rgba(255, 20, 147, 0.6)',
+    borderColor: 'rgba(238, 190, 128, 0.82)',
     borderBottomLeftRadius: 10,
     borderBottomRightRadius: 10,
     overflow: 'visible',
@@ -506,9 +533,9 @@ const styles = StyleSheet.create({
     borderRadius: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#190025',
+    backgroundColor: '#A64D6D',
     borderWidth: 2,
-    borderColor: '#FF4EB2',
+    borderColor: '#F2D194',
     shadowColor: '#FF1493',
     shadowOpacity: 0.8,
     shadowRadius: 11,
@@ -536,6 +563,7 @@ const styles = StyleSheet.create({
     width: ENVELOPE_WIDTH,
     height: FLAP_HEIGHT,
     alignItems: 'center',
+    backfaceVisibility: 'hidden',
   },
   flapTriangle: {
     width: 0,
@@ -546,7 +574,7 @@ const styles = StyleSheet.create({
     borderStyle: 'solid',
     borderLeftColor: 'transparent',
     borderRightColor: 'transparent',
-    borderTopColor: '#681078',
+    borderTopColor: '#75405A',
   },
   caption: {
     alignItems: 'center',

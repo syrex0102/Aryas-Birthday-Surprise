@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
@@ -8,7 +8,7 @@ import { GlassView } from '@/components/Glass';
 import type { GalleryItem } from '@/data/gallery';
 import { GlassIconButton, HeartButton, Photo, SERIF, selectionFeedback } from './shared';
 
-/** Every photo is shown for exactly this long, whichever way you reach it. */
+/** Every photo gets the same five seconds of active playback after it loads. */
 export const SLIDE_MS = 5000;
 const FADE_MS = 800;
 
@@ -21,11 +21,15 @@ type Props = {
 };
 
 export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen }: Props) {
+  const { height: viewportHeight } = useWindowDimensions();
   const total = items.length;
-  const height = Math.min(Math.round(width * 1.28), 660);
+  const compact = viewportHeight < 820;
+  const containPortraits = width < 480;
+  const height = Math.min(Math.round(width * 1.05), Math.round(viewportHeight * 0.54), 660);
   const [layers, setLayers] = useState({ current: 0, previous: 0 });
   const [playing, setPlaying] = useState(true);
   const [focused, setFocused] = useState(true);
+  const [loadedPhotoId, setLoadedPhotoId] = useState<number | null>(null);
   const fade = useRef(new Animated.Value(1)).current;
   const progress = useRef(new Animated.Value(0)).current;
   const stripRef = useRef<ScrollView>(null);
@@ -56,9 +60,12 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
 
   const index = Math.min(layers.current, Math.max(total - 1, 0));
   const item = items[index];
+  const imageReady = item ? loadedPhotoId === item.id : false;
 
   useEffect(() => {
     fade.setValue(0);
+    if (!imageReady) return;
+
     const animation = Animated.timing(fade, {
       toValue: 1,
       duration: FADE_MS,
@@ -67,7 +74,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
     });
     animation.start();
     return () => animation.stop();
-  }, [index, fade]);
+  }, [index, fade, imageReady]);
 
   useEffect(() => {
     progress.setValue(0);
@@ -75,7 +82,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
   }, [index, progress]);
 
   useEffect(() => {
-    if (!playing || !focused || total < 2) return;
+    if (!playing || !focused || total < 2 || !imageReady) return;
     const start = progressValue.current >= 1 ? 0 : progressValue.current;
     progress.setValue(start);
     const animation = Animated.timing(progress, {
@@ -88,7 +95,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
       if (finished) goTo(index + 1);
     });
     return () => animation.stop();
-  }, [playing, focused, index, total, goTo, progress]);
+  }, [playing, focused, imageReady, index, total, goTo, progress]);
 
   useEffect(() => {
     if (layers.current >= total && total > 0) setLayers({ current: 0, previous: 0 });
@@ -109,7 +116,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
     <View style={[styles.frame, { width, height }]}>
       {previousItem && previousItem.id !== item.id && (
         <View style={StyleSheet.absoluteFill}>
-          <Photo item={previousItem} transition={0} />
+          <Photo item={previousItem} transition={0} containPortraits={containPortraits} />
         </View>
       )}
       <Animated.View
@@ -117,11 +124,24 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
           StyleSheet.absoluteFill,
           {
             opacity: fade,
-            transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) }],
+            transform: [
+              {
+                scale: progress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [1, containPortraits ? 1 : 1.08],
+                }),
+              },
+            ],
           },
         ]}
       >
-        <Photo item={item} transition={0} />
+        <Photo
+          item={item}
+          transition={0}
+          containPortraits={containPortraits}
+          onLoad={() => setLoadedPhotoId(item.id)}
+          onError={() => setLoadedPhotoId(item.id)}
+        />
       </Animated.View>
 
       <LinearGradient
@@ -138,19 +158,31 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
         accessibilityLabel={`Open ${item.title} full screen`}
       />
 
-      <View style={styles.segments} pointerEvents="none">
+      <View style={styles.segments}>
         {items.map((entry, segment) => (
-          <View key={entry.id} style={styles.segmentTrack}>
-            {segment < index && <View style={[styles.segmentFill, { width: '100%' }]} />}
-            {segment === index && (
-              <Animated.View
-                style={[
-                  styles.segmentFill,
-                  { width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) },
-                ]}
-              />
-            )}
-          </View>
+          <Pressable
+            key={entry.id}
+            onPress={() => {
+              selectionFeedback();
+              goTo(segment);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Go to photo ${segment + 1}: ${entry.title}`}
+            accessibilityState={{ selected: segment === index }}
+            style={styles.segmentButton}
+          >
+            <View style={styles.segmentTrack}>
+              {segment < index && <View style={[styles.segmentFill, { width: '100%' }]} />}
+              {segment === index && (
+                <Animated.View
+                  style={[
+                    styles.segmentFill,
+                    { width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) },
+                  ]}
+                />
+              )}
+            </View>
+          </Pressable>
         ))}
       </View>
 
@@ -164,15 +196,35 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
       </View>
 
       <View style={styles.bottom} pointerEvents="box-none">
-        <GlassView radius={22} intensity={50} floating style={styles.captionCard}>
-          <Text style={styles.captionKicker}>{item.category.toUpperCase()}</Text>
-          <Text style={styles.captionTitle} numberOfLines={1}>{item.title}</Text>
-          <Text style={styles.captionText} numberOfLines={3}>{item.caption}</Text>
+        <GlassView
+          radius={compact ? 18 : 20}
+          intensity={50}
+          floating
+          style={[styles.captionCard, compact && styles.captionCardCompact]}
+        >
+          <Text style={[styles.captionKicker, compact && styles.captionKickerCompact]}>
+            {item.category.toUpperCase()}
+          </Text>
+          <Text style={[styles.captionTitle, compact && styles.captionTitleCompact]} numberOfLines={1}>
+            {item.title}
+          </Text>
+          <Text
+            style={[styles.captionText, compact && styles.captionTextCompact]}
+            numberOfLines={compact ? 1 : 2}
+            accessibilityLabel={item.caption}
+          >
+            {item.caption}
+          </Text>
         </GlassView>
 
-        <GlassView radius={34} intensity={60} floating style={styles.controls}>
-          <GlassIconButton label="Previous photo" onPress={() => goTo(index - 1)} size={44}>
-            <AppIcon name="chevron-left" size={22} color="#FFF1F7" />
+        <GlassView
+          radius={34}
+          intensity={60}
+          floating
+          style={[styles.controls, compact && styles.controlsCompact]}
+        >
+          <GlassIconButton label="Previous photo" onPress={() => goTo(index - 1)} size={compact ? 34 : 38}>
+            <AppIcon name="chevron-left" size={compact ? 18 : 22} color="#FFF1F7" />
           </GlassIconButton>
           <Pressable
             onPress={() => {
@@ -181,7 +233,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
             }}
             accessibilityRole="button"
             accessibilityLabel={playing ? 'Pause slideshow' : 'Play slideshow'}
-            style={({ pressed }) => [styles.playOuter, pressed && { transform: [{ scale: 0.94 }] }]}
+            style={({ pressed }) => [styles.playOuter, compact && styles.playOuterCompact, pressed && { transform: [{ scale: 0.94 }] }]}
           >
             <LinearGradient
               colors={['rgba(255,190,220,0.95)', 'rgba(255,92,160,0.85)']}
@@ -195,14 +247,14 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
               locations={[0, 0.55]}
               style={styles.playSheen}
             />
-            <AppIcon name={playing ? 'pause' : 'play'} size={22} color="#FFFFFF" />
+            <AppIcon name={playing ? 'pause' : 'play'} size={compact ? 18 : 22} color="#FFFFFF" />
           </Pressable>
-          <GlassIconButton label="Next photo" onPress={() => goTo(index + 1)} size={44}>
-            <AppIcon name="chevron-right" size={22} color="#FFF1F7" />
+          <GlassIconButton label="Next photo" onPress={() => goTo(index + 1)} size={compact ? 34 : 38}>
+            <AppIcon name="chevron-right" size={compact ? 18 : 22} color="#FFF1F7" />
           </GlassIconButton>
           <View style={styles.controlDivider} />
-          <GlassIconButton label="View full screen" onPress={() => onOpen(index)} size={44}>
-            <AppIcon name="maximize" size={18} color="#FFF1F7" />
+          <GlassIconButton label="View full screen" onPress={() => onOpen(index)} size={compact ? 34 : 38}>
+            <AppIcon name="maximize" size={compact ? 16 : 18} color="#FFF1F7" />
           </GlassIconButton>
         </GlassView>
       </View>
@@ -228,7 +280,15 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
             accessibilityLabel={`Show ${entry.title}`}
             style={[styles.thumb, active && styles.thumbActive]}
           >
-            <Image source={entry.source} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" accessible={false} />
+            <Image
+              source={entry.source}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              contentPosition="top"
+              cachePolicy="memory-disk"
+              recyclingKey={String(entry.id)}
+              accessible={false}
+            />
             {!active && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,2,20,0.35)' }]} />}
           </Pressable>
         );
@@ -282,8 +342,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 4,
   },
-  segmentTrack: {
+  segmentButton: {
     flex: 1,
+    height: 24,
+    justifyContent: 'center',
+  },
+  segmentTrack: {
     height: 3,
     borderRadius: 2,
     backgroundColor: 'rgba(255,255,255,0.28)',
@@ -314,52 +378,80 @@ const styles = StyleSheet.create({
   },
   bottom: {
     position: 'absolute',
-    left: 14,
-    right: 14,
-    bottom: 14,
-    gap: 12,
+    left: 12,
+    right: 12,
+    bottom: 10,
+    gap: 8,
     alignItems: 'center',
   },
   captionCard: {
     alignSelf: 'stretch',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 2,
+  },
+  captionCardCompact: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 1,
   },
   captionKicker: {
     color: '#FFB8D3',
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '800',
-    letterSpacing: 1.6,
+    letterSpacing: 1.4,
+  },
+  captionKickerCompact: {
+    fontSize: 8,
+    letterSpacing: 1.2,
   },
   captionTitle: {
     color: '#FFFFFF',
-    fontSize: 20,
+    fontSize: 17,
+    lineHeight: 22,
     fontWeight: '700',
     fontFamily: SERIF,
   },
+  captionTitleCompact: {
+    fontSize: 15,
+    lineHeight: 19,
+  },
   captionText: {
-    color: 'rgba(255,240,247,0.86)',
-    fontSize: 12,
-    lineHeight: 18,
+    color: 'rgba(255,240,247,0.9)',
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  captionTextCompact: {
+    fontSize: 10,
+    lineHeight: 13,
   },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    gap: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  controlsCompact: {
+    gap: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
   playOuter: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.7)',
     boxShadow: '0 8px 24px rgba(255,70,150,0.55), inset 0 1px 1px rgba(255,255,255,0.8)',
+  },
+  playOuterCompact: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
   },
   playSheen: {
     position: 'absolute',

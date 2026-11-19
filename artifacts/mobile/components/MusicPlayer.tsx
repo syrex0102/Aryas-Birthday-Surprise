@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Animated, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+
+const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 import { Audio, AVPlaybackStatus } from 'expo-av';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
@@ -26,20 +28,20 @@ export default function MusicPlayer() {
     if (isPlaying) {
       pulseLoop.current = Animated.loop(
         Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 1.15, duration: 600, useNativeDriver: true }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 600, useNativeDriver: true }),
+          Animated.timing(pulseAnim, { toValue: 1.15, duration: 600, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(pulseAnim, { toValue: 1, duration: 600, useNativeDriver: USE_NATIVE_DRIVER }),
         ])
       );
       pulseLoop.current.start();
 
       rotateLoop.current = Animated.loop(
-        Animated.timing(rotateAnim, { toValue: 1, duration: 3000, useNativeDriver: true })
+        Animated.timing(rotateAnim, { toValue: 1, duration: 3000, useNativeDriver: USE_NATIVE_DRIVER })
       );
       rotateLoop.current.start();
     } else {
       pulseLoop.current?.stop();
       rotateLoop.current?.stop();
-      Animated.timing(pulseAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+      Animated.timing(pulseAnim, { toValue: 1, duration: 200, useNativeDriver: USE_NATIVE_DRIVER }).start();
     }
   }, [isPlaying]);
 

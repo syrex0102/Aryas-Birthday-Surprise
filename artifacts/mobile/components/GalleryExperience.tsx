@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -8,7 +8,10 @@ import {
   Text,
   View,
   useWindowDimensions,
+  type LayoutChangeEvent,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon, { type AppIconName } from '@/components/AppIcon';
@@ -39,6 +42,10 @@ const MODES: { value: ViewMode; label: string; icon: AppIconName }[] = [
   { value: 'prints', label: 'Prints', icon: 'star' },
 ];
 
+const MODE_GUTTER = 5;
+const MODE_GAP = 2;
+const MODE_SPRING = { damping: 22, stiffness: 260, mass: 0.72 };
+
 const FILTERS: { value: GalleryFilter; label: string }[] = [
   { value: 'All', label: 'All moments' },
   { value: 'Portraits', label: 'Portraits' },
@@ -52,13 +59,13 @@ const SECTION_COPY: Record<ViewMode, { eyebrow: string; title: string; accent: s
     eyebrow: 'NOW PLAYING',
     title: 'Her story,',
     accent: 'one by one.',
-    note: `Every photo stays for ${SLIDE_MS / 1000} seconds. Tap the picture to see it full screen.`,
+    note: `Each photo gets ${SLIDE_MS / 1000} full seconds after it appears. Tap it to see the details.`,
   },
   collage: {
-    eyebrow: 'THE COLLAGE',
-    title: 'All of her,',
-    accent: 'together.',
-    note: 'A mosaic of favourite frames. Tap any tile to open it.',
+    eyebrow: 'THE PHOTO WALL',
+    title: 'Every moment,',
+    accent: 'side by side.',
+    note: 'Every photo gets its own place. Tap any moment to open it.',
   },
   masonry: {
     eyebrow: 'THE WALL',
@@ -75,11 +82,12 @@ const SECTION_COPY: Record<ViewMode, { eyebrow: string; title: string; accent: s
 };
 
 export default function GalleryExperience() {
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isLiked, toggleLike, likedIds } = useLikes();
-  const [mode, setMode] = useState<ViewMode>('slideshow');
+  const [mode, setMode] = useState<ViewMode>('masonry');
   const [filter, setFilter] = useState<GalleryFilter>('All');
+  const isShortScreen = screenHeight < 820;
   const [viewer, setViewer] = useState<{ items: GalleryItem[]; index: number } | null>(null);
 
   const pageWidth = Math.min(screenWidth, MAX_CONTENT_WIDTH);
@@ -107,6 +115,89 @@ export default function GalleryExperience() {
   const checkLiked = useCallback((id: number) => isLiked('photo', id), [isLiked]);
   const toggle = useCallback((id: number) => toggleLike('photo', id), [toggleLike]);
   const open = useCallback((index: number) => setViewer({ items, index }), [items]);
+  const modeCount = MODES.length;
+  const activeModeIndex = MODES.findIndex((entry) => entry.value === mode);
+  const modeSegmentWidth = useSharedValue(0);
+  const modeSegmentStep = useSharedValue(0);
+  const modePosition = useSharedValue(activeModeIndex);
+  const modeStretch = useSharedValue(1);
+  const selectedModeIndex = useSharedValue(activeModeIndex);
+  const dragInProgress = useRef(false);
+
+  useEffect(() => {
+    selectedModeIndex.value = activeModeIndex;
+    modePosition.value = withSpring(activeModeIndex, MODE_SPRING);
+  }, [activeModeIndex, modePosition, selectedModeIndex]);
+
+  const onModeTrackLayout = useCallback((event: LayoutChangeEvent) => {
+    const availableWidth = event.nativeEvent.layout.width - MODE_GUTTER * 2 - MODE_GAP * (modeCount - 1);
+    const segmentWidth = Math.max(0, availableWidth / modeCount);
+    modeSegmentWidth.value = segmentWidth;
+    modeSegmentStep.value = segmentWidth + MODE_GAP;
+  }, [modeCount, modeSegmentStep, modeSegmentWidth]);
+
+  const selectMode = useCallback((index: number) => {
+    const entry = MODES[index];
+    if (!entry || entry.value === mode) return;
+    selectionFeedback();
+    setMode(entry.value);
+  }, [mode]);
+
+  const markModeDrag = useCallback(() => {
+    dragInProgress.current = true;
+  }, []);
+  const completeModeDrag = useCallback((index: number, shouldSelect: boolean) => {
+    if (shouldSelect) selectMode(index);
+    setTimeout(() => {
+      dragInProgress.current = false;
+    }, 120);
+  }, [selectMode]);
+  const onModePress = useCallback((index: number) => {
+    if (dragInProgress.current) return;
+    selectMode(index);
+  }, [selectMode]);
+
+  const modeGesture = useMemo(
+    () => Gesture.Pan()
+      .activeOffsetX([-8, 8])
+      .failOffsetY([-14, 14])
+      .onStart(() => {
+        runOnJS(markModeDrag)();
+      })
+      .onUpdate((event) => {
+        const segmentWidth = modeSegmentWidth.value;
+        const step = modeSegmentStep.value;
+        if (segmentWidth <= 0 || step <= 0) return;
+
+        const nextPosition = (event.x - MODE_GUTTER - segmentWidth / 2) / step;
+        modePosition.value = Math.max(0, Math.min(modeCount - 1, nextPosition));
+        const velocityStretch = Math.min(Math.abs(event.velocityX) / 5200, 0.18);
+        modeStretch.value = withSpring(1 + velocityStretch, { damping: 16, stiffness: 240, mass: 0.62 });
+      })
+      .onFinalize((_event, successful) => {
+        const nextIndex = Math.max(0, Math.min(modeCount - 1, Math.round(modePosition.value)));
+        const movedEnoughToSelect = Math.abs(modePosition.value - selectedModeIndex.value) >= 0.35;
+        const shouldSelect = (successful || movedEnoughToSelect) && nextIndex !== selectedModeIndex.value;
+
+        modeStretch.value = withSpring(1, { damping: 10, stiffness: 280, mass: 0.6 });
+        modePosition.value = withSpring(shouldSelect ? nextIndex : selectedModeIndex.value, MODE_SPRING);
+        runOnJS(completeModeDrag)(nextIndex, shouldSelect);
+      }),
+    [completeModeDrag, markModeDrag, modeCount, modePosition, modeSegmentStep, modeSegmentWidth, modeStretch, selectedModeIndex],
+  );
+
+  const modeIndicatorStyle = useAnimatedStyle(() => {
+    const baseWidth = modeSegmentWidth.value;
+    const stretch = modeStretch.value;
+    const width = baseWidth * stretch;
+    return {
+      width,
+      transform: [
+        { translateX: modePosition.value * modeSegmentStep.value - (width - baseWidth) / 2 },
+        { scaleY: 1 - (stretch - 1) * 0.2 },
+      ],
+    };
+  });
 
   const copy = SECTION_COPY[mode];
 
@@ -118,20 +209,26 @@ export default function GalleryExperience() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingTop: barTop + barHeight + 16, paddingBottom: Math.max(insets.bottom, 12) + 120 },
+          {
+            paddingTop: barTop + barHeight + (isShortScreen ? 8 : 16),
+            paddingBottom: Math.max(insets.bottom, 12) + 120,
+            gap: isShortScreen ? 10 : 18,
+          },
         ]}
       >
-        <View style={[styles.page, { width: pageWidth }]}>
-          <GlassView radius={28} intensity={40} floating tintColor="rgba(255,90,150,0.10)" style={styles.hero}>
-            <View style={styles.heroTop}>
-              <Text style={styles.heroEyebrow}>ANUP × ARYA</Text>
-              <Text style={styles.heroCount}>{galleryItems.length} MOMENTS</Text>
-            </View>
-            <Text style={styles.heroTitle}>
-              Our story, <Text style={styles.heroAccent}>in frames.</Text>
-            </Text>
-            <Text style={styles.heroQuote}>“In every little moment, I find my forever with you.”</Text>
-          </GlassView>
+        <View style={[styles.page, { width: pageWidth, gap: isShortScreen ? 10 : 16 }]}>
+          {!isShortScreen && (
+            <GlassView radius={28} intensity={40} floating tintColor="rgba(255,90,150,0.10)" style={styles.hero}>
+              <View style={styles.heroTop}>
+                <Text style={styles.heroEyebrow}>ANUP × ARYA</Text>
+                <Text style={styles.heroCount}>{galleryItems.length} MOMENTS</Text>
+              </View>
+              <Text style={styles.heroTitle}>
+                Our story, <Text style={styles.heroAccent}>in frames.</Text>
+              </Text>
+              <Text style={styles.heroQuote}>“In every little moment, I find my forever with you.”</Text>
+            </GlassView>
+          )}
 
           <ScrollView
             horizontal
@@ -166,7 +263,12 @@ export default function GalleryExperience() {
             })}
           </ScrollView>
 
-          <SectionHeading eyebrow={copy.eyebrow} title={copy.title} accent={copy.accent} note={copy.note} />
+          <SectionHeading
+            eyebrow={copy.eyebrow}
+            title={copy.title}
+            accent={copy.accent}
+            note={isShortScreen ? undefined : copy.note}
+          />
         </View>
 
         {items.length === 0 ? (
@@ -189,7 +291,7 @@ export default function GalleryExperience() {
             <Polaroids items={items} width={pageWidth} isLiked={checkLiked} onToggleLike={toggle} onOpen={open} />
           </View>
         ) : (
-          <View style={[styles.page, { width: pageWidth }]}>
+          <View style={[styles.page, { width: pageWidth, gap: isShortScreen ? 10 : 16 }]}>
             {mode === 'slideshow' && (
               <Slideshow
                 key={filter + items.length}
@@ -227,36 +329,49 @@ export default function GalleryExperience() {
       />
 
       <View style={[styles.floatingBar, { top: barTop }]} pointerEvents="box-none">
-        <GlassView radius={30} intensity={50} floating tintColor="rgba(255,255,255,0.06)" style={[styles.modeBar, { width: Math.min(contentWidth, 400), height: barHeight }]}>
-          {MODES.map((entry) => {
-            const selected = entry.value === mode;
-            return (
-              <Pressable
-                key={entry.value}
-                onPress={() => {
-                  selectionFeedback();
-                  setMode(entry.value);
-                }}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                accessibilityLabel={`${entry.label} view`}
-                style={({ pressed }) => [styles.modeButton, selected && styles.modeButtonSelected, pressed && { opacity: 0.8 }]}
-              >
-                {selected && (
-                  <LinearGradient
-                    pointerEvents="none"
-                    colors={['rgba(255,255,255,0.34)', 'rgba(255,214,234,0.10)', 'rgba(255,150,200,0.22)']}
-                    locations={[0, 0.5, 1]}
-                    style={StyleSheet.absoluteFill}
-                  />
-                )}
-                <AppIcon name={entry.icon} size={16} color={selected ? '#FFFFFF' : '#F3CBDF'} />
-                <Text style={[styles.modeLabel, selected && { color: '#FFFFFF' }]}>{entry.label}</Text>
-              </Pressable>
-            );
-          })}
+        <GlassView
+          radius={30}
+          intensity={50}
+          floating
+          tintColor="rgba(255,255,255,0.06)"
+          style={[styles.modeBar, { width: Math.min(contentWidth, 400), height: barHeight }]}
+        >
+          <GestureDetector gesture={modeGesture}>
+            <Animated.View
+              collapsable={false}
+              onLayout={onModeTrackLayout}
+              style={styles.modeTrack}
+            >
+              <Animated.View pointerEvents="none" style={[styles.modeIndicator, modeIndicatorStyle]}>
+                <LinearGradient
+                  colors={['rgba(255,255,255,0.34)', 'rgba(255,214,234,0.10)', 'rgba(255,150,200,0.22)']}
+                  locations={[0, 0.5, 1]}
+                  style={StyleSheet.absoluteFillObject}
+                />
+                <View pointerEvents="none" style={styles.modeIndicatorRim} />
+                <View pointerEvents="none" style={styles.modeIndicatorHighlight} />
+              </Animated.View>
+              {MODES.map((entry, index) => {
+                const selected = entry.value === mode;
+                return (
+                  <Pressable
+                    key={entry.value}
+                    onPress={() => onModePress(index)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`${entry.label} view`}
+                    style={({ pressed }) => [styles.modeButton, pressed && { opacity: 0.8 }]}
+                  >
+                    <AppIcon name={entry.icon} size={16} color={selected ? '#FFFFFF' : '#F3CBDF'} />
+                    <Text style={[styles.modeLabel, selected && { color: '#FFFFFF' }]}>{entry.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </Animated.View>
+          </GestureDetector>
         </GlassView>
       </View>
+
 
       {viewer && (
         <Viewer
@@ -407,28 +522,58 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   modeBar: {
+    alignItems: 'stretch',
+    justifyContent: 'center',
+    padding: 0,
+  },
+  modeTrack: {
+    flex: 1,
+    width: '100%',
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'stretch',
-    gap: 2,
-    padding: 5,
+    gap: MODE_GAP,
+    padding: MODE_GUTTER,
+  },
+  modeIndicator: {
+    position: 'absolute',
+    left: MODE_GUTTER,
+    top: MODE_GUTTER,
+    bottom: MODE_GUTTER,
+    zIndex: 0,
+    overflow: 'hidden',
+    borderRadius: 25,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.45)',
+    backgroundColor: 'rgba(255,140,190,0.30)',
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.55), 0 4px 14px rgba(255,90,160,0.30)' } as object)
+      : {}),
+  },
+  modeIndicatorRim: {
+    ...StyleSheet.absoluteFillObject,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.30)',
+    borderRadius: 25,
+  },
+  modeIndicatorHighlight: {
+    position: 'absolute',
+    left: '14%',
+    right: '14%',
+    top: 1,
+    height: 1,
+    borderRadius: 1,
+    backgroundColor: 'rgba(255,255,255,0.65)',
   },
   modeButton: {
+    zIndex: 1,
     minWidth: 44,
     flex: 1,
     borderRadius: 25,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
-  },
-  modeButtonSelected: {
-    backgroundColor: 'rgba(255,140,190,0.30)',
-    borderColor: 'rgba(255,255,255,0.45)',
-    ...(Platform.OS === 'web'
-      ? ({ boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.55), 0 4px 14px rgba(255,90,160,0.30)' } as object)
-      : {}),
   },
   modeLabel: {
     color: '#F3CBDF',

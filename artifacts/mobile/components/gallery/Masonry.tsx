@@ -25,7 +25,7 @@ export default function Masonry({ items, width, isLiked, onToggleLike, onOpen }:
     const result: { item: GalleryItem; index: number; height: number }[][] = [[], []];
     const heights = [0, 0];
     items.forEach((item, index) => {
-      const ratio = Math.min(Math.max(aspectOf(item), 1), 1.75);
+      const ratio = Math.min(Math.max(aspectOf(item), 1), 2.35);
       const height = Math.round(columnWidth * ratio);
       const target = heights[0] <= heights[1] ? 0 : 1;
       result[target].push({ item, index, height });

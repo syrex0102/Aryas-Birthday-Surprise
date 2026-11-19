@@ -3,30 +3,33 @@ import {
   Animated,
   Dimensions,
   Easing,
+  Image,
   Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
-import AppIcon from '@/components/AppIcon';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
+import { Audio } from 'expo-av';
 
+const BIRTHDAY_PIANO = require('../assets/audio/happy-birthday-piano.wav');
+const ROSE_GOLD_CAKE = require('../assets/images/rose-gold-cake-cutout.png');
 const { width: SCREEN_W } = Dimensions.get('window');
 const USE_NATIVE = Platform.OS !== 'web';
 
 const CAKE_W = Math.min(SCREEN_W * 0.74, 290);
 const TOP_TIER_W = CAKE_W * 0.66;
 const TOP_TIER_L = (CAKE_W - TOP_TIER_W) / 2;
-const TOP_TIER_H = 74;
-const BOTTOM_TIER_W = CAKE_W - 12;
-const BOTTOM_TIER_H = 96;
+const TOP_TIER_H = 92;
+const BOTTOM_TIER_H = 122;
 const TIERS_H = TOP_TIER_H + BOTTOM_TIER_H;
 const PLATE_H = 16;
 const CANDLE_AREA_H = 66;
 const HEADROOM = 120;
-const SLICE_DROP = 54;
+const SLICE_DROP = 46;
 const STAGE_W = CAKE_W + 70;
 const STAGE_H = HEADROOM + CANDLE_AREA_H + TIERS_H + PLATE_H + SLICE_DROP + 26;
 const CAKE_TOP = HEADROOM + CANDLE_AREA_H;
@@ -39,15 +42,6 @@ const BURST_X = STAGE_W / 2;
 const BURST_Y = CAKE_TOP + 24;
 
 const CONFETTI_COLORS = ['#FF1493', '#FFD700', '#FF69B4', '#FFFFFF', '#B388FF', '#FF8A80', '#FFB6D9'];
-const SPRINKLES = [
-  { x: 0.12, y: 0.6, c: '#FFD700', r: 12 },
-  { x: 0.24, y: 0.74, c: '#FFFFFF', r: -20 },
-  { x: 0.36, y: 0.62, c: '#B388FF', r: 35 },
-  { x: 0.64, y: 0.76, c: '#FFD700', r: -10 },
-  { x: 0.76, y: 0.62, c: '#FFFFFF', r: 25 },
-  { x: 0.88, y: 0.74, c: '#B388FF', r: -30 },
-];
-const DRIPS = [0.08, 0.2, 0.33, 0.47, 0.6, 0.74, 0.87];
 const SPARKLE_SPOTS = [
   { x: 0.06, y: 0.42, s: 14, c: '#FFD700' },
   { x: 0.94, y: 0.38, s: 12, c: '#FFB6D9' },
@@ -110,78 +104,15 @@ function timing(
   return Animated.timing(value, { toValue, duration, easing, useNativeDriver: USE_NATIVE });
 }
 
-function Scallops({ width, color, top }: { width: number; color: string; top: number }) {
-  const count = Math.floor(width / 13);
-  return (
-    <View style={[styles.scallopRow, { top, width }]}>
-      {Array.from({ length: count }, (_, i) => (
-        <View key={i} style={[styles.scallop, { backgroundColor: color }]} />
-      ))}
-    </View>
-  );
-}
-
-function Pearls({ width, bottom }: { width: number; bottom: number }) {
-  const count = Math.floor(width / 11);
-  return (
-    <View style={[styles.pearlRow, { bottom, width }]}>
-      {Array.from({ length: count }, (_, i) => (
-        <View key={i} style={styles.pearl} />
-      ))}
-    </View>
-  );
-}
 
 const CakeTiers = React.memo(function CakeTiers() {
   return (
-    <View style={styles.tiers}>
-      <View style={[styles.tier, styles.topTier]}>
-        <LinearGradient colors={['#FFF4F8', '#F5BDD5', '#EFA0C4']} style={StyleSheet.absoluteFill} />
-        <View style={styles.frosting} />
-        <Scallops width={TOP_TIER_W} color="#FFF4F9" top={6} />
-        {DRIPS.slice(1, 6).map((x, i) => (
-          <View key={i} style={[styles.drip, { left: `${x * 100}%`, height: 14 + (i % 3) * 7 }]} />
-        ))}
-        <LinearGradient colors={['#FFF0C4', '#D9A64A', '#FFF0C4']} style={styles.topTierTrim} />
-        <View style={styles.topTierNameRow}>
-          <AppIcon name="heart" size={11} color="#C78C36" />
-          <Text style={styles.topTierText}>Arya</Text>
-          <AppIcon name="heart" size={11} color="#C78C36" />
-        </View>
-        <Pearls width={TOP_TIER_W} bottom={4} />
-      </View>
-
-      <View style={[styles.tier, styles.bottomTier]}>
-        <LinearGradient colors={['#F58DB7', '#D94788', '#A91D5E']} style={StyleSheet.absoluteFill} />
-        <View style={styles.frosting} />
-        <Scallops width={BOTTOM_TIER_W} color="#FFF4F9" top={6} />
-        {DRIPS.map((x, i) => (
-          <View key={i} style={[styles.drip, { left: `${x * 100}%`, height: 16 + ((i * 2) % 3) * 8 }]} />
-        ))}
-        {SPRINKLES.map((s, i) => (
-          <View
-            key={i}
-            style={[
-              styles.sprinkle,
-              { left: `${s.x * 100}%`, top: `${s.y * 100}%`, backgroundColor: s.c, transform: [{ rotate: `${s.r}deg` }] },
-            ]}
-          />
-        ))}
-        <View style={styles.bottomTierGreetingRow}>
-          <AppIcon name="star" size={11} color="#FFE7A2" />
-          <Text style={styles.bottomTierText}>Happy Birthday</Text>
-          <AppIcon name="star" size={11} color="#FFE7A2" />
-        </View>
-        <LinearGradient
-          colors={['#FFF1C4', '#D9A64A', '#FFF1C4']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={styles.ribbon}
-        />
-        <View style={styles.ribbonGem} />
-        <Pearls width={BOTTOM_TIER_W} bottom={2} />
-      </View>
-    </View>
+    <Image
+      source={ROSE_GOLD_CAKE}
+      resizeMode="stretch"
+      accessible={false}
+      style={styles.cakeArtwork}
+    />
   );
 });
 
@@ -389,6 +320,8 @@ function Firework({ progress, x, y, color }: { progress: Animated.Value; x: numb
 }
 
 export default function CakeAnimation() {
+  const { width: viewportWidth } = useWindowDimensions();
+  const stageScale = Math.min(1, (viewportWidth - 24) / STAGE_W);
   const [phase, setPhase] = useState<Phase>('idle');
   const [showSlices, setShowSlices] = useState(false);
   const [particles, setParticles] = useState<Particle[]>([]);
@@ -410,7 +343,6 @@ export default function CakeAnimation() {
   const gleam = useRef(new Animated.Value(0)).current;
   const cutA = useRef(new Animated.Value(0)).current;
   const cutB = useRef(new Animated.Value(0)).current;
-  const slicesVisible = useRef(false);
   const separate = useRef(new Animated.Value(0)).current;
   const slice = useRef(new Animated.Value(0)).current;
   const flash = useRef(new Animated.Value(0)).current;
@@ -420,19 +352,40 @@ export default function CakeAnimation() {
   const subMessage = useRef(new Animated.Value(0)).current;
   const buttonOpacity = useRef(new Animated.Value(1)).current;
 
-  useEffect(() => {
-    const listenerId = cutA.addListener(({ value }) => {
-      if (value <= 0 || slicesVisible.current) return;
-      slicesVisible.current = true;
-      setShowSlices(true);
-    });
-    return () => cutA.removeListener(listenerId);
-  }, [cutA]);
-
   const floatLoop = useRef<Animated.CompositeAnimation | null>(null);
   const heartLoops = useRef<Animated.CompositeAnimation[]>([]);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const mounted = useRef(true);
+  const birthdaySound = useRef<Audio.Sound | null>(null);
+  const birthdaySongCancelled = useRef(false);
+
+  const playBirthdayPiano = useCallback(async () => {
+    birthdaySongCancelled.current = false;
+    try {
+      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true });
+      const { sound } = await Audio.Sound.createAsync(BIRTHDAY_PIANO, { shouldPlay: true, volume: 0.72 });
+      if (!mounted.current || birthdaySongCancelled.current) {
+        await sound.unloadAsync();
+        return;
+      }
+      birthdaySound.current = sound;
+    } catch (error) {
+      console.warn('Birthday piano could not start:', error);
+    }
+  }, []);
+
+  const stopBirthdayPiano = useCallback(async () => {
+    birthdaySongCancelled.current = true;
+    const sound = birthdaySound.current;
+    birthdaySound.current = null;
+    if (!sound) return;
+    try {
+      await sound.stopAsync();
+      await sound.unloadAsync();
+    } catch {
+      await sound.unloadAsync().catch(() => undefined);
+    }
+  }, []);
 
   const startFloat = useCallback(() => {
     floatLoop.current?.stop();
@@ -481,8 +434,9 @@ export default function CakeAnimation() {
       floatLoop.current?.stop();
       heartLoops.current.forEach((l) => l.stop());
       pendingTimers.forEach(clearTimeout);
+      void stopBirthdayPiano();
     };
-  }, [glow, buttonPulse, flickers, startFloat]);
+  }, [glow, buttonPulse, flickers, startFloat, stopBirthdayPiano]);
 
   const later = useCallback((fn: () => void, ms: number) => {
     timers.current.push(
@@ -582,7 +536,29 @@ export default function CakeAnimation() {
   const handleCut = useCallback(() => {
     if (phase !== 'idle') return;
     setPhase('wishing');
+    void playBirthdayPiano();
     haptic('light');
+
+    let completionHandled = false;
+    let cutSequence: Animated.CompositeAnimation | null = null;
+    const finishCut = (forceEnd = false) => {
+      if (completionHandled || !mounted.current) return;
+      completionHandled = true;
+      if (forceEnd) {
+        cutSequence?.stop();
+        cutA.setValue(1);
+        cutB.setValue(1);
+      }
+      setShowSlices(true);
+      void stopBirthdayPiano();
+      Animated.parallel([
+        timing(knifeX, STAGE_W + 60, 700, Easing.in(Easing.cubic)),
+        timing(knifeY, CAKE_TOP - 140, 700, Easing.in(Easing.cubic)),
+        timing(knifeRot, -1, 700, Easing.in(Easing.cubic)),
+        timing(knifeOpacity, 0, 700, Easing.in(Easing.quad)),
+      ]).start();
+      celebrate();
+    };
 
     floatLoop.current?.stop();
     timing(float, 0, 400).start();
@@ -595,55 +571,60 @@ export default function CakeAnimation() {
         flameOuts.map((f, i) =>
           Animated.parallel([
             timing(f, 0, 360, Easing.in(Easing.quad)),
-            timing(smokes[i], 1, 1500, Easing.out(Easing.quad)),
+            timing(smokes[i], 1, 950, Easing.out(Easing.quad)),
           ]),
         ),
       ),
     ]);
 
-    const knifeCut = (cut: Animated.Value) =>
+    const knifeCut = (cut: Animated.Value, angle: number) =>
       Animated.parallel([
-        timing(knifeY, CAKE_TOP + TIERS_H - 2, 680, Easing.inOut(Easing.cubic)),
-        timing(cut, 1, 680, Easing.inOut(Easing.cubic)),
+        timing(knifeY, CAKE_TOP + TIERS_H + 14, 700, Easing.inOut(Easing.cubic)),
+        timing(cut, 1, 700, Easing.inOut(Easing.cubic)),
+        timing(knifeRot, angle, 260, Easing.inOut(Easing.quad)),
       ]);
 
-    Animated.sequence([
-      timing(wish, 1, 600, Easing.out(Easing.cubic)),
-      Animated.delay(1500),
+    cutSequence = Animated.sequence([
+      timing(wish, 1, 520, Easing.out(Easing.cubic)),
+      Animated.delay(1200),
       blowOut,
-      Animated.delay(250),
+      Animated.delay(220),
       Animated.parallel([
-        timing(wish, 0, 500),
-        timing(candlesOpacity, 0, 500, Easing.inOut(Easing.quad)),
-        timing(knifeOpacity, 1, 400),
-        timing(knifeX, CAKE_LEFT + CUT_A, 900, Easing.out(Easing.cubic)),
-        timing(knifeY, CAKE_TOP - 8, 900, Easing.out(Easing.cubic)),
-        timing(knifeRot, 0, 900, Easing.out(Easing.back(1.4))),
+        timing(wish, 0, 420),
+        timing(candlesOpacity, 0, 420, Easing.inOut(Easing.quad)),
+        timing(knifeOpacity, 1, 340),
+        timing(knifeX, CAKE_LEFT + CUT_A, 720, Easing.out(Easing.cubic)),
+        timing(knifeY, CAKE_TOP - 8, 720, Easing.out(Easing.cubic)),
+        timing(knifeRot, 0, 720, Easing.out(Easing.back(1.2))),
       ]),
-      timing(gleam, 1, 520, Easing.inOut(Easing.quad)),
-      knifeCut(cutA),
+      timing(gleam, 1, 420, Easing.inOut(Easing.quad)),
+      knifeCut(cutA, 0.08),
+      Animated.delay(180),
       Animated.parallel([
-        timing(knifeY, CAKE_TOP - 16, 480, Easing.inOut(Easing.cubic)),
-        timing(knifeX, CAKE_LEFT + CUT_B, 520, Easing.inOut(Easing.cubic)),
+        timing(knifeY, CAKE_TOP + 8, 460, Easing.inOut(Easing.cubic)),
+        timing(knifeX, CAKE_LEFT + CUT_B, 500, Easing.inOut(Easing.cubic)),
+        timing(knifeRot, -0.12, 500, Easing.inOut(Easing.cubic)),
       ]),
-      knifeCut(cutB),
-      Animated.delay(120),
-    ]).start(({ finished }) => {
-      if (!finished || !mounted.current) return;
-      Animated.parallel([
-        timing(knifeX, STAGE_W + 60, 700, Easing.in(Easing.cubic)),
-        timing(knifeY, CAKE_TOP - 140, 700, Easing.in(Easing.cubic)),
-        timing(knifeRot, -1, 700, Easing.in(Easing.cubic)),
-        timing(knifeOpacity, 0, 700, Easing.in(Easing.quad)),
-      ]).start();
-      celebrate();
+      knifeCut(cutB, -0.06),
+      Animated.delay(180),
+    ]);
+    cutSequence.start(({ finished }) => {
+      finishCut(!finished);
     });
+    later(() => {
+      if (completionHandled) return;
+      console.warn('[v0] Cake cut animation timed out; completing the cut safely');
+      finishCut(true);
+    }, 12000);
 
-    later(() => setPhase('cutting'), 2100);
+    later(() => {
+      setPhase('cutting');
+    }, 1800);
     later(() => haptic('medium'), 4500);
-  }, [phase, float, buttonOpacity, bend, flameOuts, smokes, knifeY, knifeX, knifeRot, knifeOpacity, wish, candlesOpacity, gleam, cutA, cutB, later, celebrate]);
+  }, [phase, float, buttonOpacity, bend, flameOuts, smokes, knifeY, knifeX, knifeRot, knifeOpacity, wish, candlesOpacity, gleam, cutA, cutB, later, celebrate, playBirthdayPiano, stopBirthdayPiano]);
 
   const handleReset = useCallback(() => {
+    void stopBirthdayPiano();
     haptic('light');
     heartLoops.current.forEach((l) => l.stop());
     heartLoops.current = [];
@@ -661,7 +642,6 @@ export default function CakeAnimation() {
       timing(cutB, 0, 400),
     ]).start(() => {
       if (!mounted.current) return;
-      slicesVisible.current = false;
       setShowSlices(false);
       [gleam, bend, ring, ...smokes, ...fireworks].forEach((v) => v.setValue(0));
       knifeX.setValue(STAGE_W + 40);
@@ -680,7 +660,7 @@ export default function CakeAnimation() {
         ),
       ]).start();
     });
-  }, [words, subMessage, slice, separate, cutA, cutB, gleam, bend, ring, smokes, fireworks, knifeX, knifeY, knifeRot, knifeOpacity, flameOuts, startFloat, candlesOpacity, buttonOpacity]);
+  }, [words, subMessage, slice, separate, cutA, cutB, gleam, bend, ring, smokes, fireworks, knifeX, knifeY, knifeRot, knifeOpacity, flameOuts, startFloat, candlesOpacity, buttonOpacity, stopBirthdayPiano]);
 
   const floatY = float.interpolate({ inputRange: [0, 1], outputRange: [0, -7] });
   const knifeRotate = knifeRot.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-40deg', '0deg', '36deg'] });
@@ -688,7 +668,10 @@ export default function CakeAnimation() {
 
   const cutLineStyle = (cut: Animated.Value, x: number) => ({
     left: CAKE_LEFT + x - 1.5,
-    opacity: Animated.multiply(cut, separate.interpolate({ inputRange: [0, 0.3], outputRange: [1, 0], extrapolate: 'clamp' })),
+    opacity:
+      phase === 'done'
+        ? 0
+        : Animated.multiply(cut, separate.interpolate({ inputRange: [0, 0.3], outputRange: [1, 0], extrapolate: 'clamp' })),
     transform: [
       { translateY: cut.interpolate({ inputRange: [0, 1], outputRange: [-TIERS_H / 2, 0] }) },
       { scaleY: cut },
@@ -697,7 +680,7 @@ export default function CakeAnimation() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.stage}>
+      <View style={[styles.stage, { transform: [{ scale: stageScale }] }]}>
         <Animated.View
           pointerEvents="none"
           style={[
@@ -795,10 +778,13 @@ export default function CakeAnimation() {
                 edges={['right']}
                 reveal={separate}
                 style={{
-                  transform: [
-                    { translateX: separate.interpolate({ inputRange: [0, 1], outputRange: [0, -16] }) },
-                    { rotate: separate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-2.5deg'] }) },
-                  ],
+                  transform:
+                    phase === 'done'
+                      ? [{ translateX: -14 }, { rotate: '-2.5deg' }]
+                      : [
+                          { translateX: separate.interpolate({ inputRange: [0, 1], outputRange: [0, -14] }) },
+                          { rotate: separate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-2.5deg'] }) },
+                        ],
                 }}
               />
               <CakePiece
@@ -807,10 +793,13 @@ export default function CakeAnimation() {
                 edges={['left']}
                 reveal={separate}
                 style={{
-                  transform: [
-                    { translateX: separate.interpolate({ inputRange: [0, 1], outputRange: [0, 16] }) },
-                    { rotate: separate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '2.5deg'] }) },
-                  ],
+                  transform:
+                    phase === 'done'
+                      ? [{ translateX: 14 }, { rotate: '2.5deg' }]
+                      : [
+                          { translateX: separate.interpolate({ inputRange: [0, 1], outputRange: [0, 14] }) },
+                          { rotate: separate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '2.5deg'] }) },
+                        ],
                 }}
               />
               <CakePiece
@@ -821,11 +810,14 @@ export default function CakeAnimation() {
                 style={[
                   phase === 'done' && styles.slice,
                   {
-                    transform: [
-                      { translateY: slice.interpolate({ inputRange: [0, 1], outputRange: [0, SLICE_DROP] }) },
-                      { scale: slice.interpolate({ inputRange: [0, 1], outputRange: [1, 1.1] }) },
-                      { rotate: slice.interpolate({ inputRange: [0, 0.6, 1], outputRange: ['0deg', '-3deg', '0deg'] }) },
-                    ],
+                    transform:
+                      phase === 'done'
+                        ? [{ translateY: SLICE_DROP * 0.7 }, { scale: 1.04 }, { rotate: '-2deg' }]
+                        : [
+                            { translateY: slice.interpolate({ inputRange: [0, 1], outputRange: [0, SLICE_DROP * 0.7] }) },
+                            { scale: slice.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] }) },
+                            { rotate: slice.interpolate({ inputRange: [0, 0.6, 1], outputRange: ['0deg', '-3deg', '-2deg'] }) },
+                          ],
                   },
                 ]}
               />
@@ -833,9 +825,13 @@ export default function CakeAnimation() {
               <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
             </>
           ) : (
-            <View pointerEvents="none" style={styles.wholeCake}>
-              <CakeTiers />
-            </View>
+            <>
+              <View pointerEvents="none" style={styles.wholeCake}>
+                <CakeTiers />
+              </View>
+              <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
+              <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
+            </>
           )}
         </Animated.View>
 
@@ -1009,12 +1005,13 @@ const styles = StyleSheet.create({
   },
   candlesRow: {
     position: 'absolute',
-    top: CAKE_TOP - CANDLE_AREA_H,
-    left: CAKE_LEFT + TOP_TIER_L,
-    height: CANDLE_AREA_H,
-    width: TOP_TIER_W,
+    top: CAKE_TOP - CANDLE_AREA_H - 4,
+    left: CAKE_LEFT + TOP_TIER_L + 10,
+    height: CANDLE_AREA_H + 4,
+    width: TOP_TIER_W - 20,
     flexDirection: 'row',
-    justifyContent: 'space-evenly',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
     alignItems: 'flex-end',
   },
   candleWrap: {
@@ -1136,179 +1133,45 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 4 },
   },
-  tiers: {
+  cakeArtwork: {
     width: CAKE_W,
     height: TIERS_H,
-    alignItems: 'center',
-  },
-  tier: {
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  topTier: {
-    width: TOP_TIER_W,
-    height: TOP_TIER_H,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    borderBottomLeftRadius: 5,
-    borderBottomRightRadius: 5,
-    borderWidth: 1,
-    borderColor: 'rgba(255,239,218,0.88)',
-  },
-  topTierTrim: {
-    position: 'absolute',
-    left: 8,
-    right: 8,
-    bottom: 0,
-    height: 3,
-    borderRadius: 2,
-  },
-  topTierNameRow: {
-    marginTop: 9,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  bottomTier: {
-    width: BOTTOM_TIER_W,
-    height: BOTTOM_TIER_H,
-    borderTopLeftRadius: 14,
-    borderTopRightRadius: 14,
-    borderBottomLeftRadius: 6,
-    borderBottomRightRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255,222,161,0.9)',
-  },
-  bottomTierGreetingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    marginTop: -2,
-  },
-  frosting: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 10,
-    backgroundColor: '#FFF4F9',
-  },
-  scallopRow: {
-    position: 'absolute',
-    left: 0,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  scallop: {
-    width: 13,
-    height: 9,
-    borderBottomLeftRadius: 7,
-    borderBottomRightRadius: 7,
-  },
-  drip: {
-    position: 'absolute',
-    top: 10,
-    width: 9,
-    borderBottomLeftRadius: 5,
-    borderBottomRightRadius: 5,
-    backgroundColor: '#FFF4F9',
-  },
-  sprinkle: {
-    position: 'absolute',
-    width: 8,
-    height: 3,
-    borderRadius: 2,
-  },
-  pearlRow: {
-    position: 'absolute',
-    left: 0,
-    flexDirection: 'row',
-    justifyContent: 'space-evenly',
-  },
-  pearl: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#FFFDF5',
-    borderWidth: 0.5,
-    borderColor: 'rgba(200,160,90,0.5)',
-  },
-  topTierText: {
-    color: '#A0105A',
-    fontWeight: '800',
-    fontSize: 24,
-    fontStyle: 'italic',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
-    letterSpacing: 2,
-  },
-  bottomTierText: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 16,
-    letterSpacing: 1.5,
-    textShadowColor: 'rgba(120,0,60,0.5)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
-  },
-  ribbon: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 12,
-    height: 8,
-  },
-  ribbonGem: {
-    position: 'absolute',
-    left: '50%',
-    bottom: 10,
-    width: 12,
-    height: 12,
-    marginLeft: -6,
-    borderRadius: 3,
-    transform: [{ rotate: '45deg' }],
-    backgroundColor: '#FFF9E5',
-    borderWidth: 2,
-    borderColor: '#D8A23E',
-    shadowColor: '#FFD76A',
-    shadowOpacity: 0.7,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 0 },
   },
   cutFace: {
     position: 'absolute',
     top: 0,
-    width: 8,
+    width: 12,
     height: TIERS_H,
   },
   cutLayer: {
     position: 'absolute',
     left: 0,
-    width: 8,
+    width: 12,
+    overflow: 'hidden',
+    borderRadius: 3,
   },
   sponge: {
     flex: 1,
-    backgroundColor: '#FFE7C2',
+    backgroundColor: '#8F1838',
   },
   jam: {
-    height: 4,
-    backgroundColor: '#E91E63',
+    height: 5,
+    backgroundColor: '#D52E54',
   },
   cream: {
-    height: 3,
-    backgroundColor: '#FFFFFF',
+    height: 4,
+    backgroundColor: '#FFF0E8',
   },
   cutLine: {
     position: 'absolute',
     top: CAKE_TOP,
-    width: 3,
+    width: 5,
     height: TIERS_H,
-    borderRadius: 2,
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#FFD700',
+    borderRadius: 3,
+    backgroundColor: '#FFF0E8',
+    shadowColor: '#C51D4A',
     shadowOpacity: 1,
-    shadowRadius: 8,
+    shadowRadius: 10,
     shadowOffset: { width: 0, height: 0 },
     zIndex: 4,
   },
