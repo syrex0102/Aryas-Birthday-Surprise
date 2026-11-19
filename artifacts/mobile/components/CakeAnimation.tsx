@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
-import { Audio } from 'expo-av';
+import { useAudioPlayer } from 'expo-audio';
 
 const BIRTHDAY_PIANO = require('../assets/audio/happy-birthday-piano.wav');
 const CAKE_ARTWORK = require('../assets/images/cartoon-birthday-cake.png');
@@ -364,36 +364,18 @@ export default function CakeAnimation() {
   const heartLoops = useRef<Animated.CompositeAnimation[]>([]);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const mounted = useRef(true);
-  const birthdaySound = useRef<Audio.Sound | null>(null);
-  const birthdaySongCancelled = useRef(false);
+  const birthdayPlayer = useAudioPlayer(BIRTHDAY_PIANO);
+  birthdayPlayer.loop = false;
+  birthdayPlayer.volume = 0.72;
 
-  const playBirthdayPiano = useCallback(async () => {
-    birthdaySongCancelled.current = false;
-    try {
-      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true });
-      const { sound } = await Audio.Sound.createAsync(BIRTHDAY_PIANO, { shouldPlay: true, volume: 0.72 });
-      if (!mounted.current || birthdaySongCancelled.current) {
-        await sound.unloadAsync();
-        return;
-      }
-      birthdaySound.current = sound;
-    } catch (error) {
-      console.warn('Birthday piano could not start:', error);
-    }
-  }, []);
+  const playBirthdayPiano = useCallback(() => {
+    birthdayPlayer.play();
+  }, [birthdayPlayer]);
 
-  const stopBirthdayPiano = useCallback(async () => {
-    birthdaySongCancelled.current = true;
-    const sound = birthdaySound.current;
-    birthdaySound.current = null;
-    if (!sound) return;
-    try {
-      await sound.stopAsync();
-      await sound.unloadAsync();
-    } catch {
-      await sound.unloadAsync().catch(() => undefined);
-    }
-  }, []);
+  const stopBirthdayPiano = useCallback(() => {
+    birthdayPlayer.pause();
+    void birthdayPlayer.seekTo(0).catch(() => undefined);
+  }, [birthdayPlayer]);
 
   const startFloat = useCallback(() => {
     floatLoop.current?.stop();
@@ -685,6 +667,10 @@ export default function CakeAnimation() {
       { scaleY: cut },
     ],
   });
+  const cutGlowStyle = (cut: Animated.Value, x: number) => ({
+    ...cutLineStyle(cut, x),
+    left: CAKE_LEFT + x - 10,
+  });
   const cutFlareStyle = (cut: Animated.Value, x: number) => ({
     left: CAKE_LEFT + x - 10,
     opacity:
@@ -834,10 +820,6 @@ export default function CakeAnimation() {
                   },
                 ]}
               />
-              <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
-              <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
-              <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutA, CUT_A)]} />
-              <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutB, CUT_B)]} />
             </>
           ) : (
             <>
@@ -847,6 +829,13 @@ export default function CakeAnimation() {
             </>
           )}
         </Animated.View>
+
+        <Animated.View pointerEvents="none" style={[styles.cutGlow, cutGlowStyle(cutA, CUT_A)]} />
+        <Animated.View pointerEvents="none" style={[styles.cutGlow, cutGlowStyle(cutB, CUT_B)]} />
+        <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
+        <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
+        <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutA, CUT_A)]} />
+        <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutB, CUT_B)]} />
 
         <Animated.View
           pointerEvents="none"
@@ -1190,6 +1179,20 @@ const styles = StyleSheet.create({
   cream: {
     height: 4,
     backgroundColor: '#FFF3E8',
+  },
+  cutGlow: {
+    position: 'absolute',
+    top: CAKE_TOP,
+    width: 20,
+    height: TIERS_H,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 90, 174, 0.58)',
+    shadowColor: '#FF3FA4',
+    shadowOpacity: 1,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 0 },
+    boxShadow: '0 0 12px rgba(255, 80, 180, 0.95), 0 0 28px rgba(255, 190, 80, 0.8)',
+    zIndex: 3,
   },
   cutLine: {
     position: 'absolute',

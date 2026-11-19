@@ -15,7 +15,7 @@ type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tab
 const ACTIVE = '#FF8AB8';
 const INACTIVE = 'rgba(236, 206, 226, 0.62)';
 const BAR_GUTTER = 6;
-const TAB_SPRING = { damping: 22, stiffness: 260, mass: 0.72 };
+const TAB_SPRING = { damping: 20, stiffness: 300, mass: 0.62 };
 
 function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
@@ -86,8 +86,8 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
 
         const nextPosition = (event.x - BAR_GUTTER) / width - 0.5;
         indicatorPosition.value = Math.max(0, Math.min(routeCount - 1, nextPosition));
-        const velocityStretch = Math.min(Math.abs(event.velocityX) / 5200, 0.18);
-        liquidStretch.value = withSpring(1 + velocityStretch, { damping: 16, stiffness: 240, mass: 0.62 });
+        const velocityStretch = Math.min(Math.abs(event.velocityX) / 3600, 0.16);
+        liquidStretch.value = 1 + velocityStretch;
       })
       .onFinalize((_event, successful) => {
         const nextIndex = Math.max(0, Math.min(routeCount - 1, Math.round(indicatorPosition.value)));

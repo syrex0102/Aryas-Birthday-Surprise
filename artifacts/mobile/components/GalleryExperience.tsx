@@ -44,7 +44,7 @@ const MODES: { value: ViewMode; label: string; icon: AppIconName }[] = [
 
 const MODE_GUTTER = 5;
 const MODE_GAP = 2;
-const MODE_SPRING = { damping: 22, stiffness: 260, mass: 0.72 };
+const MODE_SPRING = { damping: 20, stiffness: 300, mass: 0.62 };
 
 const FILTERS: { value: GalleryFilter; label: string }[] = [
   { value: 'All', label: 'All moments' },
@@ -171,8 +171,8 @@ export default function GalleryExperience() {
 
         const nextPosition = (event.x - MODE_GUTTER - segmentWidth / 2) / step;
         modePosition.value = Math.max(0, Math.min(modeCount - 1, nextPosition));
-        const velocityStretch = Math.min(Math.abs(event.velocityX) / 5200, 0.18);
-        modeStretch.value = withSpring(1 + velocityStretch, { damping: 16, stiffness: 240, mass: 0.62 });
+        const velocityStretch = Math.min(Math.abs(event.velocityX) / 3600, 0.16);
+        modeStretch.value = 1 + velocityStretch;
       })
       .onFinalize((_event, successful) => {
         const nextIndex = Math.max(0, Math.min(modeCount - 1, Math.round(modePosition.value)));
