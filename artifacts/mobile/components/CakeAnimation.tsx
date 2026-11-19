@@ -838,12 +838,6 @@ export default function CakeAnimation() {
                   },
                 ]}
               />
-              <Animated.View pointerEvents="none" style={[styles.cutGlow, cutGlowStyle(cutA, CUT_A)]} />
-              <Animated.View pointerEvents="none" style={[styles.cutGlow, cutGlowStyle(cutB, CUT_B)]} />
-              <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
-              <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
-              <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutA, CUT_A)]} />
-              <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutB, CUT_B)]} />
             </>
           ) : (
             <>
@@ -853,6 +847,13 @@ export default function CakeAnimation() {
             </>
           )}
         </Animated.View>
+
+        <Animated.View pointerEvents="none" style={[styles.cutGlow, cutGlowStyle(cutA, CUT_A)]} />
+        <Animated.View pointerEvents="none" style={[styles.cutGlow, cutGlowStyle(cutB, CUT_B)]} />
+        <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
+        <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
+        <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutA, CUT_A)]} />
+        <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutB, CUT_B)]} />
 
         <Animated.View
           pointerEvents="none"
