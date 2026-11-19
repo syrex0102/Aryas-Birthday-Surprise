@@ -685,6 +685,10 @@ export default function CakeAnimation() {
       { scaleY: cut },
     ],
   });
+  const cutGlowStyle = (cut: Animated.Value, x: number) => ({
+    ...cutLineStyle(cut, x),
+    left: CAKE_LEFT + x - 10,
+  });
   const cutFlareStyle = (cut: Animated.Value, x: number) => ({
     left: CAKE_LEFT + x - 10,
     opacity:
@@ -834,6 +838,8 @@ export default function CakeAnimation() {
                   },
                 ]}
               />
+              <Animated.View pointerEvents="none" style={[styles.cutGlow, cutGlowStyle(cutA, CUT_A)]} />
+              <Animated.View pointerEvents="none" style={[styles.cutGlow, cutGlowStyle(cutB, CUT_B)]} />
               <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
               <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
               <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutA, CUT_A)]} />
@@ -1190,6 +1196,20 @@ const styles = StyleSheet.create({
   cream: {
     height: 4,
     backgroundColor: '#FFF3E8',
+  },
+  cutGlow: {
+    position: 'absolute',
+    top: CAKE_TOP,
+    width: 20,
+    height: TIERS_H,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 90, 174, 0.58)',
+    shadowColor: '#FF3FA4',
+    shadowOpacity: 1,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 0 },
+    boxShadow: '0 0 12px rgba(255, 80, 180, 0.95), 0 0 28px rgba(255, 190, 80, 0.8)',
+    zIndex: 3,
   },
   cutLine: {
     position: 'absolute',
