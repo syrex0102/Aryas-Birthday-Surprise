@@ -10,6 +10,8 @@ export interface GalleryItem {
   category: GalleryCategory;
   /** Height divided by width of the original photo, used to keep natural proportions. */
   aspect: number;
+  /** Vertical focal point used when a frame has to crop the photo, so faces stay in view. */
+  focus?: `${number}%`;
 }
 
 /** Ordered as the slideshow plays them. Ids stay stable so saved likes keep working. */
@@ -37,6 +39,7 @@ export const galleryItems: GalleryItem[] = [
     caption: '27 August, 11:13 am. Sunlight, soft leaves and you, the calmest, prettiest moment of my day.',
     category: 'Portraits',
     aspect: 1280 / 720,
+    focus: '42%',
   },
   {
     id: 3,
@@ -61,6 +64,7 @@ export const galleryItems: GalleryItem[] = [
     caption: 'Glasses on, smile wide, and my whole world suddenly feels lighter. Stay this happy forever.',
     category: 'Portraits',
     aspect: 1599 / 899,
+    focus: '24%',
   },
   {
     id: 5,

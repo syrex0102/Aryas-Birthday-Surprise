@@ -227,7 +227,7 @@ export default function GalleryExperience() {
       />
 
       <View style={[styles.floatingBar, { top: barTop }]} pointerEvents="box-none">
-        <GlassView radius={30} intensity={70} floating tintColor="rgba(40,14,52,0.42)" style={[styles.modeBar, { width: Math.min(contentWidth, 400), height: barHeight }]}>
+        <GlassView radius={30} intensity={50} floating tintColor="rgba(255,255,255,0.06)" style={[styles.modeBar, { width: Math.min(contentWidth, 400), height: barHeight }]}>
           {MODES.map((entry) => {
             const selected = entry.value === mode;
             return (
@@ -434,5 +434,8 @@ const styles = StyleSheet.create({
     color: '#F3CBDF',
     fontSize: 11,
     fontWeight: '800',
+    textShadowColor: 'rgba(20,0,30,0.55)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
 });

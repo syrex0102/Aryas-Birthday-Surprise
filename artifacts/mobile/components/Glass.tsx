@@ -27,7 +27,7 @@ export function GlassView({
   style,
   radius = 24,
   intensity = 38,
-  tintColor = 'rgba(22, 4, 40, 0.55)',
+  tintColor = 'rgba(20, 4, 34, 0.22)',
   floating = false,
 }: GlassViewProps) {
   const round = { borderRadius: radius };
@@ -44,8 +44,8 @@ export function GlassView({
             styles.clip,
             round,
             {
-              backdropFilter: `blur(${Math.round(intensity / 2.2)}px) saturate(180%)`,
-              WebkitBackdropFilter: `blur(${Math.round(intensity / 2.2)}px) saturate(180%)`,
+              backdropFilter: `blur(${Math.round(intensity / 3.5)}px) saturate(190%) brightness(1.06)`,
+              WebkitBackdropFilter: `blur(${Math.round(intensity / 3.5)}px) saturate(190%) brightness(1.06)`,
             } as ViewStyle,
           ]}
         />
