@@ -16,26 +16,26 @@ import * as Haptics from 'expo-haptics';
 import { Audio } from 'expo-av';
 
 const BIRTHDAY_PIANO = require('../assets/audio/happy-birthday-piano.wav');
-const ROSE_GOLD_CAKE = require('../assets/images/rose-gold-cake-cutout.png');
+const CAKE_ARTWORK = require('../assets/images/cartoon-birthday-cake.png');
 const { width: SCREEN_W } = Dimensions.get('window');
 const USE_NATIVE = Platform.OS !== 'web';
 
-const CAKE_W = Math.min(SCREEN_W * 0.74, 290);
+const CAKE_W = Math.min(SCREEN_W * 0.86, 340);
 const TOP_TIER_W = CAKE_W * 0.66;
 const TOP_TIER_L = (CAKE_W - TOP_TIER_W) / 2;
-const TOP_TIER_H = 92;
-const BOTTOM_TIER_H = 122;
-const TIERS_H = TOP_TIER_H + BOTTOM_TIER_H;
-const PLATE_H = 16;
-const CANDLE_AREA_H = 66;
-const HEADROOM = 120;
+const TIERS_H = CAKE_W * (644 / 846);
+const TOP_TIER_H = TIERS_H * 0.49;
+const BOTTOM_TIER_H = TIERS_H - TOP_TIER_H;
+const CANDLE_AREA_H = 56;
+const HEADROOM = 92;
 const SLICE_DROP = 46;
-const STAGE_W = CAKE_W + 70;
+const PLATE_H = 16;
+const STAGE_W = CAKE_W + 44;
 const STAGE_H = HEADROOM + CANDLE_AREA_H + TIERS_H + PLATE_H + SLICE_DROP + 26;
 const CAKE_TOP = HEADROOM + CANDLE_AREA_H;
 const CAKE_LEFT = (STAGE_W - CAKE_W) / 2;
-const CUT_A = CAKE_W * 0.4;
-const CUT_B = CAKE_W * 0.6;
+const CUT_A = CAKE_W * 0.39;
+const CUT_B = CAKE_W * 0.61;
 const KNIFE_W = 20;
 const KNIFE_H = 152;
 const BURST_X = STAGE_W / 2;
@@ -107,12 +107,20 @@ function timing(
 
 const CakeTiers = React.memo(function CakeTiers() {
   return (
-    <Image
-      source={ROSE_GOLD_CAKE}
-      resizeMode="stretch"
-      accessible={false}
-      style={styles.cakeArtwork}
-    />
+    <View style={styles.cakeArtworkWrap}>
+      <Image
+        source={CAKE_ARTWORK}
+        resizeMode="stretch"
+        accessible={false}
+        style={styles.cakeArtwork}
+      />
+      <Text pointerEvents="none" style={[styles.cakePlaque, styles.namePlaque]}>
+        Arya
+      </Text>
+      <Text pointerEvents="none" style={[styles.cakePlaque, styles.birthdayPlaque]}>
+        Happy Birthday
+      </Text>
+    </View>
   );
 });
 
@@ -677,6 +685,21 @@ export default function CakeAnimation() {
       { scaleY: cut },
     ],
   });
+  const cutFlareStyle = (cut: Animated.Value, x: number) => ({
+    left: CAKE_LEFT + x - 10,
+    opacity:
+      phase === 'done'
+        ? 0
+        : cut.interpolate({
+            inputRange: [0, 0.015, 0.1, 0.88, 1],
+            outputRange: [0, 1, 0.92, 0.7, 0],
+            extrapolate: 'clamp',
+          }),
+    transform: [
+      { translateY: cut.interpolate({ inputRange: [0, 1], outputRange: [0, TIERS_H] }) },
+      { scale: cut.interpolate({ inputRange: [0, 0.05, 0.3, 1], outputRange: [0.4, 1.5, 1.1, 0.3], extrapolate: 'clamp' }) },
+    ],
+  });
 
   return (
     <View style={styles.container}>
@@ -759,17 +782,6 @@ export default function CakeAnimation() {
             <View style={styles.plateShine} />
           </LinearGradient>
 
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.slicePlate,
-              {
-                opacity: slice,
-                transform: [{ scaleX: slice.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }) }],
-              },
-            ]}
-          />
-
           {showSlices ? (
             <>
               <CakePiece
@@ -812,8 +824,9 @@ export default function CakeAnimation() {
                   {
                     transform:
                       phase === 'done'
-                        ? [{ translateY: SLICE_DROP * 0.7 }, { scale: 1.04 }, { rotate: '-2deg' }]
+                        ? [{ translateX: 18 }, { translateY: SLICE_DROP * 0.7 }, { scale: 1.04 }, { rotate: '-2deg' }]
                         : [
+                            { translateX: slice.interpolate({ inputRange: [0, 1], outputRange: [0, 18] }) },
                             { translateY: slice.interpolate({ inputRange: [0, 1], outputRange: [0, SLICE_DROP * 0.7] }) },
                             { scale: slice.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] }) },
                             { rotate: slice.interpolate({ inputRange: [0, 0.6, 1], outputRange: ['0deg', '-3deg', '-2deg'] }) },
@@ -823,14 +836,14 @@ export default function CakeAnimation() {
               />
               <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
               <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
+              <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutA, CUT_A)]} />
+              <Animated.View pointerEvents="none" style={[styles.cutFlare, cutFlareStyle(cutB, CUT_B)]} />
             </>
           ) : (
             <>
               <View pointerEvents="none" style={styles.wholeCake}>
                 <CakeTiers />
               </View>
-              <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutA, CUT_A)]} />
-              <Animated.View pointerEvents="none" style={[styles.cutLine, cutLineStyle(cutB, CUT_B)]} />
             </>
           )}
         </Animated.View>
@@ -1077,35 +1090,25 @@ const styles = StyleSheet.create({
   },
   plate: {
     position: 'absolute',
-    top: CAKE_TOP + TIERS_H - 2,
-    left: CAKE_LEFT - 10,
-    width: CAKE_W + 20,
+    top: CAKE_TOP + TIERS_H - 3,
+    left: CAKE_LEFT - 12,
+    width: CAKE_W + 24,
     height: PLATE_H,
-    borderRadius: PLATE_H / 2,
-    shadowColor: '#000',
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 6 },
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: '#FFEAA6',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    zIndex: 0,
   },
   plateShine: {
     position: 'absolute',
-    top: 3,
-    left: 18,
-    right: 18,
+    top: 2,
+    left: 22,
+    right: 22,
     height: 2,
     borderRadius: 1,
-    backgroundColor: 'rgba(255,255,255,0.7)',
-  },
-  slicePlate: {
-    position: 'absolute',
-    top: CAKE_TOP + TIERS_H + SLICE_DROP + TIERS_H * 0.05 - 4,
-    left: STAGE_W / 2 - (CUT_B - CUT_A) * 0.95,
-    width: (CUT_B - CUT_A) * 1.9,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#FFF7FB',
-    borderWidth: 2,
-    borderColor: '#E8B04B',
+    backgroundColor: 'rgba(255,255,255,0.6)',
   },
   wholeCake: {
     position: 'absolute',
@@ -1133,9 +1136,35 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 4 },
   },
-  cakeArtwork: {
+  cakeArtworkWrap: {
     width: CAKE_W,
     height: TIERS_H,
+  },
+  cakeArtwork: {
+    position: 'absolute',
+    width: CAKE_W,
+    height: TIERS_H,
+  },
+  cakePlaque: {
+    position: 'absolute',
+    left: 0,
+    width: CAKE_W,
+    fontWeight: '800',
+    textAlign: 'center',
+    includeFontPadding: false,
+  },
+  namePlaque: {
+    top: TIERS_H * 0.3,
+    color: '#A20C56',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    fontStyle: 'italic',
+    fontSize: CAKE_W * 0.1,
+  },
+  birthdayPlaque: {
+    top: TIERS_H * 0.65,
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: CAKE_W * 0.06,
   },
   cutFace: {
     position: 'absolute',
@@ -1152,15 +1181,15 @@ const styles = StyleSheet.create({
   },
   sponge: {
     flex: 1,
-    backgroundColor: '#8F1838',
+    backgroundColor: '#FFB4CC',
   },
   jam: {
     height: 5,
-    backgroundColor: '#D52E54',
+    backgroundColor: '#E84D7A',
   },
   cream: {
     height: 4,
-    backgroundColor: '#FFF0E8',
+    backgroundColor: '#FFF3E8',
   },
   cutLine: {
     position: 'absolute',
@@ -1174,6 +1203,22 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 0 },
     zIndex: 4,
+  },
+  cutFlare: {
+    position: 'absolute',
+    top: CAKE_TOP - 10,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#FFF5BC',
+    borderWidth: 2,
+    borderColor: '#FFFCE7',
+    shadowColor: '#FFB51B',
+    shadowOpacity: 1,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 0 },
+    boxShadow: '0 0 12px rgba(255, 214, 89, 1), 0 0 24px rgba(255, 110, 39, 0.9)',
+    zIndex: 5,
   },
   knifeWrap: {
     position: 'absolute',
