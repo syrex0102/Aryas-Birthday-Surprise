@@ -9,8 +9,8 @@ import { GlassView } from '@/components/Glass';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 
-const ACTIVE = '#FF8AB8';
-const INACTIVE = 'rgba(236, 206, 226, 0.62)';
+const ACTIVE = '#FFD35C';
+const INACTIVE = '#F9F3F1';
 
 function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
@@ -18,7 +18,7 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
 
   return (
     <View pointerEvents="box-none" style={[styles.barWrap, { bottom }]}>
-      <GlassView radius={32} intensity={55} floating style={styles.bar}>
+      <GlassView radius={36} intensity={24} floating clear style={styles.bar}>
         <View style={styles.barRow}>
           {state.routes.map((route, index) => {
             const { options } = descriptors[route.key];
@@ -158,13 +158,16 @@ const styles = StyleSheet.create({
   activePill: {
     ...StyleSheet.absoluteFillObject,
     borderRadius: 24,
-    backgroundColor: 'rgba(255, 138, 184, 0.18)',
+    backgroundColor: 'rgba(20, 13, 22, 0.54)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 190, 215, 0.38)',
+    borderColor: 'rgba(255, 244, 215, 0.21)',
   },
   label: {
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.2,
+    textShadowRadius: 4,
+    textShadowColor: '#170b17',
+    textShadowOffset: {width:0,height:1},
   },
 });

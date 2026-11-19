@@ -82,7 +82,7 @@ export default function GalleryExperience() {
   const [filter, setFilter] = useState<GalleryFilter>('All');
   const [viewer, setViewer] = useState<{ items: GalleryItem[]; index: number } | null>(null);
 
-  const pageWidth = Math.min(screenWidth, MAX_CONTENT_WIDTH);
+  const pageWidth = Math.min(screenWidth, mode === 'slideshow' ? 940 : MAX_CONTENT_WIDTH);
   const contentWidth = pageWidth - PAGE_PADDING * 2;
   const barTop = insets.top + (Platform.OS === 'web' ? 12 : 6);
   const barHeight = 60;
@@ -122,7 +122,7 @@ export default function GalleryExperience() {
         ]}
       >
         <View style={[styles.page, { width: pageWidth }]}>
-          <GlassView radius={28} intensity={40} floating tintColor="rgba(255,90,150,0.10)" style={styles.hero}>
+          <View style={styles.hero}>
             <View style={styles.heroTop}>
               <Text style={styles.heroEyebrow}>ANUP × ARYA</Text>
               <Text style={styles.heroCount}>{galleryItems.length} MOMENTS</Text>
@@ -131,7 +131,7 @@ export default function GalleryExperience() {
               Our story, <Text style={styles.heroAccent}>in frames.</Text>
             </Text>
             <Text style={styles.heroQuote}>“In every little moment, I find my forever with you.”</Text>
-          </GlassView>
+          </View>
 
           <ScrollView
             horizontal
@@ -193,6 +193,7 @@ export default function GalleryExperience() {
             {mode === 'slideshow' && (
               <Slideshow
                 key={filter + items.length}
+                suspended={!!viewer}
                 items={items}
                 width={contentWidth}
                 isLiked={checkLiked}
@@ -227,7 +228,7 @@ export default function GalleryExperience() {
       />
 
       <View style={[styles.floatingBar, { top: barTop }]} pointerEvents="box-none">
-        <GlassView radius={30} intensity={50} floating tintColor="rgba(255,255,255,0.06)" style={[styles.modeBar, { width: Math.min(contentWidth, 400), height: barHeight }]}>
+        <GlassView radius={30} intensity={22} clear floating style={[styles.modeBar, { width: Math.min(contentWidth, 400), height: barHeight }]}>
           {MODES.map((entry) => {
             const selected = entry.value === mode;
             return (
@@ -242,16 +243,8 @@ export default function GalleryExperience() {
                 accessibilityLabel={`${entry.label} view`}
                 style={({ pressed }) => [styles.modeButton, selected && styles.modeButtonSelected, pressed && { opacity: 0.8 }]}
               >
-                {selected && (
-                  <LinearGradient
-                    pointerEvents="none"
-                    colors={['rgba(255,255,255,0.34)', 'rgba(255,214,234,0.10)', 'rgba(255,150,200,0.22)']}
-                    locations={[0, 0.5, 1]}
-                    style={StyleSheet.absoluteFill}
-                  />
-                )}
-                <AppIcon name={entry.icon} size={16} color={selected ? '#FFFFFF' : '#F3CBDF'} />
-                <Text style={[styles.modeLabel, selected && { color: '#FFFFFF' }]}>{entry.label}</Text>
+                <AppIcon name={entry.icon} size={18} color={selected ? '#FFD35C' : '#FAF4F1'} />
+                <Text style={[styles.modeLabel, selected && { color: '#FFD35C' }]}>{entry.label}</Text>
               </Pressable>
             );
           })}
@@ -284,8 +277,11 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   hero: {
-    padding: 18,
-    gap: 8,
+    paddingTop: 12,
+    paddingBottom: 18,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(225,196,172,.26)',
+    gap: 10,
   },
   heroTop: {
     flexDirection: 'row',
@@ -306,9 +302,9 @@ const styles = StyleSheet.create({
   },
   heroTitle: {
     color: '#FFFFFF',
-    fontSize: 30,
-    lineHeight: 36,
-    fontWeight: '700',
+    fontSize: 42,
+    lineHeight: 50,
+    fontWeight: '500',
     fontFamily: SERIF,
   },
   heroAccent: {
@@ -424,11 +420,8 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   modeButtonSelected: {
-    backgroundColor: 'rgba(255,140,190,0.30)',
-    borderColor: 'rgba(255,255,255,0.45)',
-    ...(Platform.OS === 'web'
-      ? ({ boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.55), 0 4px 14px rgba(255,90,160,0.30)' } as object)
-      : {}),
+    backgroundColor: 'rgba(15,10,18,.48)',
+    borderColor: 'rgba(255,255,255,.18)',
   },
   modeLabel: {
     color: '#F3CBDF',

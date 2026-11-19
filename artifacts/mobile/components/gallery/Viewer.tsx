@@ -12,7 +12,6 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import type { GalleryItem } from '@/data/gallery';
@@ -27,11 +26,12 @@ type Props = {
 };
 
 export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onClose }: Props) {
-  const { width, height } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<GalleryItem>>(null);
   const [activeIndex, setActiveIndex] = useState(initialIndex);
   const activeItem = items[activeIndex];
+  const [photoHeight, setPhotoHeight] = useState(0);
 
   const onScrollEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -52,9 +52,11 @@ export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onC
 
   return (
     <Modal visible animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <View style={styles.root}>
+      <View style={[styles.root, {paddingTop:insets.top+8,paddingBottom:Math.max(insets.bottom,8)}]}>
         <StatusBar barStyle="light-content" />
         <FlatList
+          style={{flex:1,minHeight:0}}
+          onLayout={({nativeEvent}) => setPhotoHeight(nativeEvent.layout.height)}
           ref={listRef}
           data={items}
           horizontal
@@ -63,9 +65,7 @@ export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onC
           getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
           keyExtractor={(item) => String(item.id)}
           renderItem={({ item }) => (
-            <View style={{ width, height }}>
-              <Image source={item.source} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={40} accessible={false} />
-              <View style={styles.dim} />
+            <View style={{ width, height: photoHeight }}>
               <Image
                 source={item.source}
                 style={StyleSheet.absoluteFill}
@@ -81,14 +81,7 @@ export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onC
           accessibilityLabel="Swipe between photos"
         />
 
-        <LinearGradient
-          pointerEvents="none"
-          colors={['rgba(10,2,20,0.6)', 'rgba(10,2,20,0)', 'rgba(10,2,20,0)', 'rgba(10,2,20,0.7)']}
-          locations={[0, 0.2, 0.6, 1]}
-          style={StyleSheet.absoluteFill}
-        />
-
-        <View style={[styles.topBar, { top: insets.top + 10 }]} pointerEvents="box-none">
+        <View style={styles.topBar} pointerEvents="box-none">
           <GlassIconButton label="Close photo viewer" onPress={onClose}>
             <AppIcon name="x" size={20} color="#FFF1F7" />
           </GlassIconButton>
@@ -105,11 +98,11 @@ export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onC
           />
         </View>
 
-        <View style={[styles.bottom, { bottom: Math.max(insets.bottom, 12) + 10 }]} pointerEvents="box-none">
+        <View style={styles.bottom} pointerEvents="box-none">
           <GlassView radius={26} intensity={55} floating style={styles.card}>
             <Text style={styles.kicker}>{activeItem.category.toUpperCase()}</Text>
             <Text style={styles.title}>{activeItem.title}</Text>
-            <Text style={styles.caption} numberOfLines={3}>{activeItem.caption}</Text>
+            <Text style={styles.caption}>{activeItem.caption}</Text>
             <View style={styles.nav}>
               <GlassIconButton
                 label="Previous photo"
@@ -148,9 +141,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(13,6,22,0.55)',
   },
   topBar: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -166,9 +158,8 @@ const styles = StyleSheet.create({
     letterSpacing: 1.4,
   },
   bottom: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
     alignItems: 'center',
   },
   card: {
