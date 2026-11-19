@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
@@ -21,8 +21,10 @@ type Props = {
 };
 
 export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen }: Props) {
+  const { height: viewportHeight } = useWindowDimensions();
   const total = items.length;
-  const height = Math.min(Math.round(width * 1.05), 660);
+  const compact = viewportHeight < 820;
+  const height = Math.min(Math.round(width * 1.05), Math.round(viewportHeight * 0.54), 660);
   const [layers, setLayers] = useState({ current: 0, previous: 0 });
   const [playing, setPlaying] = useState(true);
   const [focused, setFocused] = useState(true);
@@ -185,17 +187,35 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
       </View>
 
       <View style={styles.bottom} pointerEvents="box-none">
-        <GlassView radius={20} intensity={50} floating style={styles.captionCard}>
-          <Text style={styles.captionKicker}>{item.category.toUpperCase()}</Text>
-          <Text style={styles.captionTitle} numberOfLines={1}>{item.title}</Text>
-          <Text style={styles.captionText} numberOfLines={2} accessibilityLabel={item.caption}>
+        <GlassView
+          radius={compact ? 18 : 20}
+          intensity={50}
+          floating
+          style={[styles.captionCard, compact && styles.captionCardCompact]}
+        >
+          <Text style={[styles.captionKicker, compact && styles.captionKickerCompact]}>
+            {item.category.toUpperCase()}
+          </Text>
+          <Text style={[styles.captionTitle, compact && styles.captionTitleCompact]} numberOfLines={1}>
+            {item.title}
+          </Text>
+          <Text
+            style={[styles.captionText, compact && styles.captionTextCompact]}
+            numberOfLines={compact ? 1 : 2}
+            accessibilityLabel={item.caption}
+          >
             {item.caption}
           </Text>
         </GlassView>
 
-        <GlassView radius={34} intensity={60} floating style={styles.controls}>
-          <GlassIconButton label="Previous photo" onPress={() => goTo(index - 1)} size={38}>
-            <AppIcon name="chevron-left" size={22} color="#FFF1F7" />
+        <GlassView
+          radius={34}
+          intensity={60}
+          floating
+          style={[styles.controls, compact && styles.controlsCompact]}
+        >
+          <GlassIconButton label="Previous photo" onPress={() => goTo(index - 1)} size={compact ? 34 : 38}>
+            <AppIcon name="chevron-left" size={compact ? 18 : 22} color="#FFF1F7" />
           </GlassIconButton>
           <Pressable
             onPress={() => {
@@ -204,7 +224,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
             }}
             accessibilityRole="button"
             accessibilityLabel={playing ? 'Pause slideshow' : 'Play slideshow'}
-            style={({ pressed }) => [styles.playOuter, pressed && { transform: [{ scale: 0.94 }] }]}
+            style={({ pressed }) => [styles.playOuter, compact && styles.playOuterCompact, pressed && { transform: [{ scale: 0.94 }] }]}
           >
             <LinearGradient
               colors={['rgba(255,190,220,0.95)', 'rgba(255,92,160,0.85)']}
@@ -218,14 +238,14 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
               locations={[0, 0.55]}
               style={styles.playSheen}
             />
-            <AppIcon name={playing ? 'pause' : 'play'} size={22} color="#FFFFFF" />
+            <AppIcon name={playing ? 'pause' : 'play'} size={compact ? 18 : 22} color="#FFFFFF" />
           </Pressable>
-          <GlassIconButton label="Next photo" onPress={() => goTo(index + 1)} size={38}>
-            <AppIcon name="chevron-right" size={22} color="#FFF1F7" />
+          <GlassIconButton label="Next photo" onPress={() => goTo(index + 1)} size={compact ? 34 : 38}>
+            <AppIcon name="chevron-right" size={compact ? 18 : 22} color="#FFF1F7" />
           </GlassIconButton>
           <View style={styles.controlDivider} />
-          <GlassIconButton label="View full screen" onPress={() => onOpen(index)} size={38}>
-            <AppIcon name="maximize" size={18} color="#FFF1F7" />
+          <GlassIconButton label="View full screen" onPress={() => onOpen(index)} size={compact ? 34 : 38}>
+            <AppIcon name="maximize" size={compact ? 16 : 18} color="#FFF1F7" />
           </GlassIconButton>
         </GlassView>
       </View>
@@ -361,11 +381,20 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     gap: 2,
   },
+  captionCardCompact: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 1,
+  },
   captionKicker: {
     color: '#FFB8D3',
     fontSize: 9,
     fontWeight: '800',
     letterSpacing: 1.4,
+  },
+  captionKickerCompact: {
+    fontSize: 8,
+    letterSpacing: 1.2,
   },
   captionTitle: {
     color: '#FFFFFF',
@@ -374,10 +403,18 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontFamily: SERIF,
   },
+  captionTitleCompact: {
+    fontSize: 15,
+    lineHeight: 19,
+  },
   captionText: {
     color: 'rgba(255,240,247,0.9)',
     fontSize: 11,
     lineHeight: 15,
+  },
+  captionTextCompact: {
+    fontSize: 10,
+    lineHeight: 13,
   },
   controls: {
     flexDirection: 'row',
@@ -385,6 +422,11 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 8,
     paddingVertical: 6,
+  },
+  controlsCompact: {
+    gap: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
   playOuter: {
     width: 50,
@@ -396,6 +438,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.7)',
     boxShadow: '0 8px 24px rgba(255,70,150,0.55), inset 0 1px 1px rgba(255,255,255,0.8)',
+  },
+  playOuterCompact: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
   },
   playSheen: {
     position: 'absolute',

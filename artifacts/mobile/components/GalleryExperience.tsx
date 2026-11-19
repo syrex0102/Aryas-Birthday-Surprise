@@ -75,11 +75,12 @@ const SECTION_COPY: Record<ViewMode, { eyebrow: string; title: string; accent: s
 };
 
 export default function GalleryExperience() {
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isLiked, toggleLike, likedIds } = useLikes();
   const [mode, setMode] = useState<ViewMode>('masonry');
   const [filter, setFilter] = useState<GalleryFilter>('All');
+  const isShortScreen = screenHeight < 820;
   const [viewer, setViewer] = useState<{ items: GalleryItem[]; index: number } | null>(null);
 
   const pageWidth = Math.min(screenWidth, MAX_CONTENT_WIDTH);
@@ -118,20 +119,26 @@ export default function GalleryExperience() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingTop: barTop + barHeight + 16, paddingBottom: Math.max(insets.bottom, 12) + 120 },
+          {
+            paddingTop: barTop + barHeight + (isShortScreen ? 8 : 16),
+            paddingBottom: Math.max(insets.bottom, 12) + 120,
+            gap: isShortScreen ? 10 : 18,
+          },
         ]}
       >
-        <View style={[styles.page, { width: pageWidth }]}>
-          <GlassView radius={28} intensity={40} floating tintColor="rgba(255,90,150,0.10)" style={styles.hero}>
-            <View style={styles.heroTop}>
-              <Text style={styles.heroEyebrow}>ANUP × ARYA</Text>
-              <Text style={styles.heroCount}>{galleryItems.length} MOMENTS</Text>
-            </View>
-            <Text style={styles.heroTitle}>
-              Our story, <Text style={styles.heroAccent}>in frames.</Text>
-            </Text>
-            <Text style={styles.heroQuote}>“In every little moment, I find my forever with you.”</Text>
-          </GlassView>
+        <View style={[styles.page, { width: pageWidth, gap: isShortScreen ? 10 : 16 }]}>
+          {!isShortScreen && (
+            <GlassView radius={28} intensity={40} floating tintColor="rgba(255,90,150,0.10)" style={styles.hero}>
+              <View style={styles.heroTop}>
+                <Text style={styles.heroEyebrow}>ANUP × ARYA</Text>
+                <Text style={styles.heroCount}>{galleryItems.length} MOMENTS</Text>
+              </View>
+              <Text style={styles.heroTitle}>
+                Our story, <Text style={styles.heroAccent}>in frames.</Text>
+              </Text>
+              <Text style={styles.heroQuote}>“In every little moment, I find my forever with you.”</Text>
+            </GlassView>
+          )}
 
           <ScrollView
             horizontal
@@ -166,7 +173,12 @@ export default function GalleryExperience() {
             })}
           </ScrollView>
 
-          <SectionHeading eyebrow={copy.eyebrow} title={copy.title} accent={copy.accent} note={copy.note} />
+          <SectionHeading
+            eyebrow={copy.eyebrow}
+            title={copy.title}
+            accent={copy.accent}
+            note={isShortScreen ? undefined : copy.note}
+          />
         </View>
 
         {items.length === 0 ? (
@@ -189,7 +201,7 @@ export default function GalleryExperience() {
             <Polaroids items={items} width={pageWidth} isLiked={checkLiked} onToggleLike={toggle} onOpen={open} />
           </View>
         ) : (
-          <View style={[styles.page, { width: pageWidth }]}>
+          <View style={[styles.page, { width: pageWidth, gap: isShortScreen ? 10 : 16 }]}>
             {mode === 'slideshow' && (
               <Slideshow
                 key={filter + items.length}
