@@ -26,7 +26,7 @@ export function selectionFeedback() {
   }
 }
 
-/** Square keepsake art keeps its full frame; portraits fill the frame from the top. */
+/** Keepsake art uses a blurred mat around its original frame. */
 export function isContained(item: GalleryItem) {
   return item.category === 'Keepsakes';
 }
@@ -59,8 +59,7 @@ export function Photo({ item, transition = 250 }: { item: GalleryItem; transitio
     <Image
       source={item.source}
       style={StyleSheet.absoluteFill}
-      contentFit="cover"
-      contentPosition={item.focus ? { top: item.focus, left: '50%' } : 'top'}
+      contentFit="contain"
       transition={transition}
       accessibilityLabel={item.title}
     />

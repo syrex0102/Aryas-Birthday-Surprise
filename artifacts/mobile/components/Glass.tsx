@@ -13,6 +13,7 @@ type GlassViewProps = {
   tintColor?: string;
   /** Soft drop shadow so floating glass lifts off the page. */
   floating?: boolean;
+  clear?: boolean;
 };
 
 const isWeb = Platform.OS === 'web';
@@ -29,6 +30,7 @@ export function GlassView({
   intensity = 38,
   tintColor = 'rgba(20, 4, 34, 0.22)',
   floating = false,
+  clear = false,
 }: GlassViewProps) {
   const round = { borderRadius: radius };
 
@@ -57,10 +59,10 @@ export function GlassView({
           style={[StyleSheet.absoluteFill, styles.clip, round]}
         />
       )}
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, round, { backgroundColor: tintColor }]} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, round, { backgroundColor: clear ? 'transparent' : tintColor }]} />
       <LinearGradient
         pointerEvents="none"
-        colors={['rgba(255,255,255,0.20)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)']}
+        colors={clear ? ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.015)', 'transparent'] : ['rgba(255,255,255,0.20)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)']}
         locations={[0, 0.35, 0.6]}
         style={[StyleSheet.absoluteFill, round]}
       />
@@ -70,7 +72,7 @@ export function GlassView({
         locations={[0.6, 1]}
         style={[StyleSheet.absoluteFill, round]}
       />
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.rim, round]} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.rim, clear && {borderColor:'rgba(255,255,255,.42)',borderBottomColor:'rgba(210,185,215,.52)',boxShadow:'inset 1px 1px 2px rgba(255,255,255,.55), inset -1px -2px 3px rgba(135,160,200,.45)'}, round]} />
       <LinearGradient
         pointerEvents="none"
         colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.75)', 'rgba(255,255,255,0)']}

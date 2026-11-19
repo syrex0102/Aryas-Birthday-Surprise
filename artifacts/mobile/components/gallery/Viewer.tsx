@@ -1,18 +1,14 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  FlatList,
+  PanResponder,
   Modal,
   StatusBar,
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import type { GalleryItem } from '@/data/gallery';
@@ -27,68 +23,30 @@ type Props = {
 };
 
 export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onClose }: Props) {
-  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const listRef = useRef<FlatList<GalleryItem>>(null);
-  const [activeIndex, setActiveIndex] = useState(initialIndex);
+  const [activeIndex, goTo] = useState(initialIndex);
   const activeItem = items[activeIndex];
-
-  const onScrollEnd = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const next = Math.round(event.nativeEvent.contentOffset.x / width);
-      setActiveIndex(Math.min(items.length - 1, Math.max(0, next)));
+  const swipe = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, {dx, dy}) => Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy),
+    onPanResponderRelease: (_, {dx}) => {
+      if (Math.abs(dx) >= 40) goTo(index => Math.max(0, Math.min(items.length - 1, index + (dx < 0 ? 1 : -1))));
     },
-    [items.length, width],
-  );
-
-  const goTo = useCallback(
-    (next: number) => {
-      if (next < 0 || next >= items.length) return;
-      listRef.current?.scrollToIndex({ index: next, animated: true });
-      setActiveIndex(next);
-    },
-    [items.length],
-  );
+  }), [items.length]);
 
   return (
     <Modal visible animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <View style={styles.root}>
+      <View style={[styles.root, {paddingTop:insets.top+8,paddingBottom:Math.max(insets.bottom,8)}]}>
         <StatusBar barStyle="light-content" />
-        <FlatList
-          ref={listRef}
-          data={items}
-          horizontal
-          pagingEnabled
-          initialScrollIndex={initialIndex}
-          getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
-          keyExtractor={(item) => String(item.id)}
-          renderItem={({ item }) => (
-            <View style={{ width, height }}>
-              <Image source={item.source} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={40} accessible={false} />
-              <View style={styles.dim} />
-              <Image
-                source={item.source}
-                style={StyleSheet.absoluteFill}
-                contentFit="contain"
-                accessibilityLabel={item.title}
-              />
-            </View>
-          )}
-          onMomentumScrollEnd={onScrollEnd}
-          showsHorizontalScrollIndicator={false}
-          initialNumToRender={2}
-          windowSize={3}
-          accessibilityLabel="Swipe between photos"
-        />
+        <View style={styles.stage} {...swipe.panHandlers}>
+          <Image
+            source={activeItem.source}
+            style={StyleSheet.absoluteFill}
+            contentFit="contain"
+            accessibilityLabel={activeItem.title}
+          />
+        </View>
 
-        <LinearGradient
-          pointerEvents="none"
-          colors={['rgba(10,2,20,0.6)', 'rgba(10,2,20,0)', 'rgba(10,2,20,0)', 'rgba(10,2,20,0.7)']}
-          locations={[0, 0.2, 0.6, 1]}
-          style={StyleSheet.absoluteFill}
-        />
-
-        <View style={[styles.topBar, { top: insets.top + 10 }]} pointerEvents="box-none">
+        <View style={styles.topBar} pointerEvents="box-none">
           <GlassIconButton label="Close photo viewer" onPress={onClose}>
             <AppIcon name="x" size={20} color="#FFF1F7" />
           </GlassIconButton>
@@ -105,11 +63,11 @@ export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onC
           />
         </View>
 
-        <View style={[styles.bottom, { bottom: Math.max(insets.bottom, 12) + 10 }]} pointerEvents="box-none">
+        <View style={styles.bottom} pointerEvents="box-none">
           <GlassView radius={26} intensity={55} floating style={styles.card}>
             <Text style={styles.kicker}>{activeItem.category.toUpperCase()}</Text>
             <Text style={styles.title}>{activeItem.title}</Text>
-            <Text style={styles.caption} numberOfLines={3}>{activeItem.caption}</Text>
+            <Text style={styles.caption}>{activeItem.caption}</Text>
             <View style={styles.nav}>
               <GlassIconButton
                 label="Previous photo"
@@ -143,14 +101,14 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#0D0616',
   },
-  dim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(13,6,22,0.55)',
+  stage: {
+    flex: 1,
+    minHeight: 0,
+    touchAction: 'pan-y',
   },
   topBar: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -166,9 +124,8 @@ const styles = StyleSheet.create({
     letterSpacing: 1.4,
   },
   bottom: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
     alignItems: 'center',
   },
   card: {

@@ -25,6 +25,15 @@ export const galleryItems: GalleryItem[] = [
     aspect: 1920 / 1080,
   },
   {
+    id: 12,
+    source: require('../assets/images/pink-saree.jpg'),
+    title: 'Just Before You Laugh',
+    caption: 'I know that little smile, Arya. One more second and you’ll laugh, and I’ll forget there was a view behind you.',
+    category: 'Portraits',
+    aspect: 4096 / 1840,
+    focus: '35%',
+  },
+  {
     id: 2,
     source: require('../assets/images/photo2.jpg'),
     title: 'That Smile',
