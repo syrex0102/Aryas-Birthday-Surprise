@@ -1,4 +1,5 @@
 import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
 import { PanResponder, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 
 export interface DraggableScrollBarHandle {
@@ -23,8 +24,6 @@ const DraggableScrollBar = forwardRef<DraggableScrollBarHandle, DraggableScrollB
     const [trackHeight, setTrackHeight] = useState(0);
     const [scrollOffset, setScrollOffset] = useState(0);
     const dragStartTop = useRef(0);
-    const trackRef = useRef<View>(null);
-    const trackPageTop = useRef(0);
 
     const maxScroll = Math.max(0, contentHeight - viewportHeight);
     const trackInset = 2;
@@ -58,14 +57,14 @@ const DraggableScrollBar = forwardRef<DraggableScrollBarHandle, DraggableScrollB
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: (_, gesture) => {
+        onPanResponderGrant: (event, gesture) => {
           const {
             thumbTop: currentThumbTop,
             thumbHeight: currentThumbHeight,
             thumbTravel: currentThumbTravel,
             trackInset: currentTrackInset,
           } = metricsRef.current;
-          const pointerTop = gesture.y0 - trackPageTop.current;
+          const pointerTop = event.nativeEvent.locationY;
           const isHandle = pointerTop >= currentThumbTop && pointerTop <= currentThumbTop + currentThumbHeight;
           const startTop = isHandle ? currentThumbTop : pointerTop - currentThumbHeight / 2;
           dragStartTop.current = clamp(startTop, currentTrackInset, currentTrackInset + currentThumbTravel);
@@ -87,14 +86,8 @@ const DraggableScrollBar = forwardRef<DraggableScrollBarHandle, DraggableScrollB
       <View pointerEvents="box-none" style={[styles.container, style]}>
         <View
           {...panResponder.panHandlers}
-          ref={trackRef}
           accessible={false}
-          onLayout={(event) => {
-            setTrackHeight(event.nativeEvent.layout.height);
-            trackRef.current?.measureInWindow((_x, y) => {
-              trackPageTop.current = y;
-            });
-          }}
+          onLayout={(event) => setTrackHeight(event.nativeEvent.layout.height)}
           style={styles.trackPressable}
         >
           <View pointerEvents="none" style={styles.track} />
@@ -113,8 +106,17 @@ const DraggableScrollBar = forwardRef<DraggableScrollBarHandle, DraggableScrollB
                 setScrollOffset(nextOffset);
                 onScrollTo(nextOffset);
               }}
+              pointerEvents="none"
               style={[styles.thumb, { height: thumbHeight, top: thumbTop }]}
-            />
+            >
+              <LinearGradient
+                colors={['rgba(255,255,255,0.62)', 'rgba(255,182,217,0.22)', 'rgba(255,255,255,0.34)']}
+                start={{ x: 0.15, y: 0 }}
+                end={{ x: 0.85, y: 1 }}
+                style={StyleSheet.absoluteFillObject}
+              />
+              <View pointerEvents="none" style={styles.thumbHighlight} />
+            </View>
           )}
         </View>
       </View>
@@ -144,24 +146,36 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 2,
     bottom: 2,
-    left: 10,
-    width: 4,
-    borderRadius: 3,
-    backgroundColor: 'rgba(244,168,195,0.25)',
+    left: 9,
+    width: 6,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(255,255,255,0.1)',
   },
   thumb: {
     position: 'absolute',
-    left: 1,
-    width: 22,
-    borderRadius: 9,
+    left: 2,
+    width: 20,
+    overflow: 'hidden',
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#FFE5F1',
-    backgroundColor: '#F04D9D',
-    shadowColor: '#FF1493',
-    shadowOpacity: 0.45,
-    shadowRadius: 6,
+    borderColor: 'rgba(255,255,255,0.76)',
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    shadowColor: '#FF69B4',
+    shadowOpacity: 0.38,
+    shadowRadius: 8,
     shadowOffset: { width: 0, height: 1 },
-    elevation: 3,
+    elevation: 4,
+  },
+  thumbHighlight: {
+    position: 'absolute',
+    top: 3,
+    left: 4,
+    right: 4,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.88)',
   },
 });
 
