@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Audio, AVPlaybackStatus } from 'expo-av';
 import AppIcon from '@/components/AppIcon';
+import { GlassView } from '@/components/Glass';
 
 const MUSIC_FILE = require('../assets/audio/music.m4a');
 
@@ -105,7 +106,7 @@ export default function MusicPlayer() {
   });
 
   return (
-    <View style={styles.container}>
+    <GlassView radius={22} floating tintColor="rgba(255, 20, 147, 0.14)" style={styles.container}>
       <Animated.View style={[styles.disc, { transform: [{ rotate }] }]}>
         <AppIcon name="music" size={21} color="#FFE8F0" />
       </Animated.View>
@@ -142,7 +143,7 @@ export default function MusicPlayer() {
           )}
         </Animated.View>
       </TouchableOpacity>
-    </View>
+    </GlassView>
   );
 }
 
@@ -150,12 +151,8 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 20, 147, 0.15)',
-    borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 20, 147, 0.4)',
     gap: 12,
   },
   disc: {

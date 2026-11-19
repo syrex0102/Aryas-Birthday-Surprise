@@ -2,6 +2,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { LayoutChangeEvent, Modal, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import { useBookmarks, BookmarkKind } from '@/context/BookmarksContext';
 import BookmarkButton from '@/components/BookmarkButton';
@@ -128,12 +129,12 @@ export default function BookmarksScreen() {
             <Text style={styles.sectionTitle}>Letters <Text style={styles.sectionCount}>({letters.length})</Text></Text>
             {letters.map((letter) => (
               <TouchableOpacity key={letter.id} onPress={() => setActive({ kind: 'letter', item: letter })} activeOpacity={0.86} style={styles.card}>
-                <LinearGradient colors={['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']} style={styles.letterCard}>
+                <GlassGradient colors={['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']} style={styles.letterCard}>
                   <View style={styles.cardTop}><Text style={styles.cardNum}>LETTER #{letter.id}</Text><BookmarkButton kind="letter" id={letter.id} title={letter.title} buttonStyle={styles.cardBookmark} /></View>
                   <Text style={styles.cardTitle}>{letter.title}</Text>
                   <Text style={styles.cardPreview} numberOfLines={3}>{letter.content.split('\n').filter(Boolean).slice(0, 2).join(' ') || letter.content.slice(0, 120)}</Text>
                   <View style={styles.readHint}><Text style={styles.readHintText}>Tap to read letter</Text><AppIcon name="arrow-up-right" size={14} color="#FF8CCB" /></View>
-                </LinearGradient>
+                </GlassGradient>
               </TouchableOpacity>
             ))}
           </View>
@@ -146,12 +147,12 @@ export default function BookmarksScreen() {
               const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
               return (
                 <TouchableOpacity key={item.id} onPress={() => setActive({ kind: 'shayari', item })} activeOpacity={0.86} style={styles.card}>
-                  <LinearGradient colors={colors} style={styles.poemCard}>
+                  <GlassGradient colors={colors} style={styles.poemCard}>
                     <View style={styles.cardTop}><Text style={styles.cardNum}>SHAYARI #{item.id}</Text><View style={styles.shayariActions}><View style={[styles.categoryBadge, { backgroundColor: colors[0] }]}><Text style={styles.categoryText}>{item.category}</Text></View><BookmarkButton kind="shayari" id={item.id} title={item.title} buttonStyle={styles.cardBookmark} /></View></View>
                     <Text style={styles.cardTitle}>{item.title}</Text>
                     {item.lines.slice(0, 3).map((line, index) => <Text key={index} style={styles.poemPreview} numberOfLines={1}>{line}</Text>)}
                     <View style={styles.readHint}><Text style={styles.readHintText}>Tap to read shayari</Text><AppIcon name="arrow-up-right" size={14} color="#FF8CCB" /></View>
-                  </LinearGradient>
+                  </GlassGradient>
                 </TouchableOpacity>
               );
             })}
@@ -165,7 +166,7 @@ export default function BookmarksScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0D0018' }, scrollView: { flex: 1 }, scroll: { paddingHorizontal: 16 },
+  root: { flex: 1, backgroundColor: 'transparent' }, scrollView: { flex: 1 }, scroll: { paddingHorizontal: 16 },
   header: { alignItems: 'center', paddingVertical: 20 }, titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   titleIcon: { width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(255,20,147,0.16)', alignItems: 'center', justifyContent: 'center' },
   title: { color: '#FFD700', fontSize: 24, fontWeight: '800', letterSpacing: 1 }, count: { minWidth: 28, height: 24, paddingHorizontal: 7, borderRadius: 12, backgroundColor: '#FF1493', alignItems: 'center', justifyContent: 'center' },

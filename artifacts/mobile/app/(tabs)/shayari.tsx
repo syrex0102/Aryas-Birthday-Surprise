@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { shayariList, Shayari } from '@/data/shayari';
@@ -45,7 +46,7 @@ function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) 
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.85} style={styles.card}>
-      <LinearGradient colors={colors} style={styles.cardInner}>
+      <GlassGradient colors={colors} style={styles.cardInner}>
         <View style={styles.cardHeader}>
           <Text style={styles.cardNum}>#{item.id}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -66,7 +67,7 @@ function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) 
         <Text style={styles.cardLine} numberOfLines={1}>{item.lines[0]}</Text>
         <Text style={styles.cardLine} numberOfLines={1}>{item.lines[1]}</Text>
         <Text style={styles.tapHint}>Tap to read full shayari →</Text>
-      </LinearGradient>
+      </GlassGradient>
     </TouchableOpacity>
   );
 }
@@ -268,7 +269,7 @@ export default function ShayariScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#0D0018',
+    backgroundColor: 'transparent',
   },
   list: {
     flex: 1,

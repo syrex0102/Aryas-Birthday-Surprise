@@ -1,0 +1,188 @@
+import React from 'react';
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import { Image } from 'expo-image';
+import * as Haptics from 'expo-haptics';
+import AppIcon from '@/components/AppIcon';
+import { GlassView } from '@/components/Glass';
+import type { GalleryItem } from '@/data/gallery';
+
+export const MAX_CONTENT_WIDTH = 560;
+export const PAGE_PADDING = 18;
+export const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
+
+export type OpenPhoto = (item: GalleryItem) => void;
+
+export function selectionFeedback() {
+  if (Platform.OS !== 'web') {
+    void Haptics.selectionAsync().catch(() => undefined);
+  }
+}
+
+/** Square keepsake art keeps its full frame; portraits fill the frame from the top. */
+export function isContained(item: GalleryItem) {
+  return item.category === 'Keepsakes';
+}
+
+/** Fills its parent with the photo. Contained art gets a blurred copy behind it. */
+export function Photo({ item, transition = 250 }: { item: GalleryItem; transition?: number }) {
+  if (isContained(item)) {
+    return (
+      <View style={StyleSheet.absoluteFill}>
+        <Image
+          source={item.source}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          blurRadius={30}
+          transition={transition}
+          accessible={false}
+        />
+        <Image
+          source={item.source}
+          style={StyleSheet.absoluteFill}
+          contentFit="contain"
+          transition={transition}
+          accessibilityLabel={item.title}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <Image
+      source={item.source}
+      style={StyleSheet.absoluteFill}
+      contentFit="cover"
+      contentPosition="top"
+      transition={transition}
+      accessibilityLabel={item.title}
+    />
+  );
+}
+
+export function GlassIconButton({
+  label,
+  onPress,
+  children,
+  size = 44,
+  active = false,
+  disabled = false,
+  style,
+}: {
+  label: string;
+  onPress: () => void;
+  children: React.ReactNode;
+  size?: number;
+  active?: boolean;
+  disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <Pressable
+      onPress={() => {
+        selectionFeedback();
+        onPress();
+      }}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active, disabled }}
+      hitSlop={6}
+      style={({ pressed }) => [{ opacity: disabled ? 0.4 : pressed ? 0.75 : 1 }, style]}
+    >
+      <GlassView
+        radius={size / 2}
+        intensity={45}
+        tintColor={active ? 'rgba(255, 90, 150, 0.45)' : 'rgba(255, 255, 255, 0.08)'}
+        style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}
+      >
+        {children}
+      </GlassView>
+    </Pressable>
+  );
+}
+
+export function HeartButton({
+  liked,
+  label,
+  onPress,
+  size = 38,
+  style,
+}: {
+  liked: boolean;
+  label: string;
+  onPress: () => void;
+  size?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <GlassIconButton
+      size={size}
+      active={liked}
+      label={liked ? `Unlike ${label}` : `Like ${label}`}
+      onPress={onPress}
+      style={style}
+    >
+      <AppIcon name={liked ? 'heart-filled' : 'heart'} size={Math.round(size * 0.46)} color={liked ? '#FFE3EE' : '#FFEAF3'} />
+    </GlassIconButton>
+  );
+}
+
+export function SectionHeading({
+  eyebrow,
+  title,
+  accent,
+  note,
+}: {
+  eyebrow: string;
+  title: string;
+  accent?: string;
+  note?: string;
+}) {
+  return (
+    <View style={styles.heading}>
+      <Text style={styles.eyebrow}>{eyebrow}</Text>
+      <Text style={styles.title}>
+        {title}
+        {accent ? <Text style={styles.titleAccent}> {accent}</Text> : null}
+      </Text>
+      {note ? <Text style={styles.note}>{note}</Text> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  heading: {
+    gap: 4,
+  },
+  eyebrow: {
+    color: '#F0AFCB',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.8,
+  },
+  title: {
+    color: '#FFF6FA',
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700',
+    fontFamily: SERIF,
+  },
+  titleAccent: {
+    color: '#FF8AB8',
+    fontStyle: 'italic',
+  },
+  note: {
+    color: '#C9AFC0',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 2,
+  },
+});

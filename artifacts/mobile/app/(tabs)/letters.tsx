@@ -17,6 +17,7 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
@@ -35,7 +36,7 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
       onPress={onPress}
       activeOpacity={0.85}
     >
-      <LinearGradient
+      <GlassGradient
         colors={['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']}
         style={styles.cardGradient}
       >
@@ -59,7 +60,7 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
         <Text style={styles.cardPreview} numberOfLines={2}>
           {letter.content.split('\n')[2] || letter.content.slice(0, 60) + '...'}
         </Text>
-      </LinearGradient>
+      </GlassGradient>
     </TouchableOpacity>
   );
 }
@@ -299,7 +300,7 @@ export default function LettersScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#0D0018',
+    backgroundColor: 'transparent',
   },
   list: {
     flex: 1,
@@ -388,7 +389,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.25)',
-    backgroundColor: '#2A0140',
+    backgroundColor: 'transparent',
     marginBottom: 12,
     elevation: 0,
     shadowOpacity: 0,
