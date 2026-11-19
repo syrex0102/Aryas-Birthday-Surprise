@@ -9,8 +9,8 @@ import type { GalleryItem } from '@/data/gallery';
 import { GlassIconButton, HeartButton, Photo, SERIF, selectionFeedback } from './shared';
 
 /** Every photo is shown for exactly this long, whichever way you reach it. */
-export const SLIDE_MS = 4000;
-const FADE_MS = 700;
+export const SLIDE_MS = 5000;
+const FADE_MS = 800;
 
 type Props = {
   items: GalleryItem[];
@@ -29,6 +29,14 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
   const fade = useRef(new Animated.Value(1)).current;
   const progress = useRef(new Animated.Value(0)).current;
   const stripRef = useRef<ScrollView>(null);
+  const progressValue = useRef(0);
+
+  useEffect(() => {
+    const id = progress.addListener(({ value }) => {
+      progressValue.current = value;
+    });
+    return () => progress.removeListener(id);
+  }, [progress]);
 
   useFocusEffect(
     useCallback(() => {
@@ -63,14 +71,16 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
 
   useEffect(() => {
     progress.setValue(0);
+    progressValue.current = 0;
   }, [index, progress]);
 
   useEffect(() => {
     if (!playing || !focused || total < 2) return;
-    progress.setValue(0);
+    const start = progressValue.current >= 1 ? 0 : progressValue.current;
+    progress.setValue(start);
     const animation = Animated.timing(progress, {
       toValue: 1,
-      duration: SLIDE_MS,
+      duration: Math.max(1, SLIDE_MS * (1 - start)),
       easing: Easing.linear,
       useNativeDriver: false,
     });
@@ -157,12 +167,12 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
         <GlassView radius={22} intensity={50} floating style={styles.captionCard}>
           <Text style={styles.captionKicker}>{item.category.toUpperCase()}</Text>
           <Text style={styles.captionTitle} numberOfLines={1}>{item.title}</Text>
-          <Text style={styles.captionText} numberOfLines={2}>{item.caption}</Text>
+          <Text style={styles.captionText} numberOfLines={3}>{item.caption}</Text>
         </GlassView>
 
-        <GlassView radius={30} intensity={55} floating style={styles.controls}>
-          <GlassIconButton label="Previous photo" onPress={() => goTo(index - 1)} size={42}>
-            <Text style={styles.arrow}>‹</Text>
+        <GlassView radius={34} intensity={60} floating style={styles.controls}>
+          <GlassIconButton label="Previous photo" onPress={() => goTo(index - 1)} size={44}>
+            <AppIcon name="chevron-left" size={22} color="#FFF1F7" />
           </GlassIconButton>
           <Pressable
             onPress={() => {
@@ -171,12 +181,28 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
             }}
             accessibilityRole="button"
             accessibilityLabel={playing ? 'Pause slideshow' : 'Play slideshow'}
-            style={({ pressed }) => [styles.playButton, pressed && { opacity: 0.8 }]}
+            style={({ pressed }) => [styles.playOuter, pressed && { transform: [{ scale: 0.94 }] }]}
           >
-            <AppIcon name={playing ? 'pause' : 'play'} size={20} color="#3B0F2A" />
+            <LinearGradient
+              colors={['rgba(255,190,220,0.95)', 'rgba(255,92,160,0.85)']}
+              start={{ x: 0.2, y: 0 }}
+              end={{ x: 0.8, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={['rgba(255,255,255,0.75)', 'rgba(255,255,255,0)']}
+              locations={[0, 0.55]}
+              style={styles.playSheen}
+            />
+            <AppIcon name={playing ? 'pause' : 'play'} size={22} color="#FFFFFF" />
           </Pressable>
-          <GlassIconButton label="Next photo" onPress={() => goTo(index + 1)} size={42}>
-            <Text style={styles.arrow}>›</Text>
+          <GlassIconButton label="Next photo" onPress={() => goTo(index + 1)} size={44}>
+            <AppIcon name="chevron-right" size={22} color="#FFF1F7" />
+          </GlassIconButton>
+          <View style={styles.controlDivider} />
+          <GlassIconButton label="View full screen" onPress={() => onOpen(index)} size={44}>
+            <AppIcon name="maximize" size={18} color="#FFF1F7" />
           </GlassIconButton>
         </GlassView>
       </View>
@@ -296,8 +322,9 @@ const styles = StyleSheet.create({
   },
   captionCard: {
     alignSelf: 'stretch',
-    padding: 14,
-    gap: 3,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 4,
   },
   captionKicker: {
     color: '#FFB8D3',
@@ -319,23 +346,31 @@ const styles = StyleSheet.create({
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  playButton: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+  playOuter: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,236,245,0.96)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.7)',
+    boxShadow: '0 8px 24px rgba(255,70,150,0.55), inset 0 1px 1px rgba(255,255,255,0.8)',
   },
-  arrow: {
-    color: '#FFF1F7',
-    fontSize: 28,
-    lineHeight: 32,
-    fontWeight: '600',
-    includeFontPadding: false,
+  playSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: '60%',
+  },
+  controlDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: 'rgba(255,255,255,0.22)',
   },
 });

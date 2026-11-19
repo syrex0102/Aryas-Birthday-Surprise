@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { GalleryItem } from '@/data/gallery';
 import PhotoTile from './PhotoTile';
 
@@ -14,8 +14,7 @@ type Props = {
 };
 
 function aspectOf(item: GalleryItem) {
-  const source = Image.resolveAssetSource(item.source);
-  return source && source.width && source.height ? source.height / source.width : 1.3;
+  return item.aspect > 0 ? item.aspect : 1.3;
 }
 
 /** Two staggered columns; each photo keeps its natural proportions. */

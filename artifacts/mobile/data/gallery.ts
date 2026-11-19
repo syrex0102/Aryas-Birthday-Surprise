@@ -8,8 +8,11 @@ export interface GalleryItem {
   title: string;
   caption: string;
   category: GalleryCategory;
+  /** Height divided by width of the original photo, used to keep natural proportions. */
+  aspect: number;
 }
 
+/** Ordered as the slideshow plays them. Ids stay stable so saved likes keep working. */
 export const galleryItems: GalleryItem[] = [
   {
     id: 1,
@@ -17,6 +20,7 @@ export const galleryItems: GalleryItem[] = [
     title: 'My Saree Queen',
     caption: 'My beautiful Arya in a stunning saree. You take my breath away every single time.',
     category: 'Portraits',
+    aspect: 1920 / 1080,
   },
   {
     id: 2,
@@ -24,6 +28,15 @@ export const galleryItems: GalleryItem[] = [
     title: 'That Smile',
     caption: 'The smile that melts my heart. I would cross every ocean just to see it again.',
     category: 'Portraits',
+    aspect: 1920 / 1080,
+  },
+  {
+    id: 9,
+    source: require('../assets/images/photo7.jpg'),
+    title: 'Under the Trees',
+    caption: '27 August, 11:13 am. Sunlight, soft leaves and you, the calmest, prettiest moment of my day.',
+    category: 'Portraits',
+    aspect: 1280 / 720,
   },
   {
     id: 3,
@@ -31,6 +44,7 @@ export const galleryItems: GalleryItem[] = [
     title: 'Gorgeous Always',
     caption: 'Gorgeous as always, my love. The camera is lucky, but I am luckier.',
     category: 'Portraits',
+    aspect: 1920 / 1080,
   },
   {
     id: 4,
@@ -38,6 +52,15 @@ export const galleryItems: GalleryItem[] = [
     title: 'My Garden Flower',
     caption: 'Arya in the garden, and somehow still the most beautiful flower there.',
     category: 'Portraits',
+    aspect: 1280 / 960,
+  },
+  {
+    id: 10,
+    source: require('../assets/images/photo8.jpg'),
+    title: 'Pink Room, Brighter Smile',
+    caption: 'Glasses on, smile wide, and my whole world suddenly feels lighter. Stay this happy forever.',
+    category: 'Portraits',
+    aspect: 1599 / 899,
   },
   {
     id: 5,
@@ -45,6 +68,7 @@ export const galleryItems: GalleryItem[] = [
     title: 'Traditional Beauty',
     caption: 'Traditional and stunning. My queen, my pride, my whole heart.',
     category: 'Portraits',
+    aspect: 1600 / 1200,
   },
   {
     id: 6,
@@ -52,6 +76,15 @@ export const galleryItems: GalleryItem[] = [
     title: 'Anup & Arya',
     caption: 'Us, forever. Every chapter of my story has your name written on it.',
     category: 'Together',
+    aspect: 1448 / 1086,
+  },
+  {
+    id: 11,
+    source: require('../assets/images/photo9.webp'),
+    title: 'Right Beside Me',
+    caption: 'Your head on my shoulder is my favourite place in the world. Black and white, but full of colour.',
+    category: 'Together',
+    aspect: 4096 / 2304,
   },
   {
     id: 7,
@@ -59,6 +92,7 @@ export const galleryItems: GalleryItem[] = [
     title: 'Roses for My Rose',
     caption: 'A bouquet for the girl who made my whole life bloom. Happy Birthday, Arya.',
     category: 'Keepsakes',
+    aspect: 1,
   },
   {
     id: 8,
@@ -66,5 +100,6 @@ export const galleryItems: GalleryItem[] = [
     title: 'Our Love Story',
     caption: 'Our love story is my favourite story ever told, and it is only just beginning.',
     category: 'Keepsakes',
+    aspect: 1,
   },
 ];
