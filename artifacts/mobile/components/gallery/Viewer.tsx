@@ -1,14 +1,11 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  FlatList,
+  PanResponder,
   Modal,
   StatusBar,
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,60 +23,28 @@ type Props = {
 };
 
 export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onClose }: Props) {
-  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const listRef = useRef<FlatList<GalleryItem>>(null);
-  const [activeIndex, setActiveIndex] = useState(initialIndex);
+  const [activeIndex, goTo] = useState(initialIndex);
   const activeItem = items[activeIndex];
-  const [photoHeight, setPhotoHeight] = useState(0);
-
-  const onScrollEnd = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const next = Math.round(event.nativeEvent.contentOffset.x / width);
-      setActiveIndex(Math.min(items.length - 1, Math.max(0, next)));
+  const swipe = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, {dx, dy}) => Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy),
+    onPanResponderRelease: (_, {dx}) => {
+      if (Math.abs(dx) >= 40) goTo(index => Math.max(0, Math.min(items.length - 1, index + (dx < 0 ? 1 : -1))));
     },
-    [items.length, width],
-  );
-
-  const goTo = useCallback(
-    (next: number) => {
-      if (next < 0 || next >= items.length) return;
-      listRef.current?.scrollToIndex({ index: next, animated: true });
-      setActiveIndex(next);
-    },
-    [items.length],
-  );
+  }), [items.length]);
 
   return (
     <Modal visible animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <View style={[styles.root, {paddingTop:insets.top+8,paddingBottom:Math.max(insets.bottom,8)}]}>
         <StatusBar barStyle="light-content" />
-        <FlatList
-          style={{flex:1,minHeight:0}}
-          onLayout={({nativeEvent}) => setPhotoHeight(nativeEvent.layout.height)}
-          ref={listRef}
-          data={items}
-          horizontal
-          pagingEnabled
-          initialScrollIndex={initialIndex}
-          getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
-          keyExtractor={(item) => String(item.id)}
-          renderItem={({ item }) => (
-            <View style={{ width, height: photoHeight }}>
-              <Image
-                source={item.source}
-                style={StyleSheet.absoluteFill}
-                contentFit="contain"
-                accessibilityLabel={item.title}
-              />
-            </View>
-          )}
-          onMomentumScrollEnd={onScrollEnd}
-          showsHorizontalScrollIndicator={false}
-          initialNumToRender={2}
-          windowSize={3}
-          accessibilityLabel="Swipe between photos"
-        />
+        <View style={styles.stage} {...swipe.panHandlers}>
+          <Image
+            source={activeItem.source}
+            style={StyleSheet.absoluteFill}
+            contentFit="contain"
+            accessibilityLabel={activeItem.title}
+          />
+        </View>
 
         <View style={styles.topBar} pointerEvents="box-none">
           <GlassIconButton label="Close photo viewer" onPress={onClose}>
@@ -136,9 +101,10 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#0D0616',
   },
-  dim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(13,6,22,0.55)',
+  stage: {
+    flex: 1,
+    minHeight: 0,
+    touchAction: 'pan-y',
   },
   topBar: {
     paddingHorizontal: 16,

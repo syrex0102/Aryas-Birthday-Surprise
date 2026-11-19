@@ -1,6 +1,5 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import { SERIF, SectionHeading } from '@/components/gallery/shared';
 
@@ -30,7 +29,7 @@ export default function EmotionalLines({ width }: { width: number }) {
           style={styles.card}
         >
           <View style={styles.cardTop}>
-            <AppIcon name="heart" size={14} color="#FF8DBA" />
+            <Text aria-hidden style={styles.quoteMark}>“</Text>
             <Text style={styles.label}>{line.label}</Text>
           </View>
           <Text style={styles.text}>{line.text}</Text>
@@ -54,6 +53,7 @@ export default function EmotionalLines({ width }: { width: number }) {
 
 const styles = StyleSheet.create({
   card: { padding: 18, gap: 10 },
+  quoteMark: { color: '#E6C889', fontFamily: SERIF, fontSize: 26, lineHeight: 26 },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   label: { color: '#FFA6C9', fontSize: 11, fontWeight: '700', letterSpacing: 2 },
   text: { color: '#FFF3F8', fontSize: 18, lineHeight: 27, fontFamily: SERIF, fontStyle: 'italic' },
