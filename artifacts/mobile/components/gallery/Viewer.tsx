@@ -64,12 +64,22 @@ export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onC
           keyExtractor={(item) => String(item.id)}
           renderItem={({ item }) => (
             <View style={{ width, height }}>
-              <Image source={item.source} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={40} accessible={false} />
+              <Image
+                source={item.source}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                blurRadius={40}
+                cachePolicy="memory-disk"
+                recyclingKey={String(item.id)}
+                accessible={false}
+              />
               <View style={styles.dim} />
               <Image
                 source={item.source}
                 style={StyleSheet.absoluteFill}
                 contentFit="contain"
+                cachePolicy="memory-disk"
+                recyclingKey={String(item.id)}
                 accessibilityLabel={item.title}
               />
             </View>

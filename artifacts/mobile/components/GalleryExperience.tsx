@@ -52,13 +52,13 @@ const SECTION_COPY: Record<ViewMode, { eyebrow: string; title: string; accent: s
     eyebrow: 'NOW PLAYING',
     title: 'Her story,',
     accent: 'one by one.',
-    note: `Every photo stays for ${SLIDE_MS / 1000} seconds. Tap the picture to see it full screen.`,
+    note: `Each photo gets ${SLIDE_MS / 1000} full seconds after it appears. Tap it to see the details.`,
   },
   collage: {
-    eyebrow: 'THE COLLAGE',
-    title: 'All of her,',
-    accent: 'together.',
-    note: 'A mosaic of favourite frames. Tap any tile to open it.',
+    eyebrow: 'THE PHOTO WALL',
+    title: 'Every moment,',
+    accent: 'side by side.',
+    note: 'Every photo gets its own place. Tap any moment to open it.',
   },
   masonry: {
     eyebrow: 'THE WALL',
@@ -78,7 +78,7 @@ export default function GalleryExperience() {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isLiked, toggleLike, likedIds } = useLikes();
-  const [mode, setMode] = useState<ViewMode>('slideshow');
+  const [mode, setMode] = useState<ViewMode>('masonry');
   const [filter, setFilter] = useState<GalleryFilter>('All');
   const [viewer, setViewer] = useState<{ items: GalleryItem[]; index: number } | null>(null);
 

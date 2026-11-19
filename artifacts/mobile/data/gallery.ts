@@ -33,6 +33,14 @@ export const galleryItems: GalleryItem[] = [
     aspect: 1920 / 1080,
   },
   {
+    id: 12,
+    source: { uri: 'https://hebbkx1anhila5yf.public.blob.vercel-storage.com/IMG_20250616_102220-PBju6rFIHMMkWfV8h3454OQNX4o0Mx.jpg' },
+    title: 'Pink Saree, Open Skies',
+    caption: 'A soft pink saree, open skies, and my favorite view of all—you.',
+    category: 'Portraits',
+    aspect: 2350 / 1056,
+  },
+  {
     id: 9,
     source: require('../assets/images/photo7.jpg'),
     title: 'Under the Trees',

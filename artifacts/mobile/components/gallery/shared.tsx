@@ -28,20 +28,52 @@ export function selectionFeedback() {
 
 /** Square keepsake art keeps its full frame; portraits fill the frame from the top. */
 export function isContained(item: GalleryItem) {
-  return item.category === 'Keepsakes';
+  return item.category === 'Keepsakes' || item.aspect >= 2;
 }
 
 /** Fills its parent with the photo. Contained art gets a blurred copy behind it. */
-export function Photo({ item, transition = 250 }: { item: GalleryItem; transition?: number }) {
+export function Photo({
+  item,
+  transition = 250,
+  onLoad,
+  onError,
+}: {
+  item: GalleryItem;
+  transition?: number;
+  onLoad?: () => void;
+  onError?: () => void;
+}) {
+  const [failedPhotoId, setFailedPhotoId] = React.useState<number | null>(null);
+  const imageFailed = failedPhotoId === item.id;
+  const handleError = () => {
+    setFailedPhotoId(item.id);
+    onError?.();
+  };
+
+  if (imageFailed) {
+    return (
+      <View
+        style={[StyleSheet.absoluteFill, styles.photoFallback]}
+        accessibilityRole="image"
+        accessibilityLabel={`${item.title} could not be loaded`}
+      >
+        <AppIcon name="image" size={28} color="#FFB8D3" />
+        <Text style={styles.photoFallbackText}>This moment is unavailable</Text>
+      </View>
+    );
+  }
+
   if (isContained(item)) {
     return (
-      <View style={StyleSheet.absoluteFill}>
+      <View style={[StyleSheet.absoluteFill, styles.photoBackground]}>
         <Image
           source={item.source}
           style={StyleSheet.absoluteFill}
           contentFit="cover"
           blurRadius={30}
           transition={transition}
+          cachePolicy="memory-disk"
+          recyclingKey={String(item.id)}
           accessible={false}
         />
         <Image
@@ -49,7 +81,11 @@ export function Photo({ item, transition = 250 }: { item: GalleryItem; transitio
           style={StyleSheet.absoluteFill}
           contentFit="contain"
           transition={transition}
+          cachePolicy="memory-disk"
+          recyclingKey={String(item.id)}
           accessibilityLabel={item.title}
+          onLoad={onLoad}
+          onError={handleError}
         />
       </View>
     );
@@ -58,11 +94,15 @@ export function Photo({ item, transition = 250 }: { item: GalleryItem; transitio
   return (
     <Image
       source={item.source}
-      style={StyleSheet.absoluteFill}
+      style={[StyleSheet.absoluteFill, styles.photoBackground]}
       contentFit="cover"
       contentPosition={item.focus ? { top: item.focus, left: '50%' } : 'top'}
       transition={transition}
+      cachePolicy="memory-disk"
+      recyclingKey={String(item.id)}
       accessibilityLabel={item.title}
+      onLoad={onLoad}
+      onError={handleError}
     />
   );
 }
@@ -159,6 +199,22 @@ export function SectionHeading({
 }
 
 const styles = StyleSheet.create({
+  photoBackground: {
+    backgroundColor: '#241327',
+  },
+  photoFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 16,
+    backgroundColor: '#241327',
+  },
+  photoFallbackText: {
+    color: '#FFEAF3',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
   heading: {
     gap: 4,
   },
