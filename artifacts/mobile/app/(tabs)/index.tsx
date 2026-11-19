@@ -1,3 +1,4 @@
+import TabScene from '@/components/TabScene';
 import React, { useRef } from 'react';
 import {
   Animated,
@@ -13,6 +14,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import GlassGradient from '@/components/GlassGradient';
 import { useRouter } from 'expo-router';
 import AppIcon from '@/components/AppIcon';
 import CakeAnimation from '@/components/CakeAnimation';
@@ -31,7 +33,7 @@ function getDayOfYear(date: Date) {
   return Math.floor(diff / (1000 * 60 * 60 * 24));
 }
 
-export default function HomeScreen() {
+function HomeScreenContent() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -168,23 +170,23 @@ export default function HomeScreen() {
         {/* Navigation Cards */}
         <View style={styles.hintRow}>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/letters')}>
-            <LinearGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
+            <GlassGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
               <View style={styles.hintIcon}><AppIcon name="mail" size={18} color="#FF8CCB" /></View>
               <Text style={styles.hintLabel}>{loveLetters.length} Love Letters</Text>
-            </LinearGradient>
+            </GlassGradient>
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/shayari')}>
-            <LinearGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
+            <GlassGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
               <View style={styles.hintIcon}><AppIcon name="book-open" size={18} color="#FFD700" /></View>
               <Text style={styles.hintLabel}>{shayariList.length} Shayaris</Text>
-            </LinearGradient>
+            </GlassGradient>
           </TouchableOpacity>
         </View>
         <TouchableOpacity activeOpacity={0.8} style={styles.hintCardFull} onPress={() => router.push('/(tabs)/gallery')}>
-          <LinearGradient colors={['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.03)']} style={styles.hintCardInner}>
+          <GlassGradient colors={['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.03)']} style={styles.hintCardInner}>
             <View style={styles.hintIcon}><AppIcon name="image" size={18} color="#FF8CCB" /></View>
             <Text style={styles.hintLabel}>Our Beautiful Gallery</Text>
-          </LinearGradient>
+          </GlassGradient>
         </TouchableOpacity>
 
         {/* Divider */}
@@ -215,7 +217,7 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#0D0018',
+    backgroundColor: 'transparent',
   },
   scroll: {
     flex: 1,
@@ -529,3 +531,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 });
+
+export default function HomeScreen() {
+  return (
+    <TabScene>
+      <HomeScreenContent />
+    </TabScene>
+  );
+}

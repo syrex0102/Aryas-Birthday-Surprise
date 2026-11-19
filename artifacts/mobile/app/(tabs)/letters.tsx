@@ -1,3 +1,4 @@
+import TabScene from '@/components/TabScene';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
@@ -17,6 +18,7 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
@@ -35,8 +37,8 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
       onPress={onPress}
       activeOpacity={0.85}
     >
-      <LinearGradient
-        colors={['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']}
+      <GlassGradient
+        colors={['rgba(255,20,147,0.18)', 'rgba(70,6,92,0.72)']}
         style={styles.cardGradient}
       >
         <View style={styles.cardTopRow}>
@@ -59,7 +61,7 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
         <Text style={styles.cardPreview} numberOfLines={2}>
           {letter.content.split('\n')[2] || letter.content.slice(0, 60) + '...'}
         </Text>
-      </LinearGradient>
+      </GlassGradient>
     </TouchableOpacity>
   );
 }
@@ -146,7 +148,7 @@ function LetterModal({
   );
 }
 
-export default function LettersScreen() {
+function LettersScreenContent() {
   const insets = useSafeAreaInsets();
   const { letterId, surprise } = useLocalSearchParams<{
     letterId?: string | string[];
@@ -299,7 +301,7 @@ export default function LettersScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#0D0018',
+    backgroundColor: 'transparent',
   },
   list: {
     flex: 1,
@@ -388,7 +390,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.25)',
-    backgroundColor: '#2A0140',
+    backgroundColor: 'transparent',
     marginBottom: 12,
     elevation: 0,
     shadowOpacity: 0,
@@ -550,3 +552,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 });
+
+export default function LettersScreen() {
+  return (
+    <TabScene>
+      <LettersScreenContent />
+    </TabScene>
+  );
+}

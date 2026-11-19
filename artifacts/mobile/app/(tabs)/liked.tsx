@@ -1,3 +1,4 @@
+import TabScene from '@/components/TabScene';
 import React, { useCallback, useRef, useState } from 'react';
 import {
   Dimensions,
@@ -15,6 +16,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { useLikes } from '@/context/LikesContext';
@@ -165,7 +167,7 @@ type ActiveModal =
 
 type LikedFilter = 'all' | 'letters' | 'shayaris' | 'photos';
 
-export default function LikedScreen() {
+function LikedScreenContent() {
   const insets = useSafeAreaInsets();
   const { likedIds, toggleLike } = useLikes();
   const [active, setActive] = useState<ActiveModal>(null);
@@ -289,7 +291,7 @@ export default function LikedScreen() {
                   onPress={() => open({ kind: 'letter', item: letter })}
                   activeOpacity={0.85}
                 >
-                  <LinearGradient
+                  <GlassGradient
                     colors={['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']}
                     style={styles.cardGradient}
                   >
@@ -310,7 +312,7 @@ export default function LikedScreen() {
                     <Text style={styles.cardPreview} numberOfLines={3}>
                       {letter.content.split('\n')[2] || letter.content.slice(0, 120) + '...'}
                     </Text>
-                  </LinearGradient>
+                  </GlassGradient>
                 </TouchableOpacity>
               ))}
             </View>
@@ -356,7 +358,7 @@ export default function LikedScreen() {
                   activeOpacity={0.85}
                   style={styles.shayariCard}
                 >
-                  <LinearGradient colors={colors} style={styles.shayariCardInner}>
+                  <GlassGradient colors={colors} style={styles.shayariCardInner}>
                     <View style={styles.cardTopRow}>
                       <Text style={styles.cardNum}>#{item.id}</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -378,7 +380,7 @@ export default function LikedScreen() {
                         {line}
                       </Text>
                     ))}
-                  </LinearGradient>
+                  </GlassGradient>
                 </TouchableOpacity>
               );
             })}
@@ -407,7 +409,7 @@ export default function LikedScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0D0018' },
+  root: { flex: 1, backgroundColor: 'transparent' },
   scrollView: { flex: 1 },
   scroll: { paddingHorizontal: 16 },
   scrollbar: { top: 88, bottom: 92 },
@@ -495,7 +497,7 @@ const styles = StyleSheet.create({
   photoImage: {
     width: '100%',
     height: 150,
-    backgroundColor: '#2A0140',
+    backgroundColor: 'transparent',
   },
   photoFooter: {
     minHeight: 44,
@@ -517,7 +519,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.25)',
-    backgroundColor: '#2A0140',
+    backgroundColor: 'transparent',
     marginBottom: 12,
     elevation: 0,
     shadowOpacity: 0,
@@ -585,3 +587,11 @@ const styles = StyleSheet.create({
   quoteBottom: { color: '#FF1493', fontSize: 36, fontWeight: '900', textAlign: 'right', lineHeight: 32, marginTop: 8, fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif' },
   signature: { color: '#FF69B4', fontSize: 14, fontWeight: '600', textAlign: 'center', marginTop: 20 },
 });
+
+export default function LikedScreen() {
+  return (
+    <TabScene>
+      <LikedScreenContent />
+    </TabScene>
+  );
+}
