@@ -84,7 +84,8 @@ export default function GalleryExperience() {
 
   const pageWidth = Math.min(screenWidth, MAX_CONTENT_WIDTH);
   const contentWidth = pageWidth - PAGE_PADDING * 2;
-  const barTop = (Platform.OS === 'web' ? 67 : 0) + insets.top + 8;
+  const barTop = insets.top + (Platform.OS === 'web' ? 12 : 6);
+  const barHeight = 60;
 
   const items = useMemo(() => {
     if (filter === 'All') return galleryItems;
@@ -117,7 +118,7 @@ export default function GalleryExperience() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingTop: barTop + 64, paddingBottom: Math.max(insets.bottom, 12) + 120 },
+          { paddingTop: barTop + barHeight + 16, paddingBottom: Math.max(insets.bottom, 12) + 120 },
         ]}
       >
         <View style={[styles.page, { width: pageWidth }]}>
@@ -218,8 +219,15 @@ export default function GalleryExperience() {
         </View>
       </ScrollView>
 
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(18,4,30,0.92)', 'rgba(18,4,30,0.6)', 'rgba(18,4,30,0)']}
+        locations={[0, 0.55, 1]}
+        style={[styles.topScrim, { height: barTop + barHeight + 28 }]}
+      />
+
       <View style={[styles.floatingBar, { top: barTop }]} pointerEvents="box-none">
-        <GlassView radius={28} intensity={60} floating tintColor="rgba(59,25,66,0.58)" style={[styles.modeBar, { width: Math.min(contentWidth, 400) }]}>
+        <GlassView radius={30} intensity={50} floating tintColor="rgba(255,255,255,0.06)" style={[styles.modeBar, { width: Math.min(contentWidth, 400), height: barHeight }]}>
           {MODES.map((entry) => {
             const selected = entry.value === mode;
             return (
@@ -234,7 +242,14 @@ export default function GalleryExperience() {
                 accessibilityLabel={`${entry.label} view`}
                 style={({ pressed }) => [styles.modeButton, selected && styles.modeButtonSelected, pressed && { opacity: 0.8 }]}
               >
-                {selected && <LinearGradient pointerEvents="none" colors={['rgba(255,247,252,0.45)', 'rgba(255,200,225,0.12)', 'rgba(255,174,212,0.30)']} locations={[0, 0.48, 1]} style={StyleSheet.absoluteFill} />}
+                {selected && (
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['rgba(255,255,255,0.34)', 'rgba(255,214,234,0.10)', 'rgba(255,150,200,0.22)']}
+                    locations={[0, 0.5, 1]}
+                    style={StyleSheet.absoluteFill}
+                  />
+                )}
                 <AppIcon name={entry.icon} size={16} color={selected ? '#FFFFFF' : '#F3CBDF'} />
                 <Text style={[styles.modeLabel, selected && { color: '#FFFFFF' }]}>{entry.label}</Text>
               </Pressable>
@@ -378,37 +393,49 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 2,
   },
+  topScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+  },
   floatingBar: {
     position: 'absolute',
     left: 0,
     right: 0,
     alignItems: 'center',
+    zIndex: 10,
   },
   modeBar: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    padding: 6,
+    alignItems: 'stretch',
+    gap: 2,
+    padding: 5,
   },
   modeButton: {
-    minHeight: 44,
     minWidth: 44,
     flex: 1,
-    borderRadius: 22,
+    borderRadius: 25,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
+    gap: 3,
   },
   modeButtonSelected: {
-    backgroundColor: 'rgba(165,62,118,0.52)',
-    borderColor: 'rgba(255,224,240,0.62)',
+    backgroundColor: 'rgba(255,140,190,0.30)',
+    borderColor: 'rgba(255,255,255,0.45)',
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.55), 0 4px 14px rgba(255,90,160,0.30)' } as object)
+      : {}),
   },
   modeLabel: {
     color: '#F3CBDF',
     fontSize: 11,
     fontWeight: '800',
+    textShadowColor: 'rgba(20,0,30,0.55)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
 });

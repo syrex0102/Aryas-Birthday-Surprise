@@ -60,7 +60,7 @@ export function Photo({ item, transition = 250 }: { item: GalleryItem; transitio
       source={item.source}
       style={StyleSheet.absoluteFill}
       contentFit="cover"
-      contentPosition="top"
+      contentPosition={item.focus ? { top: item.focus, left: '50%' } : 'top'}
       transition={transition}
       accessibilityLabel={item.title}
     />

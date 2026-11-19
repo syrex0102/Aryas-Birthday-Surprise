@@ -9,6 +9,9 @@ export type AppIconName =
   | 'book-open'
   | 'bookmark'
   | 'bookmark-filled'
+  | 'chevron-left'
+  | 'chevron-right'
+  | 'maximize'
   | 'gift'
   | 'grid'
   | 'heart'
@@ -47,7 +50,8 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
       strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
-      style={style}
+      // On web the SVG is statically positioned, so absolutely positioned glass layers would paint over it.
+      style={Platform.OS === 'web' ? [{ position: 'relative' }, style] : style}
       {...(Platform.OS === 'web' ? { 'aria-hidden': true } : { accessible: false })}
     >
       {iconName === 'alert-circle' && (
@@ -57,6 +61,9 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
         </>
       )}
       {iconName === 'arrow-right' && <Path d="M5 12h14m-7-7 7 7-7 7" />}
+      {iconName === 'chevron-left' && <Path d="m15 18-6-6 6-6" />}
+      {iconName === 'chevron-right' && <Path d="m9 18 6-6-6-6" />}
+      {iconName === 'maximize' && <Path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />}
       {iconName === 'arrow-up-right' && <Path d="M7 17 17 7M7 7h10v10" />}
       {iconName === 'book-open' && (
         <>

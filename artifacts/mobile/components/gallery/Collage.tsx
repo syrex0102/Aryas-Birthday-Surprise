@@ -76,7 +76,7 @@ export default function Collage({ items, width, isLiked, onToggleLike, onOpen }:
         }
         return (
           <View key={`wide-${chunk.start}`}>
-            {tile(chunk.items[0], chunk.start, width, Math.round(width * 0.78))}
+            {tile(chunk.items[0], chunk.start, width, Math.round(width * Math.min(Math.max(chunk.items[0].aspect, 0.78), 1.3)))}
           </View>
         );
       })}
