@@ -24,6 +24,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
   const { height: viewportHeight } = useWindowDimensions();
   const total = items.length;
   const compact = viewportHeight < 820;
+  const containPortraits = width < 480;
   const height = Math.min(Math.round(width * 1.05), Math.round(viewportHeight * 0.54), 660);
   const [layers, setLayers] = useState({ current: 0, previous: 0 });
   const [playing, setPlaying] = useState(true);
@@ -115,7 +116,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
     <View style={[styles.frame, { width, height }]}>
       {previousItem && previousItem.id !== item.id && (
         <View style={StyleSheet.absoluteFill}>
-          <Photo item={previousItem} transition={0} />
+          <Photo item={previousItem} transition={0} containPortraits={containPortraits} />
         </View>
       )}
       <Animated.View
@@ -123,13 +124,21 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
           StyleSheet.absoluteFill,
           {
             opacity: fade,
-            transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) }],
+            transform: [
+              {
+                scale: progress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [1, containPortraits ? 1 : 1.08],
+                }),
+              },
+            ],
           },
         ]}
       >
         <Photo
           item={item}
           transition={0}
+          containPortraits={containPortraits}
           onLoad={() => setLoadedPhotoId(item.id)}
           onError={() => setLoadedPhotoId(item.id)}
         />

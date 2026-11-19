@@ -26,9 +26,9 @@ export function selectionFeedback() {
   }
 }
 
-/** Square keepsake art keeps its full frame; portraits fill the frame from the top. */
-export function isContained(item: GalleryItem) {
-  return item.category === 'Keepsakes' || item.aspect >= 2;
+/** Square keepsake art keeps its full frame; compact layouts can contain tall portraits too. */
+export function isContained(item: GalleryItem, containPortraits = false) {
+  return item.category === 'Keepsakes' || item.aspect >= 2 || (containPortraits && item.aspect >= 1.2);
 }
 
 /** Fills its parent with the photo. Contained art gets a blurred copy behind it. */
@@ -37,11 +37,13 @@ export function Photo({
   transition = 250,
   onLoad,
   onError,
+  containPortraits = false,
 }: {
   item: GalleryItem;
   transition?: number;
   onLoad?: () => void;
   onError?: () => void;
+  containPortraits?: boolean;
 }) {
   const [failedPhotoId, setFailedPhotoId] = React.useState<number | null>(null);
   const imageFailed = failedPhotoId === item.id;
@@ -63,7 +65,7 @@ export function Photo({
     );
   }
 
-  if (isContained(item)) {
+  if (isContained(item, containPortraits)) {
     return (
       <View style={[StyleSheet.absoluteFill, styles.photoBackground]}>
         <Image
