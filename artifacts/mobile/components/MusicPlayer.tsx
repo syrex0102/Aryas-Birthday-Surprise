@@ -1,21 +1,29 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Platform, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
-
-const USE_NATIVE_DRIVER = Platform.OS !== 'web';
-import { Audio, AVPlaybackStatus } from 'expo-av';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 
+const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 const MUSIC_FILE = require('../assets/audio/music.m4a');
 
 export default function MusicPlayer() {
-  const [sound, setSound] = useState<Audio.Sound | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [playbackState, setPlaybackState] = useState<'idle' | 'loading' | 'playing' | 'paused' | 'error'>('idle');
+  const player = useAudioPlayer(MUSIC_FILE, { updateInterval: 300 });
+  const status = useAudioPlayerStatus(player);
+  const [hasStarted, setHasStarted] = useState(false);
+  const [pendingPlayback, setPendingPlayback] = useState<boolean | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
-  const soundRef = useRef<Audio.Sound | null>(null);
-  const mounted = useRef(true);
-  const operationInProgress = useRef(false);
+  const pendingTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isPlaying = status.playing;
+  const playbackState = errorMessage
+    ? 'error'
+    : !status.isLoaded || pendingPlayback !== null
+      ? 'loading'
+      : status.playing
+        ? 'playing'
+        : hasStarted
+          ? 'paused'
+          : 'idle';
   const edgeColorSweep = useRef(new Animated.Value(0)).current;
   const edgePulse = useRef(new Animated.Value(0)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -24,14 +32,31 @@ export default function MusicPlayer() {
   const rotateLoop = useRef<Animated.CompositeAnimation | null>(null);
 
   useEffect(() => {
-    mounted.current = true;
+    player.loop = true;
+    player.volume = 1;
     return () => {
-      mounted.current = false;
-      const activeSound = soundRef.current;
-      soundRef.current = null;
-      if (activeSound) void activeSound.unloadAsync().catch(() => undefined);
+      if (pendingTimeout.current) clearTimeout(pendingTimeout.current);
     };
-  }, []);
+  }, [player]);
+
+  useEffect(() => {
+    if (pendingPlayback === null || status.playing !== pendingPlayback) return;
+    if (pendingTimeout.current) clearTimeout(pendingTimeout.current);
+    pendingTimeout.current = null;
+    setPendingPlayback(null);
+  }, [pendingPlayback, status.playing]);
+
+  useEffect(() => {
+    if (pendingPlayback === null) return;
+    pendingTimeout.current = setTimeout(() => {
+      pendingTimeout.current = null;
+      setPendingPlayback(null);
+      setErrorMessage('Music could not start. Tap to try again.');
+    }, 8000);
+    return () => {
+      if (pendingTimeout.current) clearTimeout(pendingTimeout.current);
+    };
+  }, [pendingPlayback]);
 
   useEffect(() => {
     if (isPlaying) {
@@ -81,76 +106,28 @@ export default function MusicPlayer() {
     };
   }, [edgeColorSweep, edgePulse, isPlaying]);
 
-  const onPlaybackStatusUpdate = useCallback((status: AVPlaybackStatus) => {
-    if (!mounted.current) return;
-    if (status.isLoaded) {
-      setIsPlaying(status.isPlaying);
-      setPlaybackState(status.isPlaying ? 'playing' : 'paused');
-      setErrorMessage('');
-    } else if (status.error) {
-      setIsPlaying(false);
-      setPlaybackState('error');
-      setErrorMessage('The song could not be loaded.');
-    }
-  }, []);
-
-  const toggleMusic = useCallback(async () => {
-    if (playbackState === 'loading' || operationInProgress.current) return;
-    operationInProgress.current = true;
+  const toggleMusic = useCallback(() => {
+    if (!status.isLoaded || pendingPlayback !== null) return;
 
     try {
       setErrorMessage('');
-      if (sound) {
-        if (isPlaying) {
-          await sound.pauseAsync();
-          if (!mounted.current) return;
-          setPlaybackState('paused');
-        } else {
-          setPlaybackState('loading');
-          await sound.playAsync();
-          if (!mounted.current) return;
-          setPlaybackState('playing');
-        }
-        return;
+      setHasStarted(true);
+      const nextPlayingState = !status.playing;
+      setPendingPlayback(nextPlayingState);
+      if (nextPlayingState) {
+        player.setActiveForLockScreen(true, {
+          title: 'Sab Tere',
+          artist: 'Arya’s Birthday',
+        });
+        player.play();
+      } else {
+        player.pause();
       }
-
-      setPlaybackState('loading');
-      await Audio.setAudioModeAsync({
-        playsInSilentModeIOS: true,
-        staysActiveInBackground: true,
-      });
-      if (!mounted.current) return;
-
-      const { sound: newSound } = await Audio.Sound.createAsync(
-        MUSIC_FILE,
-        { isLooping: true, volume: 1.0 },
-        onPlaybackStatusUpdate
-      );
-      if (!mounted.current) {
-        await newSound.unloadAsync();
-        return;
-      }
-
-      soundRef.current = newSound;
-      setSound(newSound);
-      await newSound.playAsync();
-      if (!mounted.current) return;
-      setIsPlaying(true);
-      setPlaybackState('playing');
-    } catch (err) {
-      const activeSound = soundRef.current;
-      soundRef.current = null;
-      if (activeSound) await activeSound.unloadAsync().catch(() => undefined);
-      if (!mounted.current) return;
-      setSound(null);
-      setIsPlaying(false);
-      setPlaybackState('error');
+    } catch {
+      setPendingPlayback(null);
       setErrorMessage('Music could not start. Tap to try again.');
-      console.warn('Music error:', err);
-    } finally {
-      operationInProgress.current = false;
     }
-  }, [sound, isPlaying, playbackState, onPlaybackStatusUpdate]);
+  }, [pendingPlayback, player, status.isLoaded, status.playing]);
 
   const rotate = rotateAnim.interpolate({
     inputRange: [0, 1],

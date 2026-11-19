@@ -27,7 +27,15 @@
       "expo-router",
       "expo-font",
       "expo-web-browser",
-      "expo-av"
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": true,
+          "enableBackgroundRecording": false,
+          "recordAudioAndroid": false,
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
