@@ -118,14 +118,16 @@ export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onC
         <View style={[styles.bottom, { bottom: Math.max(insets.bottom, 12) + 10 }]} pointerEvents="box-none">
           <GlassView radius={26} intensity={55} floating style={styles.card}>
             <Text style={styles.kicker}>{activeItem.category.toUpperCase()}</Text>
-            <Text style={styles.title}>{activeItem.title}</Text>
-            <Text style={styles.caption} numberOfLines={3}>{activeItem.caption}</Text>
+            <Text style={styles.title} numberOfLines={1}>{activeItem.title}</Text>
+            <Text style={styles.caption} numberOfLines={2} accessibilityLabel={activeItem.caption}>
+              {activeItem.caption}
+            </Text>
             <View style={styles.nav}>
               <GlassIconButton
                 label="Previous photo"
                 onPress={() => goTo(activeIndex - 1)}
                 disabled={activeIndex === 0}
-                size={42}
+                size={38}
               >
                 <Text style={styles.arrow}>‹</Text>
               </GlassIconButton>
@@ -136,7 +138,7 @@ export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onC
                 label="Next photo"
                 onPress={() => goTo(activeIndex + 1)}
                 disabled={activeIndex === items.length - 1}
-                size={42}
+                size={38}
               >
                 <Text style={styles.arrow}>›</Text>
               </GlassIconButton>
@@ -185,35 +187,36 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     width: '100%',
     maxWidth: 520,
-    padding: 16,
-    gap: 4,
+    padding: 12,
+    gap: 2,
   },
   kicker: {
     color: '#FFB8D3',
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '800',
-    letterSpacing: 1.6,
+    letterSpacing: 1.4,
   },
   title: {
     color: '#FFFFFF',
-    fontSize: 22,
+    fontSize: 19,
+    lineHeight: 24,
     fontWeight: '700',
     fontFamily: SERIF,
   },
   caption: {
-    color: 'rgba(255,240,247,0.86)',
-    fontSize: 13,
-    lineHeight: 19,
+    color: 'rgba(255,240,247,0.9)',
+    fontSize: 12,
+    lineHeight: 16,
   },
   nav: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginTop: 10,
+    gap: 8,
+    marginTop: 6,
   },
   track: {
     flex: 1,
-    height: 4,
+    height: 3,
     borderRadius: 2,
     backgroundColor: 'rgba(255,255,255,0.25)',
     overflow: 'hidden',

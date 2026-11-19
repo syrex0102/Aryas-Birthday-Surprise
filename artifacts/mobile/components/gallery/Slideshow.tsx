@@ -185,14 +185,16 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
       </View>
 
       <View style={styles.bottom} pointerEvents="box-none">
-        <GlassView radius={22} intensity={50} floating style={styles.captionCard}>
+        <GlassView radius={20} intensity={50} floating style={styles.captionCard}>
           <Text style={styles.captionKicker}>{item.category.toUpperCase()}</Text>
           <Text style={styles.captionTitle} numberOfLines={1}>{item.title}</Text>
-          <Text style={styles.captionText} numberOfLines={3}>{item.caption}</Text>
+          <Text style={styles.captionText} numberOfLines={2} accessibilityLabel={item.caption}>
+            {item.caption}
+          </Text>
         </GlassView>
 
         <GlassView radius={34} intensity={60} floating style={styles.controls}>
-          <GlassIconButton label="Previous photo" onPress={() => goTo(index - 1)} size={44}>
+          <GlassIconButton label="Previous photo" onPress={() => goTo(index - 1)} size={38}>
             <AppIcon name="chevron-left" size={22} color="#FFF1F7" />
           </GlassIconButton>
           <Pressable
@@ -218,11 +220,11 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
             />
             <AppIcon name={playing ? 'pause' : 'play'} size={22} color="#FFFFFF" />
           </Pressable>
-          <GlassIconButton label="Next photo" onPress={() => goTo(index + 1)} size={44}>
+          <GlassIconButton label="Next photo" onPress={() => goTo(index + 1)} size={38}>
             <AppIcon name="chevron-right" size={22} color="#FFF1F7" />
           </GlassIconButton>
           <View style={styles.controlDivider} />
-          <GlassIconButton label="View full screen" onPress={() => onOpen(index)} size={44}>
+          <GlassIconButton label="View full screen" onPress={() => onOpen(index)} size={38}>
             <AppIcon name="maximize" size={18} color="#FFF1F7" />
           </GlassIconButton>
         </GlassView>
@@ -347,46 +349,47 @@ const styles = StyleSheet.create({
   },
   bottom: {
     position: 'absolute',
-    left: 14,
-    right: 14,
-    bottom: 14,
-    gap: 12,
+    left: 12,
+    right: 12,
+    bottom: 10,
+    gap: 8,
     alignItems: 'center',
   },
   captionCard: {
     alignSelf: 'stretch',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 2,
   },
   captionKicker: {
     color: '#FFB8D3',
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '800',
-    letterSpacing: 1.6,
+    letterSpacing: 1.4,
   },
   captionTitle: {
     color: '#FFFFFF',
-    fontSize: 20,
+    fontSize: 17,
+    lineHeight: 22,
     fontWeight: '700',
     fontFamily: SERIF,
   },
   captionText: {
-    color: 'rgba(255,240,247,0.86)',
-    fontSize: 12,
-    lineHeight: 18,
+    color: 'rgba(255,240,247,0.9)',
+    fontSize: 11,
+    lineHeight: 15,
   },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    gap: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
   },
   playOuter: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
