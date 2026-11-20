@@ -16,8 +16,8 @@ catalogs:
       specifier: ^4.1.14
       version: 4.3.1
     '@tanstack/react-query':
-      specifier: ^5.90.21
-      version: 5.101.0
+      specifier: ^5.108.0
+      version: 5.108.0
     '@types/node':
       specifier: ^25.3.3
       version: 25.9.4
@@ -179,10 +179,16 @@ overrides:
   undici: 6.29.1
   uuid: ^11.1.1
   http-cache-semantics: 4.3.0
+  image-size: 2.0.3
   decode-uri-component@<1.0.0: 0.5.1
   browserslist@>=4.0.0 <5.0.0: 4.29.3
   compression@>=1.0.0 <2.0.0: 1.8.2
   body-parser: 2.4.0
+
+patchedDependencies:
+  metro@0.83.3:
+    hash: 95a64c25ce5a25719edec2699eea4f338e468deb54b907ba8b65cbcd78748fc1
+    path: patches/metro@0.83.3.patch
 
 importers:
 
@@ -280,7 +286,7 @@ importers:
         version: 1.0.2
       '@tanstack/react-query':
         specifier: 'catalog:'
-        version: 5.101.0(react@19.1.0)
+        version: 5.108.0(@types/react@19.1.17)(react@19.1.0)
       '@types/react':
         specifier: ~19.1.10
         version: 19.1.17
@@ -577,13 +583,13 @@ importers:
     dependencies:
       '@tanstack/react-query':
         specifier: 'catalog:'
-        version: 5.101.0(react@19.1.0)
+        version: 5.108.0(@types/react@19.1.17)(react@19.1.0)
 
   lib/api-spec:
     devDependencies:
       orval:
         specifier: 8.41.0
-        version: 8.41.0(@tanstack/react-query@5.101.0(react@19.1.0))(prettier@3.8.4)(typescript@5.9.3)(zod@4.6.7)
+        version: 8.41.0(@tanstack/react-query@5.108.0(@types/react@19.1.17)(react@19.1.0))(prettier@3.8.4)(typescript@5.9.3)(zod@4.6.7)
 
   lib/api-zod:
     dependencies:
@@ -2384,13 +2390,17 @@ packages:
     peerDependencies:
       vite: ^5.2.0 || ^6 || ^7 || ^8
 
-  '@tanstack/query-core@5.101.0':
-    resolution: {integrity: sha512-cQetA74EB+seWySv1TTKr828TnP0u39m6LykwDXIo84SNortpDkp30TMEjkqtYCNP9c40uT/iwl6MLiufEt0Ow==}
+  '@tanstack/query-core@5.108.0':
+    resolution: {integrity: sha512-X9zJUtEV/0D2q9pmGS/Bza8S4bNovSBhZOtdhtu0fzsHwizC6C+Eh/q5CX3MQBchsRMrirWVQmv7Fp4OStzV9g==}
 
-  '@tanstack/react-query@5.101.0':
-    resolution: {integrity: sha512-rLlJXSpkqfizLWgkR5+eLeIk0MvTx/meEIR7LRjxic+qxiQP8zVjq7BqQkiCMNLQBlLfuOLqqr6KO5GtrDlmSg==}
+  '@tanstack/react-query@5.108.0':
+    resolution: {integrity: sha512-DpMbB8pVorEZcsHRa0Z13KQGfmndqvJbuLy9h+xfP8XpuEZBOxzq+QfXGonQ0fAgRSWhc+QsfoRETSTWxAEAVw==}
     peerDependencies:
+      '@types/react': ^18 || ^19
       react: ^18 || ^19
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -3825,9 +3835,9 @@ packages:
     resolution: {integrity: sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g==}
     engines: {node: '>= 4'}
 
-  image-size@1.2.1:
-    resolution: {integrity: sha512-rH+46sQJ2dlwfjfhCyNx5thzrv+dtmBIhPHk0zgRUukHzZ/kRueTJXoYYsclBaKcSMBWuGbOFXtioLpzTb5euw==}
-    engines: {node: '>=16.x'}
+  image-size@2.0.3:
+    resolution: {integrity: sha512-9BJAtVCBth+76NwqnEfWr3PiRnYhbquk6K/USuQ1GQajz5NgLzO7tNsnoNjHfO7LuftgkBf+CCH6j28hjMbIYQ==}
+    engines: {node: '>=18'}
     hasBin: true
 
   imurmurhash@0.1.4:
@@ -4652,9 +4662,6 @@ packages:
 
   queue-microtask@1.2.3:
     resolution: {integrity: sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A==}
-
-  queue@6.0.2:
-    resolution: {integrity: sha512-iHZWu+q3IdFZFX36ro/lKBkSvfkztY5Y7HMiPlOUjhupPcG2JMfst2KKEpu5XndviX/3UhFbRngUPNKtgvtZiA==}
 
   quick-format-unescaped@4.0.4:
     resolution: {integrity: sha512-tYC1Q1hgyRuHgloV/YXs2w15unPVh8qfu/qCTfhTYamaw7fyhumKa2yGpdSo87vY32rIclj+4fWYQXUMs9EHvg==}
@@ -6501,7 +6508,7 @@ snapshots:
 
   '@expo/metro@54.2.0':
     dependencies:
-      metro: 0.83.3
+      metro: 0.83.3(patch_hash=95a64c25ce5a25719edec2699eea4f338e468deb54b907ba8b65cbcd78748fc1)
       metro-babel-transformer: 0.83.3
       metro-cache: 0.83.3
       metro-cache-key: 0.83.3
@@ -6817,12 +6824,12 @@ snapshots:
     transitivePeerDependencies:
       - '@faker-js/faker'
 
-  '@orval/query@8.41.0(@tanstack/react-query@5.101.0(react@19.1.0))':
+  '@orval/query@8.41.0(@tanstack/react-query@5.108.0(@types/react@19.1.17)(react@19.1.0))':
     dependencies:
       '@orval/core': 8.41.0
       '@orval/fetch': 8.41.0
     optionalDependencies:
-      '@tanstack/react-query': 5.101.0(react@19.1.0)
+      '@tanstack/react-query': 5.108.0(@types/react@19.1.17)(react@19.1.0)
     transitivePeerDependencies:
       - '@faker-js/faker'
 
@@ -7613,7 +7620,7 @@ snapshots:
       '@react-native/dev-middleware': 0.81.5
       debug: 4.4.3
       invariant: 2.2.4
-      metro: 0.83.3
+      metro: 0.83.3(patch_hash=95a64c25ce5a25719edec2699eea4f338e468deb54b907ba8b65cbcd78748fc1)
       metro-config: 0.83.7
       metro-core: 0.83.7
       semver: 7.8.5
@@ -7845,12 +7852,14 @@ snapshots:
       tailwindcss: 4.3.1
       vite: 7.3.7(@types/node@25.9.4)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.48.0)(tsx@4.22.4)(yaml@2.9.0)
 
-  '@tanstack/query-core@5.101.0': {}
+  '@tanstack/query-core@5.108.0': {}
 
-  '@tanstack/react-query@5.101.0(react@19.1.0)':
+  '@tanstack/react-query@5.108.0(@types/react@19.1.17)(react@19.1.0)':
     dependencies:
-      '@tanstack/query-core': 5.101.0
+      '@tanstack/query-core': 5.108.0
       react: 19.1.0
+    optionalDependencies:
+      '@types/react': 19.1.17
 
   '@types/babel__core@7.20.5':
     dependencies:
@@ -9311,9 +9320,7 @@ snapshots:
 
   ignore@5.3.2: {}
 
-  image-size@1.2.1:
-    dependencies:
-      queue: 6.0.2
+  image-size@2.0.3: {}
 
   imurmurhash@0.1.4: {}
 
@@ -9614,7 +9621,7 @@ snapshots:
       connect: 3.7.0
       flow-enums-runtime: 0.0.6
       jest-validate: 29.7.0
-      metro: 0.83.3
+      metro: 0.83.3(patch_hash=95a64c25ce5a25719edec2699eea4f338e468deb54b907ba8b65cbcd78748fc1)
       metro-cache: 0.83.3
       metro-core: 0.83.3
       metro-runtime: 0.83.3
@@ -9629,7 +9636,7 @@ snapshots:
       connect: 3.7.0
       flow-enums-runtime: 0.0.6
       jest-validate: 29.7.0
-      metro: 0.83.3
+      metro: 0.83.3(patch_hash=95a64c25ce5a25719edec2699eea4f338e468deb54b907ba8b65cbcd78748fc1)
       metro-cache: 0.83.7
       metro-core: 0.83.7
       metro-runtime: 0.83.7
@@ -9757,7 +9764,7 @@ snapshots:
       '@babel/parser': 7.29.7
       '@babel/types': 7.29.7
       flow-enums-runtime: 0.0.6
-      metro: 0.83.3
+      metro: 0.83.3(patch_hash=95a64c25ce5a25719edec2699eea4f338e468deb54b907ba8b65cbcd78748fc1)
       metro-babel-transformer: 0.83.3
       metro-cache: 0.83.3
       metro-cache-key: 0.83.3
@@ -9770,7 +9777,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  metro@0.83.3:
+  metro@0.83.3(patch_hash=95a64c25ce5a25719edec2699eea4f338e468deb54b907ba8b65cbcd78748fc1):
     dependencies:
       '@babel/code-frame': 7.29.7
       '@babel/core': 7.29.7
@@ -9788,7 +9795,7 @@ snapshots:
       flow-enums-runtime: 0.0.6
       graceful-fs: 4.2.11
       hermes-parser: 0.32.0
-      image-size: 1.2.1
+      image-size: 2.0.3
       invariant: 2.2.4
       jest-worker: 29.7.0
       jsc-safe-url: 0.2.4
@@ -9985,7 +9992,7 @@ snapshots:
       strip-ansi: 5.2.0
       wcwidth: 1.0.1
 
-  orval@8.41.0(@tanstack/react-query@5.101.0(react@19.1.0))(prettier@3.8.4)(typescript@5.9.3)(zod@4.6.7):
+  orval@8.41.0(@tanstack/react-query@5.108.0(@types/react@19.1.17)(react@19.1.0))(prettier@3.8.4)(typescript@5.9.3)(zod@4.6.7):
     dependencies:
       '@commander-js/extra-typings': 15.0.0(commander@15.0.0)
       '@orval/angular': 8.41.0
@@ -9997,7 +10004,7 @@ snapshots:
       '@orval/mcp': 8.41.0(zod@4.6.7)
       '@orval/mock': 8.41.0
       '@orval/pinia-colada': 8.41.0
-      '@orval/query': 8.41.0(@tanstack/react-query@5.101.0(react@19.1.0))
+      '@orval/query': 8.41.0(@tanstack/react-query@5.108.0(@types/react@19.1.17)(react@19.1.0))
       '@orval/solid-start': 8.41.0
       '@orval/swr': 8.41.0
       '@orval/zod': 8.41.0(zod@4.6.7)
@@ -10254,10 +10261,6 @@ snapshots:
       strict-uri-encode: 2.0.0
 
   queue-microtask@1.2.3: {}
-
-  queue@6.0.2:
-    dependencies:
-      inherits: 2.0.4
 
   quick-format-unescaped@4.0.4: {}
 
