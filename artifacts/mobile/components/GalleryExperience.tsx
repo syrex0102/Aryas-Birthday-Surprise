@@ -301,6 +301,7 @@ export default function GalleryExperience() {
                 isLiked={checkLiked}
                 onToggleLike={toggle}
                 onOpen={open}
+                isViewerOpen={viewer !== null}
               />
             )}
             {mode === 'collage' && (

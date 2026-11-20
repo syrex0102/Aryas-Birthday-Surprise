@@ -18,9 +18,10 @@ type Props = {
   isLiked: (id: number) => boolean;
   onToggleLike: (id: number) => void;
   onOpen: (index: number) => void;
+  isViewerOpen: boolean;
 };
 
-export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen }: Props) {
+export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen, isViewerOpen }: Props) {
   const { height: viewportHeight } = useWindowDimensions();
   const total = items.length;
   const compact = viewportHeight < 820;
@@ -72,7 +73,11 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     });
-    animation.start();
+    animation.start(({ finished }) => {
+      if (finished) {
+        setLayers((state) => ({ ...state, previous: state.current }));
+      }
+    });
     return () => animation.stop();
   }, [index, fade, imageReady]);
 
@@ -82,7 +87,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
   }, [index, progress]);
 
   useEffect(() => {
-    if (!playing || !focused || total < 2 || !imageReady) return;
+    if (!playing || !focused || isViewerOpen || total < 2 || !imageReady) return;
     const start = progressValue.current >= 1 ? 0 : progressValue.current;
     progress.setValue(start);
     const animation = Animated.timing(progress, {
@@ -95,7 +100,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
       if (finished) goTo(index + 1);
     });
     return () => animation.stop();
-  }, [playing, focused, imageReady, index, total, goTo, progress]);
+  }, [playing, focused, isViewerOpen, imageReady, index, total, goTo, progress]);
 
   useEffect(() => {
     if (layers.current >= total && total > 0) setLayers({ current: 0, previous: 0 });
@@ -282,7 +287,8 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
               style={StyleSheet.absoluteFill}
               contentFit="cover"
               contentPosition="top"
-              cachePolicy="memory-disk"
+              cachePolicy="disk"
+              allowDownscaling
               recyclingKey={String(entry.id)}
               accessible={false}
             />

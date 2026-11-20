@@ -84,7 +84,7 @@ function HomeScreenContent() {
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor="#0D0018" />
-      {isFocused && <FloatingHearts count={Platform.OS === 'web' ? 4 : 7} />}
+      {isFocused && <FloatingHearts count={4} />}
 
       <Animated.ScrollView
         style={styles.scroll}

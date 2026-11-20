@@ -71,19 +71,10 @@ export function Photo({
         <Image
           source={item.source}
           style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          blurRadius={30}
-          transition={transition}
-          cachePolicy="memory-disk"
-          recyclingKey={String(item.id)}
-          accessible={false}
-        />
-        <Image
-          source={item.source}
-          style={StyleSheet.absoluteFill}
           contentFit="contain"
           transition={transition}
-          cachePolicy="memory-disk"
+          cachePolicy="disk"
+          allowDownscaling
           recyclingKey={String(item.id)}
           accessibilityLabel={item.title}
           onLoad={onLoad}
@@ -100,7 +91,8 @@ export function Photo({
       contentFit="cover"
       contentPosition={item.focus ? { top: item.focus, left: '50%' } : 'top'}
       transition={transition}
-      cachePolicy="memory-disk"
+      cachePolicy="disk"
+      allowDownscaling
       recyclingKey={String(item.id)}
       accessibilityLabel={item.title}
       onLoad={onLoad}

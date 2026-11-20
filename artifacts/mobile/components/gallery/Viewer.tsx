@@ -2,6 +2,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import {
   FlatList,
   Modal,
+  Platform,
   StatusBar,
   StyleSheet,
   Text,
@@ -67,18 +68,9 @@ export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onC
               <Image
                 source={item.source}
                 style={StyleSheet.absoluteFill}
-                contentFit="cover"
-                blurRadius={40}
-                cachePolicy="memory-disk"
-                recyclingKey={String(item.id)}
-                accessible={false}
-              />
-              <View style={styles.dim} />
-              <Image
-                source={item.source}
-                style={StyleSheet.absoluteFill}
                 contentFit="contain"
-                cachePolicy="memory-disk"
+                cachePolicy="disk"
+                allowDownscaling
                 recyclingKey={String(item.id)}
                 accessibilityLabel={item.title}
               />
@@ -87,7 +79,9 @@ export default function Viewer({ items, initialIndex, isLiked, onToggleLike, onC
           onMomentumScrollEnd={onScrollEnd}
           showsHorizontalScrollIndicator={false}
           initialNumToRender={2}
+          maxToRenderPerBatch={1}
           windowSize={3}
+          removeClippedSubviews={Platform.OS === 'android'}
           accessibilityLabel="Swipe between photos"
         />
 
@@ -154,10 +148,6 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#0D0616',
-  },
-  dim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(13,6,22,0.55)',
   },
   topBar: {
     position: 'absolute',
