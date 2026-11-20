@@ -170,7 +170,7 @@ export function AdaptivePerformanceProvider({ children }: { children: React.Reac
       const normalized = normalizeSample(initialSample);
       setSample(normalized);
       setTelemetryAvailable(true);
-      const initialTier = normalized.thermalStatus >= 2 ? 0 : capabilityTier(normalized);
+      const initialTier = 0;
       currentTier.current = initialTier;
       setTierIndex(initialTier);
     }).catch(() => undefined);
