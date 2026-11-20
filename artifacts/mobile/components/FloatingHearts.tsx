@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 
 const { width, height } = Dimensions.get('window');
 const USE_NATIVE = Platform.OS !== 'web';
@@ -19,6 +20,7 @@ interface Heart {
 const heartEmojis = ['❤️', '💕', '💖', '💗', '💓', '💞', '🌹', '✨'];
 
 function SingleHeart({ heart }: { heart: Heart }) {
+  const { animationDurationScale, heartDelayScale } = useAdaptivePerformance();
   const translateY = useRef(new Animated.Value(height + 50)).current;
   const opacity = useRef(new Animated.Value(0)).current;
   const scale = useRef(new Animated.Value(0.5)).current;
@@ -30,6 +32,7 @@ function SingleHeart({ heart }: { heart: Heart }) {
 
     const startAnimation = (delay: number) => {
       if (cancelled) return;
+      const duration = heart.duration * animationDurationScale;
       translateY.setValue(height + 50);
       opacity.setValue(0);
       scale.setValue(0.5);
@@ -38,14 +41,14 @@ function SingleHeart({ heart }: { heart: Heart }) {
       current = Animated.sequence([
         Animated.delay(delay),
         Animated.parallel([
-          Animated.timing(translateY, { toValue: -100, duration: heart.duration, useNativeDriver: USE_NATIVE }),
+          Animated.timing(translateY, { toValue: -100, duration, useNativeDriver: USE_NATIVE }),
           Animated.sequence([
-            Animated.timing(opacity, { toValue: 1, duration: 500, useNativeDriver: USE_NATIVE }),
-            Animated.delay(heart.hold),
-            Animated.timing(opacity, { toValue: 0, duration: 1000, useNativeDriver: USE_NATIVE }),
+            Animated.timing(opacity, { toValue: 1, duration: 500 * animationDurationScale, useNativeDriver: USE_NATIVE }),
+            Animated.delay(heart.hold * animationDurationScale),
+            Animated.timing(opacity, { toValue: 0, duration: 1000 * animationDurationScale, useNativeDriver: USE_NATIVE }),
           ]),
-          Animated.timing(scale, { toValue: heart.scaleTo, duration: heart.duration, useNativeDriver: USE_NATIVE }),
-          Animated.timing(rotate, { toValue: heart.spin, duration: heart.duration, useNativeDriver: USE_NATIVE }),
+          Animated.timing(scale, { toValue: heart.scaleTo, duration, useNativeDriver: USE_NATIVE }),
+          Animated.timing(rotate, { toValue: heart.spin, duration, useNativeDriver: USE_NATIVE }),
         ]),
       ]);
       current.start(({ finished }) => {
@@ -53,12 +56,12 @@ function SingleHeart({ heart }: { heart: Heart }) {
       });
     };
 
-    startAnimation(heart.delay);
+    startAnimation(Math.round(heart.delay * heartDelayScale));
     return () => {
       cancelled = true;
       current?.stop();
     };
-  }, [heart, translateY, opacity, scale, rotate]);
+  }, [heart, translateY, opacity, scale, rotate, animationDurationScale, heartDelayScale]);
 
   const rotateInterpolate = rotate.interpolate({
     inputRange: [-1, 1],

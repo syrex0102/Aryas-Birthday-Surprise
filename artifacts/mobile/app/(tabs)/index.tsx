@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import GlassGradient from '@/components/GlassGradient';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import AppIcon from '@/components/AppIcon';
 import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
@@ -42,6 +43,7 @@ function HomeScreenContent() {
   const { height: screenHeight } = useWindowDimensions();
   const scrollY = useRef(new Animated.Value(0)).current;
   const [isFocused, setIsFocused] = useState(false);
+  const { appForeground } = useAdaptivePerformance();
   const [cakeReady, setCakeReady] = useState(false);
   const [cakeTop, setCakeTop] = useState<number | null>(null);
   const todayLetter = loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length];
@@ -84,7 +86,7 @@ function HomeScreenContent() {
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor="#0D0018" />
-      {isFocused && <FloatingHearts count={4} />}
+      {isFocused && appForeground && <FloatingHearts count={4} />}
 
       <Animated.ScrollView
         style={styles.scroll}
@@ -121,7 +123,7 @@ function HomeScreenContent() {
 
         {/* Music Player */}
         <View style={styles.section}>
-          <MusicPlayer />
+          <MusicPlayer active={isFocused} />
         </View>
 
         {/* Birthday Message */}

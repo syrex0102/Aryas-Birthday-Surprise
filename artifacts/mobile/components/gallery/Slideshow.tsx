@@ -3,6 +3,7 @@ import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View, useWin
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import type { GalleryItem } from '@/data/gallery';
@@ -23,6 +24,7 @@ type Props = {
 
 export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen, isViewerOpen }: Props) {
   const { height: viewportHeight } = useWindowDimensions();
+  const { appForeground } = useAdaptivePerformance();
   const total = items.length;
   const compact = viewportHeight < 820;
   const containPortraits = width < 480;
@@ -87,7 +89,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen,
   }, [index, progress]);
 
   useEffect(() => {
-    if (!playing || !focused || isViewerOpen || total < 2 || !imageReady) return;
+    if (!playing || !focused || !appForeground || isViewerOpen || total < 2 || !imageReady) return;
     const start = progressValue.current >= 1 ? 0 : progressValue.current;
     progress.setValue(start);
     const animation = Animated.timing(progress, {
@@ -100,7 +102,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen,
       if (finished) goTo(index + 1);
     });
     return () => animation.stop();
-  }, [playing, focused, isViewerOpen, imageReady, index, total, goTo, progress]);
+  }, [playing, focused, appForeground, isViewerOpen, imageReady, index, total, goTo, progress]);
 
   useEffect(() => {
     if (layers.current >= total && total > 0) setLayers({ current: 0, previous: 0 });
