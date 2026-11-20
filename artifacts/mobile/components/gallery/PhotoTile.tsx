@@ -12,6 +12,7 @@ type PhotoTileProps = {
   liked: boolean;
   radius?: number;
   compact?: boolean;
+  containPortraits?: boolean;
   onOpen: () => void;
   onToggleLike: () => void;
 };
@@ -24,6 +25,7 @@ export default function PhotoTile({
   liked,
   radius = 24,
   compact = false,
+  containPortraits = false,
   onOpen,
   onToggleLike,
 }: PhotoTileProps) {
@@ -38,7 +40,7 @@ export default function PhotoTile({
         accessibilityRole="button"
         accessibilityLabel={`Open ${item.title}`}
       >
-        <Photo item={item} />
+        <Photo item={item} containPortraits={containPortraits} />
         <LinearGradient
           pointerEvents="none"
           colors={['rgba(10,2,20,0)', 'rgba(10,2,20,0)', 'rgba(10,2,20,0.55)']}
