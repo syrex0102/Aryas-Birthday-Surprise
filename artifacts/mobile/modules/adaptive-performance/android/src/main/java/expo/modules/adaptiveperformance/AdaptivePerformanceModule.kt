@@ -195,9 +195,9 @@ class AdaptivePerformanceModule : Module() {
       requestTargetFps(targetFps)
     }.runOnQueue(Queues.MAIN)
 
-    OnActivityEntersForeground { activity ->
+    OnActivityEntersForeground {
       activityForeground = true
-      if (monitoringRequested) attachMonitoring(activity)
+      if (monitoringRequested) appContext.currentActivity?.let(::attachMonitoring)
     }
 
     OnActivityEntersBackground {
