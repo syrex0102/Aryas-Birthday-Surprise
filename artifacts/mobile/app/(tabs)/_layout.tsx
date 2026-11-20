@@ -46,27 +46,38 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
 
     const focused = state.index === index;
     const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-    if (focused) return;
     if (event.defaultPrevented) {
+      requestedIndex.current = state.index;
+      selectedIndex.value = state.index;
       indicatorPosition.value = withSpring(state.index, TAB_SPRING);
       return;
     }
+    if (requestedIndex.current === index || focused) return;
 
     requestedIndex.current = index;
+    selectedIndex.value = index;
     indicatorPosition.value = withSpring(index, TAB_SPRING);
     if (Platform.OS !== 'web') void Haptics.selectionAsync().catch(() => undefined);
     navigation.navigate(route.name, route.params);
-  }, [indicatorPosition, navigation, state.index, state.routes]);
+  }, [indicatorPosition, navigation, selectedIndex, state.index, state.routes]);
 
   const dragInProgress = useRef(false);
+  const dragResetFrame = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (dragResetFrame.current !== null) cancelAnimationFrame(dragResetFrame.current);
+  }, []);
   const markDragInProgress = useCallback(() => {
+    if (dragResetFrame.current !== null) cancelAnimationFrame(dragResetFrame.current);
+    dragResetFrame.current = null;
     dragInProgress.current = true;
   }, []);
   const completeDrag = useCallback((index: number, shouldSelect: boolean) => {
     if (shouldSelect) selectTab(index);
-    setTimeout(() => {
+    if (dragResetFrame.current !== null) cancelAnimationFrame(dragResetFrame.current);
+    dragResetFrame.current = requestAnimationFrame(() => {
       dragInProgress.current = false;
-    }, 120);
+      dragResetFrame.current = null;
+    });
   }, [selectTab]);
   const onTabPress = useCallback((index: number) => {
     if (dragInProgress.current) return;
@@ -172,10 +183,8 @@ export default function TabLayout() {
         screenOptions={{
           headerShown: false,
           sceneStyle: { backgroundColor: 'transparent' },
-          // Scenes are transparent so the backdrop shows through; on web the
-          // inactive ones would otherwise stay visible stacked under the active tab.
-          animation: 'fade',
-          transitionSpec: { animation: 'timing', config: { duration: 160 } },
+          // Keep tab changes immediate so transparent scenes never cross-fade to a blank backdrop.
+          animation: 'none',
         }}
       >
         <Tabs.Screen
