@@ -21,10 +21,10 @@ const EMOTIONAL_COPY: Record<GalleryViewMode, EmotionalCopy> = {
     accent: 'changes, I choose you.',
     note: 'The pictures move; the feeling that made them never does.',
     lines: [
-      { label: 'ON THE NEXT FRAME', text: 'Each time your face appears, I remember how lucky I am to share this life with you.' },
-      { label: 'WHILE IT PLAYS', text: 'The moment may pass in seconds, but the warmth of your smile stays with me all day.' },
-      { label: 'BEFORE THE NEXT PHOTO', text: 'I would pause the whole world just to hear your laugh once more.' },
-      { label: 'OUR STORY IN MOTION', text: 'Every picture brings me back to the same place: right beside you.' },
+      { label: 'WHEN YOUR SMILE APPEARS', text: 'Every new frame gives my heart another chance to fall in love with the same beautiful soul.' },
+      { label: 'THE MOMENT I REPLAY', text: 'I would pause time right here, just to keep the sound of your laughter close a little longer.' },
+      { label: 'AFTER THE PICTURE FADES', text: 'The screen goes dark, but the warmth you leave in me never does.' },
+      { label: 'OUR STORY, STILL UNFOLDING', text: 'With every memory, I love not only who you are, but the life we are building together.' },
     ],
     letter:
       'I love how a few seconds with you can become a memory I carry all day. These frames may move, but my favorite part of every story is still you. Happy Birthday, my love.',
@@ -35,10 +35,10 @@ const EMOTIONAL_COPY: Record<GalleryViewMode, EmotionalCopy> = {
     accent: 'pieces of us.',
     note: 'Different days, gathered close, all pointing back to my favorite person.',
     lines: [
-      { label: 'THE TINY DETAILS', text: 'I want to remember the smile you make right before you know I am taking a photo.' },
-      { label: 'ALL IN ONE PLACE', text: 'Every frame has its own story, and somehow each one feels like home because you are in it.' },
-      { label: 'MY FAVORITE COLOR', text: 'Even the brightest picture is only beautiful because I get to see you in it.' },
-      { label: 'ORDINARY MAGIC', text: 'The simple moments beside you are the ones I wish I could keep forever.' },
+      { label: 'EVERY LITTLE PIECE', text: 'All these scattered moments make one beautiful truth: my life feels whole with you in it.' },
+      { label: 'THE LAUGHTER BETWEEN', text: 'I remember the giggles just before each photo; those are the moments I hold closest.' },
+      { label: 'A HOME IN EVERY SQUARE', text: 'No matter where we are, when I look at you I see the place my heart belongs.' },
+      { label: 'MOMENTS THAT MADE US', text: 'Each tiny picture holds a piece of my gratitude for getting to love you.' },
     ],
     letter:
       'The best parts of my life are scattered through little moments like these. Thank you for turning ordinary days into keepsakes. Happy Birthday, my love.',
@@ -49,10 +49,10 @@ const EMOTIONAL_COPY: Record<GalleryViewMode, EmotionalCopy> = {
     accent: 'more to love.',
     note: 'A different angle can uncover a detail I never want to forget.',
     lines: [
-      { label: 'EVERY ANGLE', text: 'The more I look, the more I notice all the little things that make you unmistakably you.' },
-      { label: 'THE QUIET MOMENTS', text: 'The calm between our big adventures is where I feel most at home.' },
-      { label: 'YOUR OWN LIGHT', text: 'You never need to try to shine; your kindness does that all on its own.' },
-      { label: 'STILL BECOMING', text: 'I love who you are today, and I will keep cheering for every version of you.' },
+      { label: 'THE WAY YOU LOOK AT ME', text: 'In every candid glance, I find the tenderness that makes the whole world feel gentle.' },
+      { label: 'SMALL THINGS, ALL YOU', text: 'Your quiet kindness, bright laugh, and thoughtful heart are reasons I choose you every day.' },
+      { label: 'BEYOND THE POSE', text: 'The unguarded moments are my favorite because they show the beautiful person I get to love.' },
+      { label: 'MORE TO DISCOVER', text: 'The closer I look, the more reasons I find to admire and cherish every side of you.' },
     ],
     letter:
       'I could spend a lifetime finding new reasons to admire you. Thank you for letting me see every side of your heart, and for making room for me in yours.',
@@ -63,10 +63,10 @@ const EMOTIONAL_COPY: Record<GalleryViewMode, EmotionalCopy> = {
     accent: 'to hold forever.',
     note: 'A few favorite keepsakes for the days you want to feel close to me.',
     lines: [
-      { label: 'TUCKED AWAY', text: 'If I could, I would leave a little reminder of my love in every pocket you own.' },
-      { label: 'WHEN YOU MISS ME', text: 'Let this picture remind you that no matter the distance, I am always on your side.' },
-      { label: 'SAVED FOR A RAINY DAY', text: 'Some days deserve a paper memory and a gentle reminder that you are cherished.' },
-      { label: 'NEVER OUT OF PRINT', text: 'Years from now, I will still choose this moment—and you.' },
+      { label: 'KEEP THIS CLOSE', text: 'When I cannot be right beside you, let this little picture remind you that my heart is.' },
+      { label: 'A NOTE FROM ME', text: 'You are loved on ordinary days, hard days, and every day in between—more than any photo can say.' },
+      { label: 'FOR THE YEARS AHEAD', text: 'I hope we look back at this one day, hand in hand, still grateful we found each other.' },
+      { label: 'A LITTLE PIECE OF FOREVER', text: 'Paper may fade with time, but nothing could wear away the love I have for you.' },
     ],
     letter:
       'Keep these little reminders close, Arya. Whenever you find one, I hope it brings back the warmth of the day and the certainty that you are loved beyond words.',
