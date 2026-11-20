@@ -48,26 +48,36 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
     const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
     if (event.defaultPrevented) {
       requestedIndex.current = state.index;
+      selectedIndex.value = state.index;
       indicatorPosition.value = withSpring(state.index, TAB_SPRING);
       return;
     }
     if (requestedIndex.current === index || focused) return;
 
     requestedIndex.current = index;
+    selectedIndex.value = index;
     indicatorPosition.value = withSpring(index, TAB_SPRING);
     if (Platform.OS !== 'web') void Haptics.selectionAsync().catch(() => undefined);
     navigation.navigate(route.name, route.params);
-  }, [indicatorPosition, navigation, state.index, state.routes]);
+  }, [indicatorPosition, navigation, selectedIndex, state.index, state.routes]);
 
   const dragInProgress = useRef(false);
+  const dragResetFrame = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (dragResetFrame.current !== null) cancelAnimationFrame(dragResetFrame.current);
+  }, []);
   const markDragInProgress = useCallback(() => {
+    if (dragResetFrame.current !== null) cancelAnimationFrame(dragResetFrame.current);
+    dragResetFrame.current = null;
     dragInProgress.current = true;
   }, []);
   const completeDrag = useCallback((index: number, shouldSelect: boolean) => {
     if (shouldSelect) selectTab(index);
-    setTimeout(() => {
+    if (dragResetFrame.current !== null) cancelAnimationFrame(dragResetFrame.current);
+    dragResetFrame.current = requestAnimationFrame(() => {
       dragInProgress.current = false;
-    }, 120);
+      dragResetFrame.current = null;
+    });
   }, [selectTab]);
   const onTabPress = useCallback((index: number) => {
     if (dragInProgress.current) return;
