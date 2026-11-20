@@ -15,6 +15,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useAudioPlayer } from 'expo-audio';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { stopTrackedAnimations as stopAnimationSet } from '@/modules/adaptive-performance/src/animationRegistry';
 
 const BIRTHDAY_PIANO = require('../assets/audio/happy-birthday-piano.wav');
 const CAKE_ARTWORK = require('../assets/images/cartoon-birthday-cake.png');
@@ -331,7 +332,7 @@ function Firework({ progress, x, y, color }: { progress: Animated.Value; x: numb
 
 export default function CakeAnimation({ active = true }: { active?: boolean }) {
   const { width: viewportWidth } = useWindowDimensions();
-  const { animationDurationScale, appForeground, confettiStaggerScale, heartDelayScale } = useAdaptivePerformance();
+  const { animationDurationScale, appForeground, confettiStaggerScale, effectMultiplier, heartDelayScale } = useAdaptivePerformance();
   const stageScale = Math.min(1, (viewportWidth - 24) / STAGE_W);
   const [phase, setPhase] = useState<Phase>('idle');
   const [showSlices, setShowSlices] = useState(false);
@@ -376,14 +377,13 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
     activeAnimations.current.add(animation);
     animation.start((result) => {
       activeAnimations.current.delete(animation);
-      onComplete?.(result);
+      if (mounted.current) onComplete?.(result);
     });
     return animation;
   }, []);
 
   const stopTrackedAnimations = useCallback(() => {
-    activeAnimations.current.forEach((animation) => animation.stop());
-    activeAnimations.current.clear();
+    stopAnimationSet(activeAnimations.current);
   }, []);
   const birthdayPlayer = useAudioPlayer(BIRTHDAY_PIANO);
   birthdayPlayer.loop = false;
@@ -409,28 +409,56 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
     floatLoop.current.start();
   }, [float]);
 
-  useEffect(() => () => {
+  const stopAndReset = useCallback((resetVisualState: boolean) => {
     mounted.current = false;
     timers.current.forEach(clearTimeout);
     timers.current.clear();
+    heartLoops.current.forEach((loop) => loop.stop());
+    heartLoops.current = [];
+    floatLoop.current?.stop();
+    floatLoop.current = null;
     stopTrackedAnimations();
-  }, [stopTrackedAnimations]);
+    void stopBirthdayPiano();
+
+    if (!resetVisualState) return;
+    float.setValue(0);
+    glow.setValue(0);
+    buttonPulse.setValue(0);
+    flickers.forEach((value) => value.setValue(1));
+    flameOuts.forEach((value) => value.setValue(1));
+    smokes.forEach((value) => value.setValue(0));
+    bend.setValue(0);
+    candlesOpacity.setValue(1);
+    wish.setValue(0);
+    knifeX.setValue(STAGE_W + 40);
+    knifeY.setValue(CAKE_TOP - 80);
+    knifeRot.setValue(1);
+    knifeOpacity.setValue(0);
+    gleam.setValue(0);
+    cutA.setValue(0);
+    cutB.setValue(0);
+    separate.setValue(0);
+    slice.setValue(0);
+    flash.setValue(0);
+    ring.setValue(0);
+    fireworks.forEach((value) => value.setValue(0));
+    words.forEach((value) => value.setValue(0));
+    subMessage.setValue(0);
+    buttonOpacity.setValue(1);
+    setParticles([]);
+    setHearts([]);
+    setShowSlices(false);
+    setPhase('idle');
+  }, [bend, buttonOpacity, buttonPulse, candlesOpacity, cutA, cutB, flickers, flameOuts, float, fireworks, flash, gleam, glow, heartLoops, knifeOpacity, knifeRot, knifeX, knifeY, ring, separate, slice, smokes, stopBirthdayPiano, stopTrackedAnimations, subMessage, wish, words]);
 
   useEffect(() => {
-    if (!active) {
-      mounted.current = false;
+    if (!active || !appForeground) {
+      stopAndReset(true);
       return;
     }
     mounted.current = true;
-    return () => {
-      mounted.current = false;
-      timers.current.forEach(clearTimeout);
-      timers.current.clear();
-      heartLoops.current.forEach((loop) => loop.stop());
-      heartLoops.current = [];
-      void stopBirthdayPiano();
-    };
-  }, [active, stopBirthdayPiano]);
+    return () => stopAndReset(false);
+  }, [active, appForeground, stopAndReset]);
 
   useEffect(() => {
     if (!active || !appForeground) return;
@@ -477,7 +505,7 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
   }, []);
 
   const burstConfetti = useCallback(() => {
-    const count = 56;
+    const count = Math.max(18, Math.round(56 * effectMultiplier));
     const next: Particle[] = Array.from({ length: count }, (_, i) => {
       const angle = (i / count) * Math.PI * 2 + Math.random() * 0.3;
       const power = 80 + Math.random() * 120;
@@ -504,13 +532,14 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
         if (finished && mounted.current) setParticles([]);
       },
     );
-  }, [runAnimation, confettiStaggerScale]);
+  }, [effectMultiplier, runAnimation, confettiStaggerScale]);
 
   const startRisingHearts = useCallback(() => {
-    const next: RisingHeart[] = Array.from({ length: 10 }, (_, i) => ({
+    const heartCount = Math.max(4, Math.round(10 * effectMultiplier));
+    const next: RisingHeart[] = Array.from({ length: heartCount }, (_, i) => ({
       id: i,
       progress: new Animated.Value(0),
-      x: (i / 9 - 0.5) * CAKE_W,
+      x: (i / Math.max(heartCount - 1, 1) - 0.5) * CAKE_W,
       sway: 8 + Math.random() * 14,
       size: 14 + Math.random() * 14,
       color: i % 3 === 0 ? '#FFD700' : i % 2 === 0 ? '#FF69B4' : '#FF1493',
@@ -529,7 +558,7 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
       runAnimation(loop);
       return loop;
     });
-  }, [runAnimation, animationDurationScale, heartDelayScale]);
+  }, [runAnimation, animationDurationScale, effectMultiplier, heartDelayScale]);
 
   const celebrate = useCallback(() => {
     haptic('success');
@@ -567,7 +596,7 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
   }, [burstConfetti, ring, fireworks, separate, slice, flash, later, startRisingHearts, words, subMessage, runAnimation]);
 
   const handleCut = useCallback(() => {
-    if (phase !== 'idle') return;
+    if (!active || !appForeground || phase !== 'idle') return;
     setPhase('wishing');
     void playBirthdayPiano();
     haptic('light');
@@ -653,9 +682,10 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
       setPhase('cutting');
     }, 1800);
     later(() => haptic('medium'), 4500);
-  }, [phase, float, buttonOpacity, bend, flameOuts, smokes, knifeY, knifeX, knifeRot, knifeOpacity, wish, candlesOpacity, gleam, cutA, cutB, later, celebrate, playBirthdayPiano, stopBirthdayPiano, runAnimation]);
+  }, [active, appForeground, phase, float, buttonOpacity, bend, flameOuts, smokes, knifeY, knifeX, knifeRot, knifeOpacity, wish, candlesOpacity, gleam, cutA, cutB, later, celebrate, playBirthdayPiano, stopBirthdayPiano, runAnimation]);
 
   const handleReset = useCallback(() => {
+    if (!active || !appForeground) return;
     void stopBirthdayPiano();
     haptic('light');
     heartLoops.current.forEach((l) => l.stop());
@@ -692,7 +722,7 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
         ),
       ]));
     });
-  }, [words, subMessage, slice, separate, cutA, cutB, gleam, bend, ring, smokes, fireworks, knifeX, knifeY, knifeRot, knifeOpacity, flameOuts, startFloat, candlesOpacity, buttonOpacity, stopBirthdayPiano, runAnimation]);
+  }, [active, appForeground, words, subMessage, slice, separate, cutA, cutB, gleam, bend, ring, smokes, fireworks, knifeX, knifeY, knifeRot, knifeOpacity, flameOuts, startFloat, candlesOpacity, buttonOpacity, stopBirthdayPiano, runAnimation]);
 
   const floatY = float.interpolate({ inputRange: [0, 1], outputRange: [0, -7] });
   const knifeRotate = knifeRot.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-40deg', '0deg', '36deg'] });
@@ -748,7 +778,7 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
           ]}
         />
 
-        {SPARKLE_SPOTS.map((spot, i) => (
+        {SPARKLE_SPOTS.slice(0, Math.max(4, Math.round(SPARKLE_SPOTS.length * effectMultiplier))).map((spot, i) => (
           <Sparkle key={i} spot={spot} index={i} active={active && appForeground} />
         ))}
 

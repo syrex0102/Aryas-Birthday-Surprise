@@ -1,198 +1,157 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
+import {
+  AdaptivePerformanceController,
+  DEFAULT_SAMPLE,
+  normalizeSample,
+  fallbackMonitoringStatus,
+  TARGET_FPS,
+  type AdaptiveAnimationProfile,
+  type AdaptivePerformanceSample,
+  type AnimationPerformanceTier,
+  type MonitoringStatus,
+  type TargetFps,
+  type AdaptivePerformanceThresholds,
+} from './controller';
+import { isForegroundAppState, NativeMonitoringSession, type NativeMonitoringBridge } from './monitoringSession';
 
-export type AnimationPerformanceTier = 'low' | 'medium' | 'high';
+export { AdaptivePerformanceController, DEFAULT_PERFORMANCE_THRESHOLDS } from './controller';
+export type {
+  AdaptiveAnimationProfile,
+  AdaptivePerformanceSample,
+  AdaptivePerformanceThresholds,
+  AnimationPerformanceTier,
+  MonitoringStatus,
+  TargetFps,
+  ThermalStatus,
+} from './controller';
 
-export interface AdaptivePerformanceSample {
-  supportedRefreshRates: number[];
-  activeRefreshRate: number;
-  thermalStatus: number;
-  thermalStatusName: string;
-  deviceMemoryMb: number;
-  cpuCores: number;
-  frameRate: number;
-  framesInWindow: number;
-  jankyFrames: number;
-  jankPercent: number;
-  droppedMetricReports: number;
-  averageFrameMs: number;
-  sampleDurationMs: number;
+function loadNativeModule(): NativeMonitoringBridge | null {
+  if (Platform.OS !== 'android') return null;
+  try {
+    return requireOptionalNativeModule<NativeMonitoringBridge>('AdaptivePerformance');
+  } catch {
+    return null;
+  }
 }
 
-export interface AdaptiveAnimationProfile {
-  tier: AnimationPerformanceTier;
-  targetFps: 60 | 90 | 120;
-  animationDurationScale: number;
-  confettiStaggerScale: number;
-  heartDelayScale: number;
-  telemetryAvailable: boolean;
-  appForeground: boolean;
-  sample: AdaptivePerformanceSample;
-}
-
-type NativeAdaptivePerformance = {
-  getSnapshot: () => Promise<AdaptivePerformanceSample>;
-  startMonitoring: () => Promise<void>;
-  stopMonitoring: () => Promise<void>;
-  addListener: (eventName: string, listener: (sample: AdaptivePerformanceSample) => void) => { remove: () => void };
-};
-
-const nativeModule = Platform.OS === 'android'
-  ? requireOptionalNativeModule<NativeAdaptivePerformance>('AdaptivePerformance')
-  : null;
-
-const TARGET_FPS = [60, 90, 120] as const;
-const TIER_NAMES: AnimationPerformanceTier[] = ['low', 'medium', 'high'];
-const DEFAULT_SAMPLE: AdaptivePerformanceSample = {
-  supportedRefreshRates: [],
-  activeRefreshRate: 60,
-  thermalStatus: 0,
-  thermalStatusName: 'unknown',
-  deviceMemoryMb: 0,
-  cpuCores: 0,
-  frameRate: 0,
-  framesInWindow: 0,
-  jankyFrames: 0,
-  jankPercent: 0,
-  droppedMetricReports: 0,
-  averageFrameMs: 0,
-  sampleDurationMs: 0,
-};
-const MIN_SAMPLE_FRAMES = 20;
-const POOR_WINDOWS_TO_DOWNSHIFT = 2;
-const HEALTHY_WINDOWS_TO_UPSHIFT = 8;
-
-function supportsTarget(sample: AdaptivePerformanceSample, targetFps: number): boolean {
-  const tolerance = 3;
-  const selectedModeAvailable = sample.activeRefreshRate >= targetFps - tolerance;
-  const reportedModes = sample.supportedRefreshRates;
-  const supportedModeAvailable = reportedModes.length === 0
-    ? selectedModeAvailable
-    : reportedModes.some((rate) => rate >= targetFps - tolerance);
-  return selectedModeAvailable && supportedModeAvailable;
-}
-
-function capabilityTier(sample: AdaptivePerformanceSample): number {
-  if (supportsTarget(sample, 120) && sample.deviceMemoryMb >= 7_000 && sample.cpuCores >= 8) return 2;
-  if (supportsTarget(sample, 90) && sample.deviceMemoryMb >= 5_500 && sample.cpuCores >= 6) return 1;
-  return 0;
-}
-
-function normalizeSample(sample: AdaptivePerformanceSample): AdaptivePerformanceSample {
-  return { ...DEFAULT_SAMPLE, ...sample };
-}
-
+const nativeModule = loadNativeModule();
 const DEFAULT_PROFILE: AdaptiveAnimationProfile = {
   tier: 'low',
   targetFps: 60,
-  animationDurationScale: 1,
-  confettiStaggerScale: 1,
-  heartDelayScale: 1,
+  animationDurationScale: 1.2,
+  confettiStaggerScale: 1.7,
+  heartDelayScale: 1.5,
+  effectMultiplier: 0.6,
   telemetryAvailable: false,
   appForeground: true,
-  sample: DEFAULT_SAMPLE,
+  sample: { ...DEFAULT_SAMPLE, monitoringStatus: fallbackMonitoringStatus(Platform.OS) },
 };
 
 const AdaptivePerformanceContext = createContext<AdaptiveAnimationProfile>(DEFAULT_PROFILE);
 
-export function AdaptivePerformanceProvider({ children }: { children: React.ReactNode }) {
-  const [sample, setSample] = useState(DEFAULT_SAMPLE);
-  const [tierIndex, setTierIndex] = useState(0);
-  const [telemetryAvailable, setTelemetryAvailable] = useState(false);
-  const [appForeground, setAppForeground] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
-  const currentTier = useRef(0);
-  const poorWindows = useRef(0);
-  const healthyWindows = useRef(0);
+export interface AdaptivePerformanceProviderProps {
+  children: React.ReactNode;
+  thresholds?: Partial<AdaptivePerformanceThresholds>;
+}
 
-  const applySample = useCallback((rawSample: AdaptivePerformanceSample) => {
+export function AdaptivePerformanceProvider({
+  children,
+  thresholds,
+}: AdaptivePerformanceProviderProps) {
+  const [sample, setSample] = useState(() => ({
+    ...DEFAULT_SAMPLE,
+    monitoringStatus: fallbackMonitoringStatus(Platform.OS),
+  }));
+  const [tier, setTier] = useState<AnimationPerformanceTier>('low');
+  const [monitoringStatus, setMonitoringStatus] = useState<MonitoringStatus>(
+    fallbackMonitoringStatus(Platform.OS),
+  );
+  const [appForeground, setAppForeground] = useState(
+    () => isForegroundAppState(AppState.currentState),
+  );
+  const controller = useRef<AdaptivePerformanceController | null>(null);
+  if (!controller.current) {
+    controller.current = new AdaptivePerformanceController(thresholds);
+  }
+  const mounted = useRef(false);
+  const lastRequestedTarget = useRef<TargetFps | null>(null);
+
+  const applySample = useCallback((rawSample: Partial<AdaptivePerformanceSample>) => {
+    if (!mounted.current) return;
     const nextSample = normalizeSample(rawSample);
+    const nextTier = controller.current!.update(nextSample);
     setSample(nextSample);
-    setTelemetryAvailable(true);
+    setTier(nextTier);
+    setMonitoringStatus(nextSample.monitoringStatus);
 
-    const maximumTier = capabilityTier(nextSample);
-    const thermal = nextSample.thermalStatus;
-    const current = currentTier.current;
-    let nextTier = Math.min(current, maximumTier);
-
-    if (thermal >= 3) {
-      nextTier = 0;
-      poorWindows.current = 0;
-      healthyWindows.current = 0;
-    } else if (thermal >= 2) {
-      nextTier = Math.max(0, current - 1);
-      poorWindows.current = 0;
-      healthyWindows.current = 0;
-    } else if (nextSample.framesInWindow >= MIN_SAMPLE_FRAMES) {
-      const currentTarget = TARGET_FPS[current];
-      const poorFrameWindow = nextSample.jankPercent >= 18 || nextSample.frameRate < currentTarget * 0.7;
-      const healthyFrameWindow = nextSample.jankPercent <= 3;
-
-      poorWindows.current = poorFrameWindow ? poorWindows.current + 1 : 0;
-      healthyWindows.current = healthyFrameWindow ? healthyWindows.current + 1 : 0;
-
-      if (poorWindows.current >= POOR_WINDOWS_TO_DOWNSHIFT) {
-        nextTier = Math.max(0, current - 1);
-        poorWindows.current = 0;
-        healthyWindows.current = 0;
-      } else if (current < maximumTier && healthyWindows.current >= HEALTHY_WINDOWS_TO_UPSHIFT) {
-        const candidateTier = Array.from({ length: maximumTier - current }, (_, index) => current + index + 1)
-          .find((tier) => supportsTarget(nextSample, TARGET_FPS[tier]));
-        if (candidateTier !== undefined) {
-          const candidateTarget = TARGET_FPS[candidateTier];
-          const canSustainCandidate = nextSample.frameRate >= candidateTarget * 0.8;
-          if (canSustainCandidate) nextTier = candidateTier;
+    const targetFps = TARGET_FPS[['low', 'medium', 'high'].indexOf(nextTier)];
+    if (
+      lastRequestedTarget.current !== targetFps &&
+      nativeModule &&
+      nextSample.supportedTargets.includes(targetFps)
+    ) {
+      lastRequestedTarget.current = targetFps;
+      void nativeModule.setTargetFps(targetFps).then((result) => {
+        if (mounted.current && !result.accepted) {
+          lastRequestedTarget.current = result.targetFps;
+          setMonitoringStatus((current) =>
+            current === 'supported' ? 'partial' : current,
+          );
         }
-        healthyWindows.current = 0;
-      }
-    } else {
-      healthyWindows.current = 0;
+      }).catch(() => {
+        if (mounted.current) setMonitoringStatus('partial');
+      });
     }
-
-    currentTier.current = nextTier;
-    setTierIndex(nextTier);
   }, []);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      setAppForeground(state === 'active');
+      setAppForeground(isForegroundAppState(state));
     });
     return () => subscription.remove();
   }, []);
 
   useEffect(() => {
-    if (!nativeModule) return;
+    if (!nativeModule) {
+      setMonitoringStatus(fallbackMonitoringStatus(Platform.OS));
+      return;
+    }
 
-    let mounted = true;
-    const subscription = nativeModule.addListener('onPerformanceSample', applySample);
-    void nativeModule.getSnapshot().then((initialSample) => {
-      if (!mounted) return;
-      const normalized = normalizeSample(initialSample);
-      setSample(normalized);
-      setTelemetryAvailable(true);
-      const initialTier = 0;
-      currentTier.current = initialTier;
-      setTierIndex(initialTier);
-    }).catch(() => undefined);
-    void nativeModule.startMonitoring().catch(() => undefined);
+    mounted.current = true;
+    const session = new NativeMonitoringSession(nativeModule);
+    void session.start(applySample, () => {
+      if (!mounted.current) return;
+      setMonitoringStatus('error');
+      setSample({ ...DEFAULT_SAMPLE, monitoringStatus: 'error' });
+      controller.current?.reset();
+      setTier('low');
+    });
 
     return () => {
-      mounted = false;
-      subscription.remove();
-      void nativeModule.stopMonitoring().catch(() => undefined);
+      mounted.current = false;
+      void session.stop();
     };
   }, [applySample]);
 
-  const profile = useMemo<AdaptiveAnimationProfile>(() => ({
-    tier: TIER_NAMES[tierIndex],
-    targetFps: TARGET_FPS[tierIndex],
-    animationDurationScale: telemetryAvailable ? [1.2, 1.1, 1][tierIndex] : 1,
-    confettiStaggerScale: telemetryAvailable ? [2, 1.4, 1][tierIndex] : 1,
-    heartDelayScale: telemetryAvailable ? [1.5, 1.2, 1][tierIndex] : 1,
-    telemetryAvailable,
-    appForeground,
-    sample,
-  }), [appForeground, sample, telemetryAvailable, tierIndex]);
+  const profile = useMemo<AdaptiveAnimationProfile>(() => {
+    const tierIndex = ['low', 'medium', 'high'].indexOf(tier);
+    const profileValues = [
+      { animationDurationScale: 1.2, confettiStaggerScale: 1.7, heartDelayScale: 1.5, effectMultiplier: 0.5 },
+      { animationDurationScale: 1.1, confettiStaggerScale: 1.3, heartDelayScale: 1.2, effectMultiplier: 0.75 },
+      { animationDurationScale: 1, confettiStaggerScale: 1, heartDelayScale: 1, effectMultiplier: 1 },
+    ][tierIndex] ?? { animationDurationScale: 1.2, confettiStaggerScale: 1.7, heartDelayScale: 1.5, effectMultiplier: 0.5 };
+
+    return {
+      ...profileValues,
+      tier,
+      targetFps: TARGET_FPS[Math.max(0, tierIndex)],
+      telemetryAvailable: sample.frameMetricsSupported && monitoringStatus !== 'error',
+      appForeground,
+      sample: { ...sample, monitoringStatus },
+    };
+  }, [appForeground, monitoringStatus, sample, tier]);
 
   return (
     <AdaptivePerformanceContext.Provider value={profile}>

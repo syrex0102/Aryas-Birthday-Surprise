@@ -67,7 +67,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen,
 
   useEffect(() => {
     fade.setValue(0);
-    if (!imageReady) return;
+    if (!focused || !appForeground || !imageReady) return;
 
     const animation = Animated.timing(fade, {
       toValue: 1,
@@ -81,7 +81,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen,
       }
     });
     return () => animation.stop();
-  }, [index, fade, imageReady]);
+  }, [index, fade, focused, appForeground, imageReady]);
 
   useEffect(() => {
     progress.setValue(0);

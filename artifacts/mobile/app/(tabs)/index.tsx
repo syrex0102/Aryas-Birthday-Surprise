@@ -43,7 +43,7 @@ function HomeScreenContent() {
   const { height: screenHeight } = useWindowDimensions();
   const scrollY = useRef(new Animated.Value(0)).current;
   const [isFocused, setIsFocused] = useState(false);
-  const { appForeground } = useAdaptivePerformance();
+  const { appForeground, effectMultiplier } = useAdaptivePerformance();
   const [cakeReady, setCakeReady] = useState(false);
   const [cakeTop, setCakeTop] = useState<number | null>(null);
   const todayLetter = loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length];
@@ -86,7 +86,7 @@ function HomeScreenContent() {
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor="#0D0018" />
-      {isFocused && appForeground && <FloatingHearts count={4} />}
+      {isFocused && appForeground && <FloatingHearts count={Math.max(2, Math.round(4 * effectMultiplier))} />}
 
       <Animated.ScrollView
         style={styles.scroll}
