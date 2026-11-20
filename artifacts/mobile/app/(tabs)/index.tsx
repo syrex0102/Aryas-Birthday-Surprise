@@ -73,13 +73,13 @@ function HomeScreenContent() {
         scrollEventThrottle={16}
       >
         {/* Hero Banner */}
-        <Animated.View style={[styles.heroSection, { opacity: headerOpacity }]}>
+        <Animated.View style={styles.heroSection}>
           <Image source={bannerImage} style={styles.bannerImage} resizeMode="cover" />
           <LinearGradient
             colors={['transparent', 'rgba(13,0,24,0.85)', '#0D0018']}
             style={styles.bannerGradient}
           />
-          <View style={styles.heroTextContainer}>
+          <Animated.View style={[styles.heroTextContainer, { opacity: headerOpacity }]}>
             <View style={styles.heroSmallRow}>
               <AppIcon name="gift" size={14} color="#FFB3D9" />
               <Text style={styles.heroSmall}>A Special Gift for</Text>
@@ -89,7 +89,7 @@ function HomeScreenContent() {
               <Text style={styles.heroWish}>Happy Birthday, My Love</Text>
               <AppIcon name="heart" size={15} color="#FF69B4" />
             </View>
-          </View>
+          </Animated.View>
         </Animated.View>
 
         {/* Music Player */}

@@ -313,7 +313,7 @@ export default function GalleryExperience() {
         )}
 
         <View style={[styles.page, { width: pageWidth }]}>
-          <EmotionalLines width={contentWidth} />
+          <EmotionalLines width={contentWidth} mode={mode} />
         </View>
 
         <View style={[styles.page, styles.closing, { width: pageWidth }]}>

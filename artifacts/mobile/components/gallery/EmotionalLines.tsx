@@ -3,25 +3,84 @@ import { StyleSheet, Text, View } from 'react-native';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import { SERIF, SectionHeading } from '@/components/gallery/shared';
+import type { GalleryViewMode } from './GalleryViewContext';
 
-const LINES = [
-  { label: 'ON BAD DAYS', text: 'When the world feels heavy, I only have to think of your smile, and everything softens.' },
-  { label: 'ON QUIET NIGHTS', text: 'I do not need the stars, Arya. I have looked into your eyes, and found my whole sky.' },
-  { label: 'ON EVERY DAY', text: 'If I could relive one moment forever, it would be any ordinary one that has you in it.' },
-  { label: 'FOR ALWAYS', text: 'These photos hold your face. My heart holds everything else about you.' },
-];
+type EmotionalCopy = {
+  eyebrow: string;
+  title: string;
+  accent: string;
+  note: string;
+  lines: { label: string; text: string }[];
+  letter: string;
+};
 
-export default function EmotionalLines({ width }: { width: number }) {
+const EMOTIONAL_COPY: Record<GalleryViewMode, EmotionalCopy> = {
+  slideshow: {
+    eyebrow: 'BETWEEN EVERY FRAME',
+    title: 'Every time the image',
+    accent: 'changes, I choose you.',
+    note: 'The pictures move; the feeling that made them never does.',
+    lines: [
+      { label: 'ON THE NEXT FRAME', text: 'Each time your face appears, I remember how lucky I am to share this life with you.' },
+      { label: 'WHILE IT PLAYS', text: 'The moment may pass in seconds, but the warmth of your smile stays with me all day.' },
+      { label: 'BEFORE THE NEXT PHOTO', text: 'I would pause the whole world just to hear your laugh once more.' },
+      { label: 'OUR STORY IN MOTION', text: 'Every picture brings me back to the same place: right beside you.' },
+    ],
+    letter:
+      'I love how a few seconds with you can become a memory I carry all day. These frames may move, but my favorite part of every story is still you. Happy Birthday, my love.',
+  },
+  collage: {
+    eyebrow: 'LITTLE NOTES, BIG LOVE',
+    title: 'A thousand little',
+    accent: 'pieces of us.',
+    note: 'Different days, gathered close, all pointing back to my favorite person.',
+    lines: [
+      { label: 'THE TINY DETAILS', text: 'I want to remember the smile you make right before you know I am taking a photo.' },
+      { label: 'ALL IN ONE PLACE', text: 'Every frame has its own story, and somehow each one feels like home because you are in it.' },
+      { label: 'MY FAVORITE COLOR', text: 'Even the brightest picture is only beautiful because I get to see you in it.' },
+      { label: 'ORDINARY MAGIC', text: 'The simple moments beside you are the ones I wish I could keep forever.' },
+    ],
+    letter:
+      'The best parts of my life are scattered through little moments like these. Thank you for turning ordinary days into keepsakes. Happy Birthday, my love.',
+  },
+  masonry: {
+    eyebrow: 'A CLOSER LOOK',
+    title: 'There is always',
+    accent: 'more to love.',
+    note: 'A different angle can uncover a detail I never want to forget.',
+    lines: [
+      { label: 'EVERY ANGLE', text: 'The more I look, the more I notice all the little things that make you unmistakably you.' },
+      { label: 'THE QUIET MOMENTS', text: 'The calm between our big adventures is where I feel most at home.' },
+      { label: 'YOUR OWN LIGHT', text: 'You never need to try to shine; your kindness does that all on its own.' },
+      { label: 'STILL BECOMING', text: 'I love who you are today, and I will keep cheering for every version of you.' },
+    ],
+    letter:
+      'I could spend a lifetime finding new reasons to admire you. Thank you for letting me see every side of your heart, and for making room for me in yours.',
+  },
+  prints: {
+    eyebrow: 'KEPT CLOSE, ALWAYS',
+    title: 'Small memories',
+    accent: 'to hold forever.',
+    note: 'A few favorite keepsakes for the days you want to feel close to me.',
+    lines: [
+      { label: 'TUCKED AWAY', text: 'If I could, I would leave a little reminder of my love in every pocket you own.' },
+      { label: 'WHEN YOU MISS ME', text: 'Let this picture remind you that no matter the distance, I am always on your side.' },
+      { label: 'SAVED FOR A RAINY DAY', text: 'Some days deserve a paper memory and a gentle reminder that you are cherished.' },
+      { label: 'NEVER OUT OF PRINT', text: 'Years from now, I will still choose this moment—and you.' },
+    ],
+    letter:
+      'Keep these little reminders close, Arya. Whenever you find one, I hope it brings back the warmth of the day and the certainty that you are loved beyond words.',
+  },
+};
+
+export default function EmotionalLines({ width, mode }: { width: number; mode: GalleryViewMode }) {
+  const copy = EMOTIONAL_COPY[mode];
+
   return (
     <View style={{ width, gap: 14 }}>
-      <SectionHeading
-        eyebrow="WORDS FROM MY HEART"
-        title="What these pictures"
-        accent="can never say."
-        note="Every frame is her. Every line below is me."
-      />
+      <SectionHeading eyebrow={copy.eyebrow} title={copy.title} accent={copy.accent} note={copy.note} />
 
-      {LINES.map((line, index) => (
+      {copy.lines.map((line, index) => (
         <GlassView
           key={line.label}
           radius={24}
@@ -38,14 +97,8 @@ export default function EmotionalLines({ width }: { width: number }) {
       ))}
 
       <GlassView radius={28} intensity={50} floating tintColor="rgba(255,120,175,0.22)" style={styles.letter}>
-        <Text style={styles.letterTitle}>
-          Dear Arya,
-        </Text>
-        <Text style={styles.letterBody}>
-          Thank you for being the reason I smile without trying. You make ordinary days feel like festivals, and every
-          small moment with you feels like a photograph I never want to lose. Happy Birthday, my love. I will keep
-          choosing you, in every frame, for the rest of my life.
-        </Text>
+        <Text style={styles.letterTitle}>Dear Arya,</Text>
+        <Text style={styles.letterBody}>{copy.letter}</Text>
         <Text style={styles.signature}>FOREVER YOURS, ANUP</Text>
       </GlassView>
     </View>
