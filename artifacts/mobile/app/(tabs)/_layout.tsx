@@ -46,11 +46,12 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
 
     const focused = state.index === index;
     const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-    if (focused) return;
     if (event.defaultPrevented) {
+      requestedIndex.current = state.index;
       indicatorPosition.value = withSpring(state.index, TAB_SPRING);
       return;
     }
+    if (requestedIndex.current === index || focused) return;
 
     requestedIndex.current = index;
     indicatorPosition.value = withSpring(index, TAB_SPRING);
@@ -172,10 +173,8 @@ export default function TabLayout() {
         screenOptions={{
           headerShown: false,
           sceneStyle: { backgroundColor: 'transparent' },
-          // Scenes are transparent so the backdrop shows through; on web the
-          // inactive ones would otherwise stay visible stacked under the active tab.
-          animation: 'fade',
-          transitionSpec: { animation: 'timing', config: { duration: 160 } },
+          // Keep tab changes immediate so transparent scenes never cross-fade to a blank backdrop.
+          animation: 'none',
         }}
       >
         <Tabs.Screen
