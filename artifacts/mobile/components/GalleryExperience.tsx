@@ -62,10 +62,10 @@ const SECTION_COPY: Record<GalleryViewMode, { eyebrow: string; title: string; ac
     note: `Each photo gets ${SLIDE_MS / 1000} full seconds after it appears. Tap it to see the details.`,
   },
   collage: {
-    eyebrow: 'THE PHOTO WALL',
-    title: 'Every moment,',
-    accent: 'side by side.',
-    note: 'Every photo gets its own place. Tap any moment to open it.',
+    eyebrow: 'THE MEMORY BOARD',
+    title: 'A scrapbook',
+    accent: 'of us.',
+    note: 'One favorite frame, with little moments gathered around it.',
   },
   masonry: {
     eyebrow: 'THE WALL',
