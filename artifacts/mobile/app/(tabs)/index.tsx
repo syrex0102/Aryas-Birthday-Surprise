@@ -1,21 +1,25 @@
 import TabScene from '@/components/TabScene';
-import React, { useRef } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
   Image,
   Platform,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import GlassGradient from '@/components/GlassGradient';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import AppIcon from '@/components/AppIcon';
 import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
@@ -36,8 +40,35 @@ function getDayOfYear(date: Date) {
 function HomeScreenContent() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { height: screenHeight } = useWindowDimensions();
   const scrollY = useRef(new Animated.Value(0)).current;
+  const [isFocused, setIsFocused] = useState(false);
+  const { appForeground, effectMultiplier } = useAdaptivePerformance();
+  const [cakeReady, setCakeReady] = useState(false);
+  const [cakeTop, setCakeTop] = useState<number | null>(null);
   const todayLetter = loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length];
+
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true);
+      return () => setIsFocused(false);
+    }, []),
+  );
+
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (cakeReady || cakeTop === null) return;
+    if (event.nativeEvent.contentOffset.y + screenHeight * 1.2 >= cakeTop) {
+      setCakeReady(true);
+    }
+  }, [cakeReady, cakeTop, screenHeight]);
+
+  const scrollHandler = useMemo(
+    () => Animated.event(
+      [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+      { useNativeDriver: Platform.OS !== 'web', listener: handleScroll },
+    ),
+    [handleScroll, scrollY],
+  );
 
   const openLetter = (letterId: number, isSurprise = false) => {
     router.push({
@@ -55,7 +86,7 @@ function HomeScreenContent() {
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor="#0D0018" />
-      <FloatingHearts count={14} />
+      {isFocused && appForeground && <FloatingHearts count={Math.max(2, Math.round(4 * effectMultiplier))} />}
 
       <Animated.ScrollView
         style={styles.scroll}
@@ -67,9 +98,7 @@ function HomeScreenContent() {
           },
         ]}
         showsVerticalScrollIndicator={false}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
-          useNativeDriver: Platform.OS !== 'web',
-        })}
+        onScroll={scrollHandler}
         scrollEventThrottle={16}
       >
         {/* Hero Banner */}
@@ -94,7 +123,7 @@ function HomeScreenContent() {
 
         {/* Music Player */}
         <View style={styles.section}>
-          <MusicPlayer />
+          <MusicPlayer active={isFocused} />
         </View>
 
         {/* Birthday Message */}
@@ -199,14 +228,14 @@ function HomeScreenContent() {
         </View>
 
         {/* Cake Section */}
-        <View style={styles.section}>
+        <View style={styles.section} onLayout={(event) => setCakeTop(event.nativeEvent.layout.y)}>
           <View style={styles.cakeTitleRow}>
             <AppIcon name="gift" size={18} color="#FFD700" />
             <Text style={styles.sectionTitle}>Cut the Birthday Cake!</Text>
             <AppIcon name="gift" size={18} color="#FFD700" />
           </View>
           <Text style={styles.sectionSubtitle}>Tap below to celebrate your special day</Text>
-          <CakeAnimation />
+          {cakeReady && <CakeAnimation active={isFocused} />}
         </View>
 
       </Animated.ScrollView>

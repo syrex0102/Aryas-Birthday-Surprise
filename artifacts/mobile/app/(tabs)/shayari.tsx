@@ -175,6 +175,10 @@ function ShayariScreenContent() {
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
         scrollEventThrottle={16}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        updateCellsBatchingPeriod={50}
+        windowSize={7}
         keyExtractor={(item) => item.id.toString()}
         renderItem={({ item }) => (
           <ShayariCard item={item} onPress={() => handlePress(item)} />

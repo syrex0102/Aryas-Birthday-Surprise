@@ -3,6 +3,7 @@ import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View, useWin
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import type { GalleryItem } from '@/data/gallery';
@@ -18,10 +19,12 @@ type Props = {
   isLiked: (id: number) => boolean;
   onToggleLike: (id: number) => void;
   onOpen: (index: number) => void;
+  isViewerOpen: boolean;
 };
 
-export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen }: Props) {
+export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen, isViewerOpen }: Props) {
   const { height: viewportHeight } = useWindowDimensions();
+  const { appForeground } = useAdaptivePerformance();
   const total = items.length;
   const compact = viewportHeight < 820;
   const containPortraits = width < 480;
@@ -64,17 +67,21 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
 
   useEffect(() => {
     fade.setValue(0);
-    if (!imageReady) return;
+    if (!focused || !appForeground || !imageReady) return;
 
     const animation = Animated.timing(fade, {
       toValue: 1,
       duration: FADE_MS,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: true,
     });
-    animation.start();
+    animation.start(({ finished }) => {
+      if (finished) {
+        setLayers((state) => ({ ...state, previous: state.current }));
+      }
+    });
     return () => animation.stop();
-  }, [index, fade, imageReady]);
+  }, [index, fade, focused, appForeground, imageReady]);
 
   useEffect(() => {
     progress.setValue(0);
@@ -82,20 +89,20 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
   }, [index, progress]);
 
   useEffect(() => {
-    if (!playing || !focused || total < 2 || !imageReady) return;
+    if (!playing || !focused || !appForeground || isViewerOpen || total < 2 || !imageReady) return;
     const start = progressValue.current >= 1 ? 0 : progressValue.current;
     progress.setValue(start);
     const animation = Animated.timing(progress, {
       toValue: 1,
       duration: Math.max(1, SLIDE_MS * (1 - start)),
       easing: Easing.linear,
-      useNativeDriver: false,
+      useNativeDriver: true,
     });
     animation.start(({ finished }) => {
       if (finished) goTo(index + 1);
     });
     return () => animation.stop();
-  }, [playing, focused, imageReady, index, total, goTo, progress]);
+  }, [playing, focused, appForeground, isViewerOpen, imageReady, index, total, goTo, progress]);
 
   useEffect(() => {
     if (layers.current >= total && total > 0) setLayers({ current: 0, previous: 0 });
@@ -175,10 +182,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
               {segment < index && <View style={[styles.segmentFill, { width: '100%' }]} />}
               {segment === index && (
                 <Animated.View
-                  style={[
-                    styles.segmentFill,
-                    { width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) },
-                  ]}
+                  style={[styles.segmentFill, { transform: [{ scaleX: progress }] }]}
                 />
               )}
             </View>
@@ -285,7 +289,8 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
               style={StyleSheet.absoluteFill}
               contentFit="cover"
               contentPosition="top"
-              cachePolicy="memory-disk"
+              cachePolicy="disk"
+              allowDownscaling
               recyclingKey={String(entry.id)}
               accessible={false}
             />
@@ -354,8 +359,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   segmentFill: {
+    width: '100%',
     height: '100%',
     backgroundColor: '#FFFFFF',
+    transformOrigin: 'left center',
   },
   topRow: {
     position: 'absolute',

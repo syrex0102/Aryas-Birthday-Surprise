@@ -49,13 +49,18 @@ export function GlassView({
             } as ViewStyle,
           ]}
         />
-      ) : (
-        <BlurView
-          intensity={intensity}
-          tint="dark"
-          experimentalBlurMethod={Platform.OS === 'android' ? 'dimezisBlurView' : undefined}
-          style={[StyleSheet.absoluteFill, styles.clip, round]}
+      ) : Platform.OS === 'android' ? (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            styles.clip,
+            round,
+            { backgroundColor: 'rgba(20, 4, 34, 0.46)' },
+          ]}
         />
+      ) : (
+        <BlurView intensity={intensity} tint="dark" style={[StyleSheet.absoluteFill, styles.clip, round]} />
       )}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, round, { backgroundColor: tintColor }]} />
       <LinearGradient

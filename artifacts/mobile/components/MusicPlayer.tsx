@@ -1,13 +1,23 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Platform, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import ReanimatedAnimated, {
+  cancelAnimation,
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 import AppIcon from '@/components/AppIcon';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { GlassView } from '@/components/Glass';
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 const MUSIC_FILE = require('../assets/audio/music.m4a');
 
-export default function MusicPlayer() {
+export default function MusicPlayer({ active = true }: { active?: boolean }) {
+  const { animationDurationScale, appForeground } = useAdaptivePerformance();
   const player = useAudioPlayer(MUSIC_FILE, { updateInterval: 300 });
   const status = useAudioPlayerStatus(player);
   const [hasStarted, setHasStarted] = useState(false);
@@ -24,8 +34,8 @@ export default function MusicPlayer() {
         : hasStarted
           ? 'paused'
           : 'idle';
-  const edgeColorSweep = useRef(new Animated.Value(0)).current;
-  const edgePulse = useRef(new Animated.Value(0)).current;
+  const edgeColorProgress = useSharedValue(0);
+  const edgePulse = useSharedValue(0);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const rotateAnim = useRef(new Animated.Value(0)).current;
   const pulseLoop = useRef<Animated.CompositeAnimation | null>(null);
@@ -59,52 +69,63 @@ export default function MusicPlayer() {
   }, [pendingPlayback]);
 
   useEffect(() => {
-    if (isPlaying) {
-      pulseLoop.current = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 1.15, duration: 600, useNativeDriver: USE_NATIVE_DRIVER }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 600, useNativeDriver: USE_NATIVE_DRIVER }),
-        ])
-      );
-      pulseLoop.current.start();
-
-      rotateLoop.current = Animated.loop(
-        Animated.timing(rotateAnim, { toValue: 1, duration: 3000, useNativeDriver: USE_NATIVE_DRIVER })
-      );
-      rotateLoop.current.start();
-    } else {
+    if (!isPlaying || !active || !appForeground) {
       pulseLoop.current?.stop();
       rotateLoop.current?.stop();
-      Animated.timing(pulseAnim, { toValue: 1, duration: 200, useNativeDriver: USE_NATIVE_DRIVER }).start();
+      pulseLoop.current = null;
+      rotateLoop.current = null;
+      const pulseReset = Animated.timing(pulseAnim, { toValue: 1, duration: 200, useNativeDriver: USE_NATIVE_DRIVER });
+      pulseReset.start();
+      return () => pulseReset.stop();
     }
-  }, [isPlaying]);
+
+    const pulse = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.15, duration: 600 * animationDurationScale, useNativeDriver: USE_NATIVE_DRIVER }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 600 * animationDurationScale, useNativeDriver: USE_NATIVE_DRIVER }),
+      ])
+    );
+    const rotate = Animated.loop(
+      Animated.timing(rotateAnim, { toValue: 1, duration: 3000 * animationDurationScale, useNativeDriver: USE_NATIVE_DRIVER })
+    );
+    pulseLoop.current = pulse;
+    rotateLoop.current = rotate;
+    pulse.start();
+    rotate.start();
+
+    return () => {
+      pulse.stop();
+      rotate.stop();
+      if (pulseLoop.current === pulse) pulseLoop.current = null;
+      if (rotateLoop.current === rotate) rotateLoop.current = null;
+    };
+  }, [active, animationDurationScale, appForeground, isPlaying, pulseAnim, rotateAnim]);
 
   useEffect(() => {
-    if (!isPlaying) {
-      edgeColorSweep.stopAnimation();
-      edgePulse.stopAnimation();
-      edgeColorSweep.setValue(0);
-      edgePulse.setValue(0);
+    if (!isPlaying || !active || !appForeground) {
+      cancelAnimation(edgeColorProgress);
+      cancelAnimation(edgePulse);
+      edgeColorProgress.value = 0;
+      edgePulse.value = 0;
       return;
     }
 
-    const colorLoop = Animated.loop(
-      Animated.timing(edgeColorSweep, { toValue: 1, duration: 5600, useNativeDriver: false }),
-    );
-    const glowLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(edgePulse, { toValue: 1, duration: 850, useNativeDriver: USE_NATIVE_DRIVER }),
-        Animated.timing(edgePulse, { toValue: 0, duration: 850, useNativeDriver: USE_NATIVE_DRIVER }),
-      ]),
-    );
-
-    colorLoop.start();
-    glowLoop.start();
+    edgeColorProgress.value = withRepeat(withTiming(1, { duration: 5600 * animationDurationScale }), -1, false);
+    edgePulse.value = withRepeat(withTiming(1, { duration: 850 * animationDurationScale }), -1, true);
     return () => {
-      colorLoop.stop();
-      glowLoop.stop();
+      cancelAnimation(edgeColorProgress);
+      cancelAnimation(edgePulse);
     };
-  }, [edgeColorSweep, edgePulse, isPlaying]);
+  }, [active, animationDurationScale, appForeground, edgeColorProgress, edgePulse, isPlaying]);
+
+  const edgeAnimatedStyle = useAnimatedStyle(() => ({
+    borderColor: interpolateColor(
+      edgeColorProgress.value,
+      [0, 0.25, 0.5, 0.75, 1],
+      ['#FF3FA4', '#FFD166', '#9B6BFF', '#44E5FF', '#FF3FA4'],
+    ),
+    opacity: 0.72 + edgePulse.value * 0.28,
+  }));
 
   const toggleMusic = useCallback(() => {
     if (!status.isLoaded || pendingPlayback !== null) return;
@@ -133,11 +154,6 @@ export default function MusicPlayer() {
     inputRange: [0, 1],
     outputRange: ['0deg', '360deg'],
   });
-  const edgeColor = edgeColorSweep.interpolate({
-    inputRange: [0, 0.25, 0.5, 0.75, 1],
-    outputRange: ['#FF3FA4', '#FFD166', '#9B6BFF', '#44E5FF', '#FF3FA4'],
-  });
-  const edgeGlowOpacity = edgePulse.interpolate({ inputRange: [0, 1], outputRange: [0.72, 1] });
 
   return (
     <View style={[styles.playerShell, isPlaying && styles.playerShellActive]}>
@@ -181,12 +197,9 @@ export default function MusicPlayer() {
       </GlassView>
       {isPlaying && (
         <>
-          <Animated.View
+          <ReanimatedAnimated.View
             pointerEvents="none"
-            style={[
-              styles.glowFrame,
-              { borderColor: edgeColor, opacity: edgeGlowOpacity },
-            ]}
+            style={[styles.glowFrame, edgeAnimatedStyle]}
           />
         </>
       )}

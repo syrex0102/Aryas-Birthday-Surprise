@@ -14,6 +14,8 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useAudioPlayer } from 'expo-audio';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { stopTrackedAnimations as stopAnimationSet } from '@/modules/adaptive-performance/src/animationRegistry';
 
 const BIRTHDAY_PIANO = require('../assets/audio/happy-birthday-piano.wav');
 const CAKE_ARTWORK = require('../assets/images/cartoon-birthday-cake.png');
@@ -263,9 +265,10 @@ function Knife({ gleam }: { gleam: Animated.Value }) {
   );
 }
 
-function Sparkle({ spot, index }: { spot: (typeof SPARKLE_SPOTS)[number]; index: number }) {
+function Sparkle({ spot, index, active }: { spot: (typeof SPARKLE_SPOTS)[number]; index: number; active: boolean }) {
   const twinkle = useRef(new Animated.Value(0)).current;
   useEffect(() => {
+    if (!active) return;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.delay(index * 170),
@@ -275,7 +278,7 @@ function Sparkle({ spot, index }: { spot: (typeof SPARKLE_SPOTS)[number]; index:
     );
     loop.start();
     return () => loop.stop();
-  }, [twinkle, index]);
+  }, [active, twinkle, index]);
   return (
     <Animated.Text
       pointerEvents="none"
@@ -327,8 +330,9 @@ function Firework({ progress, x, y, color }: { progress: Animated.Value; x: numb
   );
 }
 
-export default function CakeAnimation() {
+export default function CakeAnimation({ active = true }: { active?: boolean }) {
   const { width: viewportWidth } = useWindowDimensions();
+  const { animationDurationScale, appForeground, confettiStaggerScale, effectMultiplier, heartDelayScale } = useAdaptivePerformance();
   const stageScale = Math.min(1, (viewportWidth - 24) / STAGE_W);
   const [phase, setPhase] = useState<Phase>('idle');
   const [showSlices, setShowSlices] = useState(false);
@@ -362,8 +366,25 @@ export default function CakeAnimation() {
 
   const floatLoop = useRef<Animated.CompositeAnimation | null>(null);
   const heartLoops = useRef<Animated.CompositeAnimation[]>([]);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const activeAnimations = useRef(new Set<Animated.CompositeAnimation>());
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const mounted = useRef(true);
+
+  const runAnimation = useCallback((
+    animation: Animated.CompositeAnimation,
+    onComplete?: (result: { finished: boolean }) => void,
+  ) => {
+    activeAnimations.current.add(animation);
+    animation.start((result) => {
+      activeAnimations.current.delete(animation);
+      if (mounted.current) onComplete?.(result);
+    });
+    return animation;
+  }, []);
+
+  const stopTrackedAnimations = useCallback(() => {
+    stopAnimationSet(activeAnimations.current);
+  }, []);
   const birthdayPlayer = useAudioPlayer(BIRTHDAY_PIANO);
   birthdayPlayer.loop = false;
   birthdayPlayer.volume = 0.72;
@@ -388,8 +409,59 @@ export default function CakeAnimation() {
     floatLoop.current.start();
   }, [float]);
 
+  const stopAndReset = useCallback((resetVisualState: boolean) => {
+    mounted.current = false;
+    timers.current.forEach(clearTimeout);
+    timers.current.clear();
+    heartLoops.current.forEach((loop) => loop.stop());
+    heartLoops.current = [];
+    floatLoop.current?.stop();
+    floatLoop.current = null;
+    stopTrackedAnimations();
+    void stopBirthdayPiano();
+
+    if (!resetVisualState) return;
+    float.setValue(0);
+    glow.setValue(0);
+    buttonPulse.setValue(0);
+    flickers.forEach((value) => value.setValue(1));
+    flameOuts.forEach((value) => value.setValue(1));
+    smokes.forEach((value) => value.setValue(0));
+    bend.setValue(0);
+    candlesOpacity.setValue(1);
+    wish.setValue(0);
+    knifeX.setValue(STAGE_W + 40);
+    knifeY.setValue(CAKE_TOP - 80);
+    knifeRot.setValue(1);
+    knifeOpacity.setValue(0);
+    gleam.setValue(0);
+    cutA.setValue(0);
+    cutB.setValue(0);
+    separate.setValue(0);
+    slice.setValue(0);
+    flash.setValue(0);
+    ring.setValue(0);
+    fireworks.forEach((value) => value.setValue(0));
+    words.forEach((value) => value.setValue(0));
+    subMessage.setValue(0);
+    buttonOpacity.setValue(1);
+    setParticles([]);
+    setHearts([]);
+    setShowSlices(false);
+    setPhase('idle');
+  }, [bend, buttonOpacity, buttonPulse, candlesOpacity, cutA, cutB, flickers, flameOuts, float, fireworks, flash, gleam, glow, heartLoops, knifeOpacity, knifeRot, knifeX, knifeY, ring, separate, slice, smokes, stopBirthdayPiano, stopTrackedAnimations, subMessage, wish, words]);
+
   useEffect(() => {
+    if (!active || !appForeground) {
+      stopAndReset(true);
+      return;
+    }
     mounted.current = true;
+    return () => stopAndReset(false);
+  }, [active, appForeground, stopAndReset]);
+
+  useEffect(() => {
+    if (!active || !appForeground) return;
     const loops: Animated.CompositeAnimation[] = [
       Animated.loop(
         Animated.sequence([
@@ -415,29 +487,25 @@ export default function CakeAnimation() {
         ),
       ),
     ];
-    loops.forEach((l) => l.start());
+    loops.forEach((loop) => loop.start());
     startFloat();
-    const pendingTimers = timers.current;
     return () => {
-      mounted.current = false;
-      loops.forEach((l) => l.stop());
+      loops.forEach((loop) => loop.stop());
       floatLoop.current?.stop();
-      heartLoops.current.forEach((l) => l.stop());
-      pendingTimers.forEach(clearTimeout);
-      void stopBirthdayPiano();
     };
-  }, [glow, buttonPulse, flickers, startFloat, stopBirthdayPiano]);
+  }, [active, appForeground, glow, buttonPulse, flickers, startFloat]);
 
   const later = useCallback((fn: () => void, ms: number) => {
-    timers.current.push(
-      setTimeout(() => {
-        if (mounted.current) fn();
-      }, ms),
-    );
+    let timer: ReturnType<typeof setTimeout>;
+    timer = setTimeout(() => {
+      timers.current.delete(timer);
+      if (mounted.current) fn();
+    }, ms);
+    timers.current.add(timer);
   }, []);
 
   const burstConfetti = useCallback(() => {
-    const count = 56;
+    const count = Math.max(18, Math.round(56 * effectMultiplier));
     const next: Particle[] = Array.from({ length: count }, (_, i) => {
       const angle = (i / count) * Math.PI * 2 + Math.random() * 0.3;
       const power = 80 + Math.random() * 120;
@@ -455,24 +523,28 @@ export default function CakeAnimation() {
       };
     });
     setParticles(next);
-    Animated.stagger(
-      6,
-      next.map((p) => timing(p.progress, 1, p.duration, Easing.out(Easing.quad))),
-    ).start(({ finished }) => {
-      if (finished && mounted.current) setParticles([]);
-    });
-  }, []);
+    runAnimation(
+      Animated.stagger(
+        Math.max(1, Math.round(6 * confettiStaggerScale)),
+        next.map((p) => timing(p.progress, 1, p.duration, Easing.out(Easing.quad))),
+      ),
+      ({ finished }) => {
+        if (finished && mounted.current) setParticles([]);
+      },
+    );
+  }, [effectMultiplier, runAnimation, confettiStaggerScale]);
 
   const startRisingHearts = useCallback(() => {
-    const next: RisingHeart[] = Array.from({ length: 10 }, (_, i) => ({
+    const heartCount = Math.max(4, Math.round(10 * effectMultiplier));
+    const next: RisingHeart[] = Array.from({ length: heartCount }, (_, i) => ({
       id: i,
       progress: new Animated.Value(0),
-      x: (i / 9 - 0.5) * CAKE_W,
+      x: (i / Math.max(heartCount - 1, 1) - 0.5) * CAKE_W,
       sway: 8 + Math.random() * 14,
       size: 14 + Math.random() * 14,
       color: i % 3 === 0 ? '#FFD700' : i % 2 === 0 ? '#FF69B4' : '#FF1493',
-      duration: 3400 + Math.random() * 1800,
-      delay: i * 340,
+      duration: (3400 + Math.random() * 1800) * animationDurationScale,
+      delay: Math.round(i * 340 * heartDelayScale),
     }));
     setHearts(next);
     heartLoops.current = next.map((h) => {
@@ -483,10 +555,10 @@ export default function CakeAnimation() {
           timing(h.progress, 0, 0),
         ]),
       );
-      loop.start();
+      runAnimation(loop);
       return loop;
     });
-  }, []);
+  }, [runAnimation, animationDurationScale, effectMultiplier, heartDelayScale]);
 
   const celebrate = useCallback(() => {
     haptic('success');
@@ -494,7 +566,7 @@ export default function CakeAnimation() {
     ring.setValue(0);
     fireworks.forEach((f) => f.setValue(0));
 
-    Animated.parallel([
+    runAnimation(Animated.parallel([
       Animated.spring(separate, { toValue: 1, friction: 6, tension: 50, useNativeDriver: USE_NATIVE }),
       Animated.sequence([
         Animated.delay(120),
@@ -508,23 +580,23 @@ export default function CakeAnimation() {
       ...fireworks.map((f, i) =>
         Animated.sequence([Animated.delay(300 + FIREWORKS[i].delay), timing(f, 1, 1300, Easing.out(Easing.cubic))]),
       ),
-    ]).start();
+    ]));
 
     later(() => {
       setPhase('done');
       startRisingHearts();
-      Animated.sequence([
+      runAnimation(Animated.sequence([
         Animated.stagger(
           160,
           words.map((w) => Animated.spring(w, { toValue: 1, friction: 6, tension: 80, useNativeDriver: USE_NATIVE })),
         ),
         timing(subMessage, 1, 600, Easing.out(Easing.cubic)),
-      ]).start();
+      ]));
     }, 650);
-  }, [burstConfetti, ring, fireworks, separate, slice, flash, later, startRisingHearts, words, subMessage]);
+  }, [burstConfetti, ring, fireworks, separate, slice, flash, later, startRisingHearts, words, subMessage, runAnimation]);
 
   const handleCut = useCallback(() => {
-    if (phase !== 'idle') return;
+    if (!active || !appForeground || phase !== 'idle') return;
     setPhase('wishing');
     void playBirthdayPiano();
     haptic('light');
@@ -540,18 +612,18 @@ export default function CakeAnimation() {
         cutB.setValue(1);
       }
       setShowSlices(true);
-      Animated.parallel([
+      runAnimation(Animated.parallel([
         timing(knifeX, STAGE_W + 60, 700, Easing.in(Easing.cubic)),
         timing(knifeY, CAKE_TOP - 140, 700, Easing.in(Easing.cubic)),
         timing(knifeRot, -1, 700, Easing.in(Easing.cubic)),
         timing(knifeOpacity, 0, 700, Easing.in(Easing.quad)),
-      ]).start();
+      ]));
       celebrate();
     };
 
     floatLoop.current?.stop();
-    timing(float, 0, 400).start();
-    timing(buttonOpacity, 0, 300).start();
+    runAnimation(timing(float, 0, 400));
+    runAnimation(timing(buttonOpacity, 0, 300));
 
     const blowOut = Animated.parallel([
       timing(bend, 1, 420, Easing.out(Easing.quad)),
@@ -597,7 +669,7 @@ export default function CakeAnimation() {
       knifeCut(cutB, -0.06),
       Animated.delay(180),
     ]);
-    cutSequence.start(({ finished }) => {
+    runAnimation(cutSequence, ({ finished }) => {
       finishCut(!finished);
     });
     later(() => {
@@ -610,16 +682,17 @@ export default function CakeAnimation() {
       setPhase('cutting');
     }, 1800);
     later(() => haptic('medium'), 4500);
-  }, [phase, float, buttonOpacity, bend, flameOuts, smokes, knifeY, knifeX, knifeRot, knifeOpacity, wish, candlesOpacity, gleam, cutA, cutB, later, celebrate, playBirthdayPiano, stopBirthdayPiano]);
+  }, [active, appForeground, phase, float, buttonOpacity, bend, flameOuts, smokes, knifeY, knifeX, knifeRot, knifeOpacity, wish, candlesOpacity, gleam, cutA, cutB, later, celebrate, playBirthdayPiano, stopBirthdayPiano, runAnimation]);
 
   const handleReset = useCallback(() => {
+    if (!active || !appForeground) return;
     void stopBirthdayPiano();
     haptic('light');
     heartLoops.current.forEach((l) => l.stop());
     heartLoops.current = [];
     setHearts([]);
     setParticles([]);
-    Animated.parallel([
+    runAnimation(Animated.parallel([
       ...words.map((w) => timing(w, 0, 250)),
       timing(subMessage, 0, 250),
       Animated.spring(slice, { toValue: 0, friction: 8, tension: 50, useNativeDriver: USE_NATIVE }),
@@ -629,7 +702,7 @@ export default function CakeAnimation() {
       ]),
       timing(cutA, 0, 400),
       timing(cutB, 0, 400),
-    ]).start(() => {
+    ]), () => {
       if (!mounted.current) return;
       setShowSlices(false);
       [gleam, bend, ring, ...smokes, ...fireworks].forEach((v) => v.setValue(0));
@@ -640,16 +713,16 @@ export default function CakeAnimation() {
       flameOuts.forEach((f) => f.setValue(0));
       setPhase('idle');
       startFloat();
-      Animated.parallel([
+      runAnimation(Animated.parallel([
         timing(candlesOpacity, 1, 450),
         timing(buttonOpacity, 1, 450),
         Animated.stagger(
           140,
           flameOuts.map((f) => Animated.spring(f, { toValue: 1, friction: 4, useNativeDriver: USE_NATIVE })),
         ),
-      ]).start();
+      ]));
     });
-  }, [words, subMessage, slice, separate, cutA, cutB, gleam, bend, ring, smokes, fireworks, knifeX, knifeY, knifeRot, knifeOpacity, flameOuts, startFloat, candlesOpacity, buttonOpacity, stopBirthdayPiano]);
+  }, [active, appForeground, words, subMessage, slice, separate, cutA, cutB, gleam, bend, ring, smokes, fireworks, knifeX, knifeY, knifeRot, knifeOpacity, flameOuts, startFloat, candlesOpacity, buttonOpacity, stopBirthdayPiano, runAnimation]);
 
   const floatY = float.interpolate({ inputRange: [0, 1], outputRange: [0, -7] });
   const knifeRotate = knifeRot.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-40deg', '0deg', '36deg'] });
@@ -705,8 +778,8 @@ export default function CakeAnimation() {
           ]}
         />
 
-        {SPARKLE_SPOTS.map((spot, i) => (
-          <Sparkle key={i} spot={spot} index={i} />
+        {SPARKLE_SPOTS.slice(0, Math.max(4, Math.round(SPARKLE_SPOTS.length * effectMultiplier))).map((spot, i) => (
+          <Sparkle key={i} spot={spot} index={i} active={active && appForeground} />
         ))}
 
         <Animated.View
