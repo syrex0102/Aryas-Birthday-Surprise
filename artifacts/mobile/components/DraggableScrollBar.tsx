@@ -1,6 +1,8 @@
 import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { LinearGradient } from 'expo-linear-gradient';
-import { PanResponder, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 
 export interface DraggableScrollBarHandle {
   setScrollOffset: (offset: number) => void;
@@ -14,16 +16,21 @@ interface DraggableScrollBarProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+const clamp = (value: number, min: number, max: number) => {
+  'worklet';
+  return Math.min(max, Math.max(min, value));
+};
 
-const DraggableScrollBar = forwardRef<DraggableScrollBarHandle, DraggableScrollBarProps>(
+const DraggableScrollBar = forwardRef(
   function DraggableScrollBar(
-    { contentHeight, viewportHeight, onScrollTo, accessibilityLabel, style },
-    ref,
+    { contentHeight, viewportHeight, onScrollTo, accessibilityLabel, style }: DraggableScrollBarProps,
+    ref: React.ForwardedRef<DraggableScrollBarHandle>,
   ) {
     const [trackHeight, setTrackHeight] = useState(0);
-    const [scrollOffset, setScrollOffset] = useState(0);
-    const dragStartTop = useRef(0);
+    const [progress, setProgress] = useState(0);
+    const scrollOffset = useSharedValue(0);
+    const dragStartTop = useSharedValue(0);
+    const lastProgressUpdate = useRef(0);
 
     const maxScroll = Math.max(0, contentHeight - viewportHeight);
     const trackInset = 2;
@@ -32,93 +39,105 @@ const DraggableScrollBar = forwardRef<DraggableScrollBarHandle, DraggableScrollB
       ? Math.min(usableTrackHeight, Math.max(44, (viewportHeight / contentHeight) * usableTrackHeight))
       : 0;
     const thumbTravel = Math.max(0, usableTrackHeight - thumbHeight);
-    const thumbTop = trackInset + (maxScroll > 0 && thumbTravel > 0
-      ? (clamp(scrollOffset, 0, maxScroll) / maxScroll) * thumbTravel
-      : 0);
-    const progress = maxScroll > 0 ? Math.round((clamp(scrollOffset, 0, maxScroll) / maxScroll) * 100) : 0;
 
-    useImperativeHandle(ref, () => ({ setScrollOffset }), []);
+    const syncAccessibilityProgress = useCallback((offset: number) => {
+      const now = Date.now();
+      if (now - lastProgressUpdate.current < 160) return;
+      lastProgressUpdate.current = now;
+      const nextProgress = maxScroll > 0
+        ? Math.round((clamp(offset, 0, maxScroll) / maxScroll) * 100)
+        : 0;
+      setProgress((current) => current === nextProgress ? current : nextProgress);
+    }, [maxScroll]);
 
-    const metricsRef = useRef({ maxScroll, thumbTravel, thumbTop, thumbHeight, trackInset });
-    metricsRef.current = { maxScroll, thumbTravel, thumbTop, thumbHeight, trackInset };
+    const setScrollOffset = useCallback((offset: number) => {
+      const nextOffset = clamp(offset, 0, maxScroll);
+      scrollOffset.value = nextOffset;
+      syncAccessibilityProgress(nextOffset);
+    }, [maxScroll, scrollOffset, syncAccessibilityProgress]);
+
+    useImperativeHandle(ref, () => ({ setScrollOffset }), [setScrollOffset]);
 
     const scrollToThumbPosition = useCallback((top: number) => {
-      const { maxScroll: currentMaxScroll, thumbTravel: currentThumbTravel, trackInset: currentTrackInset } = metricsRef.current;
-      if (currentMaxScroll <= 0 || currentThumbTravel <= 0) return;
+      'worklet';
+      if (maxScroll <= 0 || thumbTravel <= 0) return;
 
-      const nextTop = clamp(top, currentTrackInset, currentTrackInset + currentThumbTravel);
-      const nextOffset = ((nextTop - currentTrackInset) / currentThumbTravel) * currentMaxScroll;
-      setScrollOffset(nextOffset);
-      onScrollTo(nextOffset);
-    }, [onScrollTo]);
+      const nextTop = clamp(top, trackInset, trackInset + thumbTravel);
+      const nextOffset = ((nextTop - trackInset) / thumbTravel) * maxScroll;
+      scrollOffset.value = nextOffset;
+      runOnJS(onScrollTo)(nextOffset);
+    }, [maxScroll, onScrollTo, scrollOffset, thumbTravel, trackInset]);
 
-    const panResponder = useMemo(
-      () => PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: (event, gesture) => {
-          const {
-            thumbTop: currentThumbTop,
-            thumbHeight: currentThumbHeight,
-            thumbTravel: currentThumbTravel,
-            trackInset: currentTrackInset,
-          } = metricsRef.current;
-          const pointerTop = event.nativeEvent.locationY;
-          const isHandle = pointerTop >= currentThumbTop && pointerTop <= currentThumbTop + currentThumbHeight;
-          const startTop = isHandle ? currentThumbTop : pointerTop - currentThumbHeight / 2;
-          dragStartTop.current = clamp(startTop, currentTrackInset, currentTrackInset + currentThumbTravel);
-          if (!isHandle) scrollToThumbPosition(dragStartTop.current);
-        },
-        onPanResponderMove: (_, gesture) => {
-          scrollToThumbPosition(dragStartTop.current + gesture.dy);
-        },
-        onPanResponderRelease: (_, gesture) => {
-          scrollToThumbPosition(dragStartTop.current + gesture.dy);
-        },
-      }),
-      [scrollToThumbPosition],
+    const panGesture = useMemo(
+      () => Gesture.Pan()
+        .minDistance(0)
+        .onStart((event) => {
+          const currentThumbTop = trackInset + (maxScroll > 0 && thumbTravel > 0
+            ? (clamp(scrollOffset.value, 0, maxScroll) / maxScroll) * thumbTravel
+            : 0);
+          const pointerTop = event.y;
+          const isHandle = pointerTop >= currentThumbTop && pointerTop <= currentThumbTop + thumbHeight;
+          const startTop = isHandle ? currentThumbTop : pointerTop - thumbHeight / 2;
+          dragStartTop.value = clamp(startTop, trackInset, trackInset + thumbTravel);
+          if (!isHandle) scrollToThumbPosition(dragStartTop.value);
+        })
+        .onUpdate((event) => {
+          scrollToThumbPosition(dragStartTop.value + event.translationY);
+        }),
+      [dragStartTop, maxScroll, scrollOffset, scrollToThumbPosition, thumbHeight, thumbTravel, trackInset],
     );
+
+    const thumbAnimatedStyle = useAnimatedStyle(() => {
+      const offset = maxScroll > 0 && thumbTravel > 0
+        ? (clamp(scrollOffset.value, 0, maxScroll) / maxScroll) * thumbTravel
+        : 0;
+      return { transform: [{ translateY: offset }] };
+    }, [maxScroll, thumbTravel]);
+
+    const handleTrackLayout = useCallback((event: LayoutChangeEvent) => {
+      setTrackHeight(event.nativeEvent.layout.height);
+    }, []);
 
     if (contentHeight <= viewportHeight + 1) return null;
 
     return (
       <View pointerEvents="box-none" style={[styles.container, style]}>
-        <View
-          {...panResponder.panHandlers}
-          accessible={false}
-          onLayout={(event) => setTrackHeight(event.nativeEvent.layout.height)}
-          style={styles.trackPressable}
-        >
-          <View pointerEvents="none" style={styles.track} />
-          {trackHeight > 0 && (
-            <View
-              accessibilityRole="adjustable"
-              accessibilityLabel={accessibilityLabel}
-              accessibilityHint="Tap the track to jump or drag the handle to move through the list."
-              accessibilityValue={{ min: 0, max: 100, now: progress }}
-              accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-              onAccessibilityAction={(event) => {
-                const delta = Math.max(80, viewportHeight * 0.8);
-                const nextOffset = event.nativeEvent.actionName === 'increment'
-                  ? Math.min(maxScroll, scrollOffset + delta)
-                  : Math.max(0, scrollOffset - delta);
-                setScrollOffset(nextOffset);
-                onScrollTo(nextOffset);
-              }}
-              pointerEvents="none"
-              style={[styles.thumb, { height: thumbHeight, top: thumbTop }]}
-            >
-              <LinearGradient
-                colors={['rgba(255,255,255,0.62)', 'rgba(255,182,217,0.22)', 'rgba(255,255,255,0.34)']}
-                start={{ x: 0.15, y: 0 }}
-                end={{ x: 0.85, y: 1 }}
-                style={StyleSheet.absoluteFillObject}
-              />
-              <View pointerEvents="none" style={styles.thumbHighlight} />
-            </View>
-          )}
-        </View>
+        <GestureDetector gesture={panGesture}>
+          <Animated.View
+            accessible={false}
+            onLayout={handleTrackLayout}
+            style={styles.trackPressable}
+          >
+            <View pointerEvents="none" style={styles.track} />
+            {trackHeight > 0 && (
+              <Animated.View
+                accessibilityRole="adjustable"
+                accessibilityLabel={accessibilityLabel}
+                accessibilityHint="Tap the track to jump or drag the handle to move through the list."
+                accessibilityValue={{ min: 0, max: 100, now: progress }}
+                accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+                onAccessibilityAction={(event) => {
+                  const delta = Math.max(80, viewportHeight * 0.8);
+                  const nextOffset = event.nativeEvent.actionName === 'increment'
+                    ? Math.min(maxScroll, scrollOffset.value + delta)
+                    : Math.max(0, scrollOffset.value - delta);
+                  setScrollOffset(nextOffset);
+                  onScrollTo(nextOffset);
+                }}
+                pointerEvents="none"
+                style={[styles.thumb, { height: thumbHeight, top: trackInset }, thumbAnimatedStyle]}
+              >
+                <LinearGradient
+                  colors={['rgba(255,255,255,0.62)', 'rgba(255,182,217,0.22)', 'rgba(255,255,255,0.34)']}
+                  start={{ x: 0.15, y: 0 }}
+                  end={{ x: 0.85, y: 1 }}
+                  style={StyleSheet.absoluteFillObject}
+                />
+                <View pointerEvents="none" style={styles.thumbHighlight} />
+              </Animated.View>
+            )}
+          </Animated.View>
+        </GestureDetector>
       </View>
     );
   },

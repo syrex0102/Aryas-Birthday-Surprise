@@ -70,7 +70,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
       toValue: 1,
       duration: FADE_MS,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: true,
     });
     animation.start();
     return () => animation.stop();
@@ -89,7 +89,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
       toValue: 1,
       duration: Math.max(1, SLIDE_MS * (1 - start)),
       easing: Easing.linear,
-      useNativeDriver: false,
+      useNativeDriver: true,
     });
     animation.start(({ finished }) => {
       if (finished) goTo(index + 1);
@@ -175,10 +175,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen 
               {segment < index && <View style={[styles.segmentFill, { width: '100%' }]} />}
               {segment === index && (
                 <Animated.View
-                  style={[
-                    styles.segmentFill,
-                    { width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) },
-                  ]}
+                  style={[styles.segmentFill, { transform: [{ scaleX: progress }] }]}
                 />
               )}
             </View>
@@ -354,8 +351,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   segmentFill: {
+    width: '100%',
     height: '100%',
     backgroundColor: '#FFFFFF',
+    transformOrigin: 'left center',
   },
   topRow: {
     position: 'absolute',

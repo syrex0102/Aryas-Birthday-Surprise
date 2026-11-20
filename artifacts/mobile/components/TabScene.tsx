@@ -1,19 +1,21 @@
 import React, { useCallback, useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { useFocusEffect, useNavigation } from 'expo-router';
 
-// Tab scenes are transparent, so on web the inactive ones would stay visible
-// stacked under the active tab. Hide everything that isn't focused.
+// Transparent tab scenes stack on web; native tab navigators manage visibility themselves.
 export default function TabScene({ children }: { children: React.ReactNode }) {
   const navigation = useNavigation();
   const [focused, setFocused] = useState(() => navigation.isFocused());
 
   useFocusEffect(
     useCallback(() => {
+      if (Platform.OS !== 'web') return;
       setFocused(true);
       return () => setFocused(false);
     }, []),
   );
+
+  if (Platform.OS !== 'web') return <>{children}</>;
 
   return (
     <View
