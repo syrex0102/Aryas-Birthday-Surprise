@@ -29,7 +29,7 @@ export default function RootLayout() {
   useEffect(() => {
     void setAudioModeAsync({
       playsInSilentMode: true,
-      shouldPlayInBackground: true,
+      shouldPlayInBackground: false,
       interruptionMode: 'doNotMix',
     }).catch((error) => console.warn('Audio session could not be configured:', error));
   }, []);
