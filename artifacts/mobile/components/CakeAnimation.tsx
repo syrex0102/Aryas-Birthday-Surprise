@@ -263,9 +263,10 @@ function Knife({ gleam }: { gleam: Animated.Value }) {
   );
 }
 
-function Sparkle({ spot, index }: { spot: (typeof SPARKLE_SPOTS)[number]; index: number }) {
+function Sparkle({ spot, index, active }: { spot: (typeof SPARKLE_SPOTS)[number]; index: number; active: boolean }) {
   const twinkle = useRef(new Animated.Value(0)).current;
   useEffect(() => {
+    if (!active) return;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.delay(index * 170),
@@ -275,7 +276,7 @@ function Sparkle({ spot, index }: { spot: (typeof SPARKLE_SPOTS)[number]; index:
     );
     loop.start();
     return () => loop.stop();
-  }, [twinkle, index]);
+  }, [active, twinkle, index]);
   return (
     <Animated.Text
       pointerEvents="none"
@@ -327,7 +328,7 @@ function Firework({ progress, x, y, color }: { progress: Animated.Value; x: numb
   );
 }
 
-export default function CakeAnimation() {
+export default function CakeAnimation({ active = true }: { active?: boolean }) {
   const { width: viewportWidth } = useWindowDimensions();
   const stageScale = Math.min(1, (viewportWidth - 24) / STAGE_W);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -389,6 +390,10 @@ export default function CakeAnimation() {
   }, [float]);
 
   useEffect(() => {
+    if (!active) {
+      mounted.current = false;
+      return;
+    }
     mounted.current = true;
     const loops: Animated.CompositeAnimation[] = [
       Animated.loop(
@@ -426,7 +431,7 @@ export default function CakeAnimation() {
       pendingTimers.forEach(clearTimeout);
       void stopBirthdayPiano();
     };
-  }, [glow, buttonPulse, flickers, startFloat, stopBirthdayPiano]);
+  }, [active, glow, buttonPulse, flickers, startFloat, stopBirthdayPiano]);
 
   const later = useCallback((fn: () => void, ms: number) => {
     timers.current.push(
@@ -706,7 +711,7 @@ export default function CakeAnimation() {
         />
 
         {SPARKLE_SPOTS.map((spot, i) => (
-          <Sparkle key={i} spot={spot} index={i} />
+          <Sparkle key={i} spot={spot} index={i} active={active} />
         ))}
 
         <Animated.View
