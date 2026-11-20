@@ -13,7 +13,6 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon, { type AppIconName } from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
@@ -89,11 +88,6 @@ export default function GalleryExperience() {
   const [mode, setMode] = useState<ViewMode>('slideshow');
   const [filter, setFilter] = useState<GalleryFilter>('All');
 
-  useFocusEffect(
-    useCallback(() => {
-      setMode('slideshow');
-    }, []),
-  );
   const isShortScreen = screenHeight < 820;
   const [viewer, setViewer] = useState<{ items: GalleryItem[]; index: number } | null>(null);
 
