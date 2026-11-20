@@ -13,6 +13,7 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useGalleryView, type GalleryViewMode } from '@/components/gallery/GalleryViewContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon, { type AppIconName } from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
@@ -32,10 +33,9 @@ import {
   selectionFeedback,
 } from '@/components/gallery/shared';
 
-type ViewMode = 'slideshow' | 'collage' | 'masonry' | 'prints';
 type GalleryFilter = 'All' | GalleryItem['category'] | 'Loved';
 
-const MODES: { value: ViewMode; label: string; icon: AppIconName }[] = [
+const MODES: { value: GalleryViewMode; label: string; icon: AppIconName }[] = [
   { value: 'slideshow', label: 'Slideshow', icon: 'play' },
   { value: 'collage', label: 'Collage', icon: 'grid' },
   { value: 'masonry', label: 'Masonry', icon: 'image' },
@@ -54,7 +54,7 @@ const FILTERS: { value: GalleryFilter; label: string }[] = [
   { value: 'Loved', label: 'Loved' },
 ];
 
-const SECTION_COPY: Record<ViewMode, { eyebrow: string; title: string; accent: string; note: string }> = {
+const SECTION_COPY: Record<GalleryViewMode, { eyebrow: string; title: string; accent: string; note: string }> = {
   slideshow: {
     eyebrow: 'NOW PLAYING',
     title: 'Her story,',
@@ -85,7 +85,7 @@ export default function GalleryExperience() {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isLiked, toggleLike, likedIds } = useLikes();
-  const [mode, setMode] = useState<ViewMode>('slideshow');
+  const { mode, setMode } = useGalleryView();
   const [filter, setFilter] = useState<GalleryFilter>('All');
 
   const isShortScreen = screenHeight < 820;
