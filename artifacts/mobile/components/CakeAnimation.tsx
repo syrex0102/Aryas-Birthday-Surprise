@@ -540,7 +540,6 @@ export default function CakeAnimation() {
         cutB.setValue(1);
       }
       setShowSlices(true);
-      void stopBirthdayPiano();
       Animated.parallel([
         timing(knifeX, STAGE_W + 60, 700, Easing.in(Easing.cubic)),
         timing(knifeY, CAKE_TOP - 140, 700, Easing.in(Easing.cubic)),

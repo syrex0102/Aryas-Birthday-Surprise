@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { LikesProvider } from '@/context/LikesContext';
 import { BookmarksProvider } from '@/context/BookmarksContext';
+import { GalleryViewProvider } from '@/components/gallery/GalleryViewContext';
 import {
   Inter_400Regular,
   Inter_500Medium,
@@ -65,7 +66,9 @@ export default function RootLayout() {
             <LikesProvider>
               <BookmarksProvider>
                 <KeyboardProvider>
-                  <RootLayoutNav />
+                  <GalleryViewProvider>
+                    <RootLayoutNav />
+                  </GalleryViewProvider>
                 </KeyboardProvider>
               </BookmarksProvider>
             </LikesProvider>
