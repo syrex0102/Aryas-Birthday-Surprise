@@ -232,7 +232,18 @@ const styles = StyleSheet.create({
   },
   playerShellActive: {
     borderColor: 'rgba(193, 132, 255, 0.9)',
-    boxShadow: '0 0 12px rgba(180, 104, 255, 0.62), 0 0 26px rgba(255, 20, 147, 0.25)',
+    ...(Platform.OS === 'web'
+      ? {
+          boxShadow: '0 0 12px rgba(180, 104, 255, 0.62), 0 0 26px rgba(255, 20, 147, 0.25)',
+        }
+      : Platform.OS === 'ios'
+        ? {
+            shadowColor: '#B468FF',
+            shadowOffset: { width: 0, height: 0 },
+            shadowOpacity: 0.45,
+            shadowRadius: 10,
+          }
+        : {}),
   },
   glowFrame: {
     position: 'absolute',
@@ -242,8 +253,12 @@ const styles = StyleSheet.create({
     bottom: -2,
     borderWidth: 2,
     borderRadius: 25,
-    boxShadow: '0 0 12px rgba(255, 63, 164, 0.9), 0 0 26px rgba(155, 107, 255, 0.7)',
     zIndex: 4,
+    ...(Platform.OS === 'web'
+      ? {
+          boxShadow: '0 0 12px rgba(255, 63, 164, 0.9), 0 0 26px rgba(155, 107, 255, 0.7)',
+        }
+      : {}),
   } as ViewStyle,
   container: {
     flexDirection: 'row',

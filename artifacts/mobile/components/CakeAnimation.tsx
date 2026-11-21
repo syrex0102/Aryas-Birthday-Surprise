@@ -1272,7 +1272,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 1,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 0 },
-    boxShadow: '0 0 12px rgba(255, 80, 180, 0.95), 0 0 28px rgba(255, 190, 80, 0.8)',
+    ...(Platform.OS === 'web'
+      ? {
+          boxShadow: '0 0 12px rgba(255, 80, 180, 0.95), 0 0 28px rgba(255, 190, 80, 0.8)',
+        }
+      : {}),
     zIndex: 3,
   },
   cutLine: {
@@ -1301,7 +1305,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 1,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 0 },
-    boxShadow: '0 0 12px rgba(255, 214, 89, 1), 0 0 24px rgba(255, 110, 39, 0.9)',
+    ...(Platform.OS === 'web'
+      ? {
+          boxShadow: '0 0 12px rgba(255, 214, 89, 1), 0 0 24px rgba(255, 110, 39, 0.9)',
+        }
+      : {}),
     zIndex: 5,
   },
   knifeWrap: {

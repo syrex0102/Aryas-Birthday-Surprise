@@ -33,7 +33,16 @@ export const GlassView = React.memo(function GlassView({
   const round = { borderRadius: radius };
 
   return (
-    <View style={[round, floating && styles.floating, style, styles.clip, round]}>
+    <View
+      style={[
+        round,
+        Platform.OS === 'android' ? { backgroundColor: 'rgba(24, 6, 40, 0.68)' } : undefined,
+        floating && styles.floating,
+        style,
+        styles.clip,
+        round,
+      ]}
+    >
       {isWeb ? (
         // Applying the backdrop filter on a rounded, clipped layer of its own keeps
         // Chrome on Android from painting the blur as a square behind round glass.
@@ -95,13 +104,16 @@ const styles = StyleSheet.create({
         boxShadow:
           '0 18px 46px rgba(10, 0, 24, 0.65), 0 3px 14px rgba(255, 79, 160, 0.28), inset 0 1px 1.5px rgba(255,255,255,0.60), inset 0 -1px 2px rgba(255,120,195,0.22)',
       } as ViewStyle)
-    : {
-        shadowColor: '#FF69B4',
-        shadowOffset: { width: 0, height: 14 },
-        shadowOpacity: 0.35,
-        shadowRadius: 24,
-        elevation: 14,
-      },
+    : Platform.OS === 'ios'
+      ? {
+          shadowColor: '#FF69B4',
+          shadowOffset: { width: 0, height: 14 },
+          shadowOpacity: 0.35,
+          shadowRadius: 24,
+        }
+      : {
+          elevation: 0,
+        },
   rim: isWeb
     ? ({
         borderWidth: 1.2,

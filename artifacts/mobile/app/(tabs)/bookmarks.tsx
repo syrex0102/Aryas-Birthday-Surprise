@@ -170,7 +170,7 @@ function BookmarksScreenContent() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: 'transparent' }, scrollView: { flex: 1 }, scroll: { paddingHorizontal: 16 },
+  root: { flex: 1, backgroundColor: '#0D0018' }, scrollView: { flex: 1 }, scroll: { paddingHorizontal: 16 },
   header: { alignItems: 'center', paddingVertical: 20 }, titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   titleIcon: { width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(255,20,147,0.16)', alignItems: 'center', justifyContent: 'center' },
   title: { color: '#FFD700', fontSize: 24, fontWeight: '800', letterSpacing: 1 }, count: { minWidth: 28, height: 24, paddingHorizontal: 7, borderRadius: 12, backgroundColor: '#FF1493', alignItems: 'center', justifyContent: 'center' },

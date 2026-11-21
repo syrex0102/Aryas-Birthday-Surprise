@@ -287,11 +287,11 @@ function LettersScreenContent() {
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
         scrollEventThrottle={16}
-        initialNumToRender={10}
-        maxToRenderPerBatch={10}
-        updateCellsBatchingPeriod={25}
-        windowSize={Platform.OS === 'web' ? 7 : 11}
-        removeClippedSubviews={false}
+        initialNumToRender={16}
+        maxToRenderPerBatch={24}
+        updateCellsBatchingPeriod={15}
+        windowSize={Platform.OS === 'web' ? 7 : 17}
+        removeClippedSubviews={Platform.OS === 'android'}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
         columnWrapperStyle={styles.letterRow}
@@ -377,7 +377,7 @@ function LettersScreenContent() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: 'transparent',
+    backgroundColor: '#0D0018',
   },
   list: {
     flex: 1,

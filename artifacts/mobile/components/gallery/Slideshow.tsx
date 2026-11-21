@@ -361,7 +361,18 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     borderRadius: 40,
     backgroundColor: 'rgba(255,70,150,0.38)',
-    boxShadow: '0 25px 70px 18px rgba(255,70,150,0.48)',
+    ...(Platform.OS === 'web'
+      ? {
+          boxShadow: '0 25px 70px 18px rgba(255,70,150,0.48)',
+        }
+      : Platform.OS === 'ios'
+        ? {
+            shadowColor: '#FF4696',
+            shadowOffset: { width: 0, height: 12 },
+            shadowOpacity: 0.35,
+            shadowRadius: 20,
+          }
+        : {}),
   },
   filmstrip: {
     gap: 10,
@@ -386,7 +397,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.5,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
+    elevation: Platform.OS === 'android' ? 0 : 4,
   },
   frame: {
     alignSelf: 'center',
@@ -447,7 +458,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.7)',
-    boxShadow: '0 8px 22px rgba(255,70,150,0.55), inset 0 1px 1px rgba(255,255,255,0.8)',
+    ...(Platform.OS === 'web'
+      ? {
+          boxShadow: '0 8px 22px rgba(255,70,150,0.55), inset 0 1px 1px rgba(255,255,255,0.8)',
+        }
+      : Platform.OS === 'ios'
+        ? {
+            shadowColor: '#FF4696',
+            shadowOffset: { width: 0, height: 4 },
+            shadowOpacity: 0.4,
+            shadowRadius: 8,
+          }
+        : {}),
   },
   playOuterCompact: {
     width: 36,

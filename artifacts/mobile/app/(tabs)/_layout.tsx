@@ -15,8 +15,7 @@ type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tab
 const ACTIVE = '#FF8AB8';
 const INACTIVE = 'rgba(236, 206, 226, 0.62)';
 const BAR_GUTTER = 6;
-const TAB_JELLY_SPRING = { damping: 12, stiffness: 200, mass: 0.6 };
-const TAB_SNAP_SPRING = { damping: 11, stiffness: 220, mass: 0.45 };
+const TAB_SETTLE_SPRING = { damping: 26, stiffness: 320, mass: 0.3 };
 
 function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
@@ -25,7 +24,6 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   const tabWidth = useSharedValue(0);
   const indicatorPosition = useSharedValue(state.index);
   const dragStartPosition = useSharedValue(state.index);
-  const liquidStretch = useSharedValue(1);
   const isDraggingPill = useSharedValue(false);
   const lastHapticTab = useSharedValue(state.index);
   const selectedIndex = useSharedValue(state.index);
@@ -36,7 +34,7 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
     selectedIndex.value = state.index;
     requestedIndex.current = state.index;
     if (!isDraggingRef.current) {
-      indicatorPosition.value = withSpring(state.index, TAB_JELLY_SPRING);
+      indicatorPosition.value = withSpring(state.index, TAB_SETTLE_SPRING);
     }
   }, [indicatorPosition, selectedIndex, state.index]);
 
@@ -54,14 +52,14 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
     if (event.defaultPrevented) {
       requestedIndex.current = state.index;
       selectedIndex.value = state.index;
-      indicatorPosition.value = withSpring(state.index, TAB_JELLY_SPRING);
+      indicatorPosition.value = withSpring(state.index, TAB_SETTLE_SPRING);
       return;
     }
     if (requestedIndex.current === index || focused) return;
 
     requestedIndex.current = index;
     selectedIndex.value = index;
-    indicatorPosition.value = withSpring(index, TAB_JELLY_SPRING);
+    indicatorPosition.value = withSpring(index, TAB_SETTLE_SPRING);
     if (Platform.OS !== 'web') void Haptics.selectionAsync().catch(() => undefined);
     navigation.navigate(route.name, route.params);
   }, [indicatorPosition, navigation, selectedIndex, state.index, state.routes]);
@@ -125,20 +123,10 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
         const width = tabWidth.value;
         if (width <= 0) return;
 
-        // Smooth 1:1 translation tracking from exact grab point with zero jump
+        // Direct 1:1 translation tracking from exact grab point with zero lag
         const rawPos = dragStartPosition.value + event.translationX / width;
-        let clampedPos = rawPos;
-        if (rawPos < 0) {
-          clampedPos = rawPos * 0.35;
-        } else if (rawPos > routeCount - 1) {
-          clampedPos = (routeCount - 1) + (rawPos - (routeCount - 1)) * 0.35;
-        }
+        const clampedPos = Math.max(0, Math.min(routeCount - 1, rawPos));
         indicatorPosition.value = clampedPos;
-
-        // Fluid jelly elasticity: stretch smoothly with velocity
-        const speed = Math.abs(event.velocityX);
-        const stretchAmount = Math.min(speed / 2000, 0.32);
-        liquidStretch.value = withSpring(1 + stretchAmount, { damping: 14, stiffness: 240 });
 
         // Tactile haptic tick when gliding across tab boundaries
         const hoverTab = Math.max(0, Math.min(routeCount - 1, Math.round(clampedPos)));
@@ -152,38 +140,23 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
         const width = tabWidth.value;
         if (width <= 0) return;
 
-        // Momentum flick bonus allows natural fluid swipes to adjacent tabs
-        const velocityBonus = Math.max(-1.1, Math.min(1.1, event.velocityX / 1800));
+        const velocityBonus = Math.max(-0.6, Math.min(0.6, event.velocityX / 2200));
         const nextIndex = Math.max(0, Math.min(routeCount - 1, Math.round(indicatorPosition.value + velocityBonus)));
 
-        // Jelly rebound settling animation
-        liquidStretch.value = withSpring(1, { damping: 10, stiffness: 260, mass: 0.4 });
-        indicatorPosition.value = withSpring(nextIndex, TAB_SNAP_SPRING);
-
+        indicatorPosition.value = withSpring(nextIndex, TAB_SETTLE_SPRING);
         runOnJS(completeDrag)(nextIndex);
       }),
-    [completeDrag, dragStartPosition, indicatorPosition, isDraggingPill, lastHapticTab, liquidStretch, markDragInProgress, routeCount, tabWidth, triggerHapticTick],
+    [completeDrag, dragStartPosition, indicatorPosition, isDraggingPill, lastHapticTab, markDragInProgress, routeCount, tabWidth, triggerHapticTick],
   );
 
   const indicatorStyle = useAnimatedStyle(() => {
     const baseWidth = tabWidth.value;
     if (baseWidth <= 0) return {};
-    const stretch = liquidStretch.value;
-    const isDragging = isDraggingPill.value;
-    const width = baseWidth * stretch;
-
-    // Organic jelly volume preservation:
-    // When width stretches horizontally (stretch > 1), height compresses (squishY < 1)
-    const squishY = Math.max(0.76, 1 - (stretch - 1) * 0.42);
-    // Subtle scale pop while being held like jelly
-    const pressScale = isDragging ? 1.05 : 1;
 
     return {
-      width,
+      width: baseWidth,
       transform: [
-        { translateX: indicatorPosition.value * baseWidth - (width - baseWidth) / 2 },
-        { scaleX: pressScale },
-        { scaleY: squishY * pressScale },
+        { translateX: indicatorPosition.value * baseWidth },
       ],
     };
   });
@@ -362,7 +335,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.42,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 5,
+    elevation: Platform.OS === 'android' ? 0 : 5,
     ...(Platform.OS === 'web'
       ? ({
           boxShadow:

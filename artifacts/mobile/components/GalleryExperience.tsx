@@ -45,8 +45,7 @@ const MODES: { value: GalleryViewMode; label: string; icon: AppIconName }[] = [
 
 const MODE_GUTTER = 5;
 const MODE_GAP = 2;
-const MODE_SPRING = { damping: 12, stiffness: 200, mass: 0.6 };
-const MODE_SNAP_SPRING = { damping: 11, stiffness: 220, mass: 0.45 };
+const MODE_SETTLE_SPRING = { damping: 26, stiffness: 320, mass: 0.3 };
 
 const FILTERS: { value: GalleryFilter; label: string }[] = [
   { value: 'All', label: 'All moments' },
@@ -134,7 +133,6 @@ export default function GalleryExperience() {
   const modeSegmentStep = useSharedValue(0);
   const modePosition = useSharedValue(activeModeIndex);
   const dragStartModePos = useSharedValue(activeModeIndex);
-  const modeStretch = useSharedValue(1);
   const isDraggingModePill = useSharedValue(false);
   const lastHapticMode = useSharedValue(activeModeIndex);
   const selectedModeIndex = useSharedValue(activeModeIndex);
@@ -143,7 +141,7 @@ export default function GalleryExperience() {
   useEffect(() => {
     selectedModeIndex.value = activeModeIndex;
     if (!dragInProgress.current) {
-      modePosition.value = withSpring(activeModeIndex, MODE_SPRING);
+      modePosition.value = withSpring(activeModeIndex, MODE_SETTLE_SPRING);
     }
   }, [activeModeIndex, modePosition, selectedModeIndex]);
 
@@ -196,20 +194,10 @@ export default function GalleryExperience() {
         const step = modeSegmentStep.value;
         if (step <= 0) return;
 
-        // Smooth 1:1 translation tracking from exact grab point with zero initial jump
+        // Direct 1:1 translation tracking from exact grab point with zero lag
         const rawPos = dragStartModePos.value + event.translationX / step;
-        let clampedPos = rawPos;
-        if (rawPos < 0) {
-          clampedPos = rawPos * 0.35;
-        } else if (rawPos > modeCount - 1) {
-          clampedPos = (modeCount - 1) + (rawPos - (modeCount - 1)) * 0.35;
-        }
+        const clampedPos = Math.max(0, Math.min(modeCount - 1, rawPos));
         modePosition.value = clampedPos;
-
-        // Fluid jelly elasticity: stretch smoothly with velocity
-        const speed = Math.abs(event.velocityX);
-        const stretchAmount = Math.min(speed / 2000, 0.32);
-        modeStretch.value = withSpring(1 + stretchAmount, { damping: 14, stiffness: 240 });
 
         const hoverIndex = Math.max(0, Math.min(modeCount - 1, Math.round(clampedPos)));
         if (hoverIndex !== lastHapticMode.value) {
@@ -222,32 +210,23 @@ export default function GalleryExperience() {
         const step = modeSegmentStep.value;
         if (step <= 0) return;
 
-        const velocityBonus = Math.max(-1.1, Math.min(1.1, event.velocityX / 1800));
+        const velocityBonus = Math.max(-0.6, Math.min(0.6, event.velocityX / 2200));
         const nextIndex = Math.max(0, Math.min(modeCount - 1, Math.round(modePosition.value + velocityBonus)));
 
-        modeStretch.value = withSpring(1, { damping: 10, stiffness: 260, mass: 0.4 });
-        modePosition.value = withSpring(nextIndex, MODE_SNAP_SPRING);
+        modePosition.value = withSpring(nextIndex, MODE_SETTLE_SPRING);
         runOnJS(completeModeDrag)(nextIndex);
       }),
-    [completeModeDrag, dragStartModePos, markModeDrag, modeCount, modePosition, modeSegmentStep, modeStretch, triggerModeHaptic, isDraggingModePill, lastHapticMode],
+    [completeModeDrag, dragStartModePos, markModeDrag, modeCount, modePosition, modeSegmentStep, triggerModeHaptic, isDraggingModePill, lastHapticMode],
   );
 
   const modeIndicatorStyle = useAnimatedStyle(() => {
     const baseWidth = modeSegmentWidth.value;
     if (baseWidth <= 0) return {};
-    const stretch = modeStretch.value;
-    const isDragging = isDraggingModePill.value;
-    const width = baseWidth * stretch;
-
-    const squishY = Math.max(0.76, 1 - (stretch - 1) * 0.42);
-    const pressScale = isDragging ? 1.05 : 1;
 
     return {
-      width,
+      width: baseWidth,
       transform: [
-        { translateX: modePosition.value * modeSegmentStep.value - (width - baseWidth) / 2 },
-        { scaleX: pressScale },
-        { scaleY: squishY * pressScale },
+        { translateX: modePosition.value * modeSegmentStep.value },
       ],
     };
   });
@@ -619,7 +598,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.42,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 5,
+    elevation: Platform.OS === 'android' ? 0 : 5,
     ...(Platform.OS === 'web'
       ? ({
           boxShadow:

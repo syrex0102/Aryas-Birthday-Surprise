@@ -426,7 +426,7 @@ function LikedScreenContent() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: 'transparent' },
+  root: { flex: 1, backgroundColor: '#0D0018' },
   scrollView: { flex: 1 },
   scroll: { paddingHorizontal: 16 },
   scrollbar: { top: 88, bottom: 92 },

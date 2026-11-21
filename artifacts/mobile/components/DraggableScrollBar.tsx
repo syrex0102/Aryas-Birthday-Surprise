@@ -84,7 +84,7 @@ const DraggableScrollBar = forwardRef(
     const dispatchScrollJs = useCallback((offset: number) => {
       pendingOffset.current = offset;
       const now = Date.now();
-      if (now - lastDispatchTime.current >= 24) {
+      if (now - lastDispatchTime.current >= 48) {
         lastDispatchTime.current = now;
         onScrollTo(offset);
       } else if (rafId.current === null) {
@@ -141,7 +141,7 @@ const DraggableScrollBar = forwardRef(
         .minDistance(0)
         .onStart((event) => {
           isDragging.value = true;
-          thumbScale.value = withSpring(1.24, { damping: 14, stiffness: 280 });
+          thumbScale.value = 1.12;
           runOnJS(startDragJs)();
 
           const currentThumbTop = trackInset + (maxScroll > 0 && thumbTravel > 0
@@ -160,7 +160,7 @@ const DraggableScrollBar = forwardRef(
         })
         .onFinalize(() => {
           isDragging.value = false;
-          thumbScale.value = withSpring(1, { damping: 16, stiffness: 220 });
+          thumbScale.value = 1;
           const currentOffset = scrollOffset.value;
           runOnJS(endDragJs)(currentOffset);
         }),
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.45,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 1 },
-    elevation: 6,
+    elevation: Platform.OS === 'android' ? 0 : 6,
   },
   thumbHighlight: {
     position: 'absolute',
