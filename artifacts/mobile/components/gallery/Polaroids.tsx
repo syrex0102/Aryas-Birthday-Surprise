@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import AppIcon from '@/components/AppIcon';
 import type { GalleryItem } from '@/data/gallery';
 import { Photo, SERIF, selectionFeedback } from './shared';
@@ -23,6 +23,7 @@ export default function Polaroids({ items, width, isLiked, onToggleLike, onOpen 
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      removeClippedSubviews={Platform.OS === 'android'}
       snapToInterval={cardWidth + 18}
       decelerationRate="fast"
       contentContainerStyle={styles.content}

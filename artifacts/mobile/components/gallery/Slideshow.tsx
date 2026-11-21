@@ -20,30 +20,43 @@ type Props = {
   onToggleLike: (id: number) => void;
   onOpen: (index: number) => void;
   isViewerOpen: boolean;
+  currentSlideIndex?: number;
+  onSlideChange?: (index: number) => void;
 };
 
-export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen, isViewerOpen }: Props) {
+export default function Slideshow({
+  items,
+  width,
+  isLiked,
+  onToggleLike,
+  onOpen,
+  isViewerOpen,
+  currentSlideIndex,
+  onSlideChange,
+}: Props) {
   const { height: viewportHeight } = useWindowDimensions();
   const { appForeground } = useAdaptivePerformance();
   const total = items.length;
   const compact = viewportHeight < 820;
-  const containPortraits = width < 480;
-  const height = Math.min(Math.round(width * 1.05), Math.round(viewportHeight * 0.54), 660);
-  const [layers, setLayers] = useState({ current: 0, previous: 0 });
+  const height = Math.min(Math.round(width * 1.25), Math.round(viewportHeight * 0.62), 560);
+  const [layers, setLayers] = useState({
+    current: currentSlideIndex ?? 0,
+    previous: currentSlideIndex ?? 0,
+  });
   const [playing, setPlaying] = useState(true);
   const [focused, setFocused] = useState(true);
-  const [loadedPhotoId, setLoadedPhotoId] = useState<number | null>(null);
   const fade = useRef(new Animated.Value(1)).current;
   const progress = useRef(new Animated.Value(0)).current;
   const stripRef = useRef<ScrollView>(null);
-  const progressValue = useRef(0);
+  const animStartTime = useRef<number>(Date.now());
+  const animElapsedFraction = useRef<number>(0);
 
+  // Sync if currentSlideIndex from parent changes (e.g. exiting full screen)
   useEffect(() => {
-    const id = progress.addListener(({ value }) => {
-      progressValue.current = value;
-    });
-    return () => progress.removeListener(id);
-  }, [progress]);
+    if (typeof currentSlideIndex === 'number' && currentSlideIndex !== layers.current && currentSlideIndex < total) {
+      setLayers((state) => ({ current: currentSlideIndex, previous: state.current }));
+    }
+  }, [currentSlideIndex, total]);
 
   useFocusEffect(
     useCallback(() => {
@@ -57,17 +70,17 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen,
       if (total === 0) return;
       const wrapped = (next + total) % total;
       setLayers((state) => ({ current: wrapped, previous: state.current }));
+      onSlideChange?.(wrapped);
     },
-    [total],
+    [total, onSlideChange],
   );
 
   const index = Math.min(layers.current, Math.max(total - 1, 0));
   const item = items[index];
-  const imageReady = item ? loadedPhotoId === item.id : false;
 
   useEffect(() => {
     fade.setValue(0);
-    if (!focused || !appForeground || !imageReady) return;
+    if (!focused || !appForeground) return;
 
     const animation = Animated.timing(fade, {
       toValue: 1,
@@ -81,28 +94,36 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen,
       }
     });
     return () => animation.stop();
-  }, [index, fade, focused, appForeground, imageReady]);
+  }, [index, fade, focused, appForeground]);
 
   useEffect(() => {
     progress.setValue(0);
-    progressValue.current = 0;
+    animElapsedFraction.current = 0;
   }, [index, progress]);
 
   useEffect(() => {
-    if (!playing || !focused || !appForeground || isViewerOpen || total < 2 || !imageReady) return;
-    const start = progressValue.current >= 1 ? 0 : progressValue.current;
+    if (!playing || !focused || !appForeground || isViewerOpen || total < 2) return;
+    const start = animElapsedFraction.current >= 1 ? 0 : animElapsedFraction.current;
     progress.setValue(start);
+    animStartTime.current = Date.now() - start * SLIDE_MS;
+    const remaining = Math.max(1, SLIDE_MS * (1 - start));
     const animation = Animated.timing(progress, {
       toValue: 1,
-      duration: Math.max(1, SLIDE_MS * (1 - start)),
+      duration: remaining,
       easing: Easing.linear,
       useNativeDriver: true,
     });
     animation.start(({ finished }) => {
-      if (finished) goTo(index + 1);
+      if (finished) {
+        animElapsedFraction.current = 0;
+        goTo(index + 1);
+      }
     });
-    return () => animation.stop();
-  }, [playing, focused, appForeground, isViewerOpen, imageReady, index, total, goTo, progress]);
+    return () => {
+      animElapsedFraction.current = Math.min(1, Math.max(0, (Date.now() - animStartTime.current) / SLIDE_MS));
+      animation.stop();
+    };
+  }, [playing, focused, appForeground, isViewerOpen, index, total, goTo, progress]);
 
   useEffect(() => {
     if (layers.current >= total && total > 0) setLayers({ current: 0, previous: 0 });
@@ -123,7 +144,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen,
     <View style={[styles.frame, { width, height }]}>
       {previousItem && previousItem.id !== item.id && (
         <View style={StyleSheet.absoluteFill}>
-          <Photo item={previousItem} transition={0} containPortraits={containPortraits} />
+          <Photo item={previousItem} transition={0} containPortraits={false} />
         </View>
       )}
       <Animated.View
@@ -135,7 +156,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen,
               {
                 scale: progress.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [1, containPortraits ? 1 : 1.08],
+                  outputRange: [1, 1.05],
                 }),
               },
             ],
@@ -145,16 +166,14 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen,
         <Photo
           item={item}
           transition={0}
-          containPortraits={containPortraits}
-          onLoad={() => setLoadedPhotoId(item.id)}
-          onError={() => setLoadedPhotoId(item.id)}
+          containPortraits={false}
         />
       </Animated.View>
 
       <LinearGradient
         pointerEvents="none"
-        colors={['rgba(10,2,20,0.55)', 'rgba(10,2,20,0)', 'rgba(10,2,20,0)', 'rgba(10,2,20,0.7)']}
-        locations={[0, 0.2, 0.55, 1]}
+        colors={['rgba(10,2,20,0.45)', 'rgba(10,2,20,0)', 'rgba(10,2,20,0)', 'rgba(10,2,20,0.68)']}
+        locations={[0, 0.16, 0.58, 1]}
         style={StyleSheet.absoluteFill}
       />
 
@@ -214,7 +233,7 @@ export default function Slideshow({ items, width, isLiked, onToggleLike, onOpen,
           </Text>
           <Text
             style={[styles.captionText, compact && styles.captionTextCompact]}
-            numberOfLines={compact ? 1 : 2}
+            numberOfLines={1}
             accessibilityLabel={item.caption}
           >
             {item.caption}
@@ -394,12 +413,12 @@ const styles = StyleSheet.create({
   captionCard: {
     alignSelf: 'stretch',
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 2,
+    paddingVertical: 7,
+    gap: 1,
   },
   captionCardCompact: {
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 5,
     gap: 1,
   },
   captionKicker: {

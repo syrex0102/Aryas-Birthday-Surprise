@@ -47,3 +47,9 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Local logs and staging
+install-log.txt
+artifacts/mobile/assets/_candidates/
+artifacts/mobile/assets/_stage1_originals/
+

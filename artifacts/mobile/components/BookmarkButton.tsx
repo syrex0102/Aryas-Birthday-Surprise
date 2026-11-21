@@ -12,7 +12,7 @@ interface BookmarkButtonProps {
   buttonStyle?: StyleProp<ViewStyle>;
 }
 
-export default function BookmarkButton({
+export default React.memo(function BookmarkButton({
   kind,
   id,
   title,
@@ -44,4 +44,4 @@ export default function BookmarkButton({
       />
     </TouchableOpacity>
   );
-}
+});

@@ -32,7 +32,7 @@ export function isContained(item: GalleryItem, containPortraits = false) {
 }
 
 /** Fills its parent with the photo. Contained art gets a blurred copy behind it. */
-export function Photo({
+export const Photo = React.memo(function Photo({
   item,
   transition = 250,
   onLoad,
@@ -70,12 +70,21 @@ export function Photo({
       <View style={[StyleSheet.absoluteFill, styles.photoBackground]}>
         <Image
           source={item.source}
+          style={[StyleSheet.absoluteFill, { opacity: 0.30 }]}
+          contentFit="cover"
+          blurRadius={Platform.OS === 'android' ? 0 : 28}
+          cachePolicy="disk"
+          priority="low"
+        />
+        <Image
+          source={item.source}
           style={StyleSheet.absoluteFill}
           contentFit="contain"
-          transition={transition}
+          transition={Platform.OS === 'android' ? 100 : transition}
           cachePolicy="disk"
           allowDownscaling
           recyclingKey={String(item.id)}
+          priority="normal"
           accessibilityLabel={item.title}
           onLoad={onLoad}
           onError={handleError}
@@ -90,18 +99,19 @@ export function Photo({
       style={[StyleSheet.absoluteFill, styles.photoBackground]}
       contentFit="cover"
       contentPosition={item.focus ? { top: item.focus, left: '50%' } : 'top'}
-      transition={transition}
+      transition={Platform.OS === 'android' ? 100 : transition}
       cachePolicy="disk"
       allowDownscaling
       recyclingKey={String(item.id)}
+      priority="normal"
       accessibilityLabel={item.title}
       onLoad={onLoad}
       onError={handleError}
     />
   );
-}
+});
 
-export function GlassIconButton({
+export const GlassIconButton = React.memo(function GlassIconButton({
   label,
   onPress,
   children,
@@ -141,9 +151,9 @@ export function GlassIconButton({
       </GlassView>
     </Pressable>
   );
-}
+});
 
-export function HeartButton({
+export const HeartButton = React.memo(function HeartButton({
   liked,
   label,
   onPress,
@@ -167,9 +177,9 @@ export function HeartButton({
       <AppIcon name={liked ? 'heart-filled' : 'heart'} size={Math.round(size * 0.46)} color={liked ? '#FFE3EE' : '#FFEAF3'} />
     </GlassIconButton>
   );
-}
+});
 
-export function SectionHeading({
+export const SectionHeading = React.memo(function SectionHeading({
   eyebrow,
   title,
   accent,
@@ -190,7 +200,7 @@ export function SectionHeading({
       {note ? <Text style={styles.note}>{note}</Text> : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   photoBackground: {

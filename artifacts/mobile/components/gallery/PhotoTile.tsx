@@ -18,7 +18,7 @@ type PhotoTileProps = {
 };
 
 /** A photo with a floating glass heart and a glass title plate. */
-export default function PhotoTile({
+const PhotoTile = React.memo(function PhotoTile({
   item,
   width,
   height,
@@ -62,7 +62,9 @@ export default function PhotoTile({
       </View>
     </View>
   );
-}
+});
+
+export default PhotoTile;
 
 const styles = StyleSheet.create({
   tile: {

@@ -28,7 +28,7 @@ function Glow({ size, rgb, alpha, style }: { size: number; rgb: string; alpha: n
  * Deep plum canvas with soft colour pools. Glass surfaces blur these, which is
  * what gives the whole app its liquid-glass depth.
  */
-export default function AmbientBackdrop() {
+const AmbientBackdrop = React.memo(function AmbientBackdrop() {
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       <LinearGradient
@@ -42,7 +42,9 @@ export default function AmbientBackdrop() {
       <Glow size={360} rgb="255, 190, 80" alpha={0.05} style={{ bottom: 40, right: -140 }} />
     </View>
   );
-}
+});
+
+export default AmbientBackdrop;
 
 const styles = StyleSheet.create({
   glow: {

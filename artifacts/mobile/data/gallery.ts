@@ -84,7 +84,7 @@ export const galleryItems: GalleryItem[] = [
   },
   {
     id: 6,
-    source: require('../assets/images/photo6.png'),
+    source: require('../assets/images/photo6.jpg'),
     title: 'Anup & Arya',
     caption: 'Us, forever. Every chapter of my story has your name written on it.',
     category: 'Together',

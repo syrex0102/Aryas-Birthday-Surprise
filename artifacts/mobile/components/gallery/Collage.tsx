@@ -27,7 +27,16 @@ type FramedTileProps = {
   onToggleLike: () => void;
 };
 
-function FramedTile({ item, index, width, height, featured = false, liked, onOpen, onToggleLike }: FramedTileProps) {
+const FramedTile = React.memo(function FramedTile({
+  item,
+  index,
+  width,
+  height,
+  featured = false,
+  liked,
+  onOpen,
+  onToggleLike,
+}: FramedTileProps) {
   return (
     <View
       style={[
@@ -53,7 +62,7 @@ function FramedTile({ item, index, width, height, featured = false, liked, onOpe
       )}
     </View>
   );
-}
+});
 
 /** A scrapbook-style hero frame followed by an intentionally irregular photo board. */
 export default function Collage({ items, width, isLiked, onToggleLike, onOpen }: LayoutProps) {

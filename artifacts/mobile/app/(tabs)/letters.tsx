@@ -30,11 +30,21 @@ import EnvelopeOpening from '@/components/EnvelopeOpening';
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
 
-function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => void }) {
+const LetterCard = React.memo(function LetterCard({
+  letter,
+  onPress,
+}: {
+  letter: LoveLetter;
+  onPress: (letter: LoveLetter) => void;
+}) {
+  const handlePress = useCallback(() => {
+    onPress(letter);
+  }, [letter, onPress]);
+
   return (
     <TouchableOpacity
       style={styles.card}
-      onPress={onPress}
+      onPress={handlePress}
       activeOpacity={0.85}
     >
       <GlassGradient
@@ -64,7 +74,7 @@ function LetterCard({ letter, onPress }: { letter: LoveLetter; onPress: () => vo
       </GlassGradient>
     </TouchableOpacity>
   );
-}
+});
 
 function LetterModal({
   letter,
@@ -189,10 +199,21 @@ function LettersScreenContent() {
     if (requested) setSelected({ letter: requested, isSurprise: rawSurprise === '1' });
   }, [letterId, surprise]);
 
-  const handlePress = (letter: LoveLetter, isSurprise = false) => {
+  const handlePress = useCallback((letter: LoveLetter, isSurprise = false) => {
     if (Platform.OS !== 'web') Haptics.selectionAsync();
     setSelected({ letter, isSurprise });
-  };
+  }, []);
+
+  const handleCardPress = useCallback((letter: LoveLetter) => {
+    handlePress(letter, false);
+  }, [handlePress]);
+
+  const renderItem = useCallback(({ item: letter }: { item: LoveLetter }) => (
+    <LetterCard
+      letter={letter}
+      onPress={handleCardPress}
+    />
+  ), [handleCardPress]);
 
   const openRandomLetter = () => {
     const pool = filteredLetters.length > 0 ? filteredLetters : loveLetters;
@@ -212,16 +233,12 @@ function LettersScreenContent() {
         initialNumToRender={8}
         maxToRenderPerBatch={8}
         updateCellsBatchingPeriod={50}
-        windowSize={7}
+        windowSize={Platform.OS === 'web' ? 7 : 5}
+        removeClippedSubviews={Platform.OS !== 'web'}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
         columnWrapperStyle={styles.letterRow}
-        renderItem={({ item: letter }) => (
-          <LetterCard
-            letter={letter}
-            onPress={() => handlePress(letter)}
-          />
-        )}
+        renderItem={renderItem}
         contentContainerStyle={[
           styles.scrollContent,
           {

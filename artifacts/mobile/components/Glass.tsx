@@ -22,7 +22,7 @@ const isWeb = Platform.OS === 'web';
  * sheen falling from the top edge, a soft inner glow at the bottom and a
  * bright rim. Children render above all of the glass layers.
  */
-export function GlassView({
+export const GlassView = React.memo(function GlassView({
   children,
   style,
   radius = 24,
@@ -63,30 +63,44 @@ export function GlassView({
         <BlurView intensity={intensity} tint="dark" style={[StyleSheet.absoluteFill, styles.clip, round]} />
       )}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, round, { backgroundColor: tintColor }]} />
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(255,255,255,0.20)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)']}
-        locations={[0, 0.35, 0.6]}
-        style={[StyleSheet.absoluteFill, round]}
-      />
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(255,170,215,0)', 'rgba(255,170,215,0.10)']}
-        locations={[0.6, 1]}
-        style={[StyleSheet.absoluteFill, round]}
-      />
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.rim, round]} />
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.75)', 'rgba(255,255,255,0)']}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
-        style={[styles.topHighlight, { left: radius * 0.5, right: radius * 0.5 }]}
-      />
+      {Platform.OS === 'android' ? (
+        <>
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,0.18)', 'rgba(255,170,215,0.06)', 'transparent']}
+            locations={[0, 0.4, 1]}
+            style={[StyleSheet.absoluteFill, round]}
+          />
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.rim, round]} />
+        </>
+      ) : (
+        <>
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,0.20)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)']}
+            locations={[0, 0.35, 0.6]}
+            style={[StyleSheet.absoluteFill, round]}
+          />
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,170,215,0)', 'rgba(255,170,215,0.10)']}
+            locations={[0.6, 1]}
+            style={[StyleSheet.absoluteFill, round]}
+          />
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.rim, round]} />
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.75)', 'rgba(255,255,255,0)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={[styles.topHighlight, { left: radius * 0.5, right: radius * 0.5 }]}
+          />
+        </>
+      )}
       {children}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   clip: {

@@ -12,7 +12,7 @@ interface LikeButtonProps {
   buttonStyle?: StyleProp<ViewStyle>;
 }
 
-export default function LikeButton({ kind, id, title, iconSize = 16, buttonStyle }: LikeButtonProps) {
+export default React.memo(function LikeButton({ kind, id, title, iconSize = 16, buttonStyle }: LikeButtonProps) {
   const { isLiked, toggleLike } = useLikes();
   const liked = isLiked(kind, id);
 
@@ -37,4 +37,4 @@ export default function LikeButton({ kind, id, title, iconSize = 16, buttonStyle
       />
     </TouchableOpacity>
   );
-}
+});

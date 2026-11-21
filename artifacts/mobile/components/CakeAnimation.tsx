@@ -386,8 +386,15 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
     stopAnimationSet(activeAnimations.current);
   }, []);
   const birthdayPlayer = useAudioPlayer(BIRTHDAY_PIANO);
-  birthdayPlayer.loop = false;
-  birthdayPlayer.volume = 0.72;
+
+  useEffect(() => {
+    try {
+      birthdayPlayer.loop = false;
+      birthdayPlayer.volume = 0.72;
+    } catch {
+      // audio configuration fallback
+    }
+  }, [birthdayPlayer]);
 
   const playBirthdayPiano = useCallback(() => {
     birthdayPlayer.play();

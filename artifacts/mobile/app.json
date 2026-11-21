@@ -18,7 +18,8 @@
     },
     "android": {
       "backgroundColor": "#0D0018",
-      "package": "com.anupmandlik2.aryasbirthday"
+      "package": "com.anupmandlik2.aryasbirthday",
+      "largeHeap": true
     },
     "web": {
       "favicon": "./assets/images/icon.png"

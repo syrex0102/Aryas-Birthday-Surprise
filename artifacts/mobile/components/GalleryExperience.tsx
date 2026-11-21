@@ -90,6 +90,7 @@ export default function GalleryExperience() {
 
   const isShortScreen = screenHeight < 820;
   const [viewer, setViewer] = useState<{ items: GalleryItem[]; index: number } | null>(null);
+  const [slideshowIndex, setSlideshowIndex] = useState(0);
 
   const pageWidth = Math.min(screenWidth, MAX_CONTENT_WIDTH);
   const contentWidth = pageWidth - PAGE_PADDING * 2;
@@ -115,7 +116,16 @@ export default function GalleryExperience() {
 
   const checkLiked = useCallback((id: number) => isLiked('photo', id), [isLiked]);
   const toggle = useCallback((id: number) => toggleLike('photo', id), [toggleLike]);
-  const open = useCallback((index: number) => setViewer({ items, index }), [items]);
+  const open = useCallback((index: number) => {
+    setSlideshowIndex(index);
+    setViewer({ items, index });
+  }, [items]);
+  const closeViewer = useCallback((lastIndex?: number) => {
+    if (typeof lastIndex === 'number') {
+      setSlideshowIndex(lastIndex);
+    }
+    setViewer(null);
+  }, []);
   const modeCount = MODES.length;
   const activeModeIndex = MODES.findIndex((entry) => entry.value === mode);
   const modeSegmentWidth = useSharedValue(0);
@@ -208,6 +218,7 @@ export default function GalleryExperience() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
+        removeClippedSubviews={Platform.OS === 'android'}
         contentContainerStyle={[
           styles.scrollContent,
           {
@@ -302,6 +313,8 @@ export default function GalleryExperience() {
                 onToggleLike={toggle}
                 onOpen={open}
                 isViewerOpen={viewer !== null}
+                currentSlideIndex={slideshowIndex}
+                onSlideChange={setSlideshowIndex}
               />
             )}
             {mode === 'collage' && (
@@ -381,7 +394,7 @@ export default function GalleryExperience() {
           initialIndex={viewer.index}
           isLiked={checkLiked}
           onToggleLike={toggle}
-          onClose={() => setViewer(null)}
+          onClose={closeViewer}
         />
       )}
     </View>

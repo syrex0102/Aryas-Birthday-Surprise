@@ -43,10 +43,20 @@ const CATEGORY_COLORS: Record<string, [string, string]> = {
   default: ['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.05)'],
 };
 
-function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) {
+const ShayariCard = React.memo(function ShayariCard({
+  item,
+  onPress,
+}: {
+  item: Shayari;
+  onPress: (item: Shayari) => void;
+}) {
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
+  const handlePress = useCallback(() => {
+    onPress(item);
+  }, [item, onPress]);
+
   return (
-    <TouchableOpacity onPress={onPress} activeOpacity={0.85} style={styles.card}>
+    <TouchableOpacity onPress={handlePress} activeOpacity={0.85} style={styles.card}>
       <GlassGradient colors={colors} style={styles.cardInner}>
         <View style={styles.cardHeader}>
           <Text style={styles.cardNum}>#{item.id}</Text>
@@ -71,7 +81,7 @@ function ShayariCard({ item, onPress }: { item: Shayari; onPress: () => void }) 
       </GlassGradient>
     </TouchableOpacity>
   );
-}
+});
 
 function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void }) {
   const insets = useSafeAreaInsets();
@@ -160,10 +170,14 @@ function ShayariScreenContent() {
     });
   }, [search, selectedCategory]);
 
-  const handlePress = (item: Shayari) => {
+  const handlePress = useCallback((item: Shayari) => {
     if (Platform.OS !== 'web') Haptics.selectionAsync();
     setSelected(item);
-  };
+  }, []);
+
+  const renderItem = useCallback(({ item }: { item: Shayari }) => (
+    <ShayariCard item={item} onPress={handlePress} />
+  ), [handlePress]);
 
   return (
     <View style={styles.root}>
@@ -178,11 +192,10 @@ function ShayariScreenContent() {
         initialNumToRender={8}
         maxToRenderPerBatch={8}
         updateCellsBatchingPeriod={50}
-        windowSize={7}
+        windowSize={Platform.OS === 'web' ? 7 : 5}
+        removeClippedSubviews={Platform.OS !== 'web'}
         keyExtractor={(item) => item.id.toString()}
-        renderItem={({ item }) => (
-          <ShayariCard item={item} onPress={() => handlePress(item)} />
-        )}
+        renderItem={renderItem}
         contentContainerStyle={[
           styles.listContent,
           {
