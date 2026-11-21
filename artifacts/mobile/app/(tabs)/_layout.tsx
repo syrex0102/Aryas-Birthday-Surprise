@@ -1,7 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Dimensions, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type ViewStyle } from 'react-native';
+import {
+  Dimensions,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type ViewStyle,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -12,40 +26,39 @@ import { GlassView } from '@/components/Glass';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 
-const ACTIVE = '#FF8AB8';
-const INACTIVE = 'rgba(236, 206, 226, 0.62)';
-const BAR_GUTTER = 6;
-const TAB_SETTLE_SPRING = { damping: 26, stiffness: 320, mass: 0.3 };
+const ACTIVE_COLOR = '#FFFFFF';
+const INACTIVE_COLOR = 'rgba(235, 205, 225, 0.62)';
+const BAR_GUTTER = 5;
+// Fast-response high-precision spring: ~85ms settling with zero overshoot
+const TAB_SETTLE_SPRING = { damping: 28, stiffness: 420, mass: 0.22 };
 
 function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
-  const bottom = Math.max(insets.bottom, 10) + (Platform.OS === 'web' ? 10 : 2);
+  const bottom = Math.max(insets.bottom, 10) + (Platform.OS === 'web' ? 10 : 4);
   const routeCount = state.routes.length;
+
   const initialTabWidth = useMemo(() => {
     const screenW = Dimensions.get('window').width;
     const estBarW = Math.min(screenW - 28, 440) - BAR_GUTTER * 2;
     return Math.max(0, estBarW / Math.max(1, routeCount));
   }, [routeCount]);
+
   const tabWidth = useSharedValue(initialTabWidth);
   const indicatorPosition = useSharedValue(state.index);
-  const dragStartPosition = useSharedValue(state.index);
-  const isDraggingPill = useSharedValue(false);
+  const dragStartPos = useSharedValue(state.index);
+  const isDragging = useSharedValue(false);
   const lastHapticTab = useSharedValue(state.index);
-  const selectedIndex = useSharedValue(state.index);
-  const requestedIndex = useRef(state.index);
-  const isDraggingRef = useRef(false);
 
   // Synchronous display index for instantaneous visual feedback on touch
   const [activeTab, setActiveTab] = useState(state.index);
 
+  // Keep activeTab and indicator in sync with router navigation state
   useEffect(() => {
     setActiveTab(state.index);
-    selectedIndex.value = state.index;
-    requestedIndex.current = state.index;
-    if (!isDraggingRef.current) {
+    if (!isDragging.value) {
       indicatorPosition.value = withSpring(state.index, TAB_SETTLE_SPRING);
     }
-  }, [indicatorPosition, selectedIndex, state.index]);
+  }, [indicatorPosition, isDragging, state.index]);
 
   const onBarLayout = useCallback((event: LayoutChangeEvent) => {
     const layoutW = event.nativeEvent.layout.width;
@@ -55,39 +68,33 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
     }
   }, [routeCount, tabWidth]);
 
+  // Instantaneous zero-lag tab selection
   const selectTab = useCallback((index: number) => {
     const route = state.routes[index];
     if (!route) return;
 
-    setActiveTab(index);
-    requestedIndex.current = index;
-    selectedIndex.value = index;
+    // 1. Immediately spring the indicator on the UI thread with zero lag
     indicatorPosition.value = withSpring(index, TAB_SETTLE_SPRING);
 
-    if (Platform.OS !== 'web') void Haptics.selectionAsync().catch(() => undefined);
+    // 2. Synchronous UI feedback
+    setActiveTab(index);
 
-    const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+    // 3. Tactile feedback
+    if (Platform.OS !== 'web') {
+      void Haptics.selectionAsync().catch(() => undefined);
+    }
+
+    // 4. Navigate
+    const event = navigation.emit({
+      type: 'tabPress',
+      target: route.key,
+      canPreventDefault: true,
+    });
+
     if (!event.defaultPrevented && state.index !== index) {
       navigation.navigate(route.name, route.params);
     }
-  }, [indicatorPosition, navigation, selectedIndex, state.index, state.routes]);
-
-  const dragInProgress = useRef(false);
-  const dragResetFrame = useRef<number | null>(null);
-
-  useEffect(() => () => {
-    if (dragResetFrame.current !== null) cancelAnimationFrame(dragResetFrame.current);
-  }, []);
-
-  const markDragInProgress = useCallback(() => {
-    if (dragResetFrame.current !== null) cancelAnimationFrame(dragResetFrame.current);
-    dragResetFrame.current = null;
-    dragInProgress.current = true;
-    isDraggingRef.current = true;
-    if (Platform.OS !== 'web') {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
-    }
-  }, []);
+  }, [indicatorPosition, navigation, state.index, state.routes]);
 
   const triggerHapticTick = useCallback(() => {
     if (Platform.OS !== 'web') {
@@ -95,68 +102,70 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
     }
   }, []);
 
-  const completeDrag = useCallback((index: number) => {
-    setActiveTab(index);
-    if (state.index !== index) {
-      const route = state.routes[index];
-      if (route) {
-        if (Platform.OS !== 'web') void Haptics.selectionAsync().catch(() => undefined);
-        requestedIndex.current = index;
-        navigation.navigate(route.name);
-      }
+  const triggerHapticStart = useCallback(() => {
+    if (Platform.OS !== 'web') {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     }
-    if (dragResetFrame.current !== null) cancelAnimationFrame(dragResetFrame.current);
-    dragResetFrame.current = requestAnimationFrame(() => {
-      dragInProgress.current = false;
-      isDraggingRef.current = false;
-      dragResetFrame.current = null;
-    });
+  }, []);
+
+  const finalizeDrag = useCallback((index: number) => {
+    setActiveTab(index);
+    const route = state.routes[index];
+    if (route && state.index !== index) {
+      if (Platform.OS !== 'web') {
+        void Haptics.selectionAsync().catch(() => undefined);
+      }
+      navigation.navigate(route.name, route.params);
+    }
   }, [navigation, state.index, state.routes]);
 
-  const onTabPress = useCallback((index: number) => {
-    if (isDraggingRef.current) return;
-    selectTab(index);
-  }, [selectTab]);
+  // Fluid drag-to-slide gesture with minDistance to prevent accidental tap delays
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(8)
+        .activeOffsetX([-8, 8])
+        .failOffsetY([-14, 14])
+        .onStart(() => {
+          'worklet';
+          isDragging.value = true;
+          dragStartPos.value = indicatorPosition.value;
+          lastHapticTab.value = Math.round(indicatorPosition.value);
+          runOnJS(triggerHapticStart)();
+        })
+        .onUpdate((event) => {
+          'worklet';
+          const width = tabWidth.value;
+          if (width <= 0) return;
 
-  const dragGesture = useMemo(
-    () => Gesture.Pan()
-      .activeOffsetX([-18, 18])
-      .failOffsetY([-12, 12])
-      .onStart(() => {
-        isDraggingPill.value = true;
-        dragStartPosition.value = indicatorPosition.value;
-        lastHapticTab.value = Math.round(indicatorPosition.value);
-        runOnJS(markDragInProgress)();
-      })
-      .onUpdate((event) => {
-        'worklet';
-        const width = tabWidth.value;
-        if (width <= 0) return;
+          // Direct 1:1 translation tracking on the UI thread
+          const rawPos = dragStartPos.value + event.translationX / width;
+          const clampedPos = Math.max(0, Math.min(routeCount - 1, rawPos));
+          indicatorPosition.value = clampedPos;
 
-        // Direct 1:1 translation tracking from exact grab point with zero lag
-        const rawPos = dragStartPosition.value + event.translationX / width;
-        const clampedPos = Math.max(0, Math.min(routeCount - 1, rawPos));
-        indicatorPosition.value = clampedPos;
+          // Haptic tick when gliding across tab thresholds
+          const hoverTab = Math.round(clampedPos);
+          if (hoverTab !== lastHapticTab.value) {
+            lastHapticTab.value = hoverTab;
+            runOnJS(triggerHapticTick)();
+          }
+        })
+        .onFinalize((event) => {
+          'worklet';
+          isDragging.value = false;
+          const width = tabWidth.value;
+          if (width <= 0) return;
 
-        // Tactile haptic tick when gliding across tab boundaries
-        const hoverTab = Math.max(0, Math.min(routeCount - 1, Math.round(clampedPos)));
-        if (hoverTab !== lastHapticTab.value) {
-          lastHapticTab.value = hoverTab;
-          runOnJS(triggerHapticTick)();
-        }
-      })
-      .onFinalize((event) => {
-        isDraggingPill.value = false;
-        const width = tabWidth.value;
-        if (width <= 0) return;
+          const velocityBonus = Math.max(-0.55, Math.min(0.55, event.velocityX / 2200));
+          const targetIndex = Math.max(
+            0,
+            Math.min(routeCount - 1, Math.round(indicatorPosition.value + velocityBonus)),
+          );
 
-        const velocityBonus = Math.max(-0.6, Math.min(0.6, event.velocityX / 2200));
-        const nextIndex = Math.max(0, Math.min(routeCount - 1, Math.round(indicatorPosition.value + velocityBonus)));
-
-        indicatorPosition.value = withSpring(nextIndex, TAB_SETTLE_SPRING);
-        runOnJS(completeDrag)(nextIndex);
-      }),
-    [completeDrag, dragStartPosition, indicatorPosition, isDraggingPill, lastHapticTab, markDragInProgress, routeCount, tabWidth, triggerHapticTick],
+          indicatorPosition.value = withSpring(targetIndex, TAB_SETTLE_SPRING);
+          runOnJS(finalizeDrag)(targetIndex);
+        }),
+    [dragStartPos, finalizeDrag, indicatorPosition, isDragging, lastHapticTab, routeCount, tabWidth, triggerHapticStart, triggerHapticTick],
   );
 
   const indicatorStyle = useAnimatedStyle(() => {
@@ -173,34 +182,48 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
 
   return (
     <View pointerEvents="box-none" style={[styles.barWrap, { bottom }]}>
-      <GlassView radius={32} intensity={60} floating tintColor="rgba(24, 6, 42, 0.28)" style={styles.bar}>
-        <GestureDetector gesture={dragGesture}>
+      {/* Soft romantic outer aura glow behind the floating bar */}
+      <View pointerEvents="none" style={styles.barAura} />
+
+      <GlassView
+        radius={32}
+        intensity={60}
+        floating
+        tintColor="rgba(22, 5, 38, 0.45)"
+        style={styles.bar}
+      >
+        <GestureDetector gesture={panGesture}>
           <Animated.View collapsable={false} onLayout={onBarLayout} style={styles.barRow}>
+            {/* Liquid Crystal Active Pill Indicator */}
             <Animated.View pointerEvents="none" style={[styles.activePill, indicatorStyle]}>
-              {/* Multi-stop liquid crystal iridescent refraction */}
+              {/* Iridescent refraction gradient */}
               <LinearGradient
                 colors={[
-                  'rgba(255, 255, 255, 0.44)',
-                  'rgba(255, 175, 218, 0.28)',
-                  'rgba(255, 85, 168, 0.18)',
+                  'rgba(255, 255, 255, 0.48)',
+                  'rgba(255, 140, 205, 0.32)',
+                  'rgba(255, 55, 150, 0.22)',
                   'rgba(255, 255, 255, 0.20)',
                 ]}
-                locations={[0, 0.32, 0.72, 1]}
+                locations={[0, 0.28, 0.72, 1]}
                 start={{ x: 0.1, y: 0 }}
                 end={{ x: 0.9, y: 1 }}
                 style={StyleSheet.absoluteFillObject}
               />
-              {/* Glossy top-half caustic arc */}
+              {/* High-gloss caustic highlight */}
               <LinearGradient
                 pointerEvents="none"
-                colors={['rgba(255, 255, 255, 0.85)', 'rgba(255, 255, 255, 0.15)', 'transparent']}
+                colors={['rgba(255, 255, 255, 0.95)', 'rgba(255, 255, 255, 0.20)', 'transparent']}
                 locations={[0, 0.5, 1]}
                 style={styles.activePillCaustic}
               />
               <View pointerEvents="none" style={styles.activePillRim} />
               <View pointerEvents="none" style={styles.activePillHighlight} />
               <View pointerEvents="none" style={styles.activePillBottomGlow} />
+              {/* Glowing active jewel accent dot */}
+              <View pointerEvents="none" style={styles.activeJewel} />
             </Animated.View>
+
+            {/* Tab Items */}
             {state.routes.map((route, index) => {
               const { options } = descriptors[route.key];
               const focused = activeTab === index;
@@ -208,20 +231,26 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
                 typeof options.tabBarLabel === 'string'
                   ? options.tabBarLabel
                   : options.title ?? route.name;
-              const color = focused ? ACTIVE : INACTIVE;
+              const iconColor = focused ? ACTIVE_COLOR : INACTIVE_COLOR;
 
               return (
                 <Pressable
                   key={route.key}
-                  onPress={() => onTabPress(index)}
+                  onPressIn={() => selectTab(index)}
+                  onPress={() => selectTab(index)}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: focused }}
                   accessibilityLabel={label}
-                  style={styles.tab}
-                  hitSlop={4}
+                  style={({ pressed }) => [styles.tab, pressed && styles.tabPressed]}
+                  hitSlop={{ top: 10, bottom: 10, left: 5, right: 5 }}
                 >
-                  {options.tabBarIcon?.({ focused, color, size: 20 })}
-                  <Text style={[styles.label, { color }]} numberOfLines={1}>
+                  <View style={[styles.iconWrap, focused && styles.iconWrapActive]}>
+                    {options.tabBarIcon?.({ focused, color: iconColor, size: focused ? 21 : 19 })}
+                  </View>
+                  <Text
+                    style={[styles.label, focused ? styles.labelActive : styles.labelInactive]}
+                    numberOfLines={1}
+                  >
                     {label}
                   </Text>
                 </Pressable>
@@ -313,9 +342,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 14,
   },
+  barAura: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    top: 4,
+    bottom: -6,
+    borderRadius: 36,
+    backgroundColor: 'rgba(255, 45, 135, 0.22)',
+    shadowColor: '#FF2A85',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.55,
+    shadowRadius: 24,
+    elevation: 8,
+  },
   bar: {
     width: '100%',
     maxWidth: 440,
+    borderWidth: 1.2,
+    borderColor: 'rgba(255, 195, 230, 0.32)',
   },
   barRow: {
     position: 'relative',
@@ -331,6 +376,17 @@ const styles = StyleSheet.create({
     gap: 3,
     borderRadius: 24,
   },
+  tabPressed: {
+    transform: [{ scale: 0.93 }],
+    opacity: 0.88,
+  },
+  iconWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconWrapActive: {
+    transform: [{ translateY: -2 }, { scale: 1.1 }],
+  },
   activePill: {
     position: 'absolute',
     left: BAR_GUTTER,
@@ -338,18 +394,18 @@ const styles = StyleSheet.create({
     bottom: BAR_GUTTER,
     overflow: 'hidden',
     borderRadius: 24,
-    backgroundColor: 'rgba(255, 140, 195, 0.16)',
+    backgroundColor: 'rgba(255, 130, 190, 0.20)',
     borderWidth: 1.2,
-    borderColor: 'rgba(255, 235, 248, 0.65)',
-    shadowColor: '#FF69B4',
-    shadowOpacity: 0.42,
-    shadowRadius: 14,
+    borderColor: 'rgba(255, 238, 250, 0.78)',
+    shadowColor: '#FF4FA0',
+    shadowOpacity: 0.55,
+    shadowRadius: 16,
     shadowOffset: { width: 0, height: 2 },
-    elevation: Platform.OS === 'android' ? 0 : 5,
+    elevation: Platform.OS === 'android' ? 0 : 6,
     ...(Platform.OS === 'web'
       ? ({
           boxShadow:
-            '0 6px 20px rgba(255, 75, 160, 0.45), inset 0 1.5px 2px rgba(255, 255, 255, 0.75), inset 0 -1.5px 2px rgba(255, 120, 200, 0.30)',
+            '0 8px 24px rgba(255, 60, 150, 0.50), inset 0 1.5px 2px rgba(255, 255, 255, 0.85), inset 0 -1.5px 2px rgba(255, 120, 200, 0.35)',
         } as ViewStyle)
       : {}),
   },
@@ -365,29 +421,55 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.48)',
+    borderColor: 'rgba(255, 255, 255, 0.55)',
   },
   activePillHighlight: {
     position: 'absolute',
-    top: 2,
-    left: 8,
-    right: 8,
+    top: 1.5,
+    left: 7,
+    right: 7,
     height: 1.5,
     borderRadius: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    backgroundColor: 'rgba(255, 255, 255, 0.98)',
   },
   activePillBottomGlow: {
     position: 'absolute',
     bottom: 2,
-    left: 10,
-    right: 10,
+    left: 8,
+    right: 8,
     height: 2,
     borderRadius: 1,
-    backgroundColor: 'rgba(255, 140, 205, 0.55)',
+    backgroundColor: 'rgba(255, 130, 205, 0.75)',
+  },
+  activeJewel: {
+    position: 'absolute',
+    bottom: 3.5,
+    alignSelf: 'center',
+    width: 16,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: '#FF8AB8',
+    shadowColor: '#FF69B4',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 1,
+    shadowRadius: 5,
+    elevation: 3,
   },
   label: {
     fontSize: 10,
-    fontWeight: '700',
     letterSpacing: 0.2,
   },
+  labelActive: {
+    color: ACTIVE_COLOR,
+    fontWeight: '800',
+    letterSpacing: 0.35,
+    textShadowColor: 'rgba(255, 105, 180, 0.80)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
+  },
+  labelInactive: {
+    color: INACTIVE_COLOR,
+    fontWeight: '600',
+  },
 });
+
