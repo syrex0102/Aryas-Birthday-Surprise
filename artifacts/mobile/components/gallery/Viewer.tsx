@@ -57,12 +57,9 @@ export default function Viewer({
       if (items.length === 0) return;
       const wrapped = (next + items.length) % items.length;
       setActiveIndex(wrapped);
+      activeIndexRef.current = wrapped;
       progressAnim.setValue(0);
-      try {
-        listRef.current?.scrollToIndex({ index: wrapped, animated: true });
-      } catch {
-        listRef.current?.scrollToOffset({ offset: wrapped * width, animated: true });
-      }
+      listRef.current?.scrollToOffset({ offset: wrapped * width, animated: true });
     },
     [items.length, width, progressAnim],
   );
@@ -72,10 +69,21 @@ export default function Viewer({
       const next = Math.round(event.nativeEvent.contentOffset.x / width);
       const clamped = Math.min(items.length - 1, Math.max(0, next));
       setActiveIndex(clamped);
+      activeIndexRef.current = clamped;
       progressAnim.setValue(0);
     },
     [items.length, width, progressAnim],
   );
+
+  // Ensure initial scroll position is exact on mount
+  useEffect(() => {
+    if (initialIndex > 0) {
+      const timer = setTimeout(() => {
+        listRef.current?.scrollToOffset({ offset: initialIndex * width, animated: false });
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [initialIndex, width]);
 
   // Auto-advance slideshow timer in full screen
   useEffect(() => {
@@ -89,7 +97,7 @@ export default function Viewer({
       toValue: 1,
       duration: SLIDE_DURATION,
       easing: Easing.linear,
-      useNativeDriver: true,
+      useNativeDriver: false,
     });
 
     animation.start(({ finished }) => {
@@ -153,15 +161,13 @@ export default function Viewer({
           )}
           onMomentumScrollEnd={onScrollEnd}
           onScrollToIndexFailed={(info) => {
-            setTimeout(() => {
-              listRef.current?.scrollToIndex({ index: info.index, animated: false });
-            }, 100);
+            listRef.current?.scrollToOffset({ offset: info.index * width, animated: false });
           }}
           showsHorizontalScrollIndicator={false}
-          initialNumToRender={2}
-          maxToRenderPerBatch={1}
-          windowSize={3}
-          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={items.length}
+          maxToRenderPerBatch={items.length}
+          windowSize={items.length}
+          removeClippedSubviews={false}
           accessibilityLabel="Swipe between photos"
         />
 
@@ -192,9 +198,10 @@ export default function Viewer({
                     style={[
                       styles.segmentFill,
                       {
-                        width: '100%',
-                        transform: [{ scaleX: progressAnim }],
-                        transformOrigin: 'left',
+                        width: progressAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: ['0%', '100%'],
+                        }),
                       },
                     ]}
                   />
@@ -265,9 +272,10 @@ export default function Viewer({
                   style={[
                     styles.fill,
                     {
-                      width: '100%',
-                      transform: [{ scaleX: progressAnim }],
-                      transformOrigin: 'left',
+                      width: progressAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: ['0%', '100%'],
+                      }),
                     },
                   ]}
                 />
