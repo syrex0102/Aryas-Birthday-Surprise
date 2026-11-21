@@ -48,6 +48,7 @@ export default function Viewer({
   const [isPlaying, setIsPlaying] = useState(initialPlaying);
   const activeIndexRef = useRef(initialIndex);
   activeIndexRef.current = activeIndex;
+  const isProgrammaticRef = useRef(false);
 
   const progressAnim = useRef(new Animated.Value(0)).current;
   const activeItem = items[activeIndex] || items[0];
@@ -56,6 +57,7 @@ export default function Viewer({
     (next: number) => {
       if (items.length === 0) return;
       const wrapped = (next + items.length) % items.length;
+      isProgrammaticRef.current = true;
       setActiveIndex(wrapped);
       activeIndexRef.current = wrapped;
       progressAnim.setValue(0);
@@ -66,11 +68,18 @@ export default function Viewer({
 
   const onScrollEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (isProgrammaticRef.current) {
+        // Programmatic slide transitions should not reset the slide timer
+        isProgrammaticRef.current = false;
+        return;
+      }
       const next = Math.round(event.nativeEvent.contentOffset.x / width);
       const clamped = Math.min(items.length - 1, Math.max(0, next));
-      setActiveIndex(clamped);
-      activeIndexRef.current = clamped;
-      progressAnim.setValue(0);
+      if (clamped !== activeIndexRef.current) {
+        setActiveIndex(clamped);
+        activeIndexRef.current = clamped;
+        progressAnim.setValue(0);
+      }
     },
     [items.length, width, progressAnim],
   );
@@ -85,7 +94,7 @@ export default function Viewer({
     }
   }, [initialIndex, width]);
 
-  // Auto-advance slideshow timer in full screen
+  // Auto-advance slideshow timer in full screen - exact SLIDE_DURATION per photo
   useEffect(() => {
     if (!isPlaying || items.length <= 1) {
       progressAnim.stopAnimation();
@@ -100,13 +109,14 @@ export default function Viewer({
       useNativeDriver: false,
     });
 
-    animation.start(({ finished }) => {
-      if (finished) {
-        goTo(activeIndexRef.current + 1);
-      }
-    });
+    const timer = setTimeout(() => {
+      goTo(activeIndexRef.current + 1);
+    }, SLIDE_DURATION);
+
+    animation.start();
 
     return () => {
+      clearTimeout(timer);
       animation.stop();
     };
   }, [activeIndex, isPlaying, items.length, goTo, progressAnim]);
@@ -137,15 +147,17 @@ export default function Viewer({
           keyExtractor={(item) => String(item.id)}
           renderItem={({ item }) => (
             <View style={{ width, height, justifyContent: 'center', alignItems: 'center' }}>
-              {/* Glowing ambient background */}
-              <Image
-                source={item.source}
-                style={[StyleSheet.absoluteFill, { opacity: 0.30 }]}
-                contentFit="cover"
-                blurRadius={Platform.OS === 'android' ? 0 : 32}
-                cachePolicy="disk"
-                priority="low"
-              />
+              {/* Glowing ambient background on iOS/Web; skipped on Android to conserve GPU memory */}
+              {Platform.OS !== 'android' && (
+                <Image
+                  source={item.source}
+                  style={[StyleSheet.absoluteFill, { opacity: 0.30 }]}
+                  contentFit="cover"
+                  blurRadius={32}
+                  cachePolicy="disk"
+                  priority="low"
+                />
+              )}
               {/* Full resolution contained image */}
               <Image
                 source={item.source}

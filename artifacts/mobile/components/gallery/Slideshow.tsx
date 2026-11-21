@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
@@ -111,7 +111,7 @@ export default function Slideshow({
       toValue: 1,
       duration: remaining,
       easing: Easing.linear,
-      useNativeDriver: true,
+      useNativeDriver: false,
     });
     animation.start(({ finished }) => {
       if (finished) {
@@ -152,7 +152,7 @@ export default function Slideshow({
           StyleSheet.absoluteFill,
           {
             opacity: fade,
-            transform: [
+            transform: Platform.OS === 'android' ? undefined : [
               {
                 scale: progress.interpolate({
                   inputRange: [0, 1],
@@ -201,7 +201,15 @@ export default function Slideshow({
               {segment < index && <View style={[styles.segmentFill, { width: '100%' }]} />}
               {segment === index && (
                 <Animated.View
-                  style={[styles.segmentFill, { transform: [{ scaleX: progress }] }]}
+                  style={[
+                    styles.segmentFill,
+                    {
+                      width: progress.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: ['0%', '100%'],
+                      }),
+                    },
+                  ]}
                 />
               )}
             </View>
@@ -378,10 +386,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   segmentFill: {
-    width: '100%',
     height: '100%',
     backgroundColor: '#FFFFFF',
-    transformOrigin: 'left center',
   },
   topRow: {
     position: 'absolute',

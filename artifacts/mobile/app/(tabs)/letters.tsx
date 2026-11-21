@@ -41,6 +41,11 @@ const LetterCard = React.memo(function LetterCard({
     onPress(letter);
   }, [letter, onPress]);
 
+  const preview = useMemo(() => {
+    const lines = letter.content.split('\n');
+    return lines[2] || letter.content.slice(0, 60) + '...';
+  }, [letter.content]);
+
   return (
     <TouchableOpacity
       style={styles.card}
@@ -69,7 +74,7 @@ const LetterCard = React.memo(function LetterCard({
         </View>
         <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
         <Text style={styles.cardPreview} numberOfLines={2}>
-          {letter.content.split('\n')[2] || letter.content.slice(0, 60) + '...'}
+          {preview}
         </Text>
       </GlassGradient>
     </TouchableOpacity>
@@ -229,12 +234,12 @@ function LettersScreenContent() {
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={64}
         initialNumToRender={8}
-        maxToRenderPerBatch={8}
+        maxToRenderPerBatch={6}
         updateCellsBatchingPeriod={50}
         windowSize={Platform.OS === 'web' ? 7 : 5}
-        removeClippedSubviews={Platform.OS !== 'web'}
+        removeClippedSubviews={false}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
         columnWrapperStyle={styles.letterRow}

@@ -188,12 +188,12 @@ function ShayariScreenContent() {
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={64}
         initialNumToRender={8}
-        maxToRenderPerBatch={8}
+        maxToRenderPerBatch={6}
         updateCellsBatchingPeriod={50}
         windowSize={Platform.OS === 'web' ? 7 : 5}
-        removeClippedSubviews={Platform.OS !== 'web'}
+        removeClippedSubviews={false}
         keyExtractor={(item) => item.id.toString()}
         renderItem={renderItem}
         contentContainerStyle={[
