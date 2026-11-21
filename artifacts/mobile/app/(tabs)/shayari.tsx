@@ -241,10 +241,10 @@ function ShayariScreenContent() {
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
         scrollEventThrottle={16}
-        initialNumToRender={16}
-        maxToRenderPerBatch={24}
-        updateCellsBatchingPeriod={15}
-        windowSize={Platform.OS === 'web' ? 7 : 17}
+        initialNumToRender={Platform.OS === 'android' ? 8 : 16}
+        maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 24}
+        updateCellsBatchingPeriod={Platform.OS === 'android' ? 30 : 15}
+        windowSize={Platform.OS === 'web' ? 7 : (Platform.OS === 'android' ? 5 : 7)}
         removeClippedSubviews={Platform.OS === 'android'}
         keyExtractor={(item) => item.id.toString()}
         renderItem={renderItem}

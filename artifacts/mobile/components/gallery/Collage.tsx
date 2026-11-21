@@ -19,17 +19,19 @@ type LayoutProps = {
 type FramedTileProps = {
   item: GalleryItem;
   index: number;
+  openIndex: number;
   width: number;
   height: number;
   featured?: boolean;
   liked: boolean;
-  onOpen: () => void;
-  onToggleLike: () => void;
+  onOpen: (index: number) => void;
+  onToggleLike: (id: number) => void;
 };
 
 const FramedTile = React.memo(function FramedTile({
   item,
   index,
+  openIndex,
   width,
   height,
   featured = false,
@@ -37,6 +39,9 @@ const FramedTile = React.memo(function FramedTile({
   onOpen,
   onToggleLike,
 }: FramedTileProps) {
+  const handleOpen = React.useCallback(() => onOpen(openIndex), [onOpen, openIndex]);
+  const handleToggleLike = React.useCallback(() => onToggleLike(item.id), [onToggleLike, item.id]);
+
   return (
     <View
       style={[
@@ -52,8 +57,8 @@ const FramedTile = React.memo(function FramedTile({
         compact
         containPortraits
         liked={liked}
-        onOpen={onOpen}
-        onToggleLike={onToggleLike}
+        onOpen={handleOpen}
+        onToggleLike={handleToggleLike}
       />
       {featured && (
         <View pointerEvents="none" style={styles.featuredTag}>
@@ -76,12 +81,13 @@ export default function Collage({ items, width, isLiked, onToggleLike, onOpen }:
         <FramedTile
           item={featuredItem}
           index={0}
+          openIndex={0}
           width={width}
           height={Math.round(width * 0.58)}
           featured
           liked={isLiked(featuredItem.id)}
-          onOpen={() => onOpen(0)}
-          onToggleLike={() => onToggleLike(featuredItem.id)}
+          onOpen={onOpen}
+          onToggleLike={onToggleLike}
         />
       )}
 
@@ -91,11 +97,12 @@ export default function Collage({ items, width, isLiked, onToggleLike, onOpen }:
             key={item.id}
             item={item}
             index={index}
+            openIndex={index + 1}
             width={tileWidth}
             height={Math.round(tileWidth * CARD_HEIGHTS[index % CARD_HEIGHTS.length])}
             liked={isLiked(item.id)}
-            onOpen={() => onOpen(index + 1)}
-            onToggleLike={() => onToggleLike(item.id)}
+            onOpen={onOpen}
+            onToggleLike={onToggleLike}
           />
         ))}
       </View>

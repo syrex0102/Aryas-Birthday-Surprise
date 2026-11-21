@@ -17,6 +17,41 @@ function aspectOf(item: GalleryItem) {
   return item.aspect > 0 ? item.aspect : 1.3;
 }
 
+type MasonryTileProps = {
+  item: GalleryItem;
+  index: number;
+  width: number;
+  height: number;
+  liked: boolean;
+  onOpen: (index: number) => void;
+  onToggleLike: (id: number) => void;
+};
+
+const MasonryTile = React.memo(function MasonryTile({
+  item,
+  index,
+  width,
+  height,
+  liked,
+  onOpen,
+  onToggleLike,
+}: MasonryTileProps) {
+  const handleOpen = React.useCallback(() => onOpen(index), [onOpen, index]);
+  const handleToggleLike = React.useCallback(() => onToggleLike(item.id), [onToggleLike, item.id]);
+
+  return (
+    <PhotoTile
+      item={item}
+      width={width}
+      height={height}
+      compact
+      liked={liked}
+      onOpen={handleOpen}
+      onToggleLike={handleToggleLike}
+    />
+  );
+});
+
 /** Two staggered columns; each photo keeps its natural proportions. */
 export default function Masonry({ items, width, isLiked, onToggleLike, onOpen }: Props) {
   const columnWidth = (width - GAP) / 2;
@@ -39,15 +74,15 @@ export default function Masonry({ items, width, isLiked, onToggleLike, onOpen }:
       {columns.map((column, columnIndex) => (
         <View key={columnIndex} style={[styles.column, columnIndex === 1 && styles.offsetColumn]}>
           {column.map(({ item, index, height }) => (
-            <PhotoTile
+            <MasonryTile
               key={item.id}
               item={item}
+              index={index}
               width={columnWidth}
               height={height}
-              compact
               liked={isLiked(item.id)}
-              onOpen={() => onOpen(index)}
-              onToggleLike={() => onToggleLike(item.id)}
+              onOpen={onOpen}
+              onToggleLike={onToggleLike}
             />
           ))}
         </View>

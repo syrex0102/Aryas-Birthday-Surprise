@@ -60,10 +60,10 @@ export function AdaptivePerformanceProvider({
   children,
   thresholds,
 }: AdaptivePerformanceProviderProps) {
-  const [sample, setSample] = useState(() => ({
+  const sampleRef = useRef<AdaptivePerformanceSample>({
     ...DEFAULT_SAMPLE,
     monitoringStatus: fallbackMonitoringStatus(Platform.OS),
-  }));
+  });
   const [tier, setTier] = useState<AnimationPerformanceTier>('low');
   const [monitoringStatus, setMonitoringStatus] = useState<MonitoringStatus>(
     fallbackMonitoringStatus(Platform.OS),
@@ -82,9 +82,11 @@ export function AdaptivePerformanceProvider({
     if (!mounted.current) return;
     const nextSample = normalizeSample(rawSample);
     const nextTier = controller.current!.update(nextSample);
-    setSample(nextSample);
-    setTier(nextTier);
-    setMonitoringStatus(nextSample.monitoringStatus);
+    sampleRef.current = nextSample;
+    setTier((prevTier) => (prevTier !== nextTier ? nextTier : prevTier));
+    setMonitoringStatus((prevStatus) =>
+      prevStatus !== nextSample.monitoringStatus ? nextSample.monitoringStatus : prevStatus,
+    );
 
     const targetFps = TARGET_FPS[['low', 'medium', 'high'].indexOf(nextTier)];
     if (
@@ -123,8 +125,8 @@ export function AdaptivePerformanceProvider({
     const session = new NativeMonitoringSession(nativeModule);
     void session.start(applySample, () => {
       if (!mounted.current) return;
+      sampleRef.current = { ...DEFAULT_SAMPLE, monitoringStatus: 'error' };
       setMonitoringStatus('error');
-      setSample({ ...DEFAULT_SAMPLE, monitoringStatus: 'error' });
       controller.current?.reset();
       setTier('low');
     });
@@ -147,11 +149,13 @@ export function AdaptivePerformanceProvider({
       ...profileValues,
       tier,
       targetFps: TARGET_FPS[Math.max(0, tierIndex)],
-      telemetryAvailable: sample.frameMetricsSupported && monitoringStatus !== 'error',
+      telemetryAvailable: (sampleRef.current.frameMetricsSupported ?? false) && monitoringStatus !== 'error',
       appForeground,
-      sample: { ...sample, monitoringStatus },
+      get sample() {
+        return sampleRef.current;
+      },
     };
-  }, [appForeground, monitoringStatus, sample, tier]);
+  }, [appForeground, monitoringStatus, tier]);
 
   return (
     <AdaptivePerformanceContext.Provider value={profile}>

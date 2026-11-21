@@ -14,6 +14,68 @@ type Props = {
 
 const TILTS = [-3, 2.5, -1.5, 3, -2.5, 1.5];
 
+type PolaroidPrintProps = {
+  item: GalleryItem;
+  index: number;
+  cardWidth: number;
+  photoHeight: number;
+  liked: boolean;
+  onOpen: (index: number) => void;
+  onToggleLike: (id: number) => void;
+};
+
+const PolaroidPrint = React.memo(function PolaroidPrint({
+  item,
+  index,
+  cardWidth,
+  photoHeight,
+  liked,
+  onOpen,
+  onToggleLike,
+}: PolaroidPrintProps) {
+  const handleOpen = React.useCallback(() => {
+    selectionFeedback();
+    onOpen(index);
+  }, [onOpen, index]);
+
+  const handleToggleLike = React.useCallback(() => {
+    selectionFeedback();
+    onToggleLike(item.id);
+  }, [onToggleLike, item.id]);
+
+  return (
+    <View
+      style={[styles.print, { width: cardWidth, transform: [{ rotate: `${TILTS[index % TILTS.length]}deg` }] }]}
+    >
+      <View style={styles.tape} />
+      <Pressable
+        onPress={handleOpen}
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${item.title}`}
+      >
+        <View style={[styles.photo, { height: photoHeight }]}>
+          <Photo item={item} />
+        </View>
+      </Pressable>
+      <View style={styles.footer}>
+        <View style={styles.footerCopy}>
+          <Text style={styles.caption} numberOfLines={1}>{item.title}</Text>
+          <Text style={styles.sub}>No. {String(index + 1).padStart(2, '0')}</Text>
+        </View>
+        <Pressable
+          onPress={handleToggleLike}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityState={{ selected: liked }}
+          accessibilityLabel={liked ? `Unlike ${item.title}` : `Like ${item.title}`}
+        >
+          <AppIcon name={liked ? 'heart-filled' : 'heart'} size={22} color={liked ? '#E0306F' : '#8A5A72'} />
+        </Pressable>
+      </View>
+    </View>
+  );
+});
+
 /** Cream-framed prints with washi tape, swiped sideways like a pile on a table. */
 export default function Polaroids({ items, width, isLiked, onToggleLike, onOpen }: Props) {
   const cardWidth = Math.round(Math.min(width * 0.72, 300));
@@ -29,47 +91,18 @@ export default function Polaroids({ items, width, isLiked, onToggleLike, onOpen 
       contentContainerStyle={styles.content}
       accessibilityLabel="Polaroid prints"
     >
-      {items.map((item, index) => {
-        const liked = isLiked(item.id);
-        return (
-          <View
-            key={item.id}
-            style={[styles.print, { width: cardWidth, transform: [{ rotate: `${TILTS[index % TILTS.length]}deg` }] }]}
-          >
-            <View style={styles.tape} />
-            <Pressable
-              onPress={() => {
-                selectionFeedback();
-                onOpen(index);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${item.title}`}
-            >
-              <View style={[styles.photo, { height: photoHeight }]}>
-                <Photo item={item} />
-              </View>
-            </Pressable>
-            <View style={styles.footer}>
-              <View style={styles.footerCopy}>
-                <Text style={styles.caption} numberOfLines={1}>{item.title}</Text>
-                <Text style={styles.sub}>No. {String(index + 1).padStart(2, '0')}</Text>
-              </View>
-              <Pressable
-                onPress={() => {
-                  selectionFeedback();
-                  onToggleLike(item.id);
-                }}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityState={{ selected: liked }}
-                accessibilityLabel={liked ? `Unlike ${item.title}` : `Like ${item.title}`}
-              >
-                <AppIcon name={liked ? 'heart-filled' : 'heart'} size={22} color={liked ? '#E0306F' : '#8A5A72'} />
-              </Pressable>
-            </View>
-          </View>
-        );
-      })}
+      {items.map((item, index) => (
+        <PolaroidPrint
+          key={item.id}
+          item={item}
+          index={index}
+          cardWidth={cardWidth}
+          photoHeight={photoHeight}
+          liked={isLiked(item.id)}
+          onOpen={onOpen}
+          onToggleLike={onToggleLike}
+        />
+      ))}
     </ScrollView>
   );
 }
