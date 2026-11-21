@@ -23,7 +23,7 @@ export default function Polaroids({ items, width, isLiked, onToggleLike, onOpen 
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
-      removeClippedSubviews={false}
+      removeClippedSubviews={Platform.OS === 'android'}
       snapToInterval={cardWidth + 18}
       decelerationRate="fast"
       contentContainerStyle={styles.content}

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type ViewStyle } from 'react-native';
+import { Dimensions, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -21,7 +21,12 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
   const bottom = Math.max(insets.bottom, 10) + (Platform.OS === 'web' ? 10 : 2);
   const routeCount = state.routes.length;
-  const tabWidth = useSharedValue(0);
+  const initialTabWidth = useMemo(() => {
+    const screenW = Dimensions.get('window').width;
+    const estBarW = Math.min(screenW - 28, 440) - BAR_GUTTER * 2;
+    return Math.max(0, estBarW / Math.max(1, routeCount));
+  }, [routeCount]);
+  const tabWidth = useSharedValue(initialTabWidth);
   const indicatorPosition = useSharedValue(state.index);
   const dragStartPosition = useSharedValue(state.index);
   const isDraggingPill = useSharedValue(false);
@@ -43,8 +48,11 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   }, [indicatorPosition, selectedIndex, state.index]);
 
   const onBarLayout = useCallback((event: LayoutChangeEvent) => {
-    const contentWidth = event.nativeEvent.layout.width - BAR_GUTTER * 2;
-    tabWidth.value = Math.max(0, contentWidth / routeCount);
+    const layoutW = event.nativeEvent.layout.width;
+    if (layoutW > 0) {
+      const contentWidth = layoutW - BAR_GUTTER * 2;
+      tabWidth.value = Math.max(0, contentWidth / routeCount);
+    }
   }, [routeCount, tabWidth]);
 
   const selectTab = useCallback((index: number) => {

@@ -176,10 +176,10 @@ export default function Viewer({
             listRef.current?.scrollToOffset({ offset: info.index * width, animated: false });
           }}
           showsHorizontalScrollIndicator={false}
-          initialNumToRender={items.length}
-          maxToRenderPerBatch={items.length}
-          windowSize={items.length}
-          removeClippedSubviews={false}
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          windowSize={3}
+          removeClippedSubviews={Platform.OS === 'android'}
           accessibilityLabel="Swipe between photos"
         />
 

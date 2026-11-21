@@ -343,6 +343,7 @@ export default function Slideshow({
                 contentPosition="top"
                 cachePolicy="disk"
                 allowDownscaling
+                priority="low"
                 recyclingKey={String(entry.id)}
                 accessible={false}
               />

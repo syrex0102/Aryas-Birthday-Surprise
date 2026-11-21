@@ -97,6 +97,11 @@ export default function GalleryExperience() {
   const contentWidth = pageWidth - PAGE_PADDING * 2;
   const barTop = insets.top + (Platform.OS === 'web' ? 12 : 6);
   const barHeight = 60;
+  const barWidth = Math.min(contentWidth, 400);
+
+  const initialAvailableWidth = barWidth - MODE_GUTTER * 2 - MODE_GAP * (MODES.length - 1);
+  const initialSegmentWidth = Math.max(0, initialAvailableWidth / MODES.length);
+  const initialSegmentStep = initialSegmentWidth + MODE_GAP;
 
   const items = useMemo(() => {
     if (filter === 'All') return galleryItems;
@@ -129,8 +134,8 @@ export default function GalleryExperience() {
   }, []);
   const modeCount = MODES.length;
   const activeModeIndex = MODES.findIndex((entry) => entry.value === mode);
-  const modeSegmentWidth = useSharedValue(0);
-  const modeSegmentStep = useSharedValue(0);
+  const modeSegmentWidth = useSharedValue(initialSegmentWidth);
+  const modeSegmentStep = useSharedValue(initialSegmentStep);
   const modePosition = useSharedValue(activeModeIndex);
   const dragStartModePos = useSharedValue(activeModeIndex);
   const isDraggingModePill = useSharedValue(false);
@@ -146,10 +151,13 @@ export default function GalleryExperience() {
   }, [activeModeIndex, modePosition, selectedModeIndex]);
 
   const onModeTrackLayout = useCallback((event: LayoutChangeEvent) => {
-    const availableWidth = event.nativeEvent.layout.width - MODE_GUTTER * 2 - MODE_GAP * (modeCount - 1);
-    const segmentWidth = Math.max(0, availableWidth / modeCount);
-    modeSegmentWidth.value = segmentWidth;
-    modeSegmentStep.value = segmentWidth + MODE_GAP;
+    const layoutW = event.nativeEvent.layout.width;
+    if (layoutW > 0) {
+      const availableWidth = layoutW - MODE_GUTTER * 2 - MODE_GAP * (modeCount - 1);
+      const segmentWidth = Math.max(0, availableWidth / modeCount);
+      modeSegmentWidth.value = segmentWidth;
+      modeSegmentStep.value = segmentWidth + MODE_GAP;
+    }
   }, [modeCount, modeSegmentStep, modeSegmentWidth]);
 
   const selectMode = useCallback((index: number) => {
@@ -177,6 +185,10 @@ export default function GalleryExperience() {
 
   const onModePress = useCallback((index: number) => {
     if (dragInProgress.current) return;
+    const entry = MODES[index];
+    if (!entry) return;
+    // Animate instantly on UI thread without delay
+    modePosition.value = withSpring(index, MODE_SETTLE_SPRING);
     selectMode(index);
   }, [selectMode]);
 
@@ -239,7 +251,7 @@ export default function GalleryExperience() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        removeClippedSubviews={false}
+        removeClippedSubviews={Platform.OS === 'android'}
         contentContainerStyle={[
           styles.scrollContent,
           {

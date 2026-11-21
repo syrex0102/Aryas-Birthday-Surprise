@@ -68,14 +68,16 @@ export const Photo = React.memo(function Photo({
   if (isContained(item, containPortraits)) {
     return (
       <View style={[StyleSheet.absoluteFill, styles.photoBackground]}>
-        <Image
-          source={item.source}
-          style={[StyleSheet.absoluteFill, { opacity: 0.30 }]}
-          contentFit="cover"
-          blurRadius={Platform.OS === 'android' ? 0 : 28}
-          cachePolicy="disk"
-          priority="low"
-        />
+        {Platform.OS !== 'android' && (
+          <Image
+            source={item.source}
+            style={[StyleSheet.absoluteFill, { opacity: 0.30 }]}
+            contentFit="cover"
+            blurRadius={28}
+            cachePolicy="disk"
+            priority="low"
+          />
+        )}
         <Image
           source={item.source}
           style={StyleSheet.absoluteFill}
