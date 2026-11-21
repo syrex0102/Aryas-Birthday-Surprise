@@ -1,6 +1,7 @@
 import TabScene from '@/components/TabScene';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Dimensions,
   FlatList,
   LayoutChangeEvent,
@@ -8,6 +9,7 @@ import {
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -46,38 +48,61 @@ const LetterCard = React.memo(function LetterCard({
     return lines[2] || letter.content.slice(0, 60) + '...';
   }, [letter.content]);
 
+  const scale = useRef(new Animated.Value(1)).current;
+
+  const onPressIn = useCallback(() => {
+    Animated.spring(scale, {
+      toValue: 0.94,
+      friction: 5,
+      tension: 250,
+      useNativeDriver: true,
+    }).start();
+  }, [scale]);
+
+  const onPressOut = useCallback(() => {
+    Animated.spring(scale, {
+      toValue: 1,
+      friction: 3.5,
+      tension: 180,
+      useNativeDriver: true,
+    }).start();
+  }, [scale]);
+
   return (
-    <TouchableOpacity
+    <Pressable
       style={styles.card}
       onPress={handlePress}
-      activeOpacity={0.85}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
     >
-      <GlassGradient
-        colors={['rgba(255,20,147,0.18)', 'rgba(70,6,92,0.72)']}
-        style={styles.cardGradient}
-      >
-        <View style={styles.cardTopRow}>
-          <Text style={styles.cardNum}>#{letter.id}</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={14} buttonStyle={styles.cardBookmark} />
-            <BookmarkButton
-              kind="letter"
-              id={letter.id}
-              title={letter.title}
-              iconSize={14}
-              buttonStyle={styles.cardBookmark}
-            />
+      <Animated.View style={[{ flex: 1 }, { transform: [{ scale }] }]}>
+        <GlassGradient
+          colors={['rgba(255,20,147,0.18)', 'rgba(70,6,92,0.72)']}
+          style={styles.cardGradient}
+        >
+          <View style={styles.cardTopRow}>
+            <Text style={styles.cardNum}>#{letter.id}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={14} buttonStyle={styles.cardBookmark} />
+              <BookmarkButton
+                kind="letter"
+                id={letter.id}
+                title={letter.title}
+                iconSize={14}
+                buttonStyle={styles.cardBookmark}
+              />
+            </View>
           </View>
-        </View>
-        <View style={styles.cardIcon}>
-          <AppIcon name="mail" size={18} color="#F4A8C3" />
-        </View>
-        <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
-        <Text style={styles.cardPreview} numberOfLines={2}>
-          {preview}
-        </Text>
-      </GlassGradient>
-    </TouchableOpacity>
+          <View style={styles.cardIcon}>
+            <AppIcon name="mail" size={18} color="#F4A8C3" />
+          </View>
+          <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
+          <Text style={styles.cardPreview} numberOfLines={2}>
+            {preview}
+          </Text>
+        </GlassGradient>
+      </Animated.View>
+    </Pressable>
   );
 });
 
@@ -92,6 +117,18 @@ function LetterModal({
 }) {
   const insets = useSafeAreaInsets();
   const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
+  const entranceAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (phase === 'reading') {
+      Animated.spring(entranceAnim, {
+        toValue: 1,
+        friction: 5,
+        tension: 180,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [phase, entranceAnim]);
 
   return (
     <Modal visible animationType="fade" transparent onRequestClose={onClose}>
@@ -110,7 +147,22 @@ function LetterModal({
         </View>
       ) : (
         /* ── Letter content phase ─────────────────────────────── */
-        <View style={styles.modalOverlay}>
+        <Animated.View
+          style={[
+            styles.modalOverlay,
+            {
+              opacity: entranceAnim,
+              transform: [
+                {
+                  scale: entranceAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.90, 1],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
           <LinearGradient
             colors={['#1A0030', '#0D0018']}
             style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
@@ -157,7 +209,7 @@ function LetterModal({
               </View>
             </ScrollView>
           </LinearGradient>
-        </View>
+        </Animated.View>
       )}
     </Modal>
   );

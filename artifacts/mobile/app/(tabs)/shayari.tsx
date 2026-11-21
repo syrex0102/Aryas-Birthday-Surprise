@@ -1,6 +1,7 @@
 import TabScene from '@/components/TabScene';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Dimensions,
   FlatList,
   LayoutChangeEvent,
@@ -8,6 +9,7 @@ import {
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -55,41 +57,93 @@ const ShayariCard = React.memo(function ShayariCard({
     onPress(item);
   }, [item, onPress]);
 
+  const scale = useRef(new Animated.Value(1)).current;
+
+  const onPressIn = useCallback(() => {
+    Animated.spring(scale, {
+      toValue: 0.95,
+      friction: 5,
+      tension: 250,
+      useNativeDriver: true,
+    }).start();
+  }, [scale]);
+
+  const onPressOut = useCallback(() => {
+    Animated.spring(scale, {
+      toValue: 1,
+      friction: 3.5,
+      tension: 180,
+      useNativeDriver: true,
+    }).start();
+  }, [scale]);
+
   return (
-    <TouchableOpacity onPress={handlePress} activeOpacity={0.85} style={styles.card}>
-      <GlassGradient colors={colors} style={styles.cardInner}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.cardNum}>#{item.id}</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View style={styles.categoryBadge}>
-              <Text style={styles.categoryText}>{item.category}</Text>
+    <Pressable
+      onPress={handlePress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
+      style={styles.card}
+    >
+      <Animated.View style={[{ flex: 1 }, { transform: [{ scale }] }]}>
+        <GlassGradient colors={colors} style={styles.cardInner}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardNum}>#{item.id}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View style={styles.categoryBadge}>
+                <Text style={styles.categoryText}>{item.category}</Text>
+              </View>
+              <LikeButton kind="shayari" id={item.id} title={item.title} iconSize={14} buttonStyle={styles.cardBookmark} />
+              <BookmarkButton
+                kind="shayari"
+                id={item.id}
+                title={item.title}
+                iconSize={14}
+                buttonStyle={styles.cardBookmark}
+              />
             </View>
-            <LikeButton kind="shayari" id={item.id} title={item.title} iconSize={14} buttonStyle={styles.cardBookmark} />
-            <BookmarkButton
-              kind="shayari"
-              id={item.id}
-              title={item.title}
-              iconSize={14}
-              buttonStyle={styles.cardBookmark}
-            />
           </View>
-        </View>
-        <Text style={styles.cardTitle}>{item.title}</Text>
-        <Text style={styles.cardLine} numberOfLines={1}>{item.lines[0]}</Text>
-        <Text style={styles.cardLine} numberOfLines={1}>{item.lines[1]}</Text>
-        <Text style={styles.tapHint}>Tap to read full shayari →</Text>
-      </GlassGradient>
-    </TouchableOpacity>
+          <Text style={styles.cardTitle}>{item.title}</Text>
+          <Text style={styles.cardLine} numberOfLines={1}>{item.lines[0]}</Text>
+          <Text style={styles.cardLine} numberOfLines={1}>{item.lines[1]}</Text>
+          <Text style={styles.tapHint}>Tap to read full shayari →</Text>
+        </GlassGradient>
+      </Animated.View>
+    </Pressable>
   );
 });
 
 function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
+  const entranceAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.spring(entranceAnim, {
+      toValue: 1,
+      friction: 5,
+      tension: 180,
+      useNativeDriver: true,
+    }).start();
+  }, [entranceAnim]);
 
   return (
     <Modal visible animationType="fade" transparent onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
+      <Animated.View
+        style={[
+          styles.modalOverlay,
+          {
+            opacity: entranceAnim,
+            transform: [
+              {
+                scale: entranceAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0.90, 1],
+                }),
+              },
+            ],
+          },
+        ]}
+      >
         <LinearGradient
           colors={['#1A0030', '#0D0018']}
           style={[styles.modalContainer, { paddingBottom: insets.bottom + 30 }]}
@@ -134,7 +188,7 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
             <Text style={styles.modalSignature}>— Tere Liye, Hamesha</Text>
           </ScrollView>
         </LinearGradient>
-      </View>
+      </Animated.View>
     </Modal>
   );
 }

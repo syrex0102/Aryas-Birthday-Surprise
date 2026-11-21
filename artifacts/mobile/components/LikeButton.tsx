@@ -1,5 +1,5 @@
-import React from 'react';
-import { Platform, StyleProp, TouchableOpacity, ViewStyle } from 'react-native';
+import React, { useRef } from 'react';
+import { Animated, Platform, StyleProp, TouchableOpacity, ViewStyle } from 'react-native';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { LikedKind, useLikes } from '@/context/LikesContext';
@@ -15,11 +15,12 @@ interface LikeButtonProps {
 export default React.memo(function LikeButton({ kind, id, title, iconSize = 16, buttonStyle }: LikeButtonProps) {
   const { isLiked, toggleLike } = useLikes();
   const liked = isLiked(kind, id);
+  const scaleAnim = useRef(new Animated.Value(1)).current;
 
   return (
     <TouchableOpacity
       style={buttonStyle}
-      activeOpacity={0.75}
+      activeOpacity={0.8}
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={`${liked ? 'Unlike' : 'Like'} ${title}`}
@@ -28,13 +29,22 @@ export default React.memo(function LikeButton({ kind, id, title, iconSize = 16, 
         event.stopPropagation();
         if (Platform.OS !== 'web') Haptics.selectionAsync();
         toggleLike(kind, id);
+        scaleAnim.setValue(0.6);
+        Animated.spring(scaleAnim, {
+          toValue: 1,
+          friction: 3.5,
+          tension: 200,
+          useNativeDriver: true,
+        }).start();
       }}
     >
-      <AppIcon
-        name={liked ? 'heart-filled' : 'heart'}
-        size={Math.max(iconSize, 16)}
-        color={liked ? '#FF5FA5' : '#FFE5F1'}
-      />
+      <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
+        <AppIcon
+          name={liked ? 'heart-filled' : 'heart'}
+          size={Math.max(iconSize, 16)}
+          color={liked ? '#FF5FA5' : '#FFE5F1'}
+        />
+      </Animated.View>
     </TouchableOpacity>
   );
 });

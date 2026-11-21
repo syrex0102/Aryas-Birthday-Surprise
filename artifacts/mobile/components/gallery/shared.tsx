@@ -139,7 +139,13 @@ export const GlassIconButton = React.memo(function GlassIconButton({
       accessibilityLabel={label}
       accessibilityState={{ selected: active, disabled }}
       hitSlop={6}
-      style={({ pressed }) => [{ opacity: disabled ? 0.4 : pressed ? 0.75 : 1 }, style]}
+      style={({ pressed }) => [
+        {
+          opacity: disabled ? 0.4 : 1,
+          transform: [{ scale: pressed ? 0.88 : 1 }],
+        },
+        style,
+      ]}
     >
       <GlassView
         radius={size / 2}
