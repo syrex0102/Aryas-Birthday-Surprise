@@ -18,16 +18,16 @@ type GlassViewProps = {
 const isWeb = Platform.OS === 'web';
 
 /**
- * iOS-style liquid glass: saturated backdrop blur, a light tint, a specular
- * sheen falling from the top edge, a soft inner glow at the bottom and a
- * bright rim. Children render above all of the glass layers.
+ * iOS 27 ultra-luxurious liquid glass: saturated backdrop refraction,
+ * dual specular caustic sheens falling from top and bottom rims,
+ * chromatic dispersion highlights, and soft liquid luminescence.
  */
 export const GlassView = React.memo(function GlassView({
   children,
   style,
   radius = 24,
-  intensity = 38,
-  tintColor = 'rgba(20, 4, 34, 0.22)',
+  intensity = 48,
+  tintColor = 'rgba(24, 6, 40, 0.28)',
   floating = false,
 }: GlassViewProps) {
   const round = { borderRadius: radius };
@@ -44,8 +44,8 @@ export const GlassView = React.memo(function GlassView({
             styles.clip,
             round,
             {
-              backdropFilter: `blur(${Math.round(intensity / 3.5)}px) saturate(190%) brightness(1.06)`,
-              WebkitBackdropFilter: `blur(${Math.round(intensity / 3.5)}px) saturate(190%) brightness(1.06)`,
+              backdropFilter: `blur(${Math.max(16, Math.round(intensity / 2.6))}px) saturate(220%) brightness(1.10)`,
+              WebkitBackdropFilter: `blur(${Math.max(16, Math.round(intensity / 2.6))}px) saturate(220%) brightness(1.10)`,
             } as ViewStyle,
           ]}
         />
@@ -56,47 +56,31 @@ export const GlassView = React.memo(function GlassView({
             StyleSheet.absoluteFill,
             styles.clip,
             round,
-            { backgroundColor: 'rgba(20, 4, 34, 0.46)' },
+            { backgroundColor: 'rgba(24, 6, 40, 0.62)' },
           ]}
         />
       ) : (
         <BlurView intensity={intensity} tint="dark" style={[StyleSheet.absoluteFill, styles.clip, round]} />
       )}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, round, { backgroundColor: tintColor }]} />
-      {Platform.OS === 'android' ? (
-        <>
-          <LinearGradient
-            pointerEvents="none"
-            colors={['rgba(255,255,255,0.18)', 'rgba(255,170,215,0.06)', 'transparent']}
-            locations={[0, 0.4, 1]}
-            style={[StyleSheet.absoluteFill, round]}
-          />
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.rim, round]} />
-        </>
-      ) : (
-        <>
-          <LinearGradient
-            pointerEvents="none"
-            colors={['rgba(255,255,255,0.20)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)']}
-            locations={[0, 0.35, 0.6]}
-            style={[StyleSheet.absoluteFill, round]}
-          />
-          <LinearGradient
-            pointerEvents="none"
-            colors={['rgba(255,170,215,0)', 'rgba(255,170,215,0.10)']}
-            locations={[0.6, 1]}
-            style={[StyleSheet.absoluteFill, round]}
-          />
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.rim, round]} />
-          <LinearGradient
-            pointerEvents="none"
-            colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.75)', 'rgba(255,255,255,0)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={[styles.topHighlight, { left: radius * 0.5, right: radius * 0.5 }]}
-          />
-        </>
-      )}
+      {/* Specular Liquid Caustic Gradient Layer */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(255,255,255,0.26)', 'rgba(255,180,225,0.08)', 'rgba(255,255,255,0)', 'rgba(255,120,195,0.12)']}
+        locations={[0, 0.28, 0.70, 1]}
+        style={[StyleSheet.absoluteFill, round]}
+      />
+      {/* Liquid Glass Perimeter Rim & Inner Bevel */}
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.rim, round]} />
+      {/* High-Gloss Top Rim Specular Highlight (iOS 27 glass reflection) */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.92)', 'rgba(255,210,238,0.75)', 'rgba(255,255,255,0)']}
+        locations={[0, 0.35, 0.65, 1]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={[styles.topHighlight, { left: radius * 0.35, right: radius * 0.35 }]}
+      />
       {children}
     </View>
   );
@@ -107,27 +91,30 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   floating: isWeb
-    ? ({ boxShadow: '0 12px 32px rgba(20, 0, 30, 0.45), 0 2px 8px rgba(255, 79, 160, 0.18)' } as ViewStyle)
+    ? ({
+        boxShadow:
+          '0 18px 46px rgba(10, 0, 24, 0.65), 0 3px 14px rgba(255, 79, 160, 0.28), inset 0 1px 1.5px rgba(255,255,255,0.60), inset 0 -1px 2px rgba(255,120,195,0.22)',
+      } as ViewStyle)
     : {
-        shadowColor: '#1A0020',
-        shadowOffset: { width: 0, height: 12 },
-        shadowOpacity: 0.45,
-        shadowRadius: 22,
-        elevation: 12,
+        shadowColor: '#FF69B4',
+        shadowOffset: { width: 0, height: 14 },
+        shadowOpacity: 0.35,
+        shadowRadius: 24,
+        elevation: 14,
       },
   rim: isWeb
     ? ({
-        borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.22)',
-        boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.35), inset 0 -1px 1px rgba(255,255,255,0.10)',
+        borderWidth: 1.2,
+        borderColor: 'rgba(255, 255, 255, 0.38)',
+        boxShadow: 'inset 0 1.5px 2px rgba(255,255,255,0.50), inset 0 -1.5px 2px rgba(255,140,210,0.22)',
       } as ViewStyle)
     : {
-        borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.24)',
+        borderWidth: 1.2,
+        borderColor: 'rgba(255, 255, 255, 0.38)',
       },
   topHighlight: {
     position: 'absolute',
     top: 0,
-    height: 1,
+    height: 1.5,
   },
 });

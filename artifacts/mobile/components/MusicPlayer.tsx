@@ -44,6 +44,16 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
   useEffect(() => {
     player.loop = true;
     player.volume = 1;
+    try {
+      player.clearLockScreenControls?.();
+      player.setActiveForLockScreen?.(false);
+    } catch {}
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.playbackState = 'none';
+      } catch {}
+    }
     return () => {
       if (pendingTimeout.current) clearTimeout(pendingTimeout.current);
     };
@@ -136,10 +146,16 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
       const nextPlayingState = !status.playing;
       setPendingPlayback(nextPlayingState);
       if (nextPlayingState) {
-        player.setActiveForLockScreen(true, {
-          title: 'Sab Tere',
-          artist: 'Arya’s Birthday',
-        });
+        try {
+          player.clearLockScreenControls?.();
+          player.setActiveForLockScreen?.(false);
+        } catch {}
+        if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+          try {
+            navigator.mediaSession.metadata = null;
+            navigator.mediaSession.playbackState = 'none';
+          } catch {}
+        }
         player.play();
       } else {
         player.pause();

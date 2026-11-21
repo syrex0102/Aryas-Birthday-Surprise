@@ -391,6 +391,8 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
     try {
       birthdayPlayer.loop = false;
       birthdayPlayer.volume = 0.72;
+      birthdayPlayer.clearLockScreenControls?.();
+      birthdayPlayer.setActiveForLockScreen?.(false);
     } catch {
       // audio configuration fallback
     }

@@ -286,11 +286,11 @@ function LettersScreenContent() {
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
-        scrollEventThrottle={64}
-        initialNumToRender={8}
-        maxToRenderPerBatch={6}
-        updateCellsBatchingPeriod={50}
-        windowSize={Platform.OS === 'web' ? 7 : 5}
+        scrollEventThrottle={16}
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        updateCellsBatchingPeriod={25}
+        windowSize={Platform.OS === 'web' ? 7 : 11}
         removeClippedSubviews={false}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
@@ -303,9 +303,7 @@ function LettersScreenContent() {
             paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
           },
         ]}
-        showsVerticalScrollIndicator
-        indicatorStyle="white"
-        persistentScrollbar
+        showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View style={styles.header}>

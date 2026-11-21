@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
+import { Animated, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 
-const { width, height } = Dimensions.get('window');
 const USE_NATIVE = Platform.OS !== 'web';
 
 interface Heart {
@@ -19,9 +18,9 @@ interface Heart {
 
 const heartEmojis = ['❤️', '💕', '💖', '💗', '💓', '💞', '🌹', '✨'];
 
-function SingleHeart({ heart }: { heart: Heart }) {
+function SingleHeart({ heart, viewportHeight }: { heart: Heart; viewportHeight: number }) {
   const { animationDurationScale, heartDelayScale } = useAdaptivePerformance();
-  const translateY = useRef(new Animated.Value(height + 50)).current;
+  const translateY = useRef(new Animated.Value(viewportHeight + 50)).current;
   const opacity = useRef(new Animated.Value(0)).current;
   const scale = useRef(new Animated.Value(0.5)).current;
   const rotate = useRef(new Animated.Value(0)).current;
@@ -33,7 +32,7 @@ function SingleHeart({ heart }: { heart: Heart }) {
     const startAnimation = (delay: number) => {
       if (cancelled) return;
       const duration = heart.duration * animationDurationScale;
-      translateY.setValue(height + 50);
+      translateY.setValue(viewportHeight + 50);
       opacity.setValue(0);
       scale.setValue(0.5);
       rotate.setValue(0);
@@ -85,11 +84,12 @@ function SingleHeart({ heart }: { heart: Heart }) {
 }
 
 export default function FloatingHearts({ count = 12 }: { count?: number }) {
+  const { width, height } = useWindowDimensions();
   const hearts = useMemo<Heart[]>(
     () =>
       Array.from({ length: count }, (_, i) => ({
         id: i,
-        x: Math.random() * (width - 40),
+        x: Math.random() * (Math.max(width, 320) - 40),
         size: 16 + Math.random() * 20,
         emoji: heartEmojis[Math.floor(Math.random() * heartEmojis.length)],
         delay: Math.random() * 5000,
@@ -98,13 +98,13 @@ export default function FloatingHearts({ count = 12 }: { count?: number }) {
         scaleTo: 1 + Math.random() * 0.5,
         spin: Math.random() > 0.5 ? 1 : -1,
       })),
-    [count],
+    [count, width],
   );
 
   return (
     <View style={styles.container} pointerEvents="none">
       {hearts.map((heart) => (
-        <SingleHeart key={heart.id} heart={heart} />
+        <SingleHeart key={heart.id} heart={heart} viewportHeight={height} />
       ))}
     </View>
   );

@@ -9,6 +9,7 @@ import {
   View,
   useWindowDimensions,
   type LayoutChangeEvent,
+  type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
@@ -44,7 +45,8 @@ const MODES: { value: GalleryViewMode; label: string; icon: AppIconName }[] = [
 
 const MODE_GUTTER = 5;
 const MODE_GAP = 2;
-const MODE_SPRING = { damping: 20, stiffness: 300, mass: 0.62 };
+const MODE_SPRING = { damping: 12, stiffness: 200, mass: 0.6 };
+const MODE_SNAP_SPRING = { damping: 11, stiffness: 220, mass: 0.45 };
 
 const FILTERS: { value: GalleryFilter; label: string }[] = [
   { value: 'All', label: 'All moments' },
@@ -131,13 +133,18 @@ export default function GalleryExperience() {
   const modeSegmentWidth = useSharedValue(0);
   const modeSegmentStep = useSharedValue(0);
   const modePosition = useSharedValue(activeModeIndex);
+  const dragStartModePos = useSharedValue(activeModeIndex);
   const modeStretch = useSharedValue(1);
+  const isDraggingModePill = useSharedValue(false);
+  const lastHapticMode = useSharedValue(activeModeIndex);
   const selectedModeIndex = useSharedValue(activeModeIndex);
   const dragInProgress = useRef(false);
 
   useEffect(() => {
     selectedModeIndex.value = activeModeIndex;
-    modePosition.value = withSpring(activeModeIndex, MODE_SPRING);
+    if (!dragInProgress.current) {
+      modePosition.value = withSpring(activeModeIndex, MODE_SPRING);
+    }
   }, [activeModeIndex, modePosition, selectedModeIndex]);
 
   const onModeTrackLayout = useCallback((event: LayoutChangeEvent) => {
@@ -152,17 +159,24 @@ export default function GalleryExperience() {
     if (!entry || entry.value === mode) return;
     selectionFeedback();
     setMode(entry.value);
-  }, [mode]);
+  }, [mode, setMode]);
 
   const markModeDrag = useCallback(() => {
     dragInProgress.current = true;
+    selectionFeedback();
   }, []);
-  const completeModeDrag = useCallback((index: number, shouldSelect: boolean) => {
-    if (shouldSelect) selectMode(index);
+
+  const triggerModeHaptic = useCallback(() => {
+    selectionFeedback();
+  }, []);
+
+  const completeModeDrag = useCallback((index: number) => {
+    selectMode(index);
     setTimeout(() => {
       dragInProgress.current = false;
     }, 120);
   }, [selectMode]);
+
   const onModePress = useCallback((index: number) => {
     if (dragInProgress.current) return;
     selectMode(index);
@@ -171,41 +185,69 @@ export default function GalleryExperience() {
   const modeGesture = useMemo(
     () => Gesture.Pan()
       .activeOffsetX([-8, 8])
-      .failOffsetY([-14, 14])
+      .failOffsetY([-12, 12])
       .onStart(() => {
+        isDraggingModePill.value = true;
+        dragStartModePos.value = modePosition.value;
+        lastHapticMode.value = Math.round(modePosition.value);
         runOnJS(markModeDrag)();
       })
       .onUpdate((event) => {
-        const segmentWidth = modeSegmentWidth.value;
         const step = modeSegmentStep.value;
-        if (segmentWidth <= 0 || step <= 0) return;
+        if (step <= 0) return;
 
-        const nextPosition = (event.x - MODE_GUTTER - segmentWidth / 2) / step;
-        modePosition.value = Math.max(0, Math.min(modeCount - 1, nextPosition));
-        const velocityStretch = Math.min(Math.abs(event.velocityX) / 3600, 0.16);
-        modeStretch.value = 1 + velocityStretch;
+        // Smooth 1:1 translation tracking from exact grab point with zero initial jump
+        const rawPos = dragStartModePos.value + event.translationX / step;
+        let clampedPos = rawPos;
+        if (rawPos < 0) {
+          clampedPos = rawPos * 0.35;
+        } else if (rawPos > modeCount - 1) {
+          clampedPos = (modeCount - 1) + (rawPos - (modeCount - 1)) * 0.35;
+        }
+        modePosition.value = clampedPos;
+
+        // Fluid jelly elasticity: stretch smoothly with velocity
+        const speed = Math.abs(event.velocityX);
+        const stretchAmount = Math.min(speed / 2000, 0.32);
+        modeStretch.value = withSpring(1 + stretchAmount, { damping: 14, stiffness: 240 });
+
+        const hoverIndex = Math.max(0, Math.min(modeCount - 1, Math.round(clampedPos)));
+        if (hoverIndex !== lastHapticMode.value) {
+          lastHapticMode.value = hoverIndex;
+          runOnJS(triggerModeHaptic)();
+        }
       })
-      .onFinalize((_event, successful) => {
-        const nextIndex = Math.max(0, Math.min(modeCount - 1, Math.round(modePosition.value)));
-        const movedEnoughToSelect = Math.abs(modePosition.value - selectedModeIndex.value) >= 0.35;
-        const shouldSelect = (successful || movedEnoughToSelect) && nextIndex !== selectedModeIndex.value;
+      .onFinalize((event) => {
+        isDraggingModePill.value = false;
+        const step = modeSegmentStep.value;
+        if (step <= 0) return;
 
-        modeStretch.value = withSpring(1, { damping: 10, stiffness: 280, mass: 0.6 });
-        modePosition.value = withSpring(shouldSelect ? nextIndex : selectedModeIndex.value, MODE_SPRING);
-        runOnJS(completeModeDrag)(nextIndex, shouldSelect);
+        const velocityBonus = Math.max(-1.1, Math.min(1.1, event.velocityX / 1800));
+        const nextIndex = Math.max(0, Math.min(modeCount - 1, Math.round(modePosition.value + velocityBonus)));
+
+        modeStretch.value = withSpring(1, { damping: 10, stiffness: 260, mass: 0.4 });
+        modePosition.value = withSpring(nextIndex, MODE_SNAP_SPRING);
+        runOnJS(completeModeDrag)(nextIndex);
       }),
-    [completeModeDrag, markModeDrag, modeCount, modePosition, modeSegmentStep, modeSegmentWidth, modeStretch, selectedModeIndex],
+    [completeModeDrag, dragStartModePos, markModeDrag, modeCount, modePosition, modeSegmentStep, modeStretch, triggerModeHaptic, isDraggingModePill, lastHapticMode],
   );
 
   const modeIndicatorStyle = useAnimatedStyle(() => {
     const baseWidth = modeSegmentWidth.value;
+    if (baseWidth <= 0) return {};
     const stretch = modeStretch.value;
+    const isDragging = isDraggingModePill.value;
     const width = baseWidth * stretch;
+
+    const squishY = Math.max(0.76, 1 - (stretch - 1) * 0.42);
+    const pressScale = isDragging ? 1.05 : 1;
+
     return {
       width,
       transform: [
         { translateX: modePosition.value * modeSegmentStep.value - (width - baseWidth) / 2 },
-        { scaleY: 1 - (stretch - 1) * 0.2 },
+        { scaleX: pressScale },
+        { scaleY: squishY * pressScale },
       ],
     };
   });
@@ -218,7 +260,7 @@ export default function GalleryExperience() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        removeClippedSubviews={Platform.OS === 'android'}
+        removeClippedSubviews={false}
         contentContainerStyle={[
           styles.scrollContent,
           {
@@ -359,12 +401,24 @@ export default function GalleryExperience() {
             >
               <Animated.View pointerEvents="none" style={[styles.modeIndicator, modeIndicatorStyle]}>
                 <LinearGradient
-                  colors={['rgba(255,255,255,0.34)', 'rgba(255,214,234,0.10)', 'rgba(255,150,200,0.22)']}
-                  locations={[0, 0.5, 1]}
+                  colors={[
+                    'rgba(255, 255, 255, 0.44)',
+                    'rgba(255, 175, 218, 0.28)',
+                    'rgba(255, 85, 168, 0.18)',
+                    'rgba(255, 255, 255, 0.20)',
+                  ]}
+                  locations={[0, 0.32, 0.72, 1]}
                   style={StyleSheet.absoluteFillObject}
+                />
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={['rgba(255, 255, 255, 0.85)', 'rgba(255, 255, 255, 0.15)', 'transparent']}
+                  locations={[0, 0.5, 1]}
+                  style={styles.modeIndicatorCaustic}
                 />
                 <View pointerEvents="none" style={styles.modeIndicatorRim} />
                 <View pointerEvents="none" style={styles.modeIndicatorHighlight} />
+                <View pointerEvents="none" style={styles.modeIndicatorBottomGlow} />
               </Animated.View>
               {MODES.map((entry, index) => {
                 const selected = entry.value === mode;
@@ -558,27 +612,52 @@ const styles = StyleSheet.create({
     zIndex: 0,
     overflow: 'hidden',
     borderRadius: 25,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.45)',
-    backgroundColor: 'rgba(255,140,190,0.30)',
+    borderWidth: 1.2,
+    borderColor: 'rgba(255, 235, 248, 0.65)',
+    backgroundColor: 'rgba(255, 140, 195, 0.16)',
+    shadowColor: '#FF69B4',
+    shadowOpacity: 0.42,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 5,
     ...(Platform.OS === 'web'
-      ? ({ boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.55), 0 4px 14px rgba(255,90,160,0.30)' } as object)
+      ? ({
+          boxShadow:
+            '0 6px 20px rgba(255, 75, 160, 0.45), inset 0 1.5px 2px rgba(255, 255, 255, 0.75), inset 0 -1.5px 2px rgba(255, 120, 200, 0.30)',
+        } as ViewStyle)
       : {}),
+  },
+  modeIndicatorCaustic: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: '52%',
+    borderRadius: 25,
   },
   modeIndicatorRim: {
     ...StyleSheet.absoluteFillObject,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.30)',
+    borderColor: 'rgba(255, 255, 255, 0.48)',
     borderRadius: 25,
   },
   modeIndicatorHighlight: {
     position: 'absolute',
+    left: '12%',
+    right: '12%',
+    top: 2,
+    height: 1.5,
+    borderRadius: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+  },
+  modeIndicatorBottomGlow: {
+    position: 'absolute',
     left: '14%',
     right: '14%',
-    top: 1,
-    height: 1,
+    bottom: 2,
+    height: 2,
     borderRadius: 1,
-    backgroundColor: 'rgba(255,255,255,0.65)',
+    backgroundColor: 'rgba(255, 140, 205, 0.55)',
   },
   modeButton: {
     zIndex: 1,

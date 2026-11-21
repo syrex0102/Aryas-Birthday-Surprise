@@ -1,5 +1,5 @@
 import TabScene from '@/components/TabScene';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
@@ -62,6 +62,13 @@ function HomeScreenContent() {
     }
   }, [cakeReady, cakeTop, screenHeight]);
 
+  useEffect(() => {
+    if (cakeReady || cakeTop === null) return;
+    if (cakeTop <= screenHeight * 1.5) {
+      setCakeReady(true);
+    }
+  }, [cakeReady, cakeTop, screenHeight]);
+
   const scrollHandler = useMemo(
     () => Animated.event(
       [{ nativeEvent: { contentOffset: { y: scrollY } } }],
@@ -71,7 +78,7 @@ function HomeScreenContent() {
   );
 
   const openLetter = (letterId: number, isSurprise = false) => {
-    router.push({
+    router.navigate({
       pathname: '/(tabs)/letters',
       params: { letterId: String(letterId), surprise: isSurprise ? '1' : '0' },
     });
@@ -198,20 +205,20 @@ function HomeScreenContent() {
 
         {/* Navigation Cards */}
         <View style={styles.hintRow}>
-          <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/letters')}>
+          <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.navigate('/(tabs)/letters')}>
             <GlassGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
               <View style={styles.hintIcon}><AppIcon name="mail" size={18} color="#FF8CCB" /></View>
               <Text style={styles.hintLabel}>{loveLetters.length} Love Letters</Text>
             </GlassGradient>
           </TouchableOpacity>
-          <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.push('/(tabs)/shayari')}>
+          <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.navigate('/(tabs)/shayari')}>
             <GlassGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
               <View style={styles.hintIcon}><AppIcon name="book-open" size={18} color="#FFD700" /></View>
               <Text style={styles.hintLabel}>{shayariList.length} Shayaris</Text>
             </GlassGradient>
           </TouchableOpacity>
         </View>
-        <TouchableOpacity activeOpacity={0.8} style={styles.hintCardFull} onPress={() => router.push('/(tabs)/gallery')}>
+        <TouchableOpacity activeOpacity={0.8} style={styles.hintCardFull} onPress={() => router.navigate('/(tabs)/gallery')}>
           <GlassGradient colors={['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.03)']} style={styles.hintCardInner}>
             <View style={styles.hintIcon}><AppIcon name="image" size={18} color="#FF8CCB" /></View>
             <Text style={styles.hintLabel}>Our Beautiful Gallery</Text>

@@ -1,8 +1,9 @@
-import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { LinearGradient } from 'expo-linear-gradient';
-import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
 
 export interface DraggableScrollBarHandle {
   setScrollOffset: (offset: number) => void;
@@ -28,21 +29,37 @@ const DraggableScrollBar = forwardRef(
   ) {
     const [trackHeight, setTrackHeight] = useState(0);
     const [progress, setProgress] = useState(0);
+
     const scrollOffset = useSharedValue(0);
     const dragStartTop = useSharedValue(0);
+    const isDragging = useSharedValue(false);
+    const thumbScale = useSharedValue(1);
+
+    const isDraggingRef = useRef(false);
+    const dragCooldownTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lastProgressUpdate = useRef(0);
+    const lastDispatchTime = useRef(0);
+    const pendingOffset = useRef<number | null>(null);
+    const rafId = useRef<number | null>(null);
 
     const maxScroll = Math.max(0, contentHeight - viewportHeight);
     const trackInset = 2;
     const usableTrackHeight = Math.max(0, trackHeight - trackInset * 2);
     const thumbHeight = usableTrackHeight > 0 && contentHeight > 0
-      ? Math.min(usableTrackHeight, Math.max(44, (viewportHeight / contentHeight) * usableTrackHeight))
+      ? Math.min(usableTrackHeight, Math.max(46, (viewportHeight / contentHeight) * usableTrackHeight))
       : 0;
     const thumbTravel = Math.max(0, usableTrackHeight - thumbHeight);
 
+    useEffect(() => {
+      return () => {
+        if (dragCooldownTimer.current) clearTimeout(dragCooldownTimer.current);
+        if (rafId.current !== null) cancelAnimationFrame(rafId.current);
+      };
+    }, []);
+
     const syncAccessibilityProgress = useCallback((offset: number) => {
       const now = Date.now();
-      if (now - lastProgressUpdate.current < 160) return;
+      if (now - lastProgressUpdate.current < 200) return;
       lastProgressUpdate.current = now;
       const nextProgress = maxScroll > 0
         ? Math.round((clamp(offset, 0, maxScroll) / maxScroll) * 100)
@@ -50,7 +67,11 @@ const DraggableScrollBar = forwardRef(
       setProgress((current) => current === nextProgress ? current : nextProgress);
     }, [maxScroll]);
 
+    // External scroll event handler (from FlatList / ScrollView onScroll)
+    // IMPORTANT: Ignore external updates while user is actively dragging or during cooldown
+    // to prevent jitter feedback loops that cause black screen rendering flashes.
     const setScrollOffset = useCallback((offset: number) => {
+      if (isDraggingRef.current) return;
       const nextOffset = clamp(offset, 0, maxScroll);
       scrollOffset.value = nextOffset;
       syncAccessibilityProgress(nextOffset);
@@ -58,20 +79,71 @@ const DraggableScrollBar = forwardRef(
 
     useImperativeHandle(ref, () => ({ setScrollOffset }), [setScrollOffset]);
 
+    // Throttled scroll dispatcher to keep JS thread responsive and prevent
+    // FlatList virtualization from dropping out into black blank areas.
+    const dispatchScrollJs = useCallback((offset: number) => {
+      pendingOffset.current = offset;
+      const now = Date.now();
+      if (now - lastDispatchTime.current >= 24) {
+        lastDispatchTime.current = now;
+        onScrollTo(offset);
+      } else if (rafId.current === null) {
+        rafId.current = requestAnimationFrame(() => {
+          rafId.current = null;
+          lastDispatchTime.current = Date.now();
+          if (pendingOffset.current !== null) {
+            onScrollTo(pendingOffset.current);
+          }
+        });
+      }
+    }, [onScrollTo]);
+
+    const startDragJs = useCallback(() => {
+      if (dragCooldownTimer.current) {
+        clearTimeout(dragCooldownTimer.current);
+        dragCooldownTimer.current = null;
+      }
+      isDraggingRef.current = true;
+      if (Platform.OS !== 'web') {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+      }
+    }, []);
+
+    const endDragJs = useCallback((finalOffset: number) => {
+      if (rafId.current !== null) {
+        cancelAnimationFrame(rafId.current);
+        rafId.current = null;
+      }
+      pendingOffset.current = null;
+      onScrollTo(finalOffset);
+      syncAccessibilityProgress(finalOffset);
+
+      // Keep isDraggingRef active for 160ms so residual momentum scroll events from the list don't jerk the thumb
+      dragCooldownTimer.current = setTimeout(() => {
+        isDraggingRef.current = false;
+        dragCooldownTimer.current = null;
+      }, 160);
+    }, [onScrollTo, syncAccessibilityProgress]);
+
     const scrollToThumbPosition = useCallback((top: number) => {
       'worklet';
-      if (maxScroll <= 0 || thumbTravel <= 0) return;
+      if (maxScroll <= 0 || thumbTravel <= 0) return 0;
 
       const nextTop = clamp(top, trackInset, trackInset + thumbTravel);
       const nextOffset = ((nextTop - trackInset) / thumbTravel) * maxScroll;
       scrollOffset.value = nextOffset;
-      runOnJS(onScrollTo)(nextOffset);
-    }, [maxScroll, onScrollTo, scrollOffset, thumbTravel, trackInset]);
+      runOnJS(dispatchScrollJs)(nextOffset);
+      return nextOffset;
+    }, [dispatchScrollJs, maxScroll, scrollOffset, thumbTravel, trackInset]);
 
     const panGesture = useMemo(
       () => Gesture.Pan()
         .minDistance(0)
         .onStart((event) => {
+          isDragging.value = true;
+          thumbScale.value = withSpring(1.24, { damping: 14, stiffness: 280 });
+          runOnJS(startDragJs)();
+
           const currentThumbTop = trackInset + (maxScroll > 0 && thumbTravel > 0
             ? (clamp(scrollOffset.value, 0, maxScroll) / maxScroll) * thumbTravel
             : 0);
@@ -79,20 +151,34 @@ const DraggableScrollBar = forwardRef(
           const isHandle = pointerTop >= currentThumbTop && pointerTop <= currentThumbTop + thumbHeight;
           const startTop = isHandle ? currentThumbTop : pointerTop - thumbHeight / 2;
           dragStartTop.value = clamp(startTop, trackInset, trackInset + thumbTravel);
-          if (!isHandle) scrollToThumbPosition(dragStartTop.value);
+          if (!isHandle) {
+            scrollToThumbPosition(dragStartTop.value);
+          }
         })
         .onUpdate((event) => {
           scrollToThumbPosition(dragStartTop.value + event.translationY);
+        })
+        .onFinalize(() => {
+          isDragging.value = false;
+          thumbScale.value = withSpring(1, { damping: 16, stiffness: 220 });
+          const currentOffset = scrollOffset.value;
+          runOnJS(endDragJs)(currentOffset);
         }),
-      [dragStartTop, maxScroll, scrollOffset, scrollToThumbPosition, thumbHeight, thumbTravel, trackInset],
+      [dragStartTop, endDragJs, isDragging, maxScroll, scrollOffset, scrollToThumbPosition, startDragJs, thumbHeight, thumbScale, thumbTravel, trackInset],
     );
 
     const thumbAnimatedStyle = useAnimatedStyle(() => {
       const offset = maxScroll > 0 && thumbTravel > 0
         ? (clamp(scrollOffset.value, 0, maxScroll) / maxScroll) * thumbTravel
         : 0;
-      return { transform: [{ translateY: offset }] };
-    }, [maxScroll, thumbTravel]);
+      return {
+        transform: [
+          { translateY: offset },
+          { scaleX: thumbScale.value },
+          { scaleY: thumbScale.value },
+        ],
+      };
+    }, [maxScroll, thumbScale, thumbTravel]);
 
     const handleTrackLayout = useCallback((event: LayoutChangeEvent) => {
       setTrackHeight(event.nativeEvent.layout.height);
@@ -128,12 +214,13 @@ const DraggableScrollBar = forwardRef(
                 style={[styles.thumb, { height: thumbHeight, top: trackInset }, thumbAnimatedStyle]}
               >
                 <LinearGradient
-                  colors={['rgba(255,255,255,0.62)', 'rgba(255,182,217,0.22)', 'rgba(255,255,255,0.34)']}
+                  colors={['rgba(255,255,255,0.72)', 'rgba(255,140,195,0.42)', 'rgba(255,255,255,0.48)']}
                   start={{ x: 0.15, y: 0 }}
                   end={{ x: 0.85, y: 1 }}
                   style={StyleSheet.absoluteFillObject}
                 />
                 <View pointerEvents="none" style={styles.thumbHighlight} />
+                <View pointerEvents="none" style={styles.thumbGrip} />
               </Animated.View>
             )}
           </Animated.View>
@@ -147,9 +234,9 @@ const styles = StyleSheet.create({
   container: {
     position: 'absolute',
     top: 86,
-    right: 3,
+    right: 2,
     bottom: 92,
-    width: 24,
+    width: 28,
     zIndex: 12,
     alignItems: 'center',
   },
@@ -165,36 +252,45 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 2,
     bottom: 2,
-    left: 9,
+    left: 11,
     width: 6,
     borderRadius: 4,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'rgba(255,255,255,0.12)',
   },
   thumb: {
     position: 'absolute',
-    left: 2,
+    left: 4,
     width: 20,
     overflow: 'hidden',
     borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.76)',
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.85)',
+    backgroundColor: 'rgba(255,140,195,0.25)',
     shadowColor: '#FF69B4',
-    shadowOpacity: 0.38,
-    shadowRadius: 8,
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
     shadowOffset: { width: 0, height: 1 },
-    elevation: 4,
+    elevation: 6,
   },
   thumbHighlight: {
     position: 'absolute',
-    top: 3,
-    left: 4,
-    right: 4,
+    top: 2,
+    left: 3,
+    right: 3,
     height: 2,
     borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.88)',
+    backgroundColor: 'rgba(255,255,255,0.92)',
+  },
+  thumbGrip: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: '44%',
+    width: 8,
+    height: 3,
+    borderRadius: 1.5,
+    backgroundColor: 'rgba(255,255,255,0.65)',
   },
 });
 

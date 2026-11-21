@@ -27,6 +27,7 @@ import { loveLetters, LoveLetter } from '@/data/loveLetters';
 import { shayariList, Shayari } from '@/data/shayari';
 import { galleryItems } from '@/data/gallery';
 import EnvelopeOpening from '@/components/EnvelopeOpening';
+import Viewer from '@/components/gallery/Viewer';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
@@ -171,6 +172,7 @@ function LikedScreenContent() {
   const insets = useSafeAreaInsets();
   const { likedIds, toggleLike } = useLikes();
   const [active, setActive] = useState<ActiveModal>(null);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [filter, setFilter] = useState<LikedFilter>('all');
   const [scrollContentHeight, setScrollContentHeight] = useState(0);
   const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
@@ -222,9 +224,7 @@ function LikedScreenContent() {
             paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
           },
         ]}
-        showsVerticalScrollIndicator
-        indicatorStyle="white"
-        persistentScrollbar
+        showsVerticalScrollIndicator={false}
       >
         {/* Header */}
         <View style={styles.header}>
@@ -324,12 +324,20 @@ function LikedScreenContent() {
             <Text style={[styles.sectionTitle, { marginTop: likedLetters.length + likedShayaris.length > 0 ? 20 : 0 }]}>Photos</Text>
             <View style={styles.grid}>
               {likedPhotos.map(photo => (
-                <View key={photo.id} style={styles.photoCard}>
+                <TouchableOpacity
+                  key={photo.id}
+                  style={styles.photoCard}
+                  activeOpacity={0.88}
+                  onPress={() => setViewerIndex(likedPhotos.findIndex(p => p.id === photo.id))}
+                >
                   <Image source={photo.source} style={styles.photoImage} resizeMode="cover" accessibilityLabel={photo.title} />
                   <View style={styles.photoFooter}>
                     <Text style={styles.photoTitle} numberOfLines={1}>{photo.title}</Text>
                     <TouchableOpacity
-                      onPress={() => toggleLike('photo', photo.id)}
+                      onPress={(event) => {
+                        event.stopPropagation();
+                        toggleLike('photo', photo.id);
+                      }}
                       accessibilityRole="button"
                       accessibilityLabel={`Remove ${photo.title} from liked photos`}
                       hitSlop={8}
@@ -337,7 +345,7 @@ function LikedScreenContent() {
                       <AppIcon name="heart-filled" size={16} color="#FF1493" />
                     </TouchableOpacity>
                   </View>
-                </View>
+                </TouchableOpacity>
               ))}
             </View>
           </>
@@ -403,6 +411,15 @@ function LikedScreenContent() {
       )}
       {active?.kind === 'shayari' && (
         <ShayariModal item={active.item} onClose={() => setActive(null)} />
+      )}
+      {viewerIndex !== null && (
+        <Viewer
+          items={likedPhotos}
+          initialIndex={viewerIndex}
+          isLiked={(id) => likedIds.photo.includes(id)}
+          onToggleLike={(id) => toggleLike('photo', id)}
+          onClose={() => setViewerIndex(null)}
+        />
       )}
     </View>
   );

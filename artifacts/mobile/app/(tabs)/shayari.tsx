@@ -170,9 +170,7 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
           <ScrollView
             style={styles.readerScroll}
             contentContainerStyle={styles.readerScrollContent}
-            showsVerticalScrollIndicator
-            indicatorStyle="white"
-            persistentScrollbar
+            showsVerticalScrollIndicator={false}
           >
             <Text style={styles.modalNum}>Shayari #{item.id}</Text>
             <Text style={styles.modalTitle}>{item.title}</Text>
@@ -242,11 +240,11 @@ function ShayariScreenContent() {
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
-        scrollEventThrottle={64}
-        initialNumToRender={8}
-        maxToRenderPerBatch={6}
-        updateCellsBatchingPeriod={50}
-        windowSize={Platform.OS === 'web' ? 7 : 5}
+        scrollEventThrottle={16}
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        updateCellsBatchingPeriod={25}
+        windowSize={Platform.OS === 'web' ? 7 : 11}
         removeClippedSubviews={false}
         keyExtractor={(item) => item.id.toString()}
         renderItem={renderItem}
@@ -257,9 +255,7 @@ function ShayariScreenContent() {
             paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
           },
         ]}
-        showsVerticalScrollIndicator
-        indicatorStyle="white"
-        persistentScrollbar
+        showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View style={styles.header}>

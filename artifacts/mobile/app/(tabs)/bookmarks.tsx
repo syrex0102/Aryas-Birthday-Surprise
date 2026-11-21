@@ -7,6 +7,7 @@ import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import { useBookmarks, BookmarkKind } from '@/context/BookmarksContext';
 import BookmarkButton from '@/components/BookmarkButton';
+import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
 import { loveLetters, LoveLetter } from '@/data/loveLetters';
 import { shayariList, Shayari } from '@/data/shayari';
@@ -36,10 +37,13 @@ function ReaderModal({ saved, onClose }: { saved: SavedItem; onClose: () => void
               <Text style={styles.kicker}>{isLetter ? `Letter #${(saved.item as LoveLetter).id}` : `Shayari #${(saved.item as Shayari).id}`}</Text>
               <Text style={styles.modalTitle}>{title}</Text>
             </View>
-            <BookmarkButton kind={saved.kind} id={saved.item.id} title={title} buttonStyle={styles.actionButton} />
-            <TouchableOpacity onPress={onClose} style={styles.actionButton} accessibilityRole="button" accessibilityLabel="Close reader">
-              <AppIcon name="x" size={21} color="#FF1493" />
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+              <LikeButton kind={saved.kind} id={saved.item.id} title={title} iconSize={16} buttonStyle={styles.actionButton} />
+              <BookmarkButton kind={saved.kind} id={saved.item.id} title={title} iconSize={16} buttonStyle={styles.actionButton} />
+              <TouchableOpacity onPress={onClose} style={styles.actionButton} accessibilityRole="button" accessibilityLabel="Close reader">
+                <AppIcon name="x" size={21} color="#FF1493" />
+              </TouchableOpacity>
+            </View>
           </View>
           <ScrollView style={styles.reader} contentContainerStyle={styles.readerContent} showsVerticalScrollIndicator>
             {isLetter ? (
@@ -94,8 +98,7 @@ function BookmarksScreenContent() {
         onScroll={handleScroll}
         scrollEventThrottle={16}
         contentContainerStyle={[styles.scroll, { paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10, paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0) }]}
-        showsVerticalScrollIndicator
-        persistentScrollbar
+        showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
           <View style={styles.titleRow}>
