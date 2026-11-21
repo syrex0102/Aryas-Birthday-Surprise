@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
@@ -30,7 +30,11 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   const requestedIndex = useRef(state.index);
   const isDraggingRef = useRef(false);
 
+  // Synchronous display index for instantaneous visual feedback on touch
+  const [activeTab, setActiveTab] = useState(state.index);
+
   useEffect(() => {
+    setActiveTab(state.index);
     selectedIndex.value = state.index;
     requestedIndex.current = state.index;
     if (!isDraggingRef.current) {
@@ -47,21 +51,17 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
     const route = state.routes[index];
     if (!route) return;
 
-    const focused = state.index === index;
-    const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-    if (event.defaultPrevented) {
-      requestedIndex.current = state.index;
-      selectedIndex.value = state.index;
-      indicatorPosition.value = withSpring(state.index, TAB_SETTLE_SPRING);
-      return;
-    }
-    if (requestedIndex.current === index || focused) return;
-
+    setActiveTab(index);
     requestedIndex.current = index;
     selectedIndex.value = index;
     indicatorPosition.value = withSpring(index, TAB_SETTLE_SPRING);
+
     if (Platform.OS !== 'web') void Haptics.selectionAsync().catch(() => undefined);
-    navigation.navigate(route.name, route.params);
+
+    const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+    if (!event.defaultPrevented && state.index !== index) {
+      navigation.navigate(route.name, route.params);
+    }
   }, [indicatorPosition, navigation, selectedIndex, state.index, state.routes]);
 
   const dragInProgress = useRef(false);
@@ -88,6 +88,7 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   }, []);
 
   const completeDrag = useCallback((index: number) => {
+    setActiveTab(index);
     if (state.index !== index) {
       const route = state.routes[index];
       if (route) {
@@ -111,7 +112,7 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
 
   const dragGesture = useMemo(
     () => Gesture.Pan()
-      .activeOffsetX([-8, 8])
+      .activeOffsetX([-18, 18])
       .failOffsetY([-12, 12])
       .onStart(() => {
         isDraggingPill.value = true;
@@ -120,6 +121,7 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
         runOnJS(markDragInProgress)();
       })
       .onUpdate((event) => {
+        'worklet';
         const width = tabWidth.value;
         if (width <= 0) return;
 
@@ -193,7 +195,7 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
             </Animated.View>
             {state.routes.map((route, index) => {
               const { options } = descriptors[route.key];
-              const focused = state.index === index;
+              const focused = activeTab === index;
               const label =
                 typeof options.tabBarLabel === 'string'
                   ? options.tabBarLabel
@@ -208,6 +210,7 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
                   accessibilityState={{ selected: focused }}
                   accessibilityLabel={label}
                   style={styles.tab}
+                  hitSlop={4}
                 >
                   {options.tabBarIcon?.({ focused, color, size: 20 })}
                   <Text style={[styles.label, { color }]} numberOfLines={1}>
@@ -222,7 +225,6 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
     </View>
   );
 }
-
 
 export default function TabLayout() {
   return (

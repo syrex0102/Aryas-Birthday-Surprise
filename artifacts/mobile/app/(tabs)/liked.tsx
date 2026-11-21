@@ -1,5 +1,5 @@
 import TabScene from '@/components/TabScene';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
   Image,
@@ -191,9 +191,18 @@ function LikedScreenContent() {
     setScrollContentHeight(height);
   }, []);
 
-  const likedLetters = loveLetters.filter(l => likedIds.letter.includes(l.id));
-  const likedShayaris = shayariList.filter(s => likedIds.shayari.includes(s.id));
-  const likedPhotos = galleryItems.filter(photo => likedIds.photo.includes(photo.id));
+  const likedLetters = useMemo(
+    () => loveLetters.filter((l) => likedIds.letter.includes(l.id)),
+    [likedIds.letter],
+  );
+  const likedShayaris = useMemo(
+    () => shayariList.filter((s) => likedIds.shayari.includes(s.id)),
+    [likedIds.shayari],
+  );
+  const likedPhotos = useMemo(
+    () => galleryItems.filter((photo) => likedIds.photo.includes(photo.id)),
+    [likedIds.photo],
+  );
   const totalCount = likedLetters.length + likedShayaris.length + likedPhotos.length;
   const showLetters = filter === 'all' || filter === 'letters';
   const showShayaris = filter === 'all' || filter === 'shayaris';
@@ -216,7 +225,7 @@ function LikedScreenContent() {
         onLayout={handleScrollLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={Platform.OS === 'android' ? 64 : 16}
         contentContainerStyle={[
           styles.scroll,
           {

@@ -1,5 +1,5 @@
 import TabScene from '@/components/TabScene';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, Modal, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -82,8 +82,14 @@ function BookmarksScreenContent() {
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y), []);
   const handleLayout = useCallback((event: LayoutChangeEvent) => setViewportHeight(event.nativeEvent.layout.height), []);
 
-  const letters = loveLetters.filter((letter) => bookmarkedIds.letter.includes(letter.id));
-  const shayaris = shayariList.filter((item) => bookmarkedIds.shayari.includes(item.id));
+  const letters = useMemo(
+    () => loveLetters.filter((letter) => bookmarkedIds.letter.includes(letter.id)),
+    [bookmarkedIds.letter],
+  );
+  const shayaris = useMemo(
+    () => shayariList.filter((item) => bookmarkedIds.shayari.includes(item.id)),
+    [bookmarkedIds.shayari],
+  );
   const total = letters.length + shayaris.length;
   const showLetters = filter !== 'shayari';
   const showShayari = filter !== 'letter';
@@ -96,7 +102,7 @@ function BookmarksScreenContent() {
         onLayout={handleLayout}
         onContentSizeChange={(_, height) => setContentHeight(height)}
         onScroll={handleScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={Platform.OS === 'android' ? 64 : 16}
         contentContainerStyle={[styles.scroll, { paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10, paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0) }]}
         showsVerticalScrollIndicator={false}
       >
