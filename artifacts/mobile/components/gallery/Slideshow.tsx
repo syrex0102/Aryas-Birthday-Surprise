@@ -112,7 +112,7 @@ export default function Slideshow({
       toValue: 1,
       duration: remaining,
       easing: Easing.linear,
-      useNativeDriver: false,
+      useNativeDriver: Platform.OS !== 'web',
     });
     animation.start(({ finished }) => {
       if (finished) {
@@ -211,10 +211,8 @@ export default function Slideshow({
                     style={[
                       styles.segmentFill,
                       {
-                        width: progress.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: ['0%', '100%'],
-                        }),
+                        width: '100%',
+                        transform: [{ scaleX: progress }],
                       },
                     ]}
                   />
@@ -429,7 +427,9 @@ const styles = StyleSheet.create({
   },
   segmentFill: {
     height: '100%',
+    width: '100%',
     backgroundColor: '#FFFFFF',
+    transformOrigin: 'left',
   },
   topRow: {
     position: 'absolute',

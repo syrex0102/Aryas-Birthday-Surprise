@@ -59,7 +59,7 @@ const DraggableScrollBar = forwardRef(
 
     const syncAccessibilityProgress = useCallback((offset: number) => {
       const now = Date.now();
-      if (now - lastProgressUpdate.current < 200) return;
+      if (now - lastProgressUpdate.current < 600) return;
       lastProgressUpdate.current = now;
       const nextProgress = maxScroll > 0
         ? Math.round((clamp(offset, 0, maxScroll) / maxScroll) * 100)

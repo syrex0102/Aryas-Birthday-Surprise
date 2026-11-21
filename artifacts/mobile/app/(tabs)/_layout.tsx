@@ -112,9 +112,9 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   const panGesture = useMemo(
     () =>
       Gesture.Pan()
-        .minDistance(10)
-        .activeOffsetX([-10, 10])
-        .failOffsetY([-15, 15])
+        .minDistance(8)
+        .activeOffsetX([-8, 8])
+        .failOffsetY([-12, 12])
         .onStart(() => {
           'worklet';
           isDragging.value = true;
@@ -175,6 +175,7 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
             <Animated.View pointerEvents="none" style={[styles.pill, pillStyle]}>
               <View style={styles.pillInner} />
               <View pointerEvents="none" style={styles.pillGlint} />
+              <View pointerEvents="none" style={styles.pillJewel} />
             </Animated.View>
 
             {/* Tab buttons */}
@@ -189,6 +190,7 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
               return (
                 <Pressable
                   key={route.key}
+                  onPressIn={() => selectTab(index)}
                   onPress={() => selectTab(index)}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: focused }}
@@ -371,6 +373,15 @@ const styles = StyleSheet.create({
     height: 1.2,
     borderRadius: 1,
     backgroundColor: 'rgba(255, 255, 255, 0.85)',
+  },
+  pillJewel: {
+    position: 'absolute',
+    bottom: 3,
+    alignSelf: 'center',
+    width: 14,
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: '#FF8AB8',
   },
   tab: {
     zIndex: 1,

@@ -106,7 +106,7 @@ export default function Viewer({
       toValue: 1,
       duration: SLIDE_DURATION,
       easing: Easing.linear,
-      useNativeDriver: false,
+      useNativeDriver: Platform.OS !== 'web',
     });
 
     const timer = setTimeout(() => {
@@ -210,10 +210,8 @@ export default function Viewer({
                     style={[
                       styles.segmentFill,
                       {
-                        width: progressAnim.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: ['0%', '100%'],
-                        }),
+                        width: '100%',
+                        transform: [{ scaleX: progressAnim }],
                       },
                     ]}
                   />
@@ -284,10 +282,8 @@ export default function Viewer({
                   style={[
                     styles.fill,
                     {
-                      width: progressAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: ['0%', '100%'],
-                      }),
+                      width: '100%',
+                      transform: [{ scaleX: progressAnim }],
                     },
                   ]}
                 />
@@ -337,7 +333,9 @@ const styles = StyleSheet.create({
   },
   segmentFill: {
     height: '100%',
+    width: '100%',
     backgroundColor: '#FF8AB8',
+    transformOrigin: 'left',
   },
   topBar: {
     position: 'absolute',
@@ -416,7 +414,9 @@ const styles = StyleSheet.create({
   },
   fill: {
     height: '100%',
+    width: '100%',
     backgroundColor: '#FF8AB8',
+    transformOrigin: 'left',
   },
   arrow: {
     color: '#FFF1F7',
