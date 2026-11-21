@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import {
   Dimensions,
   Platform,
@@ -8,8 +8,10 @@ import {
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -26,9 +28,8 @@ type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tab
 const ACTIVE_COLOR = '#FFFFFF';
 const INACTIVE_COLOR = 'rgba(220, 190, 210, 0.58)';
 const BAR_H_PAD = 6;
-// Ultra-fast timing curve: 160ms ease-out — instant feel, zero overshoot, no residual spring frames
-const INDICATOR_DURATION = 160;
-const INDICATOR_EASING = Easing.out(Easing.cubic);
+const SETTLE_MS = 150;
+const SETTLE_EASING = Easing.out(Easing.cubic);
 
 function hapticTap() {
   if (Platform.OS !== 'web') {
@@ -41,7 +42,6 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
   const bottom = Math.max(insets.bottom, 10) + (Platform.OS === 'web' ? 10 : 4);
   const routeCount = state.routes.length;
 
-  // Pre-compute an approximate tab width before layout fires (prevents flicker on mount)
   const initialTabWidth = useMemo(() => {
     const screenW = Dimensions.get('window').width;
     const barW = Math.min(screenW - 32, 420) - BAR_H_PAD * 2;
@@ -50,14 +50,18 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
 
   const tabWidth = useSharedValue(initialTabWidth);
   const indicatorX = useSharedValue(state.index * initialTabWidth);
+  const dragStartX = useSharedValue(0);
+  const isDragging = useSharedValue(false);
 
-  // Keep indicator perfectly synced with the router state
+  // Sync indicator with router state (only when not dragging)
   useEffect(() => {
-    indicatorX.value = withTiming(state.index * tabWidth.value, {
-      duration: INDICATOR_DURATION,
-      easing: INDICATOR_EASING,
-    });
-  }, [indicatorX, state.index, tabWidth]);
+    if (!isDragging.value) {
+      indicatorX.value = withTiming(state.index * tabWidth.value, {
+        duration: SETTLE_MS,
+        easing: SETTLE_EASING,
+      });
+    }
+  }, [indicatorX, isDragging, state.index, tabWidth]);
 
   const onBarLayout = useCallback(
     (e: LayoutChangeEvent) => {
@@ -66,28 +70,18 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
         const contentW = w - BAR_H_PAD * 2;
         const tw = Math.max(0, contentW / routeCount);
         tabWidth.value = tw;
-        // Snap indicator instantly on first layout (no animation)
         indicatorX.value = state.index * tw;
       }
     },
     [indicatorX, routeCount, state.index, tabWidth],
   );
 
-  const selectTab = useCallback(
+  // Navigate to a tab index — called from JS only (tap or drag end)
+  const navigateTo = useCallback(
     (index: number) => {
       const route = state.routes[index];
       if (!route) return;
-
-      // 1. Animate indicator on the UI thread — zero JS bridge delay
-      indicatorX.value = withTiming(index * tabWidth.value, {
-        duration: INDICATOR_DURATION,
-        easing: INDICATOR_EASING,
-      });
-
-      // 2. Haptic
       hapticTap();
-
-      // 3. Navigate
       const event = navigation.emit({
         type: 'tabPress',
         target: route.key,
@@ -97,10 +91,64 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
         navigation.navigate(route.name, route.params);
       }
     },
-    [indicatorX, navigation, state.index, state.routes, tabWidth],
+    [navigation, state.index, state.routes],
   );
 
-  // Single animated style — one transform, no gradient stack, no spring residual
+  const selectTab = useCallback(
+    (index: number) => {
+      // Animate indicator instantly
+      indicatorX.value = withTiming(index * tabWidth.value, {
+        duration: SETTLE_MS,
+        easing: SETTLE_EASING,
+      });
+      navigateTo(index);
+    },
+    [indicatorX, navigateTo, tabWidth],
+  );
+
+  // ── Drag gesture ──────────────────────────────────────────────────
+  // Runs 100% on the UI thread during drag. Only calls runOnJS once
+  // at the very end (onFinalize) to trigger navigation.
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(10)
+        .activeOffsetX([-10, 10])
+        .failOffsetY([-15, 15])
+        .onStart(() => {
+          'worklet';
+          isDragging.value = true;
+          dragStartX.value = indicatorX.value;
+        })
+        .onUpdate((e) => {
+          'worklet';
+          const tw = tabWidth.value;
+          if (tw <= 0) return;
+          const maxX = (routeCount - 1) * tw;
+          const raw = dragStartX.value + e.translationX;
+          indicatorX.value = Math.max(0, Math.min(maxX, raw));
+        })
+        .onFinalize((e) => {
+          'worklet';
+          isDragging.value = false;
+          const tw = tabWidth.value;
+          if (tw <= 0) return;
+          // Snap to nearest tab, with velocity boost for flick gestures
+          const velocityBoost = Math.max(-0.45, Math.min(0.45, e.velocityX / 2400));
+          const currentIndex = indicatorX.value / tw;
+          const targetIndex = Math.max(
+            0,
+            Math.min(routeCount - 1, Math.round(currentIndex + velocityBoost)),
+          );
+          indicatorX.value = withTiming(targetIndex * tw, {
+            duration: SETTLE_MS,
+            easing: SETTLE_EASING,
+          });
+          runOnJS(navigateTo)(targetIndex);
+        }),
+    [dragStartX, indicatorX, isDragging, navigateTo, routeCount, tabWidth],
+  );
+
   const pillStyle = useAnimatedStyle(() => ({
     width: tabWidth.value,
     transform: [{ translateX: indicatorX.value }],
@@ -113,9 +161,7 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
 
       {/* Bar background */}
       <View style={styles.bar}>
-        {/* Inner dark glass tint */}
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.barTint]} />
-        {/* Subtle top specular edge */}
         <LinearGradient
           pointerEvents="none"
           colors={['rgba(255,255,255,0.18)', 'rgba(255,255,255,0.04)', 'transparent']}
@@ -123,50 +169,51 @@ function FloatingTabBar({ state, descriptors, navigation }: TabBarProps) {
           style={styles.barSheen}
         />
 
-        <View onLayout={onBarLayout} style={styles.barRow}>
-          {/* Active indicator pill — single lightweight layer */}
-          <Animated.View pointerEvents="none" style={[styles.pill, pillStyle]}>
-            <View style={styles.pillInner} />
-            {/* Top glint */}
-            <View pointerEvents="none" style={styles.pillGlint} />
-          </Animated.View>
+        <GestureDetector gesture={panGesture}>
+          <Animated.View collapsable={false} onLayout={onBarLayout} style={styles.barRow}>
+            {/* Active indicator pill */}
+            <Animated.View pointerEvents="none" style={[styles.pill, pillStyle]}>
+              <View style={styles.pillInner} />
+              <View pointerEvents="none" style={styles.pillGlint} />
+            </Animated.View>
 
-          {/* Tab buttons */}
-          {state.routes.map((route, index) => {
-            const { options } = descriptors[route.key];
-            const focused = state.index === index;
-            const label =
-              typeof options.tabBarLabel === 'string'
-                ? options.tabBarLabel
-                : options.title ?? route.name;
+            {/* Tab buttons */}
+            {state.routes.map((route, index) => {
+              const { options } = descriptors[route.key];
+              const focused = state.index === index;
+              const label =
+                typeof options.tabBarLabel === 'string'
+                  ? options.tabBarLabel
+                  : options.title ?? route.name;
 
-            return (
-              <Pressable
-                key={route.key}
-                onPress={() => selectTab(index)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: focused }}
-                accessibilityLabel={label}
-                style={styles.tab}
-                hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
-              >
-                <View style={focused ? styles.iconActive : styles.iconIdle}>
-                  {options.tabBarIcon?.({
-                    focused,
-                    color: focused ? ACTIVE_COLOR : INACTIVE_COLOR,
-                    size: focused ? 21 : 19,
-                  })}
-                </View>
-                <Text
-                  style={focused ? styles.labelActive : styles.labelIdle}
-                  numberOfLines={1}
+              return (
+                <Pressable
+                  key={route.key}
+                  onPress={() => selectTab(index)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: focused }}
+                  accessibilityLabel={label}
+                  style={styles.tab}
+                  hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
                 >
-                  {label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+                  <View style={focused ? styles.iconActive : styles.iconIdle}>
+                    {options.tabBarIcon?.({
+                      focused,
+                      color: focused ? ACTIVE_COLOR : INACTIVE_COLOR,
+                      size: focused ? 21 : 19,
+                    })}
+                  </View>
+                  <Text
+                    style={focused ? styles.labelActive : styles.labelIdle}
+                    numberOfLines={1}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </Animated.View>
+        </GestureDetector>
       </View>
     </View>
   );
