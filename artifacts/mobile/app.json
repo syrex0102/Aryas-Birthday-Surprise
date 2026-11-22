@@ -38,8 +38,7 @@
     ],
     "experiments": {
       "typedRoutes": true,
-      "reactCompiler": true,
-      "baseUrl": "/Aryas-Birthday-Surprise"
+      "reactCompiler": true
     },
     "extra": {
       "router": {
