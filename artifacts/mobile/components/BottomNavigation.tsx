@@ -1,21 +1,50 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 
 const ACTIVE_COLOR = '#FF9FC4';
 const INACTIVE_COLOR = '#C9B9CC';
+const TAB_ROW_INSET = 4;
+const PILL_TIMING = { duration: 160, easing: Easing.out(Easing.cubic) };
 
 export default function BottomNavigation({ state, descriptors, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
+  const activeIndex = useSharedValue(state.index);
+  const tabWidth = useSharedValue(0);
+  const pillStyle = useAnimatedStyle(() => ({
+    width: tabWidth.value,
+    transform: [{ translateX: tabWidth.value * activeIndex.value }],
+    opacity: tabWidth.value > 0 ? 1 : 0,
+  }));
+
+  useEffect(() => {
+    activeIndex.value = withTiming(state.index, PILL_TIMING);
+  }, [activeIndex, state.index]);
 
   return (
     <View style={[styles.container, { paddingBottom: Math.max(insets.bottom, 8) }]}>
       <View style={styles.glass}>
         <View pointerEvents="none" style={styles.topHighlight} />
-        <View style={styles.row}>
+        <View
+          style={styles.row}
+          onLayout={(event) => {
+            const contentWidth = Math.max(
+              0,
+              event.nativeEvent.layout.width - TAB_ROW_INSET * 2,
+            );
+            tabWidth.value = contentWidth / state.routes.length;
+          }}
+        >
+          <Animated.View pointerEvents="none" style={[styles.activePill, pillStyle]} />
           {state.routes.map((route, index) => {
             const { options } = descriptors[route.key];
             const focused = state.index === index;
@@ -35,6 +64,7 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
                     canPreventDefault: true,
                   });
                   if (!focused && !event.defaultPrevented) {
+                    activeIndex.value = withTiming(index, PILL_TIMING);
                     navigation.navigate(route.name, route.params);
                   }
                 }}
@@ -79,7 +109,18 @@ const styles = StyleSheet.create({
     minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: TAB_ROW_INSET,
+    position: 'relative',
+  },
+  activePill: {
+    position: 'absolute',
+    left: TAB_ROW_INSET,
+    top: 4,
+    bottom: 4,
+    borderRadius: 20,
+    backgroundColor: 'rgba(8, 4, 16, 0.46)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.22)',
   },
   tab: {
     flex: 1,
@@ -90,6 +131,7 @@ const styles = StyleSheet.create({
     gap: 3,
     paddingHorizontal: 1,
     borderRadius: 18,
+    zIndex: 1,
   },
   pressed: {
     opacity: 0.72,
