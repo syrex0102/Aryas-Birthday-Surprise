@@ -46,6 +46,7 @@ export default function Slideshow({
   });
   const [playing, setPlaying] = useState(true);
   const [focused, setFocused] = useState(true);
+  const [loadedItemId, setLoadedItemId] = useState<number | null>(null);
   const fade = useRef(new Animated.Value(1)).current;
   const progress = useRef(new Animated.Value(0)).current;
   const stripRef = useRef<FlatList<GalleryItem>>(null);
@@ -81,7 +82,7 @@ export default function Slideshow({
 
   useEffect(() => {
     fade.setValue(0);
-    if (!focused || !appForeground) return;
+    if (!focused || !appForeground || loadedItemId !== item?.id) return;
 
     const animation = Animated.timing(fade, {
       toValue: 1,
@@ -95,15 +96,16 @@ export default function Slideshow({
       }
     });
     return () => animation.stop();
-  }, [index, fade, focused, appForeground]);
+  }, [index, item?.id, loadedItemId, fade, focused, appForeground]);
 
   useEffect(() => {
     progress.setValue(0);
     animElapsedFraction.current = 0;
-  }, [index, progress]);
+    setLoadedItemId(null);
+  }, [index, item?.id, progress]);
 
   useEffect(() => {
-    if (!playing || !focused || !appForeground || isViewerOpen || total < 2) return;
+    if (!playing || !focused || !appForeground || isViewerOpen || total < 2 || loadedItemId !== item?.id) return;
     const start = animElapsedFraction.current >= 1 ? 0 : animElapsedFraction.current;
     progress.setValue(start);
     animStartTime.current = Date.now() - start * SLIDE_MS;
@@ -124,7 +126,7 @@ export default function Slideshow({
       animElapsedFraction.current = Math.min(1, Math.max(0, (Date.now() - animStartTime.current) / SLIDE_MS));
       animation.stop();
     };
-  }, [playing, focused, appForeground, isViewerOpen, index, total, goTo, progress]);
+  }, [playing, focused, appForeground, isViewerOpen, index, item?.id, loadedItemId, total, goTo, progress]);
 
   useEffect(() => {
     if (layers.current >= total && total > 0) setLayers({ current: 0, previous: 0 });
@@ -148,7 +150,13 @@ export default function Slideshow({
       <View style={[styles.frame, { width, height }]}>
         {previousItem && previousItem.id !== item.id && (
           <View style={StyleSheet.absoluteFill}>
-            <Photo item={previousItem} transition={0} containPortraits={false} />
+            <Photo
+              item={previousItem}
+              transition={0}
+              containPortraits={false}
+              cachePolicy="memory-disk"
+              priority="low"
+            />
           </View>
         )}
         <Animated.View
@@ -156,11 +164,11 @@ export default function Slideshow({
             StyleSheet.absoluteFill,
             {
               opacity: fade,
-              transform: Platform.OS === 'android' ? undefined : [
+              transform: [
                 {
                   scale: progress.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [1, 1.05],
+                    outputRange: [1, 1.035],
                   }),
                 },
               ],
@@ -171,6 +179,10 @@ export default function Slideshow({
             item={item}
             transition={0}
             containPortraits={false}
+            cachePolicy="memory-disk"
+            priority="high"
+            onLoad={() => setLoadedItemId(item.id)}
+            onError={() => setLoadedItemId(item.id)}
           />
         </Animated.View>
 
