@@ -138,17 +138,26 @@ export default function GalleryExperience() {
   const modeSegmentStep = useSharedValue(initialSegmentStep);
   const modePosition = useSharedValue(activeModeIndex);
   const dragStartModePos = useSharedValue(activeModeIndex);
-  const isDraggingModePill = useSharedValue(false);
   const lastHapticMode = useSharedValue(activeModeIndex);
-  const selectedModeIndex = useSharedValue(activeModeIndex);
   const dragInProgress = useRef(false);
+  const requestedModeIndex = useRef<number | null>(null);
+  const dragResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    selectedModeIndex.value = activeModeIndex;
-    if (!dragInProgress.current) {
-      modePosition.value = withSpring(activeModeIndex, MODE_SETTLE_SPRING);
+    if (dragInProgress.current) return;
+    if (requestedModeIndex.current !== null) {
+      if (requestedModeIndex.current === activeModeIndex) requestedModeIndex.current = null;
+      return;
     }
-  }, [activeModeIndex, modePosition, selectedModeIndex]);
+    modePosition.value = withSpring(activeModeIndex, MODE_SETTLE_SPRING);
+  }, [activeModeIndex, modePosition]);
+
+  useEffect(
+    () => () => {
+      if (dragResetTimer.current) clearTimeout(dragResetTimer.current);
+    },
+    [],
+  );
 
   const onModeTrackLayout = useCallback((event: LayoutChangeEvent) => {
     const layoutW = event.nativeEvent.layout.width;
@@ -169,6 +178,7 @@ export default function GalleryExperience() {
 
   const markModeDrag = useCallback(() => {
     dragInProgress.current = true;
+    requestedModeIndex.current = null;
     selectionFeedback();
   }, []);
 
@@ -178,7 +188,9 @@ export default function GalleryExperience() {
 
   const completeModeDrag = useCallback((index: number) => {
     selectMode(index);
-    setTimeout(() => {
+    if (dragResetTimer.current) clearTimeout(dragResetTimer.current);
+    dragResetTimer.current = setTimeout(() => {
+      dragResetTimer.current = null;
       dragInProgress.current = false;
     }, 120);
   }, [selectMode]);
@@ -186,18 +198,17 @@ export default function GalleryExperience() {
   const onModePress = useCallback((index: number) => {
     if (dragInProgress.current) return;
     const entry = MODES[index];
-    if (!entry) return;
-    // Animate instantly on UI thread without delay
+    if (!entry || entry.value === mode) return;
+    requestedModeIndex.current = index;
     modePosition.value = withSpring(index, MODE_SETTLE_SPRING);
     selectMode(index);
-  }, [selectMode]);
+  }, [mode, selectMode]);
 
   const modeGesture = useMemo(
     () => Gesture.Pan()
       .activeOffsetX([-8, 8])
       .failOffsetY([-12, 12])
       .onStart(() => {
-        isDraggingModePill.value = true;
         dragStartModePos.value = modePosition.value;
         lastHapticMode.value = Math.round(modePosition.value);
         runOnJS(markModeDrag)();
@@ -218,7 +229,6 @@ export default function GalleryExperience() {
         }
       })
       .onFinalize((event) => {
-        isDraggingModePill.value = false;
         const step = modeSegmentStep.value;
         if (step <= 0) return;
 
@@ -228,7 +238,7 @@ export default function GalleryExperience() {
         modePosition.value = withSpring(nextIndex, MODE_SETTLE_SPRING);
         runOnJS(completeModeDrag)(nextIndex);
       }),
-    [completeModeDrag, dragStartModePos, markModeDrag, modeCount, modePosition, modeSegmentStep, triggerModeHaptic, isDraggingModePill, lastHapticMode],
+    [completeModeDrag, dragStartModePos, markModeDrag, modeCount, modePosition, modeSegmentStep, triggerModeHaptic, lastHapticMode],
   );
 
   const modeIndicatorStyle = useAnimatedStyle(() => {
@@ -440,6 +450,8 @@ export default function GalleryExperience() {
           isLiked={checkLiked}
           onToggleLike={toggle}
           onClose={closeViewer}
+          allowAutoplay={mode === 'slideshow'}
+          initialPlaying={mode === 'slideshow'}
         />
       )}
     </View>

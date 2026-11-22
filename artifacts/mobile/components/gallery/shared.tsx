@@ -86,7 +86,7 @@ export const Photo = React.memo(function Photo({
           source={item.source}
           style={StyleSheet.absoluteFill}
           contentFit="contain"
-          transition={Platform.OS === 'android' ? 100 : transition}
+          transition={transition === 0 ? 0 : Platform.OS === 'android' ? 100 : transition}
           cachePolicy={cachePolicy}
           allowDownscaling
           recyclingKey={String(item.id)}
@@ -105,7 +105,7 @@ export const Photo = React.memo(function Photo({
       style={[StyleSheet.absoluteFill, styles.photoBackground]}
       contentFit="cover"
       contentPosition={item.focus ? { top: item.focus, left: '50%' } : 'top'}
-      transition={Platform.OS === 'android' ? 100 : transition}
+      transition={transition === 0 ? 0 : Platform.OS === 'android' ? 100 : transition}
       cachePolicy={cachePolicy}
       allowDownscaling
       recyclingKey={String(item.id)}

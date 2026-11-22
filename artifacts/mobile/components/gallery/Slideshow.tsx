@@ -11,7 +11,7 @@ import { GlassIconButton, HeartButton, Photo, SERIF, selectionFeedback } from '.
 
 /** Every photo gets the same five seconds of active playback after it loads. */
 export const SLIDE_MS = 5000;
-const FADE_MS = 800;
+const FADE_MS = 450;
 
 type Props = {
   items: GalleryItem[];
@@ -45,20 +45,18 @@ export default function Slideshow({
     previous: currentSlideIndex ?? 0,
   });
   const [playing, setPlaying] = useState(true);
-  const [focused, setFocused] = useState(true);
+  const [focused, setFocused] = useState(false);
   const [loadedItemId, setLoadedItemId] = useState<number | null>(null);
-  const fade = useRef(new Animated.Value(1)).current;
+  const [entranceCompleteItemId, setEntranceCompleteItemId] = useState<number | null>(null);
+  const fade = useRef(new Animated.Value(0)).current;
   const progress = useRef(new Animated.Value(0)).current;
   const stripRef = useRef<FlatList<GalleryItem>>(null);
-  const animStartTime = useRef<number>(Date.now());
-  const animElapsedFraction = useRef<number>(0);
-
-  // Sync if currentSlideIndex from parent changes (e.g. exiting full screen)
-  useEffect(() => {
-    if (typeof currentSlideIndex === 'number' && currentSlideIndex !== layers.current && currentSlideIndex < total) {
-      setLayers((state) => ({ current: currentSlideIndex, previous: state.current }));
-    }
-  }, [currentSlideIndex, total]);
+  const activeItemIdRef = useRef<number | null>(null);
+  const currentIndexRef = useRef(layers.current);
+  const fullyDisplayedIndexRef = useRef(layers.current);
+  const displayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const displayStartedAtRef = useRef<number | null>(null);
+  const elapsedDisplayMsRef = useRef(0);
 
   useFocusEffect(
     useCallback(() => {
@@ -71,19 +69,52 @@ export default function Slideshow({
     (next: number) => {
       if (total === 0) return;
       const wrapped = (next + total) % total;
-      setLayers((state) => ({ current: wrapped, previous: state.current }));
+      if (wrapped === currentIndexRef.current) return;
+      currentIndexRef.current = wrapped;
+      activeItemIdRef.current = items[wrapped]?.id ?? null;
+      if (displayTimerRef.current) clearTimeout(displayTimerRef.current);
+      displayTimerRef.current = null;
+      displayStartedAtRef.current = null;
+      elapsedDisplayMsRef.current = 0;
+      progress.stopAnimation();
+      progress.setValue(0);
+      fade.stopAnimation();
+      fade.setValue(0);
+      setLoadedItemId(null);
+      setEntranceCompleteItemId(null);
+      setLayers({ current: wrapped, previous: fullyDisplayedIndexRef.current });
       onSlideChange?.(wrapped);
     },
-    [total, onSlideChange],
+    [total, items, onSlideChange, fade, progress],
   );
 
   const index = Math.min(layers.current, Math.max(total - 1, 0));
   const item = items[index];
+  activeItemIdRef.current = item?.id ?? null;
 
   useEffect(() => {
-    fade.setValue(0);
-    if (!focused || !appForeground || loadedItemId !== item?.id) return;
+    if (
+      typeof currentSlideIndex === 'number' &&
+      currentSlideIndex !== currentIndexRef.current &&
+      currentSlideIndex >= 0 &&
+      currentSlideIndex < total
+    ) {
+      goTo(currentSlideIndex);
+    }
+  }, [currentSlideIndex, goTo, total]);
 
+  useEffect(() => {
+    const itemId = item?.id;
+    if (
+      itemId === undefined ||
+      !focused ||
+      !appForeground ||
+      loadedItemId !== itemId ||
+      entranceCompleteItemId === itemId
+    ) return;
+
+    fade.stopAnimation();
+    fade.setValue(0);
     const animation = Animated.timing(fade, {
       toValue: 1,
       duration: FADE_MS,
@@ -91,42 +122,81 @@ export default function Slideshow({
       useNativeDriver: true,
     });
     animation.start(({ finished }) => {
-      if (finished) {
-        setLayers((state) => ({ ...state, previous: state.current }));
+      if (finished && activeItemIdRef.current === itemId) {
+        setEntranceCompleteItemId(itemId);
+        fullyDisplayedIndexRef.current = index;
+        setLayers((state) => ({ ...state, previous: index }));
       }
     });
     return () => animation.stop();
-  }, [index, item?.id, loadedItemId, fade, focused, appForeground]);
+  }, [item?.id, loadedItemId, entranceCompleteItemId, fade, focused, appForeground]);
 
   useEffect(() => {
-    progress.setValue(0);
-    animElapsedFraction.current = 0;
-    setLoadedItemId(null);
-  }, [index, item?.id, progress]);
+    const itemId = item?.id;
+    if (
+      !playing ||
+      !focused ||
+      !appForeground ||
+      isViewerOpen ||
+      total < 2 ||
+      itemId === undefined ||
+      loadedItemId !== itemId ||
+      entranceCompleteItemId !== itemId
+    ) return;
 
-  useEffect(() => {
-    if (!playing || !focused || !appForeground || isViewerOpen || total < 2 || loadedItemId !== item?.id) return;
-    const start = animElapsedFraction.current >= 1 ? 0 : animElapsedFraction.current;
-    progress.setValue(start);
-    animStartTime.current = Date.now() - start * SLIDE_MS;
-    const remaining = Math.max(1, SLIDE_MS * (1 - start));
+    let active = true;
+    const startedAt = Date.now() - elapsedDisplayMsRef.current;
+    displayStartedAtRef.current = startedAt;
+    const elapsed = Math.min(SLIDE_MS, Math.max(0, Date.now() - startedAt));
+    const remaining = Math.max(1, SLIDE_MS - elapsed);
+    progress.setValue(elapsed / SLIDE_MS);
     const animation = Animated.timing(progress, {
       toValue: 1,
       duration: remaining,
       easing: Easing.linear,
       useNativeDriver: Platform.OS !== 'web',
     });
-    animation.start(({ finished }) => {
-      if (finished) {
-        animElapsedFraction.current = 0;
-        goTo(index + 1);
+    animation.start();
+
+    const advanceWhenVisibleForFullDuration = () => {
+      if (!active) return;
+      const timeLeft = SLIDE_MS - (Date.now() - startedAt);
+      if (timeLeft > 0) {
+        displayTimerRef.current = setTimeout(advanceWhenVisibleForFullDuration, timeLeft);
+        return;
       }
-    });
+
+      displayTimerRef.current = null;
+      displayStartedAtRef.current = null;
+      elapsedDisplayMsRef.current = 0;
+      animation.stop();
+      if (activeItemIdRef.current === itemId) goTo(currentIndexRef.current + 1);
+    };
+    displayTimerRef.current = setTimeout(advanceWhenVisibleForFullDuration, remaining);
+
     return () => {
-      animElapsedFraction.current = Math.min(1, Math.max(0, (Date.now() - animStartTime.current) / SLIDE_MS));
+      active = false;
+      if (displayTimerRef.current) clearTimeout(displayTimerRef.current);
+      displayTimerRef.current = null;
+      if (activeItemIdRef.current === itemId && displayStartedAtRef.current === startedAt) {
+        elapsedDisplayMsRef.current = Math.min(SLIDE_MS, Math.max(0, Date.now() - startedAt));
+      }
+      displayStartedAtRef.current = null;
       animation.stop();
     };
-  }, [playing, focused, appForeground, isViewerOpen, index, item?.id, loadedItemId, total, goTo, progress]);
+  }, [
+    playing,
+    focused,
+    appForeground,
+    isViewerOpen,
+    index,
+    item?.id,
+    loadedItemId,
+    entranceCompleteItemId,
+    total,
+    goTo,
+    progress,
+  ]);
 
   useEffect(() => {
     if (layers.current >= total && total > 0) setLayers({ current: 0, previous: 0 });
@@ -181,8 +251,12 @@ export default function Slideshow({
             containPortraits={false}
             cachePolicy="memory-disk"
             priority="high"
-            onLoad={() => setLoadedItemId(item.id)}
-            onError={() => setLoadedItemId(item.id)}
+            onLoad={() => {
+              if (activeItemIdRef.current === item.id) setLoadedItemId(item.id);
+            }}
+            onError={() => {
+              if (activeItemIdRef.current === item.id) setLoadedItemId(item.id);
+            }}
           />
         </Animated.View>
 
@@ -259,7 +333,7 @@ export default function Slideshow({
           </View>
 
           <View style={styles.playbackGroup}>
-            <GlassIconButton label="Previous photo" onPress={() => goTo(index - 1)} size={compact ? 32 : 36}>
+            <GlassIconButton label="Previous photo" onPress={() => goTo(currentIndexRef.current - 1)} size={compact ? 32 : 36}>
               <AppIcon name="chevron-left" size={compact ? 17 : 19} color="#FFF1F7" />
             </GlassIconButton>
             <Pressable
@@ -285,7 +359,7 @@ export default function Slideshow({
               />
               <AppIcon name={playing ? 'pause' : 'play'} size={compact ? 16 : 18} color="#FFFFFF" />
             </Pressable>
-            <GlassIconButton label="Next photo" onPress={() => goTo(index + 1)} size={compact ? 32 : 36}>
+            <GlassIconButton label="Next photo" onPress={() => goTo(currentIndexRef.current + 1)} size={compact ? 32 : 36}>
               <AppIcon name="chevron-right" size={compact ? 17 : 19} color="#FFF1F7" />
             </GlassIconButton>
             <View style={styles.controlDivider} />
