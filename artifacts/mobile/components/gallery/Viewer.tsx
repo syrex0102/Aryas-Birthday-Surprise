@@ -46,9 +46,14 @@ export default function Viewer({
   const listRef = useRef<FlatList<GalleryItem>>(null);
   const [activeIndex, setActiveIndex] = useState(initialIndex);
   const [isPlaying, setIsPlaying] = useState(initialPlaying);
+  const [isUserScrolling, setIsUserScrolling] = useState(false);
   const activeIndexRef = useRef(initialIndex);
   activeIndexRef.current = activeIndex;
-  const isProgrammaticRef = useRef(false);
+  const loadedIndexesRef = useRef(new Set<number>());
+  const scrollSettleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [readyIndex, setReadyIndex] = useState<number | null>(
+    loadedIndexesRef.current.has(initialIndex) ? initialIndex : null,
+  );
 
   const progressAnim = useRef(new Animated.Value(0)).current;
   const activeItem = items[activeIndex] || items[0];
@@ -57,9 +62,9 @@ export default function Viewer({
     (next: number) => {
       if (items.length === 0) return;
       const wrapped = (next + items.length) % items.length;
-      isProgrammaticRef.current = true;
       setActiveIndex(wrapped);
       activeIndexRef.current = wrapped;
+      setReadyIndex(loadedIndexesRef.current.has(wrapped) ? wrapped : null);
       progressAnim.setValue(0);
       listRef.current?.scrollToOffset({ offset: wrapped * width, animated: true });
     },
@@ -68,35 +73,51 @@ export default function Viewer({
 
   const onScrollEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (isProgrammaticRef.current) {
-        // Programmatic slide transitions should not reset the slide timer
-        isProgrammaticRef.current = false;
-        return;
+      if (scrollSettleTimer.current) {
+        clearTimeout(scrollSettleTimer.current);
+        scrollSettleTimer.current = null;
       }
+      setIsUserScrolling(false);
       const next = Math.round(event.nativeEvent.contentOffset.x / width);
       const clamped = Math.min(items.length - 1, Math.max(0, next));
       if (clamped !== activeIndexRef.current) {
         setActiveIndex(clamped);
         activeIndexRef.current = clamped;
+        setReadyIndex(loadedIndexesRef.current.has(clamped) ? clamped : null);
         progressAnim.setValue(0);
       }
     },
     [items.length, width, progressAnim],
   );
 
-  // Ensure initial scroll position is exact on mount
-  useEffect(() => {
-    if (initialIndex > 0) {
-      const timer = setTimeout(() => {
-        listRef.current?.scrollToOffset({ offset: initialIndex * width, animated: false });
-      }, 50);
-      return () => clearTimeout(timer);
+  const onScrollBeginDrag = useCallback(() => {
+    if (scrollSettleTimer.current) {
+      clearTimeout(scrollSettleTimer.current);
+      scrollSettleTimer.current = null;
     }
-  }, [initialIndex, width]);
+    setIsUserScrolling(true);
+    progressAnim.stopAnimation();
+    progressAnim.setValue(0);
+  }, [progressAnim]);
+
+  const onScrollEndDrag = useCallback(() => {
+    scrollSettleTimer.current = setTimeout(() => {
+      scrollSettleTimer.current = null;
+      setIsUserScrolling(false);
+    }, 250);
+  }, []);
+
+  const onMomentumScrollBegin = useCallback(() => {
+    if (scrollSettleTimer.current) {
+      clearTimeout(scrollSettleTimer.current);
+      scrollSettleTimer.current = null;
+    }
+    setIsUserScrolling(true);
+  }, []);
 
   // Auto-advance slideshow timer in full screen - exact SLIDE_DURATION per photo
   useEffect(() => {
-    if (!isPlaying || items.length <= 1) {
+    if (!isPlaying || isUserScrolling || items.length <= 1 || readyIndex !== activeIndex) {
       progressAnim.stopAnimation();
       return;
     }
@@ -119,7 +140,21 @@ export default function Viewer({
       clearTimeout(timer);
       animation.stop();
     };
-  }, [activeIndex, isPlaying, items.length, goTo, progressAnim]);
+  }, [activeIndex, isPlaying, isUserScrolling, items.length, readyIndex, goTo, progressAnim]);
+
+  useEffect(
+    () => () => {
+      if (scrollSettleTimer.current) clearTimeout(scrollSettleTimer.current);
+    },
+    [],
+  );
+
+  const markImageReady = useCallback((index: number) => {
+    loadedIndexesRef.current.add(index);
+    if (activeIndexRef.current === index) {
+      setReadyIndex(index);
+    }
+  }, []);
 
   const togglePlay = useCallback(() => {
     selectionFeedback();
@@ -142,10 +177,12 @@ export default function Viewer({
           data={items}
           horizontal
           pagingEnabled
+          decelerationRate="fast"
+          disableIntervalMomentum
           initialScrollIndex={initialIndex}
           getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
           keyExtractor={(item) => String(item.id)}
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <View style={{ width, height, justifyContent: 'center', alignItems: 'center' }}>
               {/* Glowing ambient background on iOS/Web; skipped on Android to conserve GPU memory */}
               {Platform.OS !== 'android' && (
@@ -163,14 +200,19 @@ export default function Viewer({
                 source={item.source}
                 style={StyleSheet.absoluteFill}
                 contentFit="contain"
-                cachePolicy="disk"
+                cachePolicy="memory-disk"
                 allowDownscaling
                 recyclingKey={String(item.id)}
-                priority="high"
+                priority={Math.abs(index - activeIndex) <= 1 ? 'high' : 'low'}
                 accessibilityLabel={item.title}
+                onLoad={() => markImageReady(index)}
+                onError={() => markImageReady(index)}
               />
             </View>
           )}
+          onScrollBeginDrag={onScrollBeginDrag}
+          onScrollEndDrag={onScrollEndDrag}
+          onMomentumScrollBegin={onMomentumScrollBegin}
           onMomentumScrollEnd={onScrollEnd}
           onScrollToIndexFailed={(info) => {
             listRef.current?.scrollToOffset({ offset: info.index * width, animated: false });

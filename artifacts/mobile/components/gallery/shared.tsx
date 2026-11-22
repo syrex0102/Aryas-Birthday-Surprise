@@ -38,12 +38,16 @@ export const Photo = React.memo(function Photo({
   onLoad,
   onError,
   containPortraits = false,
+  cachePolicy = 'disk',
+  priority = 'normal',
 }: {
   item: GalleryItem;
   transition?: number;
   onLoad?: () => void;
   onError?: () => void;
   containPortraits?: boolean;
+  cachePolicy?: 'none' | 'disk' | 'memory' | 'memory-disk';
+  priority?: 'low' | 'normal' | 'high';
 }) {
   const [failedPhotoId, setFailedPhotoId] = React.useState<number | null>(null);
   const imageFailed = failedPhotoId === item.id;
@@ -83,10 +87,10 @@ export const Photo = React.memo(function Photo({
           style={StyleSheet.absoluteFill}
           contentFit="contain"
           transition={Platform.OS === 'android' ? 100 : transition}
-          cachePolicy="disk"
+          cachePolicy={cachePolicy}
           allowDownscaling
           recyclingKey={String(item.id)}
-          priority="normal"
+          priority={priority}
           accessibilityLabel={item.title}
           onLoad={onLoad}
           onError={handleError}
@@ -102,10 +106,10 @@ export const Photo = React.memo(function Photo({
       contentFit="cover"
       contentPosition={item.focus ? { top: item.focus, left: '50%' } : 'top'}
       transition={Platform.OS === 'android' ? 100 : transition}
-      cachePolicy="disk"
+      cachePolicy={cachePolicy}
       allowDownscaling
       recyclingKey={String(item.id)}
-      priority="normal"
+      priority={priority}
       accessibilityLabel={item.title}
       onLoad={onLoad}
       onError={handleError}
