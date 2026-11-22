@@ -3,14 +3,14 @@ import { StyleSheet, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import AppIcon from '@/components/AppIcon';
 import AmbientBackdrop from '@/components/AmbientBackdrop';
-import BottomNavigation from '@/components/BottomNavigation';
+import LiquidNavigationBar from '@/components/LiquidNavigationBar';
 
 export default function TabLayout() {
   return (
     <View style={styles.root}>
       <AmbientBackdrop />
       <Tabs
-        tabBar={(props) => <BottomNavigation {...props} />}
+        tabBar={(props) => <LiquidNavigationBar {...props} />}
         screenOptions={{
           headerShown: false,
           sceneStyle: { backgroundColor: 'transparent' },
