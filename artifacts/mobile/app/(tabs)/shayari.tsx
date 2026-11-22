@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
@@ -198,11 +199,15 @@ function ShayariScreenContent() {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [listContentHeight, setListContentHeight] = useState(0);
   const [listViewportHeight, setListViewportHeight] = useState(0);
-  const listRef = useRef<FlatList<Shayari> | null>(null);
+  const listRef = useAnimatedRef<FlatList<Shayari>>();
   const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
   const scrollToOffset = useCallback((offset: number) => {
     listRef.current?.scrollToOffset({ offset, animated: false });
   }, []);
+  const scrollToOffsetOnUI = useCallback((offset: number) => {
+    'worklet';
+    scrollTo(listRef, 0, offset, false);
+  }, [listRef]);
   const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
   }, []);
@@ -233,7 +238,7 @@ function ShayariScreenContent() {
 
   return (
     <View style={styles.root}>
-      <FlatList
+      <Reanimated.FlatList<Shayari>
         ref={listRef}
         style={styles.list}
         data={filteredShayaris}
@@ -323,6 +328,7 @@ function ShayariScreenContent() {
           contentHeight={listContentHeight}
           viewportHeight={listViewportHeight}
           onScrollTo={scrollToOffset}
+          scrollToOnUI={scrollToOffsetOnUI}
           accessibilityLabel="Scroll through shayari"
         />
       )}

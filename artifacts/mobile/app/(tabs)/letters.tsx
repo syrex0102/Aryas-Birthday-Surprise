@@ -20,6 +20,7 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
@@ -225,11 +226,15 @@ function LettersScreenContent() {
   const [selected, setSelected] = useState<{ letter: LoveLetter; isSurprise: boolean } | null>(null);
   const [listContentHeight, setListContentHeight] = useState(0);
   const [listViewportHeight, setListViewportHeight] = useState(0);
-  const listRef = useRef<FlatList<LoveLetter> | null>(null);
+  const listRef = useAnimatedRef<FlatList<LoveLetter>>();
   const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
   const scrollToOffset = useCallback((offset: number) => {
     listRef.current?.scrollToOffset({ offset, animated: false });
   }, []);
+  const scrollToOffsetOnUI = useCallback((offset: number) => {
+    'worklet';
+    scrollTo(listRef, 0, offset, false);
+  }, [listRef]);
   const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
   }, []);
@@ -279,7 +284,7 @@ function LettersScreenContent() {
 
   return (
     <View style={styles.root}>
-      <FlatList
+      <Reanimated.FlatList<LoveLetter>
         ref={listRef}
         style={styles.list}
         data={filteredLetters}
@@ -359,6 +364,7 @@ function LettersScreenContent() {
           contentHeight={listContentHeight}
           viewportHeight={listViewportHeight}
           onScrollTo={scrollToOffset}
+          scrollToOnUI={scrollToOffsetOnUI}
           accessibilityLabel="Scroll through letters"
         />
       )}

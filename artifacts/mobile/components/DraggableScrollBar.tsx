@@ -13,6 +13,7 @@ interface DraggableScrollBarProps {
   contentHeight: number;
   viewportHeight: number;
   onScrollTo: (offset: number) => void;
+  scrollToOnUI?: (offset: number) => void;
   accessibilityLabel: string;
   style?: StyleProp<ViewStyle>;
 }
@@ -24,7 +25,7 @@ const clamp = (value: number, min: number, max: number) => {
 
 const DraggableScrollBar = forwardRef(
   function DraggableScrollBar(
-    { contentHeight, viewportHeight, onScrollTo, accessibilityLabel, style }: DraggableScrollBarProps,
+    { contentHeight, viewportHeight, onScrollTo, scrollToOnUI, accessibilityLabel, style }: DraggableScrollBarProps,
     ref: React.ForwardedRef<DraggableScrollBarHandle>,
   ) {
     const [trackHeight, setTrackHeight] = useState(0);
@@ -38,7 +39,6 @@ const DraggableScrollBar = forwardRef(
     const isDraggingRef = useRef(false);
     const dragCooldownTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lastProgressUpdate = useRef(0);
-    const lastDispatchTime = useRef(0);
     const pendingOffset = useRef<number | null>(null);
     const rafId = useRef<number | null>(null);
 
@@ -79,23 +79,15 @@ const DraggableScrollBar = forwardRef(
 
     useImperativeHandle(ref, () => ({ setScrollOffset }), [setScrollOffset]);
 
-    // Throttled scroll dispatcher to keep JS thread responsive and prevent
-    // FlatList virtualization from dropping out into black blank areas.
     const dispatchScrollJs = useCallback((offset: number) => {
       pendingOffset.current = offset;
-      const now = Date.now();
-      if (now - lastDispatchTime.current >= 48) {
-        lastDispatchTime.current = now;
-        onScrollTo(offset);
-      } else if (rafId.current === null) {
-        rafId.current = requestAnimationFrame(() => {
-          rafId.current = null;
-          lastDispatchTime.current = Date.now();
-          if (pendingOffset.current !== null) {
-            onScrollTo(pendingOffset.current);
-          }
-        });
-      }
+      if (rafId.current !== null) return;
+      rafId.current = requestAnimationFrame(() => {
+        rafId.current = null;
+        const nextOffset = pendingOffset.current;
+        pendingOffset.current = null;
+        if (nextOffset !== null) onScrollTo(nextOffset);
+      });
     }, [onScrollTo]);
 
     const startDragJs = useCallback(() => {
@@ -132,9 +124,13 @@ const DraggableScrollBar = forwardRef(
       const nextTop = clamp(top, trackInset, trackInset + thumbTravel);
       const nextOffset = ((nextTop - trackInset) / thumbTravel) * maxScroll;
       scrollOffset.value = nextOffset;
-      runOnJS(dispatchScrollJs)(nextOffset);
+      if (scrollToOnUI) {
+        scrollToOnUI(nextOffset);
+      } else {
+        runOnJS(dispatchScrollJs)(nextOffset);
+      }
       return nextOffset;
-    }, [dispatchScrollJs, maxScroll, scrollOffset, thumbTravel, trackInset]);
+    }, [dispatchScrollJs, maxScroll, scrollOffset, scrollToOnUI, thumbTravel, trackInset]);
 
     const panGesture = useMemo(
       () => Gesture.Pan()
