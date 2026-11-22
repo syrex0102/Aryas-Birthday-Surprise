@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useFocusEffect, useNavigation } from 'expo-router';
 
@@ -10,15 +10,6 @@ import { useFocusEffect, useNavigation } from 'expo-router';
 export default function TabScene({ children }: { children: React.ReactNode }) {
   const navigation = useNavigation();
   const [focused, setFocused] = useState(() => navigation.isFocused());
-
-  useEffect(() => {
-    const unsubFocus = navigation.addListener('focus', () => setFocused(true));
-    const unsubBlur = navigation.addListener('blur', () => setFocused(false));
-    return () => {
-      unsubFocus();
-      unsubBlur();
-    };
-  }, [navigation]);
 
   useFocusEffect(
     useCallback(() => {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import AppIcon from '@/components/AppIcon';
 import type { GalleryItem } from '@/data/gallery';
 import { Photo, SERIF, selectionFeedback } from './shared';
@@ -82,18 +82,18 @@ export default function Polaroids({ items, width, isLiked, onToggleLike, onOpen 
   const photoHeight = Math.round(cardWidth * 1.15);
 
   return (
-    <ScrollView
+    <FlatList
+      data={items}
       horizontal
       showsHorizontalScrollIndicator={false}
-      removeClippedSubviews={Platform.OS === 'android'}
-      snapToInterval={cardWidth + 18}
-      decelerationRate="fast"
-      contentContainerStyle={styles.content}
-      accessibilityLabel="Polaroid prints"
-    >
-      {items.map((item, index) => (
+      keyExtractor={(item) => String(item.id)}
+      getItemLayout={(_, index) => ({
+        length: cardWidth + 18,
+        offset: (cardWidth + 18) * index,
+        index,
+      })}
+      renderItem={({ item, index }) => (
         <PolaroidPrint
-          key={item.id}
           item={item}
           index={index}
           cardWidth={cardWidth}
@@ -102,8 +102,17 @@ export default function Polaroids({ items, width, isLiked, onToggleLike, onOpen 
           onOpen={onOpen}
           onToggleLike={onToggleLike}
         />
-      ))}
-    </ScrollView>
+      )}
+      extraData={items.map((item) => isLiked(item.id))}
+      initialNumToRender={3}
+      maxToRenderPerBatch={3}
+      windowSize={3}
+      removeClippedSubviews={Platform.OS === 'android'}
+      snapToInterval={cardWidth + 18}
+      decelerationRate="fast"
+      contentContainerStyle={styles.content}
+      accessibilityLabel="Polaroid prints"
+    />
   );
 }
 
