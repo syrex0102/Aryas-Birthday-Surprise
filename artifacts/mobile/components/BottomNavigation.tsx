@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { InteractionManager, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
@@ -18,9 +18,9 @@ const PILL_TIMING = { duration: 160, easing: Easing.out(Easing.cubic) };
 
 export default function BottomNavigation({ state, descriptors, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
-  const galleryRoute = state.routes.find((route) => route.name === 'gallery');
   const activeIndex = useSharedValue(state.index);
   const tabWidth = useSharedValue(0);
+  const requestedIndex = useRef<number | null>(null);
   const pillStyle = useAnimatedStyle(() => ({
     width: tabWidth.value,
     transform: [{ translateX: tabWidth.value * activeIndex.value }],
@@ -28,16 +28,12 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
   }));
 
   useEffect(() => {
+    if (requestedIndex.current !== null) {
+      if (requestedIndex.current === state.index) requestedIndex.current = null;
+      return;
+    }
     activeIndex.value = withTiming(state.index, PILL_TIMING);
   }, [activeIndex, state.index]);
-
-  useEffect(() => {
-    if (!galleryRoute) return;
-    const task = InteractionManager.runAfterInteractions(() => {
-      navigation.preload(galleryRoute.name);
-    });
-    return () => task.cancel();
-  }, [galleryRoute?.name, navigation]);
 
   return (
     <View style={[styles.container, { paddingBottom: Math.max(insets.bottom, 8) }]}>
@@ -73,6 +69,7 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
                     canPreventDefault: true,
                   });
                   if (!focused && !event.defaultPrevented) {
+                    requestedIndex.current = index;
                     activeIndex.value = withTiming(index, PILL_TIMING);
                     navigation.navigate(route.name, route.params);
                   }

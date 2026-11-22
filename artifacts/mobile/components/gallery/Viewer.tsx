@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  ActivityIndicator,
   Easing,
   FlatList,
   Modal,
@@ -21,8 +22,8 @@ import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import type { GalleryItem } from '@/data/gallery';
 import { GlassIconButton, HeartButton, SERIF, selectionFeedback } from './shared';
-
-const SLIDE_DURATION = 5000;
+import { SLIDE_MS } from './Slideshow';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 
 type Props = {
   items: GalleryItem[];
@@ -30,6 +31,7 @@ type Props = {
   isLiked: (id: number) => boolean;
   onToggleLike: (id: number) => void;
   onClose: (lastIndex?: number) => void;
+  allowAutoplay?: boolean;
   initialPlaying?: boolean;
 };
 
@@ -39,112 +41,196 @@ export default function Viewer({
   isLiked,
   onToggleLike,
   onClose,
-  initialPlaying = true,
+  allowAutoplay = true,
+  initialPlaying = allowAutoplay,
 }: Props) {
   const { width, height } = useWindowDimensions();
+  const { appForeground } = useAdaptivePerformance();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<GalleryItem>>(null);
   const [activeIndex, setActiveIndex] = useState(initialIndex);
-  const [isPlaying, setIsPlaying] = useState(initialPlaying);
+  const [isPlaying, setIsPlaying] = useState(allowAutoplay && initialPlaying);
   const [isUserScrolling, setIsUserScrolling] = useState(false);
+  const [isTransitioning, setIsTransitioning] = useState(false);
+  const [modalEntered, setModalEntered] = useState(false);
+  const [failedIndexes, setFailedIndexes] = useState<Set<number>>(() => new Set());
   const activeIndexRef = useRef(initialIndex);
-  activeIndexRef.current = activeIndex;
   const loadedIndexesRef = useRef(new Set<number>());
+  const pendingAutoIndexRef = useRef<number | null>(null);
+  const pendingScrollTargetRef = useRef<number | null>(null);
   const scrollSettleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [readyIndex, setReadyIndex] = useState<number | null>(
-    loadedIndexesRef.current.has(initialIndex) ? initialIndex : null,
-  );
+  const displayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const displayStartedAtRef = useRef<number | null>(null);
+  const elapsedDisplayMsRef = useRef(0);
+  const scrollOffsetRef = useRef(initialIndex * width);
+  const [readyIndex, setReadyIndex] = useState<number | null>(null);
 
   const progressAnim = useRef(new Animated.Value(0)).current;
   const activeItem = items[activeIndex] || items[0];
+
+  const clearScrollSettleTimer = useCallback(() => {
+    if (scrollSettleTimer.current) clearTimeout(scrollSettleTimer.current);
+    scrollSettleTimer.current = null;
+  }, []);
+
+  const settleAtOffset = useCallback(
+    (offset: number) => {
+      const next = Math.min(items.length - 1, Math.max(0, Math.round(offset / width)));
+      if (pendingScrollTargetRef.current !== null && pendingScrollTargetRef.current !== next) return;
+      clearScrollSettleTimer();
+      scrollOffsetRef.current = offset;
+      activeIndexRef.current = next;
+      setActiveIndex(next);
+      setReadyIndex(loadedIndexesRef.current.has(next) ? next : null);
+      setIsUserScrolling(false);
+      setIsTransitioning(false);
+      pendingScrollTargetRef.current = null;
+      if (pendingAutoIndexRef.current === next) pendingAutoIndexRef.current = null;
+    },
+    [clearScrollSettleTimer, items.length, width],
+  );
 
   const goTo = useCallback(
     (next: number) => {
       if (items.length === 0) return;
       const wrapped = (next + items.length) % items.length;
+      if (wrapped === activeIndexRef.current) return;
+      pendingAutoIndexRef.current = null;
+      elapsedDisplayMsRef.current = 0;
+      displayStartedAtRef.current = null;
+      if (displayTimerRef.current) clearTimeout(displayTimerRef.current);
+      displayTimerRef.current = null;
+      pendingScrollTargetRef.current = wrapped;
       setActiveIndex(wrapped);
       activeIndexRef.current = wrapped;
+      setIsTransitioning(true);
+      setIsUserScrolling(true);
       setReadyIndex(loadedIndexesRef.current.has(wrapped) ? wrapped : null);
       progressAnim.setValue(0);
+      scrollOffsetRef.current = wrapped * width;
       listRef.current?.scrollToOffset({ offset: wrapped * width, animated: true });
+      clearScrollSettleTimer();
+      scrollSettleTimer.current = setTimeout(() => {
+        settleAtOffset(wrapped * width);
+      }, 1200);
     },
-    [items.length, width, progressAnim],
+    [items.length, width, progressAnim, clearScrollSettleTimer, settleAtOffset],
   );
 
   const onScrollEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (scrollSettleTimer.current) {
-        clearTimeout(scrollSettleTimer.current);
-        scrollSettleTimer.current = null;
-      }
-      setIsUserScrolling(false);
-      const next = Math.round(event.nativeEvent.contentOffset.x / width);
-      const clamped = Math.min(items.length - 1, Math.max(0, next));
-      if (clamped !== activeIndexRef.current) {
-        setActiveIndex(clamped);
-        activeIndexRef.current = clamped;
-        setReadyIndex(loadedIndexesRef.current.has(clamped) ? clamped : null);
-        progressAnim.setValue(0);
-      }
+      settleAtOffset(event.nativeEvent.contentOffset.x);
     },
-    [items.length, width, progressAnim],
+    [settleAtOffset],
   );
 
   const onScrollBeginDrag = useCallback(() => {
-    if (scrollSettleTimer.current) {
-      clearTimeout(scrollSettleTimer.current);
-      scrollSettleTimer.current = null;
-    }
+    clearScrollSettleTimer();
+    pendingAutoIndexRef.current = null;
+    pendingScrollTargetRef.current = null;
+    elapsedDisplayMsRef.current = 0;
+    displayStartedAtRef.current = null;
     setIsUserScrolling(true);
     progressAnim.stopAnimation();
     progressAnim.setValue(0);
-  }, [progressAnim]);
+  }, [clearScrollSettleTimer, progressAnim]);
 
-  const onScrollEndDrag = useCallback(() => {
+  const onScrollEndDrag = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollOffsetRef.current = event.nativeEvent.contentOffset.x;
+    clearScrollSettleTimer();
     scrollSettleTimer.current = setTimeout(() => {
-      scrollSettleTimer.current = null;
-      setIsUserScrolling(false);
+      settleAtOffset(scrollOffsetRef.current);
     }, 250);
-  }, []);
+  }, [clearScrollSettleTimer, settleAtOffset]);
 
   const onMomentumScrollBegin = useCallback(() => {
-    if (scrollSettleTimer.current) {
-      clearTimeout(scrollSettleTimer.current);
-      scrollSettleTimer.current = null;
-    }
+    clearScrollSettleTimer();
     setIsUserScrolling(true);
-  }, []);
+  }, [clearScrollSettleTimer]);
 
-  // Auto-advance slideshow timer in full screen - exact SLIDE_DURATION per photo
+  const requestAutoAdvance = useCallback(() => {
+    if (!allowAutoplay || items.length <= 1) return;
+    const next = (activeIndexRef.current + 1) % items.length;
+    if (loadedIndexesRef.current.has(next)) {
+      goTo(next);
+    } else {
+      pendingAutoIndexRef.current = next;
+      setIsTransitioning(true);
+    }
+  }, [allowAutoplay, goTo, items.length]);
+
   useEffect(() => {
-    if (!isPlaying || isUserScrolling || items.length <= 1 || readyIndex !== activeIndex) {
+    if (
+      !allowAutoplay ||
+      !isPlaying ||
+      !appForeground ||
+      !modalEntered ||
+      isUserScrolling ||
+      isTransitioning ||
+      items.length <= 1 ||
+      readyIndex !== activeIndex
+    ) {
       progressAnim.stopAnimation();
       return;
     }
 
-    progressAnim.setValue(0);
+    let active = true;
+    const startedAt = Date.now() - elapsedDisplayMsRef.current;
+    displayStartedAtRef.current = startedAt;
+    const elapsed = Math.min(SLIDE_MS, Math.max(0, Date.now() - startedAt));
+    const remaining = Math.max(1, SLIDE_MS - elapsed);
+    progressAnim.setValue(elapsed / SLIDE_MS);
     const animation = Animated.timing(progressAnim, {
       toValue: 1,
-      duration: SLIDE_DURATION,
+      duration: remaining,
       easing: Easing.linear,
       useNativeDriver: Platform.OS !== 'web',
     });
 
-    const timer = setTimeout(() => {
-      goTo(activeIndexRef.current + 1);
-    }, SLIDE_DURATION);
-
     animation.start();
+    const advanceAfterFullDuration = () => {
+      if (!active) return;
+      const timeLeft = SLIDE_MS - (Date.now() - startedAt);
+      if (timeLeft > 0) {
+        displayTimerRef.current = setTimeout(advanceAfterFullDuration, timeLeft);
+        return;
+      }
+      displayTimerRef.current = null;
+      displayStartedAtRef.current = null;
+      elapsedDisplayMsRef.current = 0;
+      animation.stop();
+      requestAutoAdvance();
+    };
+    displayTimerRef.current = setTimeout(advanceAfterFullDuration, remaining);
 
     return () => {
-      clearTimeout(timer);
+      active = false;
+      if (displayTimerRef.current) clearTimeout(displayTimerRef.current);
+      displayTimerRef.current = null;
+      if (activeIndexRef.current === activeIndex && displayStartedAtRef.current === startedAt) {
+        elapsedDisplayMsRef.current = Math.min(SLIDE_MS, Math.max(0, Date.now() - startedAt));
+      }
+      displayStartedAtRef.current = null;
       animation.stop();
     };
-  }, [activeIndex, isPlaying, isUserScrolling, items.length, readyIndex, goTo, progressAnim]);
+  }, [
+    activeIndex,
+    allowAutoplay,
+    isPlaying,
+    appForeground,
+    modalEntered,
+    isUserScrolling,
+    isTransitioning,
+    items.length,
+    readyIndex,
+    requestAutoAdvance,
+    progressAnim,
+  ]);
 
   useEffect(
     () => () => {
       if (scrollSettleTimer.current) clearTimeout(scrollSettleTimer.current);
+      if (displayTimerRef.current) clearTimeout(displayTimerRef.current);
     },
     [],
   );
@@ -154,21 +240,39 @@ export default function Viewer({
     if (activeIndexRef.current === index) {
       setReadyIndex(index);
     }
-  }, []);
+    if (pendingAutoIndexRef.current === index) goTo(index);
+  }, [goTo]);
+
+  const markImageFailed = useCallback((index: number) => {
+    setFailedIndexes((previous) => {
+      if (previous.has(index)) return previous;
+      const next = new Set(previous);
+      next.add(index);
+      return next;
+    });
+    markImageReady(index);
+  }, [markImageReady]);
 
   const togglePlay = useCallback(() => {
+    if (!allowAutoplay) return;
     selectionFeedback();
     setIsPlaying((prev) => !prev);
-  }, []);
+  }, [allowAutoplay]);
 
   const handleClose = useCallback(() => {
-    onClose(activeIndex);
-  }, [onClose, activeIndex]);
+    onClose(activeIndexRef.current);
+  }, [onClose]);
 
   if (!activeItem) return null;
 
   return (
-    <Modal visible animationType="fade" onRequestClose={handleClose} statusBarTranslucent>
+    <Modal
+      visible
+      animationType="fade"
+      onRequestClose={handleClose}
+      onShow={() => setModalEntered(true)}
+      statusBarTranslucent
+    >
       <View style={styles.root}>
         <StatusBar barStyle="light-content" />
 
@@ -200,14 +304,25 @@ export default function Viewer({
                 source={item.source}
                 style={StyleSheet.absoluteFill}
                 contentFit="contain"
-                cachePolicy="memory-disk"
+                cachePolicy={Math.abs(index - activeIndex) <= 1 ? 'memory-disk' : 'disk'}
                 allowDownscaling
                 recyclingKey={String(item.id)}
                 priority={Math.abs(index - activeIndex) <= 1 ? 'high' : 'low'}
                 accessibilityLabel={item.title}
                 onLoad={() => markImageReady(index)}
-                onError={() => markImageReady(index)}
+                onError={() => markImageFailed(index)}
               />
+              {failedIndexes.has(index) && (
+                <View style={[StyleSheet.absoluteFill, styles.imageFallback]}>
+                  <AppIcon name="image" size={32} color="#FFB8D3" />
+                  <Text style={styles.caption}>This photo is unavailable</Text>
+                </View>
+              )}
+              {index === activeIndex && readyIndex !== index && !failedIndexes.has(index) && (
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.loadingFallback]}>
+                  <ActivityIndicator color="#FFB8D3" />
+                </View>
+              )}
             </View>
           )}
           onScrollBeginDrag={onScrollBeginDrag}
@@ -247,16 +362,21 @@ export default function Viewer({
             >
               <View style={styles.segmentTrack}>
                 {segment < activeIndex && <View style={[styles.segmentFill, { width: '100%' }]} />}
+                {segment === activeIndex && !allowAutoplay && (
+                  <View style={[styles.segmentFill, { width: '100%' }]} />
+                )}
                 {segment === activeIndex && (
-                  <Animated.View
-                    style={[
-                      styles.segmentFill,
-                      {
-                        width: '100%',
-                        transform: [{ scaleX: progressAnim }],
-                      },
-                    ]}
-                  />
+                  allowAutoplay ? (
+                    <Animated.View
+                      style={[
+                        styles.segmentFill,
+                        {
+                          width: '100%',
+                          transform: [{ scaleX: progressAnim }],
+                        },
+                      ]}
+                    />
+                  ) : null
                 )}
               </View>
             </Pressable>
@@ -294,48 +414,52 @@ export default function Viewer({
                 label="Previous photo"
                 onPress={() => {
                   selectionFeedback();
-                  goTo(activeIndex - 1);
+                  goTo(activeIndexRef.current - 1);
                 }}
                 size={38}
               >
                 <Text style={styles.arrow}>‹</Text>
               </GlassIconButton>
 
-              <Pressable
-                onPress={togglePlay}
-                accessibilityRole="button"
-                accessibilityLabel={isPlaying ? 'Pause slideshow' : 'Play slideshow'}
-                style={({ pressed }) => [
-                  styles.playButton,
-                  pressed && { transform: [{ scale: 0.94 }] },
-                ]}
-              >
-                <LinearGradient
-                  colors={['rgba(255,190,220,0.95)', 'rgba(255,92,160,0.85)']}
-                  start={{ x: 0.2, y: 0 }}
-                  end={{ x: 0.8, y: 1 }}
-                  style={StyleSheet.absoluteFill}
-                />
-                <AppIcon name={isPlaying ? 'pause' : 'play'} size={18} color="#FFFFFF" />
-              </Pressable>
+              {allowAutoplay && (
+                <>
+                  <Pressable
+                    onPress={togglePlay}
+                    accessibilityRole="button"
+                    accessibilityLabel={isPlaying ? 'Pause slideshow' : 'Play slideshow'}
+                    style={({ pressed }) => [
+                      styles.playButton,
+                      pressed && { transform: [{ scale: 0.94 }] },
+                    ]}
+                  >
+                    <LinearGradient
+                      colors={['rgba(255,190,220,0.95)', 'rgba(255,92,160,0.85)']}
+                      start={{ x: 0.2, y: 0 }}
+                      end={{ x: 0.8, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                    <AppIcon name={isPlaying ? 'pause' : 'play'} size={18} color="#FFFFFF" />
+                  </Pressable>
 
-              <View style={styles.track}>
-                <Animated.View
-                  style={[
-                    styles.fill,
-                    {
-                      width: '100%',
-                      transform: [{ scaleX: progressAnim }],
-                    },
-                  ]}
-                />
-              </View>
+                  <View style={styles.track}>
+                    <Animated.View
+                      style={[
+                        styles.fill,
+                        {
+                          width: '100%',
+                          transform: [{ scaleX: progressAnim }],
+                        },
+                      ]}
+                    />
+                  </View>
+                </>
+              )}
 
               <GlassIconButton
                 label="Next photo"
                 onPress={() => {
                   selectionFeedback();
-                  goTo(activeIndex + 1);
+                  goTo(activeIndexRef.current + 1);
                 }}
                 size={38}
               >
@@ -352,6 +476,17 @@ export default function Viewer({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+    backgroundColor: '#0D0616',
+  },
+  imageFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#241327',
+  },
+  loadingFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: '#0D0616',
   },
   segments: {
