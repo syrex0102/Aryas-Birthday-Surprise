@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, FlatList, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
@@ -48,7 +48,7 @@ export default function Slideshow({
   const [focused, setFocused] = useState(true);
   const fade = useRef(new Animated.Value(1)).current;
   const progress = useRef(new Animated.Value(0)).current;
-  const stripRef = useRef<ScrollView>(null);
+  const stripRef = useRef<FlatList<GalleryItem>>(null);
   const animStartTime = useRef<number>(Date.now());
   const animElapsedFraction = useRef<number>(0);
 
@@ -131,7 +131,7 @@ export default function Slideshow({
   }, [total, layers]);
 
   useEffect(() => {
-    stripRef.current?.scrollTo({ x: Math.max(0, index * 64 - width / 2 + 27), animated: true });
+    stripRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
   }, [index, width]);
 
   if (!item) return null;
@@ -314,18 +314,17 @@ export default function Slideshow({
       </GlassView>
 
       {/* Thumbnail Filmstrip */}
-      <ScrollView
+      <FlatList
         ref={stripRef}
+        data={items}
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filmstrip}
-        accessibilityLabel="Slideshow thumbnails"
-      >
-        {items.map((entry, thumb) => {
+        keyExtractor={(entry) => String(entry.id)}
+        getItemLayout={(_, thumb) => ({ length: 64, offset: thumb * 64, index: thumb })}
+        renderItem={({ item: entry, index: thumb }) => {
           const active = thumb === index;
           return (
             <Pressable
-              key={entry.id}
               onPress={() => {
                 selectionFeedback();
                 goTo(thumb);
@@ -348,8 +347,18 @@ export default function Slideshow({
               {!active && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,2,20,0.35)' }]} />}
             </Pressable>
           );
-        })}
-      </ScrollView>
+        }}
+        extraData={index}
+        initialNumToRender={5}
+        maxToRenderPerBatch={4}
+        windowSize={3}
+        removeClippedSubviews={Platform.OS === 'android'}
+        onScrollToIndexFailed={({ index: failedIndex }) => {
+          stripRef.current?.scrollToOffset({ offset: failedIndex * 64, animated: false });
+        }}
+        contentContainerStyle={styles.filmstrip}
+        accessibilityLabel="Slideshow thumbnails"
+      />
     </View>
   );
 }
