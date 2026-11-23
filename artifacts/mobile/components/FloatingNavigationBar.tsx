@@ -5,8 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 
-const ACTIVE_COLOR = '#FFE0EF';
-const INACTIVE_COLOR = '#C5B8CC';
+const ACTIVE_COLOR = '#FFE6F1';
+const INACTIVE_COLOR = '#BDAFC5';
 
 export default function FloatingNavigationBar({ state, descriptors, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
@@ -80,53 +80,54 @@ export default function FloatingNavigationBar({ state, descriptors, navigation }
 const styles = StyleSheet.create({
   container: {
     backgroundColor: 'transparent',
-    paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingHorizontal: 15,
+    paddingTop: 7,
   },
   bar: {
-    minHeight: 64,
+    minHeight: 66,
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 17,
+    borderRadius: 19,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.12)',
-    backgroundColor: '#21152A',
-    elevation: 3,
+    borderColor: 'rgba(255,239,248,0.16)',
+    backgroundColor: '#24192D',
+    elevation: 4,
   },
   tab: {
     flex: 1,
     minWidth: 0,
-    minHeight: 62,
+    minHeight: 64,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
+    gap: 2,
     paddingHorizontal: 1,
-    borderRadius: 15,
+    borderRadius: 17,
   },
   icon: {
-    width: 30,
-    height: 30,
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 15,
+    borderRadius: 17,
   },
   activeIconGlow: {
-    backgroundColor: 'rgba(255,224,239,0.12)',
-    borderColor: 'rgba(255,224,239,0.22)',
+    backgroundColor: 'rgba(255,184,215,0.15)',
+    borderColor: 'rgba(255,222,239,0.34)',
     borderWidth: StyleSheet.hairlineWidth,
-    shadowColor: '#FFB6D7',
+    shadowColor: '#FF9FC8',
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.45,
-    shadowRadius: 5,
-    elevation: 3,
+    shadowOpacity: 0.52,
+    shadowRadius: 6,
+    elevation: 2,
   },
   pressed: {
-    opacity: 0.72,
+    opacity: 0.76,
   },
   label: {
-    fontSize: 10,
+    fontSize: 10.5,
     lineHeight: 13,
     fontWeight: '500',
+    letterSpacing: 0.1,
   },
   activeLabel: {
     fontWeight: '700',
