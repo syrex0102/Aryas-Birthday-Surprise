@@ -63,7 +63,13 @@ export default function FloatingNavigationBar({ state, descriptors, navigation }
               }
               style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
             >
-              <View style={[styles.icon, isActive && styles.activeIconGlow]}>
+              <View style={styles.icon}>
+                {isActive && (
+                  <>
+                    <View pointerEvents="none" style={styles.activeIconHalo} />
+                    <View pointerEvents="none" style={styles.activeIconGlow} />
+                  </>
+                )}
                 {options.tabBarIcon?.({ focused: isActive, color, size: 20 })}
               </View>
               <Text numberOfLines={1} style={[styles.label, { color }, isActive && styles.activeLabel]}>
@@ -104,6 +110,7 @@ const styles = StyleSheet.create({
     borderRadius: 17,
   },
   icon: {
+    position: 'relative',
     width: 34,
     height: 34,
     alignItems: 'center',
@@ -111,14 +118,22 @@ const styles = StyleSheet.create({
     borderRadius: 17,
   },
   activeIconGlow: {
+    position: 'absolute',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: 'rgba(255,184,215,0.15)',
     borderColor: 'rgba(255,222,239,0.34)',
     borderWidth: StyleSheet.hairlineWidth,
-    shadowColor: '#FF9FC8',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.52,
-    shadowRadius: 6,
-    elevation: 2,
+  },
+  activeIconHalo: {
+    position: 'absolute',
+    top: -3,
+    left: -3,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,159,200,0.10)',
   },
   pressed: {
     opacity: 0.76,
