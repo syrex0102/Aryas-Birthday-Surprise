@@ -4,7 +4,7 @@ import {
   Animated,
   AppState,
   Dimensions,
-  type LayoutChangeEvent,
+  Image,
   Platform,
   Pressable,
   type NativeScrollEvent,
@@ -43,9 +43,6 @@ function HomeScreenContent() {
   const router = useRouter();
   const { height: screenHeight } = useWindowDimensions();
   const scrollY = useRef(new Animated.Value(0)).current;
-  const scrollOffset = useRef(0);
-  const cakeBounds = useRef<{ top: number; height: number } | null>(null);
-  const cakeVisibleRef = useRef(false);
   const [isFocused, setIsFocused] = useState(false);
   const { appForeground, effectMultiplier } = useAdaptivePerformance();
   const { activateHiddenAccess, unlocked } = usePrivateAccess();
@@ -54,42 +51,7 @@ function HomeScreenContent() {
   const hiddenTap = useRef({ count: 0, lastAt: 0 });
   const [cakeReady, setCakeReady] = useState(false);
   const [cakeTop, setCakeTop] = useState<number | null>(null);
-  const [cakeVisible, setCakeVisible] = useState(false);
-  const todayLetter = loveLetters.length
-    ? loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length]
-    : null;
-
-  const handleHiddenAccessTap = useCallback(() => {
-    const now = Date.now();
-    if (now - hiddenTap.current.lastAt > 1800) hiddenTap.current.count = 0;
-    hiddenTap.current.lastAt = now;
-    hiddenTap.current.count += 1;
-    if (hiddenTap.current.count >= 7) {
-      hiddenTap.current.count = 0;
-      void activateHiddenAccess();
-    }
-  }, [activateHiddenAccess]);
-
-  const syncCakeVisibility = useCallback((offset: number) => {
-    const bounds = cakeBounds.current;
-    const visibilityBuffer = 80;
-    const isVisible = Boolean(
-      bounds &&
-      bounds.top < offset + screenHeight + visibilityBuffer &&
-      bounds.top + bounds.height > offset - visibilityBuffer,
-    );
-    if (cakeVisibleRef.current !== isVisible) {
-      cakeVisibleRef.current = isVisible;
-      setCakeVisible(isVisible);
-    }
-  }, [screenHeight]);
-
-  const handleCakeLayout = useCallback((event: LayoutChangeEvent) => {
-    const { y, height } = event.nativeEvent.layout;
-    cakeBounds.current = { top: y, height };
-    setCakeTop(y);
-    syncCakeVisibility(scrollOffset.current);
-  }, [syncCakeVisibility]);
+  const todayLetter = loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length];
 
   useFocusEffect(
     useCallback(() => {
@@ -109,14 +71,11 @@ function HomeScreenContent() {
   }, []);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const offset = event.nativeEvent.contentOffset.y;
-    scrollOffset.current = offset;
-    syncCakeVisibility(offset);
     if (cakeReady || cakeTop === null) return;
-    if (offset + screenHeight * 1.2 >= cakeTop) {
+    if (event.nativeEvent.contentOffset.y + screenHeight * 1.2 >= cakeTop) {
       setCakeReady(true);
     }
-  }, [cakeReady, cakeTop, screenHeight, syncCakeVisibility]);
+  }, [cakeReady, cakeTop, screenHeight]);
 
   useEffect(() => {
     if (cakeReady || cakeTop === null) return;
@@ -124,10 +83,6 @@ function HomeScreenContent() {
       setCakeReady(true);
     }
   }, [cakeReady, cakeTop, screenHeight]);
-
-  useEffect(() => {
-    syncCakeVisibility(scrollOffset.current);
-  }, [syncCakeVisibility]);
 
   const scrollHandler = useMemo(
     () => Animated.event(
@@ -313,14 +268,14 @@ function HomeScreenContent() {
         </View>
 
         {/* Cake Section */}
-        <View style={styles.section} onLayout={handleCakeLayout}>
+        <View style={styles.section} onLayout={(event) => setCakeTop(event.nativeEvent.layout.y)}>
           <View style={styles.cakeTitleRow}>
             <AppIcon name="gift" size={18} color="#FFD700" />
             <Text style={styles.sectionTitle}>Cut the Birthday Cake!</Text>
             <AppIcon name="gift" size={18} color="#FFD700" />
           </View>
           <Text style={styles.sectionSubtitle}>Tap below to celebrate your special day</Text>
-          {cakeReady && <CakeAnimation active={isFocused} visible={cakeVisible} />}
+          {cakeReady && <CakeAnimation active={isFocused} />}
         </View>
 
       </Animated.ScrollView>

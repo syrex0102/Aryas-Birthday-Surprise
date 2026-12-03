@@ -330,16 +330,9 @@ function Firework({ progress, x, y, color }: { progress: Animated.Value; x: numb
   );
 }
 
-export default function CakeAnimation({
-  active = true,
-  visible = true,
-}: {
-  active?: boolean;
-  visible?: boolean;
-}) {
+export default function CakeAnimation({ active = true }: { active?: boolean }) {
   const { width: viewportWidth } = useWindowDimensions();
   const { animationDurationScale, appForeground, confettiStaggerScale, effectMultiplier, heartDelayScale } = useAdaptivePerformance();
-  const ambientAnimationsActive = active && visible && appForeground;
   const stageScale = Math.min(1, (viewportWidth - 24) / STAGE_W);
   const [phase, setPhase] = useState<Phase>('idle');
   const [showSlices, setShowSlices] = useState(false);
@@ -477,7 +470,7 @@ export default function CakeAnimation({
   }, [active, appForeground, stopAndReset]);
 
   useEffect(() => {
-    if (!ambientAnimationsActive) return;
+    if (!active || !appForeground) return;
     const loops: Animated.CompositeAnimation[] = [
       Animated.loop(
         Animated.sequence([
@@ -509,7 +502,7 @@ export default function CakeAnimation({
       loops.forEach((loop) => loop.stop());
       floatLoop.current?.stop();
     };
-  }, [ambientAnimationsActive, glow, buttonPulse, flickers, startFloat]);
+  }, [active, appForeground, glow, buttonPulse, flickers, startFloat]);
 
   const later = useCallback((fn: () => void, ms: number) => {
     let timer: ReturnType<typeof setTimeout>;
@@ -612,7 +605,7 @@ export default function CakeAnimation({
   }, [burstConfetti, ring, fireworks, separate, slice, flash, later, startRisingHearts, words, subMessage, runAnimation]);
 
   const handleCut = useCallback(() => {
-    if (!active || !visible || !appForeground || phase !== 'idle') return;
+    if (!active || !appForeground || phase !== 'idle') return;
     setPhase('wishing');
     void playBirthdayPiano();
     haptic('light');
@@ -698,10 +691,10 @@ export default function CakeAnimation({
       setPhase('cutting');
     }, 1800);
     later(() => haptic('medium'), 4500);
-  }, [active, visible, appForeground, phase, float, buttonOpacity, bend, flameOuts, smokes, knifeY, knifeX, knifeRot, knifeOpacity, wish, candlesOpacity, gleam, cutA, cutB, later, celebrate, playBirthdayPiano, stopBirthdayPiano, runAnimation]);
+  }, [active, appForeground, phase, float, buttonOpacity, bend, flameOuts, smokes, knifeY, knifeX, knifeRot, knifeOpacity, wish, candlesOpacity, gleam, cutA, cutB, later, celebrate, playBirthdayPiano, stopBirthdayPiano, runAnimation]);
 
   const handleReset = useCallback(() => {
-    if (!active || !visible || !appForeground) return;
+    if (!active || !appForeground) return;
     void stopBirthdayPiano();
     haptic('light');
     heartLoops.current.forEach((l) => l.stop());
@@ -728,7 +721,7 @@ export default function CakeAnimation({
       knifeOpacity.setValue(0);
       flameOuts.forEach((f) => f.setValue(0));
       setPhase('idle');
-      if (visible) startFloat();
+      startFloat();
       runAnimation(Animated.parallel([
         timing(candlesOpacity, 1, 450),
         timing(buttonOpacity, 1, 450),
@@ -738,7 +731,7 @@ export default function CakeAnimation({
         ),
       ]));
     });
-  }, [active, visible, appForeground, words, subMessage, slice, separate, cutA, cutB, gleam, bend, ring, smokes, fireworks, knifeX, knifeY, knifeRot, knifeOpacity, flameOuts, startFloat, candlesOpacity, buttonOpacity, stopBirthdayPiano, runAnimation]);
+  }, [active, appForeground, words, subMessage, slice, separate, cutA, cutB, gleam, bend, ring, smokes, fireworks, knifeX, knifeY, knifeRot, knifeOpacity, flameOuts, startFloat, candlesOpacity, buttonOpacity, stopBirthdayPiano, runAnimation]);
 
   const floatY = float.interpolate({ inputRange: [0, 1], outputRange: [0, -7] });
   const knifeRotate = knifeRot.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-40deg', '0deg', '36deg'] });
@@ -795,7 +788,7 @@ export default function CakeAnimation({
         />
 
         {SPARKLE_SPOTS.slice(0, Math.max(4, Math.round(SPARKLE_SPOTS.length * effectMultiplier))).map((spot, i) => (
-          <Sparkle key={i} spot={spot} index={i} active={ambientAnimationsActive} />
+          <Sparkle key={i} spot={spot} index={i} active={active && appForeground} />
         ))}
 
         <Animated.View
