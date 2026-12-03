@@ -23,14 +23,14 @@ import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
-import { shayariList, Shayari } from '@/data/shayari';
+import type { Shayari } from '@/modules/private-vault/types';
+import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 
 const { width } = Dimensions.get('window');
-const CATEGORIES = ['All', ...Array.from(new Set(shayariList.map((item) => item.category)))];
-
 const CATEGORY_COLORS: Record<string, [string, string]> = {
   Mohabbat: ['rgba(255,20,147,0.25)', 'rgba(255,20,147,0.08)'],
   Ishq: ['rgba(220,20,60,0.25)', 'rgba(220,20,60,0.08)'],
@@ -194,6 +194,11 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
 
 function ShayariScreenContent() {
   const insets = useSafeAreaInsets();
+  const { shayariList } = usePrivateContent();
+  const categories = useMemo(
+    () => ['All', ...Array.from(new Set(shayariList.map((item) => item.category)))],
+    [shayariList],
+  );
   const [selected, setSelected] = useState<Shayari | null>(null);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -291,7 +296,7 @@ function ShayariScreenContent() {
               contentContainerStyle={styles.categoryScroll}
               style={styles.categoryScroller}
             >
-              {CATEGORIES.map((category) => {
+              {categories.map((category) => {
                 const active = category === selectedCategory;
                 return (
                   <TouchableOpacity
@@ -611,7 +616,9 @@ const styles = StyleSheet.create({
 export default function ShayariScreen() {
   return (
     <TabScene>
-      <ShayariScreenContent />
+      <PrivateContentGate>
+        <ShayariScreenContent />
+      </PrivateContentGate>
     </TabScene>
   );
 }

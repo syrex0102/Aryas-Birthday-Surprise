@@ -9,8 +9,6 @@
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/images/banner.png",
-      "resizeMode": "contain",
       "backgroundColor": "#0D0018"
     },
     "ios": {
@@ -34,7 +32,16 @@
           "recordAudioAndroid": false,
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-secure-store",
+      "expo-asset",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Arya's Birthday Surprise to scan a private-access pairing code."
+        }
+      ],
+      "./plugins/with-private-vault"
     ],
     "experiments": {
       "typedRoutes": true,

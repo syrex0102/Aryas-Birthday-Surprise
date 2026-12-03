@@ -11,13 +11,16 @@ type BookmarkState = { letter: Set<number>; shayari: Set<number> };
 interface BookmarksContextValue {
   isBookmarked: (kind: BookmarkKind, id: number) => boolean;
   toggleBookmark: (kind: BookmarkKind, id: number) => void;
+  replaceBookmarkedIds: (ids: { letter: number[]; shayari: number[] }) => void;
   bookmarkedIds: { letter: number[]; shayari: number[] };
+  isLoaded: boolean;
 }
 
 const BookmarksContext = createContext<BookmarksContextValue | undefined>(undefined);
 
 export function BookmarksProvider({ children }: { children: React.ReactNode }) {
   const [bookmarks, setBookmarks] = useState<BookmarkState>({ letter: new Set(), shayari: new Set() });
+  const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -43,8 +46,11 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
           setBookmarks({ letter: new Set(migrated.letter), shayari: new Set(migrated.shayari) });
         }
         await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
-      } catch {
-        // Ignore corrupt storage and start with an empty collection.
+      } catch (error) {
+        console.warn('Saved bookmarks could not be loaded:', error);
+      }
+      finally {
+        if (mounted) setIsLoaded(true);
       }
     })();
     return () => { mounted = false; };
@@ -59,9 +65,21 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({
         letter: Array.from(next.letter),
         shayari: Array.from(next.shayari),
-      })).catch(() => {});
+      })).catch((error) => console.warn('Saved bookmarks could not be stored:', error));
       return next;
     });
+  }, []);
+
+  const replaceBookmarkedIds = useCallback((ids: { letter: number[]; shayari: number[] }) => {
+    const next = {
+      letter: new Set(ids.letter),
+      shayari: new Set(ids.shayari),
+    };
+    setBookmarks(next);
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({
+      letter: ids.letter,
+      shayari: ids.shayari,
+    })).catch((error) => console.warn('Saved bookmarks could not be stored:', error));
   }, []);
 
   const isBookmarked = useCallback((kind: BookmarkKind, id: number) => bookmarks[kind].has(id), [bookmarks]);
@@ -69,7 +87,10 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
     letter: Array.from(bookmarks.letter),
     shayari: Array.from(bookmarks.shayari),
   }), [bookmarks]);
-  const value = useMemo(() => ({ isBookmarked, toggleBookmark, bookmarkedIds }), [isBookmarked, toggleBookmark, bookmarkedIds]);
+  const value = useMemo(
+    () => ({ isBookmarked, toggleBookmark, replaceBookmarkedIds, bookmarkedIds, isLoaded }),
+    [isBookmarked, toggleBookmark, replaceBookmarkedIds, bookmarkedIds, isLoaded],
+  );
 
   return <BookmarksContext.Provider value={value}>{children}</BookmarksContext.Provider>;
 }

@@ -15,6 +15,7 @@ interface LikesState {
 interface LikesContextValue {
   isLiked: (kind: LikedKind, id: number) => boolean;
   toggleLike: (kind: LikedKind, id: number) => void;
+  replaceLikedIds: (ids: { letter: number[]; shayari: number[]; photo: number[] }) => void;
   likedIds: { letter: number[]; shayari: number[]; photo: number[] };
   isLoaded: boolean;
 }
@@ -45,8 +46,8 @@ export function LikesProvider({ children }: { children: React.ReactNode }) {
           });
           if (!current) await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(migratedLikes));
         }
-      } catch (e) {
-        // Ignore corrupt storage, start fresh.
+      } catch (error) {
+        console.warn('Saved likes could not be loaded:', error);
       } finally {
         setIsLoaded(true);
       }
@@ -61,8 +62,18 @@ export function LikesProvider({ children }: { children: React.ReactNode }) {
         shayari: Array.from(next.shayari),
         photo: Array.from(next.photo),
       })
-    ).catch(() => {});
+    ).catch((error) => console.warn('Saved likes could not be stored:', error));
   }, []);
+
+  const replaceLikedIds = useCallback((ids: { letter: number[]; shayari: number[]; photo: number[] }) => {
+    const next = {
+      letter: new Set(ids.letter),
+      shayari: new Set(ids.shayari),
+      photo: new Set(ids.photo),
+    };
+    setLikes(next);
+    persist(next);
+  }, [persist]);
 
   const toggleLike = useCallback(
     (kind: LikedKind, id: number) => {
@@ -93,8 +104,8 @@ export function LikesProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ isLiked, toggleLike, likedIds, isLoaded }),
-    [isLiked, toggleLike, likedIds, isLoaded]
+    () => ({ isLiked, toggleLike, replaceLikedIds, likedIds, isLoaded }),
+    [isLiked, toggleLike, replaceLikedIds, likedIds, isLoaded]
   );
 
   return <LikesContext.Provider value={value}>{children}</LikesContext.Provider>;

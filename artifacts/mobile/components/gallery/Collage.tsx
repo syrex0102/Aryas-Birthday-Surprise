@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import type { GalleryItem } from '@/data/gallery';
+import type { GalleryItem } from '@/modules/private-vault/types';
 import PhotoTile from './PhotoTile';
 
 const GAP = 12;

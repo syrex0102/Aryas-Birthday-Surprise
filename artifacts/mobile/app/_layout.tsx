@@ -11,6 +11,8 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { setAudioModeAsync } from 'expo-audio';
+import { PrivateAccessProvider } from '@/modules/private-vault/PrivateAccessContext';
+import { VaultSyncProvider } from '@/modules/private-vault/VaultSyncContext';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -45,11 +47,15 @@ export default function RootLayout() {
           <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0D0018' }}>
             <LikesProvider>
               <BookmarksProvider>
-                <KeyboardProvider>
-                  <GalleryViewProvider>
-                    <RootLayoutNav />
-                  </GalleryViewProvider>
-                </KeyboardProvider>
+                <PrivateAccessProvider>
+                  <VaultSyncProvider>
+                    <KeyboardProvider>
+                      <GalleryViewProvider>
+                        <RootLayoutNav />
+                      </GalleryViewProvider>
+                    </KeyboardProvider>
+                  </VaultSyncProvider>
+                </PrivateAccessProvider>
               </BookmarksProvider>
             </LikesProvider>
           </GestureHandlerRootView>

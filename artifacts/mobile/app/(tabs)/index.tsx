@@ -2,10 +2,11 @@ import TabScene from '@/components/TabScene';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  AppState,
   Dimensions,
-  Image,
   type LayoutChangeEvent,
   Platform,
+  Pressable,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   ScrollView,
@@ -25,12 +26,11 @@ import AppIcon from '@/components/AppIcon';
 import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
-import { loveLetters } from '@/data/loveLetters';
-import { shayariList } from '@/data/shayari';
+import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
+import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
+import { useVaultSyncStatus } from '@/modules/private-vault/VaultSyncContext';
 
 const { width } = Dimensions.get('window');
-
-const bannerImage = require('../../assets/images/banner.png');
 
 function getDayOfYear(date: Date) {
   const start = new Date(date.getFullYear(), 0, 0);
@@ -48,10 +48,27 @@ function HomeScreenContent() {
   const cakeVisibleRef = useRef(false);
   const [isFocused, setIsFocused] = useState(false);
   const { appForeground, effectMultiplier } = useAdaptivePerformance();
+  const { activateHiddenAccess, unlocked } = usePrivateAccess();
+  const { loveLetters, shayariList } = usePrivateContent();
+  const syncStatus = useVaultSyncStatus();
+  const hiddenTap = useRef({ count: 0, lastAt: 0 });
   const [cakeReady, setCakeReady] = useState(false);
   const [cakeTop, setCakeTop] = useState<number | null>(null);
   const [cakeVisible, setCakeVisible] = useState(false);
-  const todayLetter = loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length];
+  const todayLetter = loveLetters.length
+    ? loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length]
+    : null;
+
+  const handleHiddenAccessTap = useCallback(() => {
+    const now = Date.now();
+    if (now - hiddenTap.current.lastAt > 1800) hiddenTap.current.count = 0;
+    hiddenTap.current.lastAt = now;
+    hiddenTap.current.count += 1;
+    if (hiddenTap.current.count >= 7) {
+      hiddenTap.current.count = 0;
+      void activateHiddenAccess();
+    }
+  }, [activateHiddenAccess]);
 
   const syncCakeVisibility = useCallback((offset: number) => {
     const bounds = cakeBounds.current;
@@ -77,9 +94,19 @@ function HomeScreenContent() {
   useFocusEffect(
     useCallback(() => {
       setIsFocused(true);
-      return () => setIsFocused(false);
+      return () => {
+        setIsFocused(false);
+        hiddenTap.current = { count: 0, lastAt: 0 };
+      };
     }, []),
   );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') hiddenTap.current = { count: 0, lastAt: 0 };
+    });
+    return () => subscription.remove();
+  }, []);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offset = event.nativeEvent.contentOffset.y;
@@ -143,7 +170,14 @@ function HomeScreenContent() {
       >
         {/* Hero Banner */}
         <Animated.View style={styles.heroSection}>
-          <Image source={bannerImage} style={styles.bannerImage} resizeMode="cover" />
+          {unlocked ? (
+            <PrivateVaultImage assetId="8" style={StyleSheet.absoluteFill} contentFit="cover" />
+          ) : (
+            <LinearGradient
+              colors={['#552149', '#27113F', '#0D0018']}
+              style={StyleSheet.absoluteFill}
+            />
+          )}
           <LinearGradient
             colors={['transparent', 'rgba(13,0,24,0.85)', '#0D0018']}
             style={styles.bannerGradient}
@@ -153,7 +187,9 @@ function HomeScreenContent() {
               <AppIcon name="gift" size={14} color="#FFB3D9" />
               <Text style={styles.heroSmall}>A Special Gift for</Text>
             </View>
-            <Text style={styles.heroName}>Arya</Text>
+            <Pressable onPress={handleHiddenAccessTap} accessibilityRole="button" accessibilityLabel="Arya">
+              <Text style={styles.heroName}>Arya</Text>
+            </Pressable>
             <View style={styles.heroWishRow}>
               <Text style={styles.heroWish}>Happy Birthday, My Love</Text>
               <AppIcon name="heart" size={15} color="#FF69B4" />
@@ -166,8 +202,7 @@ function HomeScreenContent() {
           <MusicPlayer active={isFocused} />
         </View>
 
-        {/* Birthday Message */}
-        <LinearGradient
+        {unlocked && <LinearGradient
           colors={['rgba(255,20,147,0.12)', 'rgba(255,20,147,0.04)']}
           style={styles.messageCard}
         >
@@ -179,75 +214,85 @@ function HomeScreenContent() {
             I made you a little world of words, memories, music, and love — everything my heart
             wants to say to you, Arya.
           </Text>
+          <Text style={styles.syncStatus}>{syncStatus.message}</Text>
           <View style={styles.messageSignatureRow}>
             <Text style={styles.messageSignature}>— Forever Yours Anup</Text>
             <AppIcon name="heart" size={14} color="#FF69B4" />
           </View>
-        </LinearGradient>
+        </LinearGradient>}
 
-        {/* Surprise Letter */}
-        <TouchableOpacity
-          activeOpacity={0.88}
-          style={styles.surpriseCard}
-          onPress={() => openLetter(Math.floor(Math.random() * loveLetters.length) + 1, true)}
-        >
-          <LinearGradient
-            colors={['#FF1493', '#B00068']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.surpriseCardInner}
-          >
-            <View style={styles.surpriseCopy}>
-              <Text style={styles.surpriseEyebrow}>A LITTLE SURPRISE FOR YOU</Text>
-              <Text style={styles.surpriseTitle}>Open a Surprise Letter</Text>
-              <Text style={styles.surpriseSubtitle}>Let the next love note find you.</Text>
-            </View>
-            <View style={styles.surpriseIcon}>
-              <AppIcon name="mail" size={28} color="#FFFFFF" />
-              <AppIcon name="star" size={14} color="#FFD700" style={styles.sparkleIcon} />
-            </View>
-          </LinearGradient>
-        </TouchableOpacity>
+        {unlocked && todayLetter ? (
+          <>
+            {/* Surprise Letter */}
+            <TouchableOpacity
+              activeOpacity={0.88}
+              style={styles.surpriseCard}
+              onPress={() => openLetter(Math.floor(Math.random() * loveLetters.length) + 1, true)}
+            >
+              <LinearGradient
+                colors={['#FF1493', '#B00068']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.surpriseCardInner}
+              >
+                <View style={styles.surpriseCopy}>
+                  <Text style={styles.surpriseEyebrow}>A LITTLE SURPRISE FOR YOU</Text>
+                  <Text style={styles.surpriseTitle}>Open a Surprise Letter</Text>
+                  <Text style={styles.surpriseSubtitle}>Let the next love note find you.</Text>
+                </View>
+                <View style={styles.surpriseIcon}>
+                  <AppIcon name="mail" size={28} color="#FFFFFF" />
+                  <AppIcon name="star" size={14} color="#FFD700" style={styles.sparkleIcon} />
+                </View>
+              </LinearGradient>
+            </TouchableOpacity>
 
-        {/* Today's Letter */}
-        <TouchableOpacity
-          activeOpacity={0.88}
-          style={styles.todayCard}
-          onPress={() => openLetter(todayLetter.id)}
-        >
-          <View style={styles.todayTopRow}>
-            <View>
-              <Text style={styles.todayEyebrow}>TODAY'S LETTER</Text>
-              <Text style={styles.todayTitle}>{todayLetter.title}</Text>
-            </View>
-            <View style={styles.todayNumber}>
-              <Text style={styles.todayNumberText}>#{todayLetter.id}</Text>
-            </View>
+            {/* Today's Letter */}
+            <TouchableOpacity
+              activeOpacity={0.88}
+              style={styles.todayCard}
+              onPress={() => openLetter(todayLetter.id)}
+            >
+              <View style={styles.todayTopRow}>
+                <View>
+                  <Text style={styles.todayEyebrow}>TODAY&apos;S LETTER</Text>
+                  <Text style={styles.todayTitle}>{todayLetter.title}</Text>
+                </View>
+                <View style={styles.todayNumber}>
+                  <Text style={styles.todayNumberText}>#{todayLetter.id}</Text>
+                </View>
+              </View>
+              <Text style={styles.todayPreview} numberOfLines={2}>
+                {todayLetter.content.split('\n')[2] || todayLetter.content.slice(0, 90)}
+              </Text>
+              <View style={styles.todayFooter}>
+                <Text style={styles.progressText}>{loveLetters.length} letters waiting for you.</Text>
+                <View style={styles.todayArrow}>
+                  <Text style={styles.readTodayText}>Read it</Text>
+                  <AppIcon name="arrow-right" size={16} color="#FF69B4" />
+                </View>
+              </View>
+            </TouchableOpacity>
+          </>
+        ) : (
+          <View style={styles.privateNote}>
+            <AppIcon name="lock" size={18} color="#FFB8D3" />
+            <Text style={styles.privateNoteText}>Some moments are kept private.</Text>
           </View>
-          <Text style={styles.todayPreview} numberOfLines={2}>
-            {todayLetter.content.split('\n')[2] || todayLetter.content.slice(0, 90)}
-          </Text>
-          <View style={styles.todayFooter}>
-              <Text style={styles.progressText}>{loveLetters.length} letters waiting for you.</Text>
-            <View style={styles.todayArrow}>
-              <Text style={styles.readTodayText}>Read it</Text>
-              <AppIcon name="arrow-right" size={16} color="#FF69B4" />
-            </View>
-          </View>
-        </TouchableOpacity>
+        )}
 
         {/* Navigation Cards */}
         <View style={styles.hintRow}>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.navigate('/(tabs)/letters')}>
             <GlassGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
               <View style={styles.hintIcon}><AppIcon name="mail" size={18} color="#FF8CCB" /></View>
-              <Text style={styles.hintLabel}>{loveLetters.length} Love Letters</Text>
+              <Text style={styles.hintLabel}>{unlocked ? `${loveLetters.length} Love Letters` : 'Love Letters'}</Text>
             </GlassGradient>
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.navigate('/(tabs)/shayari')}>
             <GlassGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
               <View style={styles.hintIcon}><AppIcon name="book-open" size={18} color="#FFD700" /></View>
-              <Text style={styles.hintLabel}>{shayariList.length} Shayaris</Text>
+              <Text style={styles.hintLabel}>{unlocked ? `${shayariList.length} Shayaris` : 'Shayari'}</Text>
             </GlassGradient>
           </TouchableOpacity>
         </View>
@@ -299,11 +344,6 @@ const styles = StyleSheet.create({
     height: 280,
     position: 'relative',
     marginBottom: 0,
-  },
-  bannerImage: {
-    width: '100%',
-    height: 280,
-    position: 'absolute',
   },
   bannerGradient: {
     position: 'absolute',
@@ -382,6 +422,25 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.25)',
   },
+  privateNote: {
+    marginHorizontal: 24,
+    marginTop: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+    backgroundColor: 'rgba(255,20,147,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,140,203,0.18)',
+  },
+  privateNoteText: {
+    color: '#D5B3CA',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   messageTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -400,6 +459,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 22,
     marginBottom: 8,
+  },
+  syncStatus: {
+    marginTop: 10,
+    color: '#CC88AA',
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: 'center',
   },
   messageSignatureRow: {
     flexDirection: 'row',

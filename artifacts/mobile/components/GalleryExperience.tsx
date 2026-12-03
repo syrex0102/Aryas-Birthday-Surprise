@@ -19,7 +19,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon, { type AppIconName } from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import { useLikes } from '@/context/LikesContext';
-import { galleryItems, type GalleryItem } from '@/data/gallery';
+import type { GalleryItem } from '@/modules/private-vault/types';
+import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import EmotionalLines from '@/components/gallery/EmotionalLines';
 import Collage from '@/components/gallery/Collage';
 import Masonry from '@/components/gallery/Masonry';
@@ -87,6 +88,7 @@ export default function GalleryExperience() {
   const insets = useSafeAreaInsets();
   const { isLiked, toggleLike, likedIds } = useLikes();
   const { mode, setMode } = useGalleryView();
+  const { galleryItems } = usePrivateContent();
   const [filter, setFilter] = useState<GalleryFilter>('All');
 
   const isShortScreen = screenHeight < 820;

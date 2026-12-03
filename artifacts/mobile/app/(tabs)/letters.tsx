@@ -24,11 +24,13 @@ import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
-import { loveLetters, LoveLetter } from '@/data/loveLetters';
+import type { LoveLetter } from '@/modules/private-vault/types';
+import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
 import EnvelopeOpening from '@/components/EnvelopeOpening';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
@@ -218,6 +220,7 @@ function LetterModal({
 
 function LettersScreenContent() {
   const insets = useSafeAreaInsets();
+  const { loveLetters } = usePrivateContent();
   const { letterId, surprise } = useLocalSearchParams<{
     letterId?: string | string[];
     surprise?: string | string[];
@@ -638,7 +641,9 @@ const styles = StyleSheet.create({
 export default function LettersScreen() {
   return (
     <TabScene>
-      <LettersScreenContent />
+      <PrivateContentGate>
+        <LettersScreenContent />
+      </PrivateContentGate>
     </TabScene>
   );
 }

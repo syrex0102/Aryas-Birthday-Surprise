@@ -8,11 +8,11 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
-import type { GalleryItem } from '@/data/gallery';
+import type { GalleryItem } from '@/modules/private-vault/types';
+import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
 
 export const MAX_CONTENT_WIDTH = 560;
 export const PAGE_PADDING = 18;
@@ -38,7 +38,6 @@ export const Photo = React.memo(function Photo({
   onLoad,
   onError,
   containPortraits = false,
-  cachePolicy = 'disk',
   priority = 'normal',
 }: {
   item: GalleryItem;
@@ -46,7 +45,6 @@ export const Photo = React.memo(function Photo({
   onLoad?: () => void;
   onError?: () => void;
   containPortraits?: boolean;
-  cachePolicy?: 'none' | 'disk' | 'memory' | 'memory-disk';
   priority?: 'low' | 'normal' | 'high';
 }) {
   const [failedPhotoId, setFailedPhotoId] = React.useState<number | null>(null);
@@ -73,21 +71,19 @@ export const Photo = React.memo(function Photo({
     return (
       <View style={[StyleSheet.absoluteFill, styles.photoBackground]}>
         {Platform.OS !== 'android' && (
-          <Image
-            source={item.source}
+          <PrivateVaultImage
+            assetId={item.assetId}
             style={[StyleSheet.absoluteFill, { opacity: 0.30 }]}
             contentFit="cover"
             blurRadius={28}
-            cachePolicy="disk"
             priority="low"
           />
         )}
-        <Image
-          source={item.source}
+        <PrivateVaultImage
+          assetId={item.assetId}
           style={StyleSheet.absoluteFill}
           contentFit="contain"
           transition={transition === 0 ? 0 : Platform.OS === 'android' ? 100 : transition}
-          cachePolicy={cachePolicy}
           allowDownscaling
           recyclingKey={String(item.id)}
           priority={priority}
@@ -100,13 +96,12 @@ export const Photo = React.memo(function Photo({
   }
 
   return (
-    <Image
-      source={item.source}
+    <PrivateVaultImage
+      assetId={item.assetId}
       style={[StyleSheet.absoluteFill, styles.photoBackground]}
       contentFit="cover"
       contentPosition={item.focus ? { top: item.focus, left: '50%' } : 'top'}
       transition={transition === 0 ? 0 : Platform.OS === 'android' ? 100 : transition}
-      cachePolicy={cachePolicy}
       allowDownscaling
       recyclingKey={String(item.id)}
       priority={priority}

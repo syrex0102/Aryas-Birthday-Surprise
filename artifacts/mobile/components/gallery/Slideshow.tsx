@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, FlatList, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
-import type { GalleryItem } from '@/data/gallery';
+import type { GalleryItem } from '@/modules/private-vault/types';
 import { GlassIconButton, HeartButton, Photo, SERIF, selectionFeedback } from './shared';
+import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
 
 /** Every photo gets the same five seconds of active playback after it loads. */
 export const SLIDE_MS = 5000;
@@ -224,7 +224,6 @@ export default function Slideshow({
               item={previousItem}
               transition={0}
               containPortraits={false}
-              cachePolicy="memory-disk"
               priority="low"
             />
           </View>
@@ -249,7 +248,6 @@ export default function Slideshow({
             item={item}
             transition={0}
             containPortraits={false}
-            cachePolicy="memory-disk"
             priority="high"
             onLoad={() => {
               if (activeItemIdRef.current === item.id) setLoadedItemId(item.id);
@@ -419,12 +417,11 @@ export default function Slideshow({
               accessibilityLabel={`Show ${entry.title}`}
               style={[styles.thumb, active && styles.thumbActive]}
             >
-              <Image
-                source={entry.source}
+              <PrivateVaultImage
+                assetId={entry.assetId}
                 style={StyleSheet.absoluteFill}
                 contentFit="cover"
                 contentPosition="top"
-                cachePolicy="disk"
                 allowDownscaling
                 priority="low"
                 recyclingKey={String(entry.id)}

@@ -15,12 +15,12 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
-import type { GalleryItem } from '@/data/gallery';
+import type { GalleryItem } from '@/modules/private-vault/types';
+import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
 import { GlassIconButton, HeartButton, SERIF, selectionFeedback } from './shared';
 import { SLIDE_MS } from './Slideshow';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
@@ -290,21 +290,19 @@ export default function Viewer({
             <View style={{ width, height, justifyContent: 'center', alignItems: 'center' }}>
               {/* Glowing ambient background on iOS/Web; skipped on Android to conserve GPU memory */}
               {Platform.OS !== 'android' && (
-                <Image
-                  source={item.source}
+                <PrivateVaultImage
+                  assetId={item.assetId}
                   style={[StyleSheet.absoluteFill, { opacity: 0.30 }]}
                   contentFit="cover"
                   blurRadius={32}
-                  cachePolicy="disk"
                   priority="low"
                 />
               )}
               {/* Full resolution contained image */}
-              <Image
-                source={item.source}
+              <PrivateVaultImage
+                assetId={item.assetId}
                 style={StyleSheet.absoluteFill}
                 contentFit="contain"
-                cachePolicy={Math.abs(index - activeIndex) <= 1 ? 'memory-disk' : 'disk'}
                 allowDownscaling
                 recyclingKey={String(item.id)}
                 priority={Math.abs(index - activeIndex) <= 1 ? 'high' : 'low'}
