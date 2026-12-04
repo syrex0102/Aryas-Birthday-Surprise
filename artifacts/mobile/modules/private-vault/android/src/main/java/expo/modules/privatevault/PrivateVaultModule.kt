@@ -457,7 +457,7 @@ class PrivateVaultModule : Module() {
           onFailure()
         },
       ) { authenticatedCipher ->
-        try {
+        val saveError = try {
           val ciphertext = authenticatedCipher.doFinal(plaintext)
           val serialized = Base64.encodeToString(authenticatedCipher.iv + ciphertext, Base64.NO_WRAP)
           val identityJson = publicIdentityJson(bundle)
@@ -465,11 +465,8 @@ class PrivateVaultModule : Module() {
             .put(storageKey, serialized)
             .put(PUBLIC_IDENTITY, identityJson)
           writeVaultState(nextState)
-          Arrays.fill(plaintext, 0)
-          onSuccess()
+          null
         } catch (error: Exception) {
-          Arrays.fill(plaintext, 0)
-          onFailure()
           val rollbackError = try {
             writeVaultState(previousState)
             null
@@ -482,11 +479,29 @@ class PrivateVaultModule : Module() {
               "The incomplete protected device identity could not be removed.",
               rollbackError,
             )
+            Arrays.fill(plaintext, 0)
+            onFailure()
             return@authenticate
           }
           promise.reject(
             "VAULT_ENROLL_FAILED",
             error.message ?: "The protected device identity could not be saved.",
+            error,
+          )
+          error
+        }
+        Arrays.fill(plaintext, 0)
+        if (saveError != null) {
+          onFailure()
+          return@authenticate
+        }
+        try {
+          onSuccess()
+        } catch (error: Exception) {
+          onFailure()
+          promise.reject(
+            "VAULT_SESSION_ACTIVATION_FAILED",
+            "The protected identity was saved but the session could not be activated. Restart the app and authenticate again.",
             error,
           )
         }
