@@ -128,6 +128,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const [pairingApproval, setPairingApproval] = useState<PairingResult | null>(null);
   const [pairingBusy, setPairingBusy] = useState(false);
   const handlingCode = useRef(false);
+  const nativeAuthenticationActive = useRef(false);
   const unlockedRef = useRef(false);
   const provisioningVisibleRef = useRef(false);
   const pairingVisibleRef = useRef(false);
@@ -138,6 +139,14 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const inactivityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imageLoads = useRef(new Map<string, Promise<string>>());
   const privateCachePath = `${FileSystem.cacheDirectory ?? ''}private-vault/`;
+  const runWithBiometricPrompt = useCallback(async <T,>(operation: () => Promise<T>) => {
+    nativeAuthenticationActive.current = true;
+    try {
+      return await operation();
+    } finally {
+      nativeAuthenticationActive.current = false;
+    }
+  }, []);
 
   unlockedRef.current = unlocked;
   provisioningVisibleRef.current = provisioningVisible;
@@ -339,7 +348,10 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     });
     const appStateSubscription = AppState.addEventListener('change', (state) => {
       appStateRef.current = state;
+      if (state === 'active' && nativeAuthenticationActive.current) return;
       if (state !== 'active') {
+        // Android may report the biometric system UI as a temporary background transition.
+        if (nativeAuthenticationActive.current) return;
         if (backgroundedAt.current === null) {
           backgroundedAt.current = Date.now();
           resumeSessionAfterBackground.current =
@@ -486,7 +498,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       const sessionAtStart = sessionVersion.current;
       await PrivateVault.setScreenSecure(true);
       assertActiveSession(sessionAtStart);
-      await PrivateVault.unlock();
+      await runWithBiometricPrompt(() => PrivateVault.unlock());
       assertActiveSession(sessionAtStart);
       await loadContentPackage();
       assertActiveSession(sessionAtStart);
@@ -523,7 +535,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
         await PrivateVault.setScreenSecure(true);
       }
     }
-  }, [assertActiveSession, availability, clearPrivateCache, loadContentPackage, provisioned, ready, startPairing]);
+  }, [assertActiveSession, availability, clearPrivateCache, loadContentPackage, provisioned, ready, runWithBiometricPrompt, startPairing]);
 
   const handleProvisioningCode = useCallback(async (data: string) => {
     if (handlingCode.current) return;
@@ -534,7 +546,9 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     setStatusMessage('');
     try {
       if (bootstrapMatch) {
-        const identity = await PrivateVault.initializePrimaryVault(bootstrapMatch[1], bootstrapMatch[2]);
+        const identity = await runWithBiometricPrompt(() =>
+          PrivateVault.initializePrimaryVault(bootstrapMatch[1], bootstrapMatch[2]),
+        );
         setProvisioned(true);
         setDeviceRole(identity.role);
         assertActiveSession(sessionAtStart);
@@ -552,7 +566,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       }
 
       const invitation = parsePairingCode(data.trim());
-      const identity = await PrivateVault.createPairingIdentity();
+      const identity = await runWithBiometricPrompt(() => PrivateVault.createPairingIdentity());
       assertActiveSession(sessionAtStart);
       setPairingIdentity(identity);
       setDeviceRole('pending');
@@ -577,7 +591,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     } finally {
       handlingCode.current = false;
     }
-  }, [assertActiveSession, clearPrivateCache, loadContentPackage]);
+  }, [assertActiveSession, clearPrivateCache, loadContentPackage, runWithBiometricPrompt]);
 
   const refreshPairingInvitation = useCallback(async () => {
     setPairingBusy(true);
@@ -678,12 +692,14 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     try {
       await SecureStore.setItemAsync(PENDING_PAIRING_CONFIRMATION_KEY, pairingRequestId);
       assertActiveSession(sessionAtStart);
-      const identity = await PrivateVault.completePairing(
-        pairingInvitation.vaultId,
-        pairingIdentity.deviceId,
-        pairingApproval.envelope,
-        pairingApproval.signature,
-        pairingInvitation.primarySigningPublicKeyset,
+      const identity = await runWithBiometricPrompt(() =>
+        PrivateVault.completePairing(
+          pairingInvitation.vaultId,
+          pairingIdentity.deviceId,
+          pairingApproval.envelope,
+          pairingApproval.signature,
+          pairingInvitation.primarySigningPublicKeyset,
+        ),
       );
       setProvisioned(true);
       setDeviceRole(identity.role);
@@ -708,7 +724,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     } finally {
       setPairingBusy(false);
     }
-  }, [assertActiveSession, clearPrivateCache, loadContentPackage, pairingApproval, pairingIdentity, pairingInvitation, pairingRequestId]);
+  }, [assertActiveSession, clearPrivateCache, loadContentPackage, pairingApproval, pairingIdentity, pairingInvitation, pairingRequestId, runWithBiometricPrompt]);
 
   useEffect(() => {
     if (
