@@ -1,8 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
-const STORAGE_KEY = 'arya-birthday-bookmarked-items-v1';
-const LEGACY_STORAGE_KEY = 'arya-birthday-liked-items-v1';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { loadSavedUserState, saveBookmarks } from '@/modules/private-vault/SavedUserStateStorage';
 
 export type BookmarkKind = 'letter' | 'shayari';
 
@@ -21,66 +19,51 @@ const BookmarksContext = createContext<BookmarksContextValue | undefined>(undefi
 export function BookmarksProvider({ children }: { children: React.ReactNode }) {
   const [bookmarks, setBookmarks] = useState<BookmarkState>({ letter: new Set(), shayari: new Set() });
   const [isLoaded, setIsLoaded] = useState(false);
+  const { unlocked } = usePrivateAccess();
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
-      try {
-        const current = await AsyncStorage.getItem(STORAGE_KEY);
-        if (current) {
-          const parsed = JSON.parse(current) as { letter?: number[]; shayari?: number[] };
-          if (mounted) {
-            setBookmarks({ letter: new Set(parsed.letter || []), shayari: new Set(parsed.shayari || []) });
-          }
-          return;
-        }
+    setBookmarks({ letter: new Set(), shayari: new Set() });
+    setIsLoaded(false);
+    if (!unlocked) return () => { mounted = false; };
 
-        const legacy = await AsyncStorage.getItem(LEGACY_STORAGE_KEY);
-        if (!legacy) return;
-        const parsed = JSON.parse(legacy) as { letter?: number[]; shayari?: number[] };
-        const migrated = {
-          letter: Array.from(new Set(parsed.letter || [])),
-          shayari: Array.from(new Set(parsed.shayari || [])),
-        };
-        if (mounted) {
-          setBookmarks({ letter: new Set(migrated.letter), shayari: new Set(migrated.shayari) });
-        }
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
-      } catch (error) {
-        console.warn('Saved bookmarks could not be loaded:', error);
-      }
-      finally {
-        if (mounted) setIsLoaded(true);
-      }
-    })();
+    void loadSavedUserState().then(({ bookmarks: saved }) => {
+      if (!mounted) return;
+      setBookmarks({ letter: new Set(saved.letter), shayari: new Set(saved.shayari) });
+      setIsLoaded(true);
+    }).catch((error: unknown) => {
+      if (mounted) console.warn('Saved bookmarks could not be loaded:', error);
+    });
     return () => { mounted = false; };
-  }, []);
+  }, [unlocked]);
 
   const toggleBookmark = useCallback((kind: BookmarkKind, id: number) => {
+    if (!unlocked || !isLoaded) return;
     setBookmarks((previous) => {
       const nextSet = new Set(previous[kind]);
       if (nextSet.has(id)) nextSet.delete(id);
       else nextSet.add(id);
       const next = { ...previous, [kind]: nextSet };
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({
+      void saveBookmarks({
         letter: Array.from(next.letter),
         shayari: Array.from(next.shayari),
-      })).catch((error) => console.warn('Saved bookmarks could not be stored:', error));
+      }).catch((error: unknown) => console.warn('Saved bookmarks could not be stored:', error));
       return next;
     });
-  }, []);
+  }, [isLoaded, unlocked]);
 
   const replaceBookmarkedIds = useCallback((ids: { letter: number[]; shayari: number[] }) => {
+    if (!unlocked || !isLoaded) return;
     const next = {
       letter: new Set(ids.letter),
       shayari: new Set(ids.shayari),
     };
     setBookmarks(next);
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({
+    void saveBookmarks({
       letter: ids.letter,
       shayari: ids.shayari,
-    })).catch((error) => console.warn('Saved bookmarks could not be stored:', error));
-  }, []);
+    }).catch((error: unknown) => console.warn('Saved bookmarks could not be stored:', error));
+  }, [isLoaded, unlocked]);
 
   const isBookmarked = useCallback((kind: BookmarkKind, id: number) => bookmarks[kind].has(id), [bookmarks]);
   const bookmarkedIds = useMemo(() => ({

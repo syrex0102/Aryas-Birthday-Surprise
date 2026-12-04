@@ -4,13 +4,16 @@ import { Tabs } from 'expo-router';
 import AppIcon from '@/components/AppIcon';
 import AmbientBackdrop from '@/components/AmbientBackdrop';
 import BottomNavigation from '@/components/BottomNavigation';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 
 export default function TabLayout() {
+  const { unlocked } = usePrivateAccess();
+
   return (
     <View style={styles.root}>
       <AmbientBackdrop />
       <Tabs
-        tabBar={(props) => <BottomNavigation {...props} />}
+        tabBar={(props) => unlocked ? <BottomNavigation {...props} /> : null}
         screenOptions={{
           headerShown: false,
           sceneStyle: { backgroundColor: 'transparent' },

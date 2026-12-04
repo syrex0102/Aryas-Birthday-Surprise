@@ -7,7 +7,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { useLikes } from '@/context/LikesContext';
 import { useBookmarks } from '@/context/BookmarksContext';
@@ -34,7 +33,6 @@ type DeviceSyncPayload = { version: 1; deviceId: string; registers: Registers };
 type LocalSyncState = { version: 1; deviceId: string; registers: Registers; snapshot: Snapshot };
 type SyncStatus = { state: 'not_configured' | 'idle' | 'syncing' | 'synced' | 'error'; message: string };
 
-const DEVICE_ID_KEY = 'arya-private-vault-device-id-v1';
 const LOCAL_SYNC_STATE_KEY = 'arya-private-vault-sync-state-v1';
 const SYNC_AAD = 'vault-sync-state-v1';
 const EMPTY_SNAPSHOT: Snapshot = {
@@ -163,29 +161,32 @@ function parseSnapshot(value: unknown): Snapshot {
   return result;
 }
 
-async function getDeviceId() {
-  const saved = await SecureStore.getItemAsync(DEVICE_ID_KEY);
-  if (saved) return saved;
-  const generated = Crypto.randomUUID();
-  await SecureStore.setItemAsync(DEVICE_ID_KEY, generated);
-  return generated;
-}
-
 async function loadLocalSyncState(deviceId: string): Promise<LocalSyncState> {
   const serialized = await SecureStore.getItemAsync(LOCAL_SYNC_STATE_KEY);
   if (!serialized) {
     return { version: 1, deviceId, registers: {}, snapshot: { ...EMPTY_SNAPSHOT } };
   }
-  const parsed = JSON.parse(serialized) as Partial<LocalSyncState>;
+  const isLegacyPlaintext = serialized.trimStart().startsWith('{');
+  const plaintext = isLegacyPlaintext
+    ? serialized
+    : await PrivateVault.decryptText(serialized, SYNC_AAD);
+  const parsed = JSON.parse(plaintext) as Partial<LocalSyncState>;
   if (parsed.version !== 1 || parsed.deviceId !== deviceId) {
     throw new Error('Saved encrypted-sync metadata is invalid for this device.');
   }
-  return {
+  const state: LocalSyncState = {
     version: 1,
     deviceId,
     registers: parseRegisters(parsed.registers),
     snapshot: parseSnapshot(parsed.snapshot),
   };
+  if (isLegacyPlaintext) await saveLocalSyncState(state);
+  return state;
+}
+
+async function saveLocalSyncState(state: LocalSyncState) {
+  const ciphertext = await PrivateVault.encryptText(JSON.stringify(state), SYNC_AAD);
+  await SecureStore.setItemAsync(LOCAL_SYNC_STATE_KEY, ciphertext);
 }
 
 async function decodeRemoteRows(rows: VaultSyncRow[]) {
@@ -246,7 +247,11 @@ export function VaultSyncProvider({ children }: { children: React.ReactNode }) {
     inFlight.current = true;
     setStatus({ state: 'syncing', message: 'Syncing encrypted favorites…' });
     try {
-      const deviceId = await getDeviceId();
+      const identity = await PrivateVault.getDeviceIdentity();
+      if (identity.role !== 'primary' && identity.role !== 'paired') {
+        throw new Error('This device is not authorized to synchronize the vault.');
+      }
+      const deviceId = identity.deviceId;
       const local = await loadLocalSyncState(deviceId);
       let ownRegisters = { ...local.registers };
       const currentSnapshot = latestSnapshot.current;
@@ -267,14 +272,14 @@ export function VaultSyncProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      await SecureStore.setItemAsync(LOCAL_SYNC_STATE_KEY, JSON.stringify({
+      await saveLocalSyncState({
         version: 1,
         deviceId,
         registers: ownRegisters,
         snapshot: currentSnapshot,
-      } satisfies LocalSyncState));
+      });
 
-      const rows = await downloadEncryptedVaultStates();
+      const rows = await downloadEncryptedVaultStates(identity.vaultId, deviceId);
       const mergedRegisters = mergeRegisters(await decodeRemoteRows(rows), ownRegisters);
       const mergedSnapshot = snapshotFromRegisters(mergedRegisters);
       lastSnapshot.current = mergedSnapshot;
@@ -290,16 +295,16 @@ export function VaultSyncProvider({ children }: { children: React.ReactNode }) {
       ownRegisters = Object.fromEntries(
         Object.entries(mergedRegisters).filter(([, register]) => register.deviceId === deviceId),
       );
-      await SecureStore.setItemAsync(LOCAL_SYNC_STATE_KEY, JSON.stringify({
+      await saveLocalSyncState({
         version: 1,
         deviceId,
         registers: ownRegisters,
         snapshot: mergedSnapshot,
-      } satisfies LocalSyncState));
+      });
 
       const payload: DeviceSyncPayload = { version: 1, deviceId, registers: ownRegisters };
       const ciphertext = await PrivateVault.encryptText(JSON.stringify(payload), SYNC_AAD);
-      await uploadEncryptedVaultState(deviceId, ciphertext);
+      await uploadEncryptedVaultState(identity.vaultId, deviceId, ciphertext);
       setStatus({ state: 'synced', message: 'Encrypted favorites are up to date.' });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Encrypted sync failed.';

@@ -45,9 +45,9 @@ export default function RootLayout() {
       <ErrorBoundary>
         <AdaptivePerformanceProvider>
           <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0D0018' }}>
-            <LikesProvider>
-              <BookmarksProvider>
-                <PrivateAccessProvider>
+            <PrivateAccessProvider>
+              <LikesProvider>
+                <BookmarksProvider>
                   <VaultSyncProvider>
                     <KeyboardProvider>
                       <GalleryViewProvider>
@@ -55,9 +55,9 @@ export default function RootLayout() {
                       </GalleryViewProvider>
                     </KeyboardProvider>
                   </VaultSyncProvider>
-                </PrivateAccessProvider>
-              </BookmarksProvider>
-            </LikesProvider>
+                </BookmarksProvider>
+              </LikesProvider>
+            </PrivateAccessProvider>
           </GestureHandlerRootView>
         </AdaptivePerformanceProvider>
       </ErrorBoundary>

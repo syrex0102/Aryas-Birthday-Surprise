@@ -27,4 +27,9 @@ export interface PrivateContentData {
   gallery: GalleryItem[];
   letters: LoveLetter[];
   shayari: Shayari[];
+  homeMessage: {
+    title: string;
+    body: string;
+    signature: string;
+  };
 }

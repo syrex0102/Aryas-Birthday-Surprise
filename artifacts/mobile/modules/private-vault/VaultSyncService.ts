@@ -1,23 +1,45 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
-import { PrivateVault } from './src';
-
-export type VaultSyncPayload = {
-  version: 1;
-  likes: {
-    letter: number[];
-    shayari: number[];
-    photo: number[];
-  };
-  bookmarks: {
-    letter: number[];
-    shayari: number[];
-  };
-};
+import type { DeviceIdentity } from './src';
 
 export type VaultSyncRow = { device_id: string; ciphertext: string };
 
+export type PairingInvitation = {
+  version: 1;
+  vaultId: string;
+  invitationId: string;
+  token: string;
+  primaryDeviceId: string;
+  primarySigningPublicKeyset: string;
+  primaryFingerprint: string;
+  expiresAt: string;
+};
+
+export type PairingRequest = {
+  requestId: string;
+  deviceId: string;
+  hpkePublicKeyset: string;
+  signingPublicKeyset: string;
+  fingerprint: string;
+  createdAt: string;
+};
+
+export type VaultDevice = {
+  deviceId: string;
+  fingerprint: string;
+  createdAt: string;
+  active: boolean;
+};
+
+export type PairingResult =
+  | { status: 'pending' | 'rejected' | 'expired' }
+  | { status: 'approved'; envelope: string; signature: string };
+
+type FunctionEnvelope<T> = { result?: T; error?: string };
+
 let client: SupabaseClient | null = null;
+let sessionReady: Promise<void> | null = null;
 
 export function isVaultSyncConfigured() {
   return Boolean(process.env.EXPO_PUBLIC_SUPABASE_URL && process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
@@ -26,7 +48,7 @@ export function isVaultSyncConfigured() {
 function getClient() {
   const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) throw new Error('Supabase sync is not configured for this build.');
+  if (!url || !anonKey) throw new Error('Secure pairing and sync are not configured for this build.');
   if (!client) {
     client = createClient(url, anonKey, {
       auth: {
@@ -44,55 +66,126 @@ function getClient() {
   return client;
 }
 
-async function ensureAuthenticated(supabase: SupabaseClient) {
-  const {
-    data: { session },
-    error: sessionError,
-  } = await supabase.auth.getSession();
-  if (sessionError) throw new Error(`Could not restore the encrypted sync session: ${sessionError.message}`);
-  if (session) return session.user.id;
+async function ensureAnonymousSession(supabase: SupabaseClient) {
+  if (!sessionReady) {
+    sessionReady = (async () => {
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw new Error(`Could not restore the device sync session: ${error.message}`);
+      if (data.session) return;
 
-  const credentials = await PrivateVault.deriveSyncCredentials();
-  const signIn = await supabase.auth.signInWithPassword(credentials);
-  if (!signIn.error) return signIn.data.user.id;
-  if (signIn.error.status !== 400) {
-    throw new Error(`Encrypted sync sign-in failed: ${signIn.error.message}`);
+      const result = await supabase.auth.signInAnonymously();
+      if (result.error) {
+        throw new Error(`A private device session could not be created: ${result.error.message}`);
+      }
+      if (!result.data.session) {
+        throw new Error('The sync service did not return a device session.');
+      }
+    })().catch((error: unknown) => {
+      sessionReady = null;
+      throw error;
+    });
   }
-
-  const signUp = await supabase.auth.signUp(credentials);
-  if (signUp.error) {
-    if (/already registered|already exists/i.test(signUp.error.message)) {
-      const retry = await supabase.auth.signInWithPassword(credentials);
-      if (!retry.error) return retry.data.user.id;
-      throw new Error(`Encrypted sync sign-in failed: ${retry.error.message}`);
-    }
-    throw new Error(`Encrypted sync account could not be created: ${signUp.error.message}`);
-  }
-  if (!signUp.data.session) {
-    throw new Error('Disable email confirmation for the Supabase project to enable private-vault pairing.');
-  }
-  return signUp.data.session.user.id;
+  await sessionReady;
 }
 
-export async function downloadEncryptedVaultStates(): Promise<VaultSyncRow[]> {
+async function invokeFunction<T>(action: string, values: Record<string, unknown> = {}): Promise<T> {
   const supabase = getClient();
-  const userId = await ensureAuthenticated(supabase);
-  const { data, error } = await supabase
-    .from('vault_sync_state')
-    .select('device_id,ciphertext')
-    .eq('user_id', userId);
-  if (error) throw new Error(`Encrypted sync download failed: ${error.message}`);
-  return (data as VaultSyncRow[] | null) ?? [];
+  await ensureAnonymousSession(supabase);
+  const { data, error } = await supabase.functions.invoke<FunctionEnvelope<T>>('private-vault', {
+    body: { action, ...values },
+  });
+  if (error) throw new Error(`Private-vault service request failed: ${error.message}`);
+  if (!data) throw new Error('The private-vault service returned an invalid response.');
+  if (typeof data.error === 'string') throw new Error(data.error);
+  if (data.result === undefined) throw new Error('The private-vault service returned an invalid response.');
+  return data.result;
 }
 
-export async function uploadEncryptedVaultState(deviceId: string, ciphertext: string) {
-  const supabase = getClient();
-  const userId = await ensureAuthenticated(supabase);
-  const { error } = await supabase
-    .from('vault_sync_state')
-    .upsert(
-      { user_id: userId, device_id: deviceId, ciphertext, updated_at: new Date().toISOString() },
-      { onConflict: 'user_id,device_id' },
-    );
-  if (error) throw new Error(`Encrypted sync upload failed: ${error.message}`);
+function createInvitationToken() {
+  return Array.from({ length: 4 }, () => Crypto.randomUUID().replace(/-/g, '')).join('');
+}
+
+export async function registerPrimaryDevice(identity: DeviceIdentity) {
+  return invokeFunction<{ registered: true }>('register-primary', { identity });
+}
+
+export async function createPairingInvitation(identity: DeviceIdentity): Promise<PairingInvitation> {
+  if (identity.role !== 'primary') throw new Error('Only the primary device can invite another device.');
+  const token = createInvitationToken();
+  const result = await invokeFunction<{ invitationId: string; expiresAt: string }>('create-invitation', {
+    vaultId: identity.vaultId,
+    primaryDeviceId: identity.deviceId,
+    token,
+  });
+  return {
+    version: 1,
+    vaultId: identity.vaultId,
+    invitationId: result.invitationId,
+    token,
+    primaryDeviceId: identity.deviceId,
+    primarySigningPublicKeyset: identity.signingPublicKeyset,
+    primaryFingerprint: identity.fingerprint,
+    expiresAt: result.expiresAt,
+  };
+}
+
+export async function requestPairing(invitation: PairingInvitation, identity: DeviceIdentity) {
+  if (new Date(invitation.expiresAt).getTime() <= Date.now()) {
+    throw new Error('This pairing invitation has expired.');
+  }
+  return invokeFunction<{ requestId: string }>('request-pairing', {
+    invitationId: invitation.invitationId,
+    token: invitation.token,
+    vaultId: invitation.vaultId,
+    identity,
+  });
+}
+
+export async function listPairingRequests(vaultId: string, primaryDeviceId: string) {
+  return invokeFunction<PairingRequest[]>('list-pairing-requests', { vaultId, primaryDeviceId });
+}
+
+export async function listVaultDevices(vaultId: string, primaryDeviceId: string) {
+  return invokeFunction<VaultDevice[]>('list-devices', { vaultId, primaryDeviceId });
+}
+
+export async function approvePairingRequest(
+  requestId: string,
+  envelope: string,
+  signature: string,
+) {
+  return invokeFunction<{ approved: true }>('approve-pairing', { requestId, envelope, signature });
+}
+
+export async function confirmPairing(requestId: string, vaultId: string, deviceId: string, signature: string) {
+  return invokeFunction<{ confirmed: true }>('confirm-pairing', {
+    requestId,
+    vaultId,
+    deviceId,
+    signature,
+  });
+}
+
+export async function rejectPairingRequest(requestId: string) {
+  return invokeFunction<{ rejected: true }>('reject-pairing', { requestId });
+}
+
+export async function getPairingResult(requestId: string) {
+  return invokeFunction<PairingResult>('pairing-status', { requestId });
+}
+
+export async function revokeVaultDevice(vaultId: string, primaryDeviceId: string, deviceId: string) {
+  return invokeFunction<{ revoked: true }>('revoke-device', { vaultId, primaryDeviceId, deviceId });
+}
+
+export async function downloadEncryptedVaultStates(vaultId: string, deviceId: string): Promise<VaultSyncRow[]> {
+  return invokeFunction<VaultSyncRow[]>('sync-download', { vaultId, deviceId });
+}
+
+export async function uploadEncryptedVaultState(
+  vaultId: string,
+  deviceId: string,
+  ciphertext: string,
+) {
+  return invokeFunction<{ saved: true }>('sync-upload', { vaultId, deviceId, ciphertext });
 }

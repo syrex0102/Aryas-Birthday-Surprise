@@ -1,8 +1,8 @@
 import TabScene from '@/components/TabScene';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated,
   AppState,
+  Animated,
   Dimensions,
   Image,
   Platform,
@@ -27,10 +27,10 @@ import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
 import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
-import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
-import { useVaultSyncStatus } from '@/modules/private-vault/VaultSyncContext';
 
 const { width } = Dimensions.get('window');
+
+const bannerImage = require('../../assets/images/banner.png');
 
 function getDayOfYear(date: Date) {
   const start = new Date(date.getFullYear(), 0, 0);
@@ -46,12 +46,13 @@ function HomeScreenContent() {
   const [isFocused, setIsFocused] = useState(false);
   const { appForeground, effectMultiplier } = useAdaptivePerformance();
   const { activateHiddenAccess, unlocked } = usePrivateAccess();
-  const { loveLetters, shayariList } = usePrivateContent();
-  const syncStatus = useVaultSyncStatus();
-  const hiddenTap = useRef({ count: 0, lastAt: 0 });
+  const { loveLetters, shayariList, homeMessage } = usePrivateContent();
   const [cakeReady, setCakeReady] = useState(false);
   const [cakeTop, setCakeTop] = useState<number | null>(null);
-  const todayLetter = loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length];
+  const hiddenTap = useRef({ count: 0, lastAt: 0 });
+  const todayLetter = loveLetters.length
+    ? loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length]
+    : null;
 
   useFocusEffect(
     useCallback(() => {
@@ -69,6 +70,16 @@ function HomeScreenContent() {
     });
     return () => subscription.remove();
   }, []);
+
+  const handleHiddenAccessTap = useCallback(() => {
+    const now = Date.now();
+    const previous = hiddenTap.current;
+    const count = now - previous.lastAt > 1800 ? 1 : previous.count + 1;
+    hiddenTap.current = { count, lastAt: now };
+    if (count < 7) return;
+    hiddenTap.current = { count: 0, lastAt: 0 };
+    void activateHiddenAccess();
+  }, [activateHiddenAccess]);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (cakeReady || cakeTop === null) return;
@@ -125,14 +136,7 @@ function HomeScreenContent() {
       >
         {/* Hero Banner */}
         <Animated.View style={styles.heroSection}>
-          {unlocked ? (
-            <PrivateVaultImage assetId="8" style={StyleSheet.absoluteFill} contentFit="cover" />
-          ) : (
-            <LinearGradient
-              colors={['#552149', '#27113F', '#0D0018']}
-              style={StyleSheet.absoluteFill}
-            />
-          )}
+          <Image source={bannerImage} style={styles.bannerImage} resizeMode="cover" />
           <LinearGradient
             colors={['transparent', 'rgba(13,0,24,0.85)', '#0D0018']}
             style={styles.bannerGradient}
@@ -157,26 +161,23 @@ function HomeScreenContent() {
           <MusicPlayer active={isFocused} />
         </View>
 
+        {/* Birthday Message */}
         {unlocked && <LinearGradient
           colors={['rgba(255,20,147,0.12)', 'rgba(255,20,147,0.04)']}
           style={styles.messageCard}
         >
           <View style={styles.messageTitleRow}>
             <AppIcon name="heart" size={16} color="#FF69B4" />
-            <Text style={styles.messageTitle}>To My Dearest Arya</Text>
+            <Text style={styles.messageTitle}>{homeMessage.title}</Text>
           </View>
-          <Text style={styles.messageBody}>
-            I made you a little world of words, memories, music, and love — everything my heart
-            wants to say to you, Arya.
-          </Text>
-          <Text style={styles.syncStatus}>{syncStatus.message}</Text>
+          <Text style={styles.messageBody}>{homeMessage.body}</Text>
           <View style={styles.messageSignatureRow}>
-            <Text style={styles.messageSignature}>— Forever Yours Anup</Text>
+            <Text style={styles.messageSignature}>{homeMessage.signature}</Text>
             <AppIcon name="heart" size={14} color="#FF69B4" />
           </View>
         </LinearGradient>}
 
-        {unlocked && todayLetter ? (
+        {unlocked && todayLetter && (
           <>
             {/* Surprise Letter */}
             <TouchableOpacity
@@ -210,7 +211,7 @@ function HomeScreenContent() {
             >
               <View style={styles.todayTopRow}>
                 <View>
-                  <Text style={styles.todayEyebrow}>TODAY&apos;S LETTER</Text>
+                  <Text style={styles.todayEyebrow}>TODAY'S LETTER</Text>
                   <Text style={styles.todayTitle}>{todayLetter.title}</Text>
                 </View>
                 <View style={styles.todayNumber}>
@@ -229,11 +230,6 @@ function HomeScreenContent() {
               </View>
             </TouchableOpacity>
           </>
-        ) : (
-          <View style={styles.privateNote}>
-            <AppIcon name="lock" size={18} color="#FFB8D3" />
-            <Text style={styles.privateNoteText}>Some moments are kept private.</Text>
-          </View>
         )}
 
         {/* Navigation Cards */}
@@ -299,6 +295,11 @@ const styles = StyleSheet.create({
     height: 280,
     position: 'relative',
     marginBottom: 0,
+  },
+  bannerImage: {
+    width: '100%',
+    height: 280,
+    position: 'absolute',
   },
   bannerGradient: {
     position: 'absolute',
@@ -377,25 +378,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.25)',
   },
-  privateNote: {
-    marginHorizontal: 24,
-    marginTop: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-    borderRadius: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-    backgroundColor: 'rgba(255,20,147,0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,140,203,0.18)',
-  },
-  privateNoteText: {
-    color: '#D5B3CA',
-    fontSize: 13,
-    fontWeight: '600',
-  },
   messageTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -414,13 +396,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 22,
     marginBottom: 8,
-  },
-  syncStatus: {
-    marginTop: 10,
-    color: '#CC88AA',
-    fontSize: 11,
-    lineHeight: 16,
-    textAlign: 'center',
   },
   messageSignatureRow: {
     flexDirection: 'row',

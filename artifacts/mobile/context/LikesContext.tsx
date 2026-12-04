@@ -1,8 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
-const STORAGE_KEY = 'arya-birthday-liked-items-v2';
-const LEGACY_STORAGE_KEY = 'arya-birthday-liked-items-v1';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { loadSavedUserState, saveLikes } from '@/modules/private-vault/SavedUserStateStorage';
 
 export type LikedKind = 'letter' | 'shayari' | 'photo';
 
@@ -25,47 +23,38 @@ const LikesContext = createContext<LikesContextValue | undefined>(undefined);
 export function LikesProvider({ children }: { children: React.ReactNode }) {
   const [likes, setLikes] = useState<LikesState>({ letter: new Set(), shayari: new Set(), photo: new Set() });
   const [isLoaded, setIsLoaded] = useState(false);
+  const { unlocked } = usePrivateAccess();
 
   useEffect(() => {
-    (async () => {
-      try {
-        const current = await AsyncStorage.getItem(STORAGE_KEY);
-        const legacy = current ? null : await AsyncStorage.getItem(LEGACY_STORAGE_KEY);
-        const raw = current || legacy;
-        if (raw) {
-          const parsed = JSON.parse(raw) as { letter?: number[]; shayari?: number[]; photo?: number[] };
-          const migratedLikes = {
-            letter: current ? parsed.letter || [] : [],
-            shayari: current ? parsed.shayari || [] : [],
-            photo: parsed.photo || [],
-          };
-          setLikes({
-            letter: new Set(migratedLikes.letter),
-            shayari: new Set(migratedLikes.shayari),
-            photo: new Set(migratedLikes.photo),
-          });
-          if (!current) await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(migratedLikes));
-        }
-      } catch (error) {
-        console.warn('Saved likes could not be loaded:', error);
-      } finally {
-        setIsLoaded(true);
-      }
-    })();
-  }, []);
+    let active = true;
+    setLikes({ letter: new Set(), shayari: new Set(), photo: new Set() });
+    setIsLoaded(false);
+    if (!unlocked) return () => { active = false; };
+
+    void loadSavedUserState().then(({ likes: saved }) => {
+      if (!active) return;
+      setLikes({
+        letter: new Set(saved.letter),
+        shayari: new Set(saved.shayari),
+        photo: new Set(saved.photo),
+      });
+      setIsLoaded(true);
+    }).catch((error: unknown) => {
+      if (active) console.warn('Saved likes could not be loaded:', error);
+    });
+    return () => { active = false; };
+  }, [unlocked]);
 
   const persist = useCallback((next: LikesState) => {
-    AsyncStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        letter: Array.from(next.letter),
-        shayari: Array.from(next.shayari),
-        photo: Array.from(next.photo),
-      })
-    ).catch((error) => console.warn('Saved likes could not be stored:', error));
+    void saveLikes({
+      letter: Array.from(next.letter),
+      shayari: Array.from(next.shayari),
+      photo: Array.from(next.photo),
+    }).catch((error: unknown) => console.warn('Saved likes could not be stored:', error));
   }, []);
 
   const replaceLikedIds = useCallback((ids: { letter: number[]; shayari: number[]; photo: number[] }) => {
+    if (!unlocked || !isLoaded) return;
     const next = {
       letter: new Set(ids.letter),
       shayari: new Set(ids.shayari),
@@ -73,10 +62,11 @@ export function LikesProvider({ children }: { children: React.ReactNode }) {
     };
     setLikes(next);
     persist(next);
-  }, [persist]);
+  }, [isLoaded, persist, unlocked]);
 
   const toggleLike = useCallback(
     (kind: LikedKind, id: number) => {
+      if (!unlocked || !isLoaded) return;
       setLikes((prev) => {
         const nextSet = new Set(prev[kind]);
         if (nextSet.has(id)) {
@@ -89,7 +79,7 @@ export function LikesProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
     },
-    [persist]
+    [isLoaded, persist, unlocked]
   );
 
   const isLiked = useCallback((kind: LikedKind, id: number) => likes[kind].has(id), [likes]);

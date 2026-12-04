@@ -1,0 +1,53 @@
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+ios/
+android/
+!modules/adaptive-performance/android/
+!modules/adaptive-performance/android/**
+!modules/private-vault/android/
+!modules/private-vault/android/**
+modules/adaptive-performance/android/build/
+modules/private-vault/android/build/
+artifacts/mobile/android/
+artifacts/mobile/android/**
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env
+.env*.local
+
+# TypeScript
+*.tsbuildinfo
+.vercel
+
+# Private content source data; encrypted build assets remain included.
+data/
+assets/images/photo*.jpg
+assets/images/photo*.jpeg
+assets/images/photo*.webp
+assets/images/roses.png

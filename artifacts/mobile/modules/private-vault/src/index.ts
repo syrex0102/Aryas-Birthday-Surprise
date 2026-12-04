@@ -12,19 +12,44 @@ export type BiometricAvailability =
         | 'unsupported';
     };
 
+export interface DeviceIdentity {
+  vaultId: string;
+  deviceId: string;
+  role: 'primary' | 'paired' | 'pending';
+  hpkePublicKeyset: string;
+  signingPublicKeyset: string;
+  fingerprint: string;
+}
+
 export interface PrivateVaultNativeModule {
   getBiometricAvailability(): Promise<BiometricAvailability>;
   hasProvisionedKey(): Promise<boolean>;
-  enrollContentKey(contentKeyBase64: string): Promise<void>;
+  hasPendingIdentity(): Promise<boolean>;
+  initializePrimaryVault(vaultId: string, contentKeyBase64: string): Promise<DeviceIdentity>;
+  createPairingIdentity(): Promise<DeviceIdentity>;
+  getDeviceIdentity(): Promise<DeviceIdentity>;
+  completePairing(
+    vaultId: string,
+    deviceId: string,
+    envelopeBase64: string,
+    signatureBase64: string,
+    primarySigningPublicKeyset: string,
+  ): Promise<DeviceIdentity>;
   discardProvisioning(): Promise<void>;
   unlock(): Promise<void>;
   lock(): Promise<void>;
   setScreenSecure(enabled: boolean): Promise<void>;
+  encryptVaultKeyForDevice(
+    recipientPublicKeyset: string,
+    vaultId: string,
+    recipientDeviceId: string,
+  ): Promise<string>;
+  signPairingEnvelope(vaultId: string, recipientDeviceId: string, envelopeBase64: string): Promise<string>;
+  signPairingConfirmation(requestId: string, vaultId: string, deviceId: string): Promise<string>;
   encryptData(plaintextBase64: string, associatedData: string): Promise<string>;
   decryptData(ciphertextBase64: string, associatedData: string): Promise<string>;
   decryptText(ciphertextBase64: string, associatedData: string): Promise<string>;
   encryptText(plaintext: string, associatedData: string): Promise<string>;
-  deriveSyncCredentials(): Promise<{ email: string; password: string }>;
   addListener(eventName: 'onLocked', listener: (event: { reason: 'background' | 'destroy' }) => void): {
     remove(): void;
   };
@@ -33,7 +58,17 @@ export interface PrivateVaultNativeModule {
 const unavailable: PrivateVaultNativeModule = {
   getBiometricAvailability: async () => ({ available: false, reason: 'unsupported' }),
   hasProvisionedKey: async () => false,
-  enrollContentKey: async () => {
+  hasPendingIdentity: async () => false,
+  initializePrimaryVault: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  createPairingIdentity: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  getDeviceIdentity: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  completePairing: async () => {
     throw new Error('The Android private-vault module is unavailable.');
   },
   discardProvisioning: async () => undefined,
@@ -42,6 +77,15 @@ const unavailable: PrivateVaultNativeModule = {
   },
   lock: async () => undefined,
   setScreenSecure: async () => undefined,
+  encryptVaultKeyForDevice: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  signPairingEnvelope: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  signPairingConfirmation: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
   encryptData: async () => {
     throw new Error('The Android private-vault module is unavailable.');
   },
@@ -52,9 +96,6 @@ const unavailable: PrivateVaultNativeModule = {
     throw new Error('The Android private-vault module is unavailable.');
   },
   encryptText: async () => {
-    throw new Error('The Android private-vault module is unavailable.');
-  },
-  deriveSyncCredentials: async () => {
     throw new Error('The Android private-vault module is unavailable.');
   },
   addListener: () => ({ remove: () => undefined }),
