@@ -115,6 +115,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const [privateContent, setPrivateContent] = useState<PrivateContentData | null>(null);
   const [provisioned, setProvisioned] = useState(false);
   const [provisioningVisible, setProvisioningVisible] = useState(false);
+  const [setupSaved, setSetupSaved] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [cameraReady, setCameraReady] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
@@ -178,11 +179,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   }, [clearPrivateContent]);
 
   const assertActiveSession = useCallback((sessionAtStart: number) => {
-    if (
-      sessionAtStart !== sessionVersion.current ||
-      appStateRef.current !== 'active' ||
-      AppState.currentState !== 'active'
-    ) {
+    if (sessionAtStart !== sessionVersion.current || appStateRef.current !== 'active') {
       throw new Error('Private access was interrupted when the app left the foreground.');
     }
   }, []);
@@ -347,11 +344,12 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       setPairingApproval(null);
     });
     const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (nativeAuthenticationActive.current) {
+        if (state === 'active') appStateRef.current = state;
+        return;
+      }
       appStateRef.current = state;
-      if (state === 'active' && nativeAuthenticationActive.current) return;
       if (state !== 'active') {
-        // Android may report the biometric system UI as a temporary background transition.
-        if (nativeAuthenticationActive.current) return;
         if (backgroundedAt.current === null) {
           backgroundedAt.current = Date.now();
           resumeSessionAfterBackground.current =
@@ -542,6 +540,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     const sessionAtStart = sessionVersion.current;
     const bootstrapMatch = /^arya-vault-bootstrap:v2:([0-9a-f-]{36}):([A-Za-z0-9+/=]{43,44})$/i.exec(data.trim());
     handlingCode.current = true;
+    setSetupSaved(false);
     setCameraReady(false);
     setStatusMessage('');
     try {
@@ -586,8 +585,23 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
         console.warn('Private session could not be locked after provisioning failure:', lockError);
       });
       await clearPrivateCache();
-      setStatusMessage(errorMessage(error, 'The QR code could not be accepted.'));
-      setCameraReady(appStateRef.current === 'active');
+      let hasProvisionedKey = false;
+      try {
+        hasProvisionedKey = await PrivateVault.hasProvisionedKey();
+      } catch (stateError) {
+        console.warn('Provisioning state could not be checked after setup failed:', stateError);
+      }
+      if (hasProvisionedKey) {
+        setProvisioned(true);
+        setSetupSaved(true);
+        setCameraReady(false);
+        setStatusMessage(
+          'Setup was saved. Close this screen, then tap Arya seven times to authenticate. Do not scan the setup QR again.',
+        );
+      } else {
+        setStatusMessage(errorMessage(error, 'The QR code could not be accepted.'));
+        setCameraReady(appStateRef.current === 'active');
+      }
     } finally {
       handlingCode.current = false;
     }
@@ -821,6 +835,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
 
   const closeProvisioning = useCallback(() => {
     setProvisioningVisible(false);
+    setSetupSaved(false);
     setCameraReady(false);
     if (appStateRef.current === 'active' && !unlockedRef.current && !pairingVisibleRef.current) {
       void PrivateVault.setScreenSecure(false);
@@ -860,6 +875,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
             availability={availability}
             cameraPermission={cameraPermission}
             cameraReady={cameraReady}
+            setupSaved={setupSaved}
             statusMessage={statusMessage}
             onRequestPermission={() => void requestCameraPermission()}
             onCameraReady={() => setCameraReady(true)}
@@ -910,6 +926,7 @@ function ProvisioningModal({
   availability,
   cameraPermission,
   cameraReady,
+  setupSaved,
   statusMessage,
   onRequestPermission,
   onCameraReady,
@@ -919,6 +936,7 @@ function ProvisioningModal({
   availability: BiometricAvailability | null;
   cameraPermission: ReturnType<typeof useCameraPermissions>[0];
   cameraReady: boolean;
+  setupSaved: boolean;
   statusMessage: string;
   onRequestPermission: () => void;
   onCameraReady: () => void;
@@ -969,7 +987,7 @@ function ProvisioningModal({
               : 'Scan the one-time setup code or an approved device invitation.'}
           </Text>
 
-          {biometricUnavailable ? null : permissionGranted ? (
+          {setupSaved ? null : biometricUnavailable ? null : permissionGranted ? (
             <View style={styles.cameraFrame}>
               <CameraView
                 style={StyleSheet.absoluteFill}
@@ -988,7 +1006,7 @@ function ProvisioningModal({
             <Text style={styles.body}>Camera permission is disabled. Enable it in Android Settings to continue.</Text>
           )}
 
-          {!biometricUnavailable ? (
+          {!setupSaved && !biometricUnavailable ? (
             <Pressable disabled={importingQr} onPress={() => void importPairingQr()} style={styles.secondaryAction}>
               <Text style={styles.actionText}>{importingQr ? 'Reading QR…' : 'Choose pairing QR image'}</Text>
             </Pressable>

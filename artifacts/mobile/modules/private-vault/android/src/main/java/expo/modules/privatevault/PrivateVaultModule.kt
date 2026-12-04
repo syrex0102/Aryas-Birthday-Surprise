@@ -608,7 +608,12 @@ class PrivateVaultModule : Module() {
             errorCode == BiometricPrompt.ERROR_CANCELED
           ) "USER_CANCELLED" else "VAULT_AUTHENTICATION_FAILED"
           onFailure()
-          promise.reject(code, "Biometric authentication was not completed.", null)
+          val message = if (code == "USER_CANCELLED") {
+            "Biometric authentication was cancelled."
+          } else {
+            "Biometric authentication failed: $errString"
+          }
+          promise.reject(code, message, null)
         }
       },
     )
