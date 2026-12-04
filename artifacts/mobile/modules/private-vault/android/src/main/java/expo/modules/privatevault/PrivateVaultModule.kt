@@ -6,7 +6,9 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.util.AtomicFile
 import android.util.Base64
+import android.util.Log
 import android.view.WindowManager
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -28,6 +30,8 @@ import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONObject
+import java.io.File
+import java.io.FileNotFoundException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.Arrays
@@ -40,6 +44,7 @@ import javax.crypto.spec.SecretKeySpec
 
 class PrivateVaultModule : Module() {
   private val sessionLock = Any()
+  private val storageLock = Any()
   @Volatile private var sessionContentKey: ByteArray? = null
   @Volatile private var sessionSigningKeyset: KeysetHandle? = null
 
@@ -54,11 +59,11 @@ class PrivateVaultModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("hasProvisionedKey") {
-      preferences().contains(WRAPPED_VAULT_BUNDLE)
+      readVaultState().has(WRAPPED_VAULT_BUNDLE)
     }
 
     AsyncFunction("hasPendingIdentity") {
-      preferences().contains(WRAPPED_PENDING_IDENTITY)
+      readVaultState().has(WRAPPED_PENDING_IDENTITY)
     }
 
     AsyncFunction("initializePrimaryVault") {
@@ -69,8 +74,8 @@ class PrivateVaultModule : Module() {
       val keyBytes = decodeContentKey(contentKeyBase64)
       var sessionKey: ByteArray? = null
       try {
-        val prefs = preferences()
-        if (prefs.contains(WRAPPED_VAULT_BUNDLE) || prefs.contains(WRAPPED_PENDING_IDENTITY)) {
+        val state = readVaultState()
+        if (state.has(WRAPPED_VAULT_BUNDLE) || state.has(WRAPPED_PENDING_IDENTITY)) {
           throw IllegalStateException("This device is already registered.")
         }
         val bundle = createBundle(vaultId, "primary", keyBytes)
@@ -101,12 +106,12 @@ class PrivateVaultModule : Module() {
 
     AsyncFunction("createPairingIdentity") { promise: expo.modules.kotlin.Promise ->
       try {
-        val prefs = preferences()
-        if (prefs.contains(WRAPPED_VAULT_BUNDLE)) {
+        val state = readVaultState()
+        if (state.has(WRAPPED_VAULT_BUNDLE)) {
           throw IllegalStateException("This device is already registered.")
         }
-        val existing = prefs.getString(PUBLIC_IDENTITY, null)
-        if (prefs.contains(WRAPPED_PENDING_IDENTITY) && existing != null) {
+        val existing = if (state.has(PUBLIC_IDENTITY)) state.getString(PUBLIC_IDENTITY) else null
+        if (state.has(WRAPPED_PENDING_IDENTITY) && existing != null) {
           promise.resolve(JSONObject(existing).toMap())
           return@AsyncFunction
         }
@@ -120,8 +125,9 @@ class PrivateVaultModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("getDeviceIdentity") {
-      val serialized = preferences().getString(PUBLIC_IDENTITY, null)
-        ?: throw IllegalStateException("This device has no registered identity.")
+      val state = readVaultState()
+      if (!state.has(PUBLIC_IDENTITY)) throw IllegalStateException("This device has no registered identity.")
+      val serialized = state.getString(PUBLIC_IDENTITY)
       JSONObject(serialized).toMap()
     }
 
@@ -133,8 +139,12 @@ class PrivateVaultModule : Module() {
         primarySigningPublicKeyset: String,
         promise: expo.modules.kotlin.Promise,
       ->
-      val prefs = preferences()
-      val serialized = prefs.getString(WRAPPED_PENDING_IDENTITY, null)
+      val state = readVaultState()
+      val serialized = if (state.has(WRAPPED_PENDING_IDENTITY)) {
+        state.getString(WRAPPED_PENDING_IDENTITY)
+      } else {
+        null
+      }
       if (serialized == null) {
         promise.reject("VAULT_PAIRING_IDENTITY_MISSING", "This device has no pending pairing identity.", null)
         return@AsyncFunction
@@ -189,9 +199,7 @@ class PrivateVaultModule : Module() {
               },
             ) {
               replaceSession(paired, pairedSessionKey.copyOf())
-              prefs.edit()
-                .remove(WRAPPED_PENDING_IDENTITY)
-                .commitOrThrow()
+              updateVaultState { remove(WRAPPED_PENDING_IDENTITY) }
               Arrays.fill(pairedSessionKey, 0)
               appContext.currentActivity?.let { setWindowSecure(it, true) }
               promise.resolve(publicIdentity(paired))
@@ -217,8 +225,9 @@ class PrivateVaultModule : Module() {
     AsyncFunction("unlock") { promise: expo.modules.kotlin.Promise ->
       try {
         ensureStrongBiometricsAvailable(requireFragmentActivity())
-        val serialized = preferences().getString(WRAPPED_VAULT_BUNDLE, null)
-          ?: throw IllegalStateException("This device has not been provisioned.")
+        val state = readVaultState()
+        if (!state.has(WRAPPED_VAULT_BUNDLE)) throw IllegalStateException("This device has not been provisioned.")
+        val serialized = state.getString(WRAPPED_VAULT_BUNDLE)
         val wrapped = decodeWrapped(serialized)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(
@@ -259,15 +268,10 @@ class PrivateVaultModule : Module() {
 
     AsyncFunction("discardProvisioning") {
       lockSession()
-      val prefs = preferences()
-      if (
-        !prefs.edit()
-          .remove(WRAPPED_VAULT_BUNDLE)
-          .remove(WRAPPED_PENDING_IDENTITY)
-          .remove(PUBLIC_IDENTITY)
-          .commit()
-      ) {
-        throw IllegalStateException("The saved device identity could not be removed.")
+      updateVaultState {
+        remove(WRAPPED_VAULT_BUNDLE)
+        remove(WRAPPED_PENDING_IDENTITY)
+        remove(PUBLIC_IDENTITY)
       }
       loadKeyStore().deleteEntry(KEY_ALIAS)
       appContext.currentActivity?.let { activity ->
@@ -440,9 +444,7 @@ class PrivateVaultModule : Module() {
     onSuccess: () -> Unit,
   ) {
     val plaintext = bundle.toString().toByteArray(Charsets.UTF_8)
-    val prefs = preferences()
-    val previousIdentity = prefs.getString(PUBLIC_IDENTITY, null)
-    val previousPendingIdentity = prefs.getString(WRAPPED_PENDING_IDENTITY, null)
+    val previousState = readVaultState()
     try {
       val cipher = createEncryptionCipher()
       cipher.updateAAD(if (storageKey == WRAPPED_PENDING_IDENTITY) PENDING_BUNDLE_AAD else VAULT_BUNDLE_AAD)
@@ -459,35 +461,18 @@ class PrivateVaultModule : Module() {
           val ciphertext = authenticatedCipher.doFinal(plaintext)
           val serialized = Base64.encodeToString(authenticatedCipher.iv + ciphertext, Base64.NO_WRAP)
           val identityJson = publicIdentityJson(bundle)
-          var saved = false
-          repeat(2) {
-            if (!saved) {
-              saved = prefs.edit()
-                .putString(storageKey, serialized)
-                .putString(PUBLIC_IDENTITY, identityJson)
-                .commit()
-            }
-          }
-          if (!saved) {
-            val freeMegabytes = activity.filesDir.usableSpace / (1024L * 1024L)
-            throw IllegalStateException(
-              "Android could not save the protected device identity. Free storage and retry " +
-                "(about $freeMegabytes MB available).",
-            )
-          }
+          val nextState = JSONObject(previousState.toString())
+            .put(storageKey, serialized)
+            .put(PUBLIC_IDENTITY, identityJson)
+          writeVaultState(nextState)
           Arrays.fill(plaintext, 0)
           onSuccess()
         } catch (error: Exception) {
           Arrays.fill(plaintext, 0)
           onFailure()
           val rollbackError = try {
-            val rollback = prefs.edit().remove(storageKey)
-            if (previousIdentity == null) rollback.remove(PUBLIC_IDENTITY)
-            else rollback.putString(PUBLIC_IDENTITY, previousIdentity)
-            if (previousPendingIdentity == null) rollback.remove(WRAPPED_PENDING_IDENTITY)
-            else rollback.putString(WRAPPED_PENDING_IDENTITY, previousPendingIdentity)
-            if (rollback.commit()) null
-            else IllegalStateException("The incomplete protected device identity could not be removed.")
+            writeVaultState(previousState)
+            null
           } catch (failure: Exception) {
             failure
           }
@@ -510,6 +495,77 @@ class PrivateVaultModule : Module() {
       Arrays.fill(plaintext, 0)
       onFailure()
       promise.reject("VAULT_ENROLL_FAILED", "Secure device enrollment could not be started.", error)
+    }
+  }
+
+  private fun readVaultState(): JSONObject = synchronized(storageLock) {
+    val file = vaultStateFile()
+    val input = try {
+      file.openRead()
+    } catch (_: FileNotFoundException) {
+      null
+    }
+    if (input != null) {
+      return@synchronized input.use { stream ->
+        JSONObject(String(stream.readBytes(), Charsets.UTF_8))
+      }
+    }
+
+    val prefs = preferences()
+    JSONObject().apply {
+      VAULT_STATE_KEYS.forEach { key ->
+        prefs.getString(key, null)?.let { put(key, it) }
+      }
+    }
+  }
+
+  private fun writeVaultState(state: JSONObject) = synchronized(storageLock) {
+    val file = vaultStateFile()
+    val output = file.startWrite()
+    try {
+      output.write(state.toString().toByteArray(Charsets.UTF_8))
+      output.fd.sync()
+      file.finishWrite(output)
+    } catch (error: Exception) {
+      try {
+        file.failWrite(output)
+      } catch (rollbackError: Exception) {
+        error.addSuppressed(rollbackError)
+      }
+      val freeMegabytes = appContext.reactContext?.filesDir?.usableSpace?.div(1024L * 1024L)
+      throw IllegalStateException(
+        "Android could not save the protected device identity in app storage" +
+          (freeMegabytes?.let { " (about $it MB available)." } ?: "."),
+        error,
+      )
+    }
+
+    clearLegacyVaultState()
+  }
+
+  private fun vaultStateFile(): AtomicFile {
+    val context = appContext.reactContext
+      ?: throw IllegalStateException("Application storage is unavailable.")
+    return AtomicFile(File(context.noBackupFilesDir, VAULT_STATE_FILE))
+  }
+
+  private fun clearLegacyVaultState() {
+    try {
+      val editor = preferences().edit()
+      VAULT_STATE_KEYS.forEach { editor.remove(it) }
+      if (!editor.commit()) {
+        Log.w(TAG, "Legacy vault preferences could not be removed after migration.")
+      }
+    } catch (error: Exception) {
+      Log.w(TAG, "Legacy vault preferences could not be removed after migration.", error)
+    }
+  }
+
+  private fun updateVaultState(update: JSONObject.() -> Unit) {
+    synchronized(storageLock) {
+      val state = readVaultState()
+      state.update()
+      writeVaultState(state)
     }
   }
 
@@ -773,15 +829,10 @@ class PrivateVaultModule : Module() {
   ) {
     try {
       lockSession()
-      val prefs = preferences()
-      if (
-        !prefs.edit()
-          .remove(WRAPPED_VAULT_BUNDLE)
-          .remove(WRAPPED_PENDING_IDENTITY)
-          .remove(PUBLIC_IDENTITY)
-          .commit()
-      ) {
-        throw IllegalStateException("The invalidated device identity could not be removed.")
+      updateVaultState {
+        remove(WRAPPED_VAULT_BUNDLE)
+        remove(WRAPPED_PENDING_IDENTITY)
+        remove(PUBLIC_IDENTITY)
       }
       loadKeyStore().deleteEntry(KEY_ALIAS)
       promise.reject(
@@ -801,17 +852,20 @@ class PrivateVaultModule : Module() {
   private fun JSONObject.toMap(): Map<String, Any> =
     keys().asSequence().associateWith { key -> get(key) }
 
-  private fun android.content.SharedPreferences.Editor.commitOrThrow() {
-    if (!commit()) throw IllegalStateException("The protected device identity could not be saved.")
-  }
-
   private companion object {
+    const val TAG = "PrivateVault"
     const val ANDROID_KEY_STORE = "AndroidKeyStore"
     const val KEY_ALIAS = "arya.private.vault.device-wrap.v2"
     const val PREFERENCES_NAME = "arya_private_vault"
+    const val VAULT_STATE_FILE = "arya_private_vault.json"
     const val WRAPPED_VAULT_BUNDLE = "wrapped_vault_bundle_v2"
     const val WRAPPED_PENDING_IDENTITY = "wrapped_pending_identity_v2"
     const val PUBLIC_IDENTITY = "public_device_identity_v2"
+    val VAULT_STATE_KEYS = listOf(
+      WRAPPED_VAULT_BUNDLE,
+      WRAPPED_PENDING_IDENTITY,
+      PUBLIC_IDENTITY,
+    )
     const val TRANSFORMATION = "AES/GCM/NoPadding"
     const val CONTENT_KEY_BITS = 256
     const val CONTENT_KEY_BYTES = 32
