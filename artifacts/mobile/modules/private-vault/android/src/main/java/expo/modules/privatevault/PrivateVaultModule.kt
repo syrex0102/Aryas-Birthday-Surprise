@@ -474,18 +474,20 @@ class PrivateVaultModule : Module() {
             failure
           }
           if (rollbackError != null) {
+            Log.e(TAG, "Protected identity save failed and rollback also failed.", error)
             promise.reject(
               "VAULT_ENROLL_ROLLBACK_FAILED",
-              "The incomplete protected device identity could not be removed.",
+              "The protected identity could not be saved or safely rolled back (${failureSummary(rollbackError)}).",
               rollbackError,
             )
             Arrays.fill(plaintext, 0)
             onFailure()
             return@authenticate
           }
+          Log.e(TAG, "Protected device identity persistence failed.", error)
           promise.reject(
             "VAULT_ENROLL_FAILED",
-            error.message ?: "The protected device identity could not be saved.",
+            "The protected device identity could not be saved (${failureSummary(error)}).",
             error,
           )
           error
@@ -574,6 +576,16 @@ class PrivateVaultModule : Module() {
     } catch (error: Exception) {
       Log.w(TAG, "Legacy vault preferences could not be removed after migration.", error)
     }
+  }
+
+  private fun failureSummary(error: Throwable): String {
+    var rootCause = error
+    while (rootCause.cause != null && rootCause.cause !== rootCause) {
+      rootCause = rootCause.cause!!
+    }
+    val type = rootCause.javaClass.simpleName.ifBlank { "UnknownError" }
+    val message = rootCause.message?.takeIf { it.isNotBlank() }?.take(160)
+    return if (message == null) type else "$type: $message"
   }
 
   private fun updateVaultState(update: JSONObject.() -> Unit) {
