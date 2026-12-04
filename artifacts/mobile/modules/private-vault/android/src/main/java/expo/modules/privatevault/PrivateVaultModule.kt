@@ -458,13 +458,22 @@ class PrivateVaultModule : Module() {
         try {
           val ciphertext = authenticatedCipher.doFinal(plaintext)
           val serialized = Base64.encodeToString(authenticatedCipher.iv + ciphertext, Base64.NO_WRAP)
-          if (
-            !prefs.edit()
-              .putString(storageKey, serialized)
-              .putString(PUBLIC_IDENTITY, publicIdentityJson(bundle))
-              .commit()
-          ) {
-            throw IllegalStateException("The protected device identity could not be saved.")
+          val identityJson = publicIdentityJson(bundle)
+          var saved = false
+          repeat(2) {
+            if (!saved) {
+              saved = prefs.edit()
+                .putString(storageKey, serialized)
+                .putString(PUBLIC_IDENTITY, identityJson)
+                .commit()
+            }
+          }
+          if (!saved) {
+            val freeMegabytes = activity.filesDir.usableSpace / (1024L * 1024L)
+            throw IllegalStateException(
+              "Android could not save the protected device identity. Free storage and retry " +
+                "(about $freeMegabytes MB available).",
+            )
           }
           Arrays.fill(plaintext, 0)
           onSuccess()
@@ -490,7 +499,11 @@ class PrivateVaultModule : Module() {
             )
             return@authenticate
           }
-          promise.reject("VAULT_ENROLL_FAILED", "The protected device identity could not be saved.", error)
+          promise.reject(
+            "VAULT_ENROLL_FAILED",
+            error.message ?: "The protected device identity could not be saved.",
+            error,
+          )
         }
       }
     } catch (error: Exception) {
