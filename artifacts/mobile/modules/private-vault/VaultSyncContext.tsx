@@ -223,7 +223,7 @@ function applySnapshot(
 }
 
 export function VaultSyncProvider({ children }: { children: React.ReactNode }) {
-  const { unlocked } = usePrivateAccess();
+  const { unlocked, handleRemoteDeviceRevoked } = usePrivateAccess();
   const { likedIds, replaceLikedIds, isLoaded: likesLoaded } = useLikes();
   const { bookmarkedIds, replaceBookmarkedIds, isLoaded: bookmarksLoaded } = useBookmarks();
   const [status, setStatus] = useState<SyncStatus>({
@@ -246,8 +246,10 @@ export function VaultSyncProvider({ children }: { children: React.ReactNode }) {
 
     inFlight.current = true;
     setStatus({ state: 'syncing', message: 'Syncing encrypted favorites…' });
+    let identityRole: string | null = null;
     try {
       const identity = await PrivateVault.getDeviceIdentity();
+      identityRole = identity.role;
       if (identity.role !== 'primary' && identity.role !== 'paired') {
         throw new Error('This device is not authorized to synchronize the vault.');
       }
@@ -308,6 +310,12 @@ export function VaultSyncProvider({ children }: { children: React.ReactNode }) {
       setStatus({ state: 'synced', message: 'Encrypted favorites are up to date.' });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Encrypted sync failed.';
+      if (identityRole === 'paired' && message.toLowerCase().includes('device_revoked')) {
+        void SecureStore.deleteItemAsync(LOCAL_SYNC_STATE_KEY).catch(() => undefined);
+        void handleRemoteDeviceRevoked();
+        setStatus({ state: 'error', message: 'Access for this device was revoked by the primary phone.' });
+        return;
+      }
       console.warn('Private-vault sync failed:', error);
       setStatus({ state: 'error', message });
     } finally {
@@ -322,6 +330,7 @@ export function VaultSyncProvider({ children }: { children: React.ReactNode }) {
     unlocked,
     likesLoaded,
     bookmarksLoaded,
+    handleRemoteDeviceRevoked,
     replaceLikedIds,
     replaceBookmarkedIds,
   ]);

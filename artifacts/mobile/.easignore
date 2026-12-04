@@ -14,8 +14,11 @@ android/
 !modules/adaptive-performance/android/**
 !modules/private-vault/android/
 !modules/private-vault/android/**
+!modules/aaru-audio-system/android/
+!modules/aaru-audio-system/android/**
 modules/adaptive-performance/android/build/
 modules/private-vault/android/build/
+modules/aaru-audio-system/android/build/
 artifacts/mobile/android/
 artifacts/mobile/android/**
 *.orig.*

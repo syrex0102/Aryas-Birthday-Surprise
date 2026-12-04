@@ -36,7 +36,7 @@ export const GlassView = React.memo(function GlassView({
     <View
       style={[
         round,
-        Platform.OS === 'android' ? { backgroundColor: 'rgba(24, 6, 40, 0.68)' } : undefined,
+        Platform.OS === 'android' ? { backgroundColor: 'rgba(24, 6, 40, 0.84)' } : undefined,
         floating && styles.floating,
         style,
         styles.clip,
@@ -58,19 +58,9 @@ export const GlassView = React.memo(function GlassView({
             } as ViewStyle,
           ]}
         />
-      ) : Platform.OS === 'android' ? (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            styles.clip,
-            round,
-            { backgroundColor: 'rgba(24, 6, 40, 0.62)' },
-          ]}
-        />
-      ) : (
+      ) : Platform.OS !== 'android' ? (
         <BlurView intensity={intensity} tint="dark" style={[StyleSheet.absoluteFill, styles.clip, round]} />
-      )}
+      ) : null}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, round, { backgroundColor: tintColor }]} />
       {/* Specular Liquid Caustic Gradient Layer */}
       <LinearGradient

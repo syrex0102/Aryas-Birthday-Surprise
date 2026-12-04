@@ -1,4 +1,4 @@
-import TabScene from '@/components/TabScene';
+import TabScene, { useScreenFocused } from '@/components/TabScene';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
@@ -20,12 +20,14 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import GlassGradient from '@/components/GlassGradient';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import AppIcon from '@/components/AppIcon';
 import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 
 const { width } = Dimensions.get('window');
@@ -43,10 +45,11 @@ function HomeScreenContent() {
   const router = useRouter();
   const { height: screenHeight } = useWindowDimensions();
   const scrollY = useRef(new Animated.Value(0)).current;
-  const [isFocused, setIsFocused] = useState(false);
+  const isFocused = useScreenFocused();
   const { appForeground, effectMultiplier } = useAdaptivePerformance();
-  const { activateHiddenAccess, unlocked } = usePrivateAccess();
+  const { activateHiddenAccess, unlocked, isPrimaryDevice, openDeviceManagement } = usePrivateAccess();
   const { loveLetters, shayariList, homeMessage } = usePrivateContent();
+  const { setActiveSection } = useMusicPlayer();
   const [cakeReady, setCakeReady] = useState(false);
   const [cakeTop, setCakeTop] = useState<number | null>(null);
   const hiddenTap = useRef({ count: 0, lastAt: 0 });
@@ -54,15 +57,17 @@ function HomeScreenContent() {
     ? loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length]
     : null;
 
-  useFocusEffect(
-    useCallback(() => {
-      setIsFocused(true);
-      return () => {
-        setIsFocused(false);
-        hiddenTap.current = { count: 0, lastAt: 0 };
-      };
-    }, []),
-  );
+  useEffect(() => {
+    if (isFocused) {
+      setActiveSection('home');
+    }
+  }, [isFocused, setActiveSection]);
+
+  useEffect(() => {
+    if (!isFocused) {
+      hiddenTap.current = { count: 0, lastAt: 0 };
+    }
+  }, [isFocused]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
@@ -119,7 +124,7 @@ function HomeScreenContent() {
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor="#0D0018" />
-      {isFocused && appForeground && <FloatingHearts count={Math.max(2, Math.round(4 * effectMultiplier))} />}
+      <FloatingHearts count={Math.max(2, Math.round(4 * effectMultiplier))} active={isFocused && appForeground} />
 
       <Animated.ScrollView
         style={styles.scroll}
@@ -274,6 +279,40 @@ function HomeScreenContent() {
           {cakeReady && <CakeAnimation active={isFocused} />}
         </View>
 
+        {/* Special Birthday Ending Soundtrack */}
+        <View style={styles.endingSection}>
+          <Text style={styles.endingTitle}>Birthday Finale</Text>
+          <Text style={styles.endingSubtitle}>
+            &quot;Our love, our memories, our forever.&quot; — Tap play for your finale song
+          </Text>
+          <SectionSoundtrackBar
+            section="ending"
+            variant="ending"
+            subtitleOverride="For the final wish of your special day"
+          />
+        </View>
+
+        {isPrimaryDevice && (
+          <TouchableOpacity
+            activeOpacity={0.82}
+            style={styles.manageDevicesCard}
+            onPress={() => void openDeviceManagement()}
+            accessibilityRole="button"
+            accessibilityLabel="Manage shared devices"
+          >
+            <GlassGradient colors={['rgba(255, 140, 203, 0.14)', 'rgba(255, 140, 203, 0.04)']} style={styles.manageDevicesInner}>
+              <View style={styles.manageDevicesIcon}>
+                <AppIcon name="users" size={17} color="#FF8CCB" />
+              </View>
+              <View style={styles.manageDevicesTextWrap}>
+                <Text style={styles.manageDevicesTitle}>Manage Shared Devices</Text>
+                <Text style={styles.manageDevicesSub}>Share invites, approve phones, or revoke access</Text>
+              </View>
+              <AppIcon name="chevron-right" size={17} color="#FFB3D9" />
+            </GlassGradient>
+          </TouchableOpacity>
+        )}
+
       </Animated.ScrollView>
     </View>
   );
@@ -369,6 +408,23 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     marginBottom: 16,
+  },
+  endingSection: {
+    marginHorizontal: 20,
+    marginTop: 22,
+  },
+  endingTitle: {
+    color: '#FFE5F1',
+    fontSize: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  endingSubtitle: {
+    color: '#CE92B6',
+    fontSize: 12.5,
+    fontStyle: 'italic',
+    textAlign: 'center',
+    marginTop: 4,
   },
   messageCard: {
     marginHorizontal: 20,
@@ -594,6 +650,43 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  manageDevicesCard: {
+    marginHorizontal: 20,
+    marginTop: 22,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 140, 203, 0.24)',
+  },
+  manageDevicesInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    gap: 12,
+  },
+  manageDevicesIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 140, 203, 0.14)',
+  },
+  manageDevicesTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  manageDevicesTitle: {
+    color: '#FFEBF5',
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  manageDevicesSub: {
+    color: 'rgba(255, 224, 240, 0.72)',
+    fontSize: 11.5,
+    fontWeight: '500',
   },
 });
 

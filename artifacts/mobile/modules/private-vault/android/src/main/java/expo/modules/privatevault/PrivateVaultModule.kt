@@ -3,9 +3,12 @@ package expo.modules.privatevault
 import android.app.Activity
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import android.util.AtomicFile
 import android.util.Base64
 import android.util.Log
@@ -14,6 +17,7 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import com.google.crypto.tink.HybridDecrypt
 import com.google.crypto.tink.HybridEncrypt
 import com.google.crypto.tink.InsecureSecretKeyAccess
@@ -29,13 +33,20 @@ import com.google.crypto.tink.signature.SignatureConfig
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.KeyStoreException
 import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.UnrecoverableKeyException
 import java.util.Arrays
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -45,8 +56,11 @@ import javax.crypto.spec.SecretKeySpec
 class PrivateVaultModule : Module() {
   private val sessionLock = Any()
   private val storageLock = Any()
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private var biometricAuthInFlight = false
   @Volatile private var sessionContentKey: ByteArray? = null
   @Volatile private var sessionSigningKeyset: KeysetHandle? = null
+  @Volatile private var pendingMasterKey: ByteArray? = null
 
   override fun definition() = ModuleDefinition {
     Name("PrivateVault")
@@ -66,61 +80,178 @@ class PrivateVaultModule : Module() {
       readVaultState().has(WRAPPED_PENDING_IDENTITY)
     }
 
+    AsyncFunction("hasActivePairingSession") {
+      synchronized(sessionLock) {
+        pendingMasterKey != null && readVaultState().has(WRAPPED_PENDING_IDENTITY)
+      }
+    }
+
     AsyncFunction("initializePrimaryVault") {
         vaultId: String,
         contentKeyBase64: String,
         promise: expo.modules.kotlin.Promise,
       ->
-      val keyBytes = decodeContentKey(contentKeyBase64)
+      var keyBytes: ByteArray? = null
       var sessionKey: ByteArray? = null
       try {
+        val activity = requireFragmentActivity()
+        ensureStrongBiometricsAvailable(activity)
+        requireValidUuid(vaultId, "vault ID")
+        keyBytes = decodeContentKey(contentKeyBase64)
         val state = readVaultState()
         if (state.has(WRAPPED_VAULT_BUNDLE) || state.has(WRAPPED_PENDING_IDENTITY)) {
-          throw IllegalStateException("This device is already registered.")
+          promise.reject("VAULT_ALREADY_PROVISIONED", "This device is already registered.", null)
+          return@AsyncFunction
         }
-        val bundle = createBundle(vaultId, "primary", keyBytes)
+        val bundle = createBundle(vaultId.trim(), "primary", keyBytes)
         sessionKey = keyBytes.copyOf()
         Arrays.fill(keyBytes, 0)
+        keyBytes = null
         persistBundle(
-          requireFragmentActivity(),
-          bundle,
-          WRAPPED_VAULT_BUNDLE,
-          promise,
+          activity = activity,
+          bundle = bundle,
+          storageKey = WRAPPED_VAULT_BUNDLE,
+          promise = promise,
+          removeKeys = setOf(WRAPPED_MASTER_KEY),
+          promptSubtitle = "Confirm fingerprint to register this device",
           onFailure = {
             lockSession()
             sessionKey?.let { Arrays.fill(it, 0) }
+            sessionKey = null
+            bundle.remove("contentKeyBase64")
           },
         ) {
           replaceSession(bundle, sessionKey!!.copyOf())
           sessionKey?.let { Arrays.fill(it, 0) }
           sessionKey = null
-          appContext.currentActivity?.let { setWindowSecure(it, true) }
+          bundle.remove("contentKeyBase64")
+          appContext.currentActivity?.let {
+            if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, true)
+          }
           promise.resolve(publicIdentity(bundle))
         }
       } catch (error: Exception) {
-        Arrays.fill(keyBytes, 0)
+        keyBytes?.let { Arrays.fill(it, 0) }
         sessionKey?.let { Arrays.fill(it, 0) }
-        promise.reject("VAULT_ENROLL_FAILED", "Primary-device enrollment failed.", error)
+        Log.e(TAG, "Primary-device enrollment failed before biometric prompt.", error)
+        val classification = PrivateVaultSecurityPolicy.classifyError(error, "enroll")
+        promise.reject(classification.code, classification.userMessage, error)
       }
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("createPairingIdentity") { promise: expo.modules.kotlin.Promise ->
+      var masterKey: ByteArray? = null
+      var plaintext: ByteArray? = null
       try {
-        val state = readVaultState()
-        if (state.has(WRAPPED_VAULT_BUNDLE)) {
-          throw IllegalStateException("This device is already registered.")
-        }
-        val existing = if (state.has(PUBLIC_IDENTITY)) state.getString(PUBLIC_IDENTITY) else null
-        if (state.has(WRAPPED_PENDING_IDENTITY) && existing != null) {
-          promise.resolve(JSONObject(existing).toMap())
+        val activity = requireFragmentActivity()
+        ensureStrongBiometricsAvailable(activity)
+        val previousState = readVaultState()
+        if (previousState.has(WRAPPED_VAULT_BUNDLE)) {
+          promise.reject("VAULT_ALREADY_PROVISIONED", "This device is already registered.", null)
           return@AsyncFunction
         }
+        val existingPublic = if (previousState.has(PUBLIC_IDENTITY)) previousState.getString(PUBLIC_IDENTITY) else null
+        val existingPending = if (previousState.has(WRAPPED_PENDING_IDENTITY)) previousState.getString(WRAPPED_PENDING_IDENTITY) else null
+        val existingMaster = if (previousState.has(WRAPPED_MASTER_KEY)) previousState.getString(WRAPPED_MASTER_KEY) else null
+        if (existingPending != null && existingPublic != null) {
+          val pendingMap = runCatching { JSONObject(existingPublic).toMap() }.getOrNull()
+          val wrappingHealthy = if (existingMaster != null) {
+            isPendingWrappingKeyHealthy(existingMaster)
+          } else {
+            isPendingWrappingKeyHealthy(existingPending)
+          }
+          if (pendingMap != null && wrappingHealthy) {
+            promise.resolve(pendingMap)
+            return@AsyncFunction
+          }
+          Log.w(TAG, "Clearing stale or invalidated pending pairing identity before creating a fresh one.")
+          clearPendingMasterKey()
+          updateVaultState {
+            remove(WRAPPED_MASTER_KEY)
+            remove(WRAPPED_PENDING_IDENTITY)
+            remove(PUBLIC_IDENTITY)
+          }
+          runCatching { loadKeyStore().deleteEntry(KEY_ALIAS) }
+        }
+        val refreshedState = readVaultState()
+        val isFreshEnrollment = PrivateVaultSecurityPolicy.shouldResetOrphanedKey(
+          hasVaultBundle = refreshedState.has(WRAPPED_VAULT_BUNDLE),
+          hasPendingIdentity = refreshedState.has(WRAPPED_PENDING_IDENTITY),
+          hasMasterKey = refreshedState.has(WRAPPED_MASTER_KEY),
+        )
+        if (isFreshEnrollment) {
+          runCatching { loadKeyStore().deleteEntry(KEY_ALIAS) }
+            .onFailure { Log.w(TAG, "Existing orphaned wrapping key could not be cleared before pairing.", it) }
+        }
         val bundle = createBundle("", "pending", null)
-        persistBundle(requireFragmentActivity(), bundle, WRAPPED_PENDING_IDENTITY, promise) {
-          promise.resolve(publicIdentity(bundle))
+        val generatedMasterKey = ByteArray(CONTENT_KEY_BYTES).also { SecureRandom().nextBytes(it) }
+        masterKey = generatedMasterKey
+        val pendingBytes = bundle.toString().toByteArray(Charsets.UTF_8)
+        plaintext = pendingBytes
+        val cipher = createEncryptionCipher(allowResetOnInvalid = isFreshEnrollment)
+        authenticate(
+          activity = activity,
+          cipher = cipher,
+          promise = promise,
+          promptSubtitle = "Confirm fingerprint to pair & protect this device",
+          onFailure = {
+            clearPendingMasterKey()
+            Arrays.fill(generatedMasterKey, 0)
+            Arrays.fill(pendingBytes, 0)
+          },
+        ) { authenticatedCipher ->
+          try {
+            authenticatedCipher.updateAAD(PrivateVaultSecurityPolicy.associatedDataForStorageKey(WRAPPED_MASTER_KEY))
+            val masterCiphertext = authenticatedCipher.doFinal(generatedMasterKey)
+            val masterIv = authenticatedCipher.iv
+            PrivateVaultSecurityPolicy.validateIvLength(masterIv)
+            val wrappedMasterSerialized = Base64.encodeToString(masterIv + masterCiphertext, Base64.NO_WRAP)
+            val wrappedPendingSerialized = encryptWithMasterKey(
+              generatedMasterKey,
+              WRAPPED_PENDING_IDENTITY,
+              pendingBytes,
+            )
+            val identityJson = publicIdentityJson(bundle)
+            val nextState = JSONObject(refreshedState.toString())
+              .put(WRAPPED_MASTER_KEY, wrappedMasterSerialized)
+              .put(WRAPPED_PENDING_IDENTITY, wrappedPendingSerialized)
+              .put(PUBLIC_IDENTITY, identityJson)
+            try {
+              writeVaultState(nextState)
+            } catch (writeError: Exception) {
+              runCatching { writeVaultState(refreshedState) }
+              throw writeError
+            }
+            setPendingMasterKey(generatedMasterKey)
+            promise.resolve(publicIdentity(bundle))
+          } catch (error: Exception) {
+            clearPendingMasterKey()
+            Log.e(TAG, "Pending pairing identity could not be protected.", error)
+            val classification = PrivateVaultSecurityPolicy.classifyError(error, "enroll")
+            if (classification.shouldWipeStoredIdentity) {
+              rejectInvalidatedIdentity(promise, error)
+            } else {
+              if (isFreshEnrollment) {
+                runCatching { loadKeyStore().deleteEntry(KEY_ALIAS) }
+              }
+              promise.reject(classification.code, classification.userMessage, error)
+            }
+          } finally {
+            Arrays.fill(generatedMasterKey, 0)
+            Arrays.fill(pendingBytes, 0)
+          }
         }
       } catch (error: Exception) {
-        promise.reject("VAULT_PAIRING_IDENTITY_FAILED", "A secure pairing identity could not be created.", error)
+        masterKey?.let { Arrays.fill(it, 0) }
+        plaintext?.let { Arrays.fill(it, 0) }
+        clearPendingMasterKey()
+        Log.e(TAG, "Pending pairing identity creation failed.", error)
+        val classification = PrivateVaultSecurityPolicy.classifyError(error, "enroll")
+        if (classification.shouldWipeStoredIdentity) {
+          rejectInvalidatedIdentity(promise, error)
+        } else {
+          promise.reject(classification.code, classification.userMessage, error)
+        }
       }
     }.runOnQueue(Queues.MAIN)
 
@@ -139,35 +270,121 @@ class PrivateVaultModule : Module() {
         primarySigningPublicKeyset: String,
         promise: expo.modules.kotlin.Promise,
       ->
-      val state = readVaultState()
-      val serialized = if (state.has(WRAPPED_PENDING_IDENTITY)) {
-        state.getString(WRAPPED_PENDING_IDENTITY)
-      } else {
-        null
-      }
-      if (serialized == null) {
-        promise.reject("VAULT_PAIRING_IDENTITY_MISSING", "This device has no pending pairing identity.", null)
-        return@AsyncFunction
-      }
       try {
+        val activity = requireFragmentActivity()
+        ensureStrongBiometricsAvailable(activity)
+        val state = readVaultState()
+        if (state.has(WRAPPED_VAULT_BUNDLE)) {
+          promise.reject("VAULT_ALREADY_PROVISIONED", "This device is already registered.", null)
+          return@AsyncFunction
+        }
+        val serialized = if (state.has(WRAPPED_PENDING_IDENTITY)) {
+          state.getString(WRAPPED_PENDING_IDENTITY)
+        } else {
+          null
+        }
+        if (serialized == null) {
+          promise.reject("VAULT_PAIRING_IDENTITY_MISSING", "This device has no pending pairing identity.", null)
+          return@AsyncFunction
+        }
+        requireValidUuid(vaultId, "vault ID")
+        requireValidUuid(deviceId, "device ID")
+        require(envelopeBase64.isNotBlank() && signatureBase64.isNotBlank() && primarySigningPublicKeyset.isNotBlank()) {
+          "The pairing approval payload is incomplete."
+        }
+
+        val normalizedVaultId = vaultId.trim()
+        val normalizedDeviceId = deviceId.trim()
+
+        if (state.has(WRAPPED_MASTER_KEY)) {
+          val activeMasterKey = synchronized(sessionLock) { pendingMasterKey?.copyOf() }
+          if (activeMasterKey != null) {
+            try {
+              finalizePairingWithMasterKey(
+                state = state,
+                serializedPending = serialized,
+                masterKey = activeMasterKey,
+                normalizedVaultId = normalizedVaultId,
+                normalizedDeviceId = normalizedDeviceId,
+                envelopeBase64 = envelopeBase64,
+                signatureBase64 = signatureBase64,
+                primarySigningPublicKeyset = primarySigningPublicKeyset,
+                promise = promise,
+              )
+            } finally {
+              Arrays.fill(activeMasterKey, 0)
+            }
+            return@AsyncFunction
+          }
+
+          val wrappedMaster = decodeWrapped(state.getString(WRAPPED_MASTER_KEY))
+          val wrappingKey = requireWrappingKey()
+          val cipher = Cipher.getInstance(TRANSFORMATION)
+          cipher.init(Cipher.DECRYPT_MODE, wrappingKey, GCMParameterSpec(GCM_TAG_LENGTH_BITS, wrappedMaster.first))
+          authenticate(
+            activity = activity,
+            cipher = cipher,
+            promise = promise,
+            promptSubtitle = "Confirm fingerprint to finish pairing this device",
+          ) { authenticatedCipher ->
+            var unlockedMasterKey: ByteArray? = null
+            try {
+              authenticatedCipher.updateAAD(PrivateVaultSecurityPolicy.associatedDataForStorageKey(WRAPPED_MASTER_KEY))
+              unlockedMasterKey = authenticatedCipher.doFinal(wrappedMaster.second)
+              validateContentKey(unlockedMasterKey!!)
+              finalizePairingWithMasterKey(
+                state = state,
+                serializedPending = serialized,
+                masterKey = unlockedMasterKey!!,
+                normalizedVaultId = normalizedVaultId,
+                normalizedDeviceId = normalizedDeviceId,
+                envelopeBase64 = envelopeBase64,
+                signatureBase64 = signatureBase64,
+                primarySigningPublicKeyset = primarySigningPublicKeyset,
+                promise = promise,
+              )
+            } catch (error: Exception) {
+              Log.e(TAG, "Pairing approval completion failed after single biometric unlock.", error)
+              val classification = PrivateVaultSecurityPolicy.classifyError(error, "pairing")
+              if (classification.shouldWipeStoredIdentity) {
+                rejectInvalidatedIdentity(promise, error)
+              } else {
+                promise.reject(classification.code, classification.userMessage, error)
+              }
+            } finally {
+              unlockedMasterKey?.let { Arrays.fill(it, 0) }
+            }
+          }
+          return@AsyncFunction
+        }
+
         val wrapped = decodeWrapped(serialized)
         val wrappingKey = requireWrappingKey()
         val cipher = Cipher.getInstance(TRANSFORMATION)
+        // AAD must be bound on the authenticated Cipher after BiometricPrompt succeeds, never before.
         cipher.init(Cipher.DECRYPT_MODE, wrappingKey, GCMParameterSpec(GCM_TAG_LENGTH_BITS, wrapped.first))
-        cipher.updateAAD(PENDING_BUNDLE_AAD)
-        authenticate(requireFragmentActivity(), cipher, promise) { authenticatedCipher ->
+        authenticate(
+          activity = activity,
+          cipher = cipher,
+          promise = promise,
+          promptSubtitle = "Confirm fingerprint to unlock your pairing key",
+        ) { authenticatedCipher ->
           var pendingBytes: ByteArray? = null
           var contentKey: ByteArray? = null
           try {
+            authenticatedCipher.updateAAD(
+              PrivateVaultSecurityPolicy.associatedDataForStorageKey(WRAPPED_PENDING_IDENTITY),
+            )
             pendingBytes = authenticatedCipher.doFinal(wrapped.second)
             val pending = JSONObject(String(pendingBytes, Charsets.UTF_8))
             if (pending.optString("role") != "pending") {
               throw IllegalStateException("The saved pairing identity is invalid.")
             }
-            if (pending.optString("deviceId") != deviceId) {
+            if (!pending.optString("deviceId").equals(normalizedDeviceId, ignoreCase = true)) {
               throw IllegalArgumentException("The pairing response targets another device.")
             }
-            val signaturePayload = pairingSignaturePayload(vaultId, deviceId, envelopeBase64)
+            val canonicalDeviceId = pending.getString("deviceId")
+            val signaturePayload = pairingSignaturePayload(normalizedVaultId, canonicalDeviceId, envelopeBase64)
             val verifier = readPublicKeyset(primarySigningPublicKeyset)
               .getPrimitive(RegistryConfiguration.get(), PublicKeyVerify::class.java)
             verifier.verify(Base64.decode(signatureBase64, Base64.NO_WRAP), signaturePayload)
@@ -179,55 +396,136 @@ class PrivateVaultModule : Module() {
             )
             contentKey = decryptor.decrypt(
               Base64.decode(envelopeBase64, Base64.NO_WRAP),
-              pairingContext(vaultId, deviceId),
+              pairingContext(normalizedVaultId, canonicalDeviceId),
             )
             validateContentKey(contentKey!!)
 
             val paired = JSONObject(pending.toString())
-              .put("vaultId", vaultId)
+              .put("vaultId", normalizedVaultId)
               .put("role", "paired")
               .put("contentKeyBase64", Base64.encodeToString(contentKey, Base64.NO_WRAP))
             val pairedSessionKey = contentKey!!.copyOf()
-            persistBundle(
-              requireFragmentActivity(),
-              paired,
-              WRAPPED_VAULT_BUNDLE,
-              promise,
-              onFailure = {
+            // Wait until Prompt #1's BiometricFragment and BiometricViewModel fully settle before launching Prompt #2.
+            runAfterBiometricPromptIdle(
+              activity = activity,
+              onUnavailable = {
                 lockSession()
                 Arrays.fill(pairedSessionKey, 0)
+                paired.remove("contentKeyBase64")
+                promise.reject(
+                  "VAULT_PAIRING_INTERRUPTED",
+                  "Fingerprint confirmation was interrupted before saving this paired device. Please tap Finish pairing again.",
+                  null,
+                )
               },
             ) {
-              replaceSession(paired, pairedSessionKey.copyOf())
-              updateVaultState { remove(WRAPPED_PENDING_IDENTITY) }
-              Arrays.fill(pairedSessionKey, 0)
-              appContext.currentActivity?.let { setWindowSecure(it, true) }
-              promise.resolve(publicIdentity(paired))
+              persistBundle(
+                activity = activity,
+                bundle = paired,
+                storageKey = WRAPPED_VAULT_BUNDLE,
+                promise = promise,
+                removeKeys = setOf(WRAPPED_PENDING_IDENTITY),
+                promptSubtitle = "Confirm fingerprint to save your paired device",
+                onFailure = {
+                  lockSession()
+                  Arrays.fill(pairedSessionKey, 0)
+                  paired.remove("contentKeyBase64")
+                },
+              ) {
+                replaceSession(paired, pairedSessionKey.copyOf())
+                Arrays.fill(pairedSessionKey, 0)
+                paired.remove("contentKeyBase64")
+                appContext.currentActivity?.let {
+                  if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, true)
+                }
+                promise.resolve(publicIdentity(paired))
+              }
             }
           } catch (error: Exception) {
-            if (error is KeyPermanentlyInvalidatedException) {
-              rejectInvalidatedIdentity(promise)
-              return@authenticate
+            Log.e(TAG, "Pairing approval verification failed after biometric unlock.", error)
+            val classification = PrivateVaultSecurityPolicy.classifyError(error, "pairing")
+            if (classification.shouldWipeStoredIdentity) {
+              rejectInvalidatedIdentity(promise, error)
+            } else {
+              promise.reject(classification.code, classification.userMessage, error)
             }
-            promise.reject("VAULT_PAIRING_FAILED", "The encrypted pairing approval could not be verified.", error)
           } finally {
             pendingBytes?.let { Arrays.fill(it, 0) }
             contentKey?.let { Arrays.fill(it, 0) }
           }
         }
-      } catch (error: KeyPermanentlyInvalidatedException) {
-        rejectInvalidatedIdentity(promise, error)
       } catch (error: Exception) {
-        promise.reject("VAULT_PAIRING_FAILED", "The encrypted pairing approval could not be opened.", error)
+        Log.e(TAG, "Pairing approval could not be started.", error)
+        val classification = PrivateVaultSecurityPolicy.classifyError(error, "pairing")
+        if (classification.shouldWipeStoredIdentity) {
+          rejectInvalidatedIdentity(promise, error)
+        } else {
+          promise.reject(classification.code, classification.userMessage, error)
+        }
       }
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("unlock") { promise: expo.modules.kotlin.Promise ->
       try {
-        ensureStrongBiometricsAvailable(requireFragmentActivity())
+        val activity = requireFragmentActivity()
+        ensureStrongBiometricsAvailable(activity)
         val state = readVaultState()
-        if (!state.has(WRAPPED_VAULT_BUNDLE)) throw IllegalStateException("This device has not been provisioned.")
+        if (!state.has(WRAPPED_VAULT_BUNDLE)) {
+          promise.reject("VAULT_NOT_PROVISIONED", "This device has not been provisioned.", null)
+          return@AsyncFunction
+        }
         val serialized = state.getString(WRAPPED_VAULT_BUNDLE)
+        if (state.has(WRAPPED_MASTER_KEY)) {
+          val wrappedMaster = decodeWrapped(state.getString(WRAPPED_MASTER_KEY))
+          val cipher = Cipher.getInstance(TRANSFORMATION)
+          cipher.init(
+            Cipher.DECRYPT_MODE,
+            requireWrappingKey(),
+            GCMParameterSpec(GCM_TAG_LENGTH_BITS, wrappedMaster.first),
+          )
+          authenticate(
+            activity = activity,
+            cipher = cipher,
+            promise = promise,
+            promptSubtitle = "Confirm fingerprint to unlock private content",
+          ) { authenticatedCipher ->
+            var masterKey: ByteArray? = null
+            var bundleBytes: ByteArray? = null
+            var contentKey: ByteArray? = null
+            try {
+              authenticatedCipher.updateAAD(
+                PrivateVaultSecurityPolicy.associatedDataForStorageKey(WRAPPED_MASTER_KEY),
+              )
+              masterKey = authenticatedCipher.doFinal(wrappedMaster.second)
+              validateContentKey(masterKey!!)
+              bundleBytes = decryptWithMasterKey(masterKey!!, WRAPPED_VAULT_BUNDLE, serialized)
+              val bundle = JSONObject(String(bundleBytes, Charsets.UTF_8))
+              contentKey = decodeContentKey(bundle.getString("contentKeyBase64"))
+              validateStoredBundle(bundle)
+              replaceSession(bundle, contentKey!!.copyOf())
+              clearPendingMasterKey()
+              appContext.currentActivity?.let {
+                if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, true)
+              }
+              promise.resolve(null)
+            } catch (error: Exception) {
+              lockSession()
+              Log.e(TAG, "Protected content unlock failed after biometric verification.", error)
+              val classification = PrivateVaultSecurityPolicy.classifyError(error, "unlock")
+              if (classification.shouldWipeStoredIdentity) {
+                rejectInvalidatedIdentity(promise, error)
+              } else {
+                promise.reject(classification.code, classification.userMessage, error)
+              }
+            } finally {
+              masterKey?.let { Arrays.fill(it, 0) }
+              bundleBytes?.let { Arrays.fill(it, 0) }
+              contentKey?.let { Arrays.fill(it, 0) }
+            }
+          }
+          return@AsyncFunction
+        }
+
         val wrapped = decodeWrapped(serialized)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(
@@ -235,40 +533,72 @@ class PrivateVaultModule : Module() {
           requireWrappingKey(),
           GCMParameterSpec(GCM_TAG_LENGTH_BITS, wrapped.first),
         )
-        cipher.updateAAD(VAULT_BUNDLE_AAD)
-        authenticate(requireFragmentActivity(), cipher, promise) { authenticatedCipher ->
+        authenticate(
+          activity = activity,
+          cipher = cipher,
+          promise = promise,
+          promptSubtitle = "Confirm fingerprint to unlock private content",
+        ) { authenticatedCipher ->
           var bundleBytes: ByteArray? = null
           var contentKey: ByteArray? = null
           try {
+            authenticatedCipher.updateAAD(
+              PrivateVaultSecurityPolicy.associatedDataForStorageKey(WRAPPED_VAULT_BUNDLE),
+            )
             bundleBytes = authenticatedCipher.doFinal(wrapped.second)
             val bundle = JSONObject(String(bundleBytes, Charsets.UTF_8))
             contentKey = decodeContentKey(bundle.getString("contentKeyBase64"))
             validateStoredBundle(bundle)
             replaceSession(bundle, contentKey!!.copyOf())
-            appContext.currentActivity?.let { setWindowSecure(it, true) }
+            appContext.currentActivity?.let {
+              if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, true)
+            }
             promise.resolve(null)
           } catch (error: Exception) {
             lockSession()
-            if (error is KeyPermanentlyInvalidatedException) {
-              rejectInvalidatedIdentity(promise)
-              return@authenticate
+            Log.e(TAG, "Protected content unlock failed after biometric verification.", error)
+            val classification = PrivateVaultSecurityPolicy.classifyError(error, "unlock")
+            if (classification.shouldWipeStoredIdentity) {
+              rejectInvalidatedIdentity(promise, error)
+            } else {
+              promise.reject(classification.code, classification.userMessage, error)
             }
-            promise.reject("VAULT_UNLOCK_FAILED", "The protected content key could not be opened.", error)
           } finally {
             bundleBytes?.let { Arrays.fill(it, 0) }
             contentKey?.let { Arrays.fill(it, 0) }
           }
         }
-      } catch (error: KeyPermanentlyInvalidatedException) {
-        rejectInvalidatedIdentity(promise, error)
       } catch (error: Exception) {
-        promise.reject("VAULT_UNLOCK_FAILED", "Secure unlock could not be completed.", error)
+        Log.e(TAG, "Protected content unlock could not be started.", error)
+        val classification = PrivateVaultSecurityPolicy.classifyError(error, "unlock")
+        if (classification.shouldWipeStoredIdentity) {
+          rejectInvalidatedIdentity(promise, error)
+        } else {
+          promise.reject(classification.code, classification.userMessage, error)
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("discardPendingIdentity") {
+      clearPendingMasterKey()
+      synchronized(storageLock) {
+        val state = readVaultState()
+        val hasVaultBundle = state.has(WRAPPED_VAULT_BUNDLE)
+        state.remove(WRAPPED_PENDING_IDENTITY)
+        if (!hasVaultBundle) {
+          state.remove(WRAPPED_MASTER_KEY)
+          state.remove(PUBLIC_IDENTITY)
+          runCatching { loadKeyStore().deleteEntry(KEY_ALIAS) }
+            .onFailure { Log.w(TAG, "Pending wrapping key could not be deleted.", it) }
+        }
+        writeVaultState(state)
       }
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("discardProvisioning") {
       lockSession()
       updateVaultState {
+        remove(WRAPPED_MASTER_KEY)
         remove(WRAPPED_VAULT_BUNDLE)
         remove(WRAPPED_PENDING_IDENTITY)
         remove(PUBLIC_IDENTITY)
@@ -399,6 +729,8 @@ class PrivateVaultModule : Module() {
     }.runOnQueue(Queues.DEFAULT)
 
     OnDestroy {
+      biometricAuthInFlight = false
+      mainHandler.removeCallbacksAndMessages(null)
       lockSession()
       sendEvent("onLocked", mapOf("reason" to "destroy"))
     }
@@ -440,28 +772,47 @@ class PrivateVaultModule : Module() {
     bundle: JSONObject,
     storageKey: String,
     promise: expo.modules.kotlin.Promise,
+    removeKeys: Set<String> = emptySet(),
+    promptSubtitle: String = "Authenticate to continue",
     onFailure: () -> Unit = {},
     onSuccess: () -> Unit,
   ) {
     val plaintext = bundle.toString().toByteArray(Charsets.UTF_8)
-    val previousState = readVaultState()
+    var isFreshEnrollment = false
     try {
-      val cipher = createEncryptionCipher()
-      cipher.updateAAD(if (storageKey == WRAPPED_PENDING_IDENTITY) PENDING_BUNDLE_AAD else VAULT_BUNDLE_AAD)
+      ensureStrongBiometricsAvailable(activity)
+      val previousState = readVaultState()
+      isFreshEnrollment = PrivateVaultSecurityPolicy.shouldResetOrphanedKey(
+        hasVaultBundle = previousState.has(WRAPPED_VAULT_BUNDLE),
+        hasPendingIdentity = previousState.has(WRAPPED_PENDING_IDENTITY),
+        hasMasterKey = previousState.has(WRAPPED_MASTER_KEY),
+      )
+      if (isFreshEnrollment) {
+        // Fresh device setup must not inherit a stale/orphaned Keystore entry from an interrupted attempt.
+        runCatching { loadKeyStore().deleteEntry(KEY_ALIAS) }
+          .onFailure { Log.w(TAG, "Existing orphaned wrapping key could not be cleared before enrollment.", it) }
+      }
+      val cipher = createEncryptionCipher(allowResetOnInvalid = isFreshEnrollment)
       authenticate(
-        activity,
-        cipher,
-        promise,
+        activity = activity,
+        cipher = cipher,
+        promise = promise,
+        promptSubtitle = promptSubtitle,
         onFailure = {
           Arrays.fill(plaintext, 0)
           onFailure()
         },
       ) { authenticatedCipher ->
         val saveError = try {
+          authenticatedCipher.updateAAD(PrivateVaultSecurityPolicy.associatedDataForStorageKey(storageKey))
           val ciphertext = authenticatedCipher.doFinal(plaintext)
-          val serialized = Base64.encodeToString(authenticatedCipher.iv + ciphertext, Base64.NO_WRAP)
+          val iv = authenticatedCipher.iv
+          PrivateVaultSecurityPolicy.validateIvLength(iv)
+          val serialized = Base64.encodeToString(iv + ciphertext, Base64.NO_WRAP)
           val identityJson = publicIdentityJson(bundle)
           val nextState = JSONObject(previousState.toString())
+          removeKeys.forEach { nextState.remove(it) }
+          nextState
             .put(storageKey, serialized)
             .put(PUBLIC_IDENTITY, identityJson)
           writeVaultState(nextState)
@@ -477,7 +828,7 @@ class PrivateVaultModule : Module() {
             Log.e(TAG, "Protected identity save failed and rollback also failed.", error)
             promise.reject(
               "VAULT_ENROLL_ROLLBACK_FAILED",
-              "The protected identity could not be saved or safely rolled back (${failureSummary(rollbackError)}).",
+              "The protected identity could not be saved or safely restored. Restart the app and try again.",
               rollbackError,
             )
             Arrays.fill(plaintext, 0)
@@ -485,11 +836,16 @@ class PrivateVaultModule : Module() {
             return@authenticate
           }
           Log.e(TAG, "Protected device identity persistence failed.", error)
-          promise.reject(
-            "VAULT_ENROLL_FAILED",
-            "The protected device identity could not be saved (${failureSummary(error)}).",
-            error,
-          )
+          val classification = PrivateVaultSecurityPolicy.classifyError(error, "enroll")
+          if (classification.shouldWipeStoredIdentity) {
+            rejectInvalidatedIdentity(promise, error)
+          } else {
+            if (isFreshEnrollment) {
+              runCatching { loadKeyStore().deleteEntry(KEY_ALIAS) }
+                .onFailure { Log.w(TAG, "Unpersisted wrapping key could not be cleaned up after enrollment failure.", it) }
+            }
+            promise.reject(classification.code, classification.userMessage, error)
+          }
           error
         }
         Arrays.fill(plaintext, 0)
@@ -501,9 +857,10 @@ class PrivateVaultModule : Module() {
           onSuccess()
         } catch (error: Exception) {
           onFailure()
+          Log.e(TAG, "Protected identity saved, but in-memory session activation failed.", error)
           promise.reject(
             "VAULT_SESSION_ACTIVATION_FAILED",
-            "The protected identity was saved but the session could not be activated. Restart the app and authenticate again.",
+            "The protected identity was saved, but the session could not be activated. Close the screen and tap Arya seven times to authenticate.",
             error,
           )
         }
@@ -511,7 +868,16 @@ class PrivateVaultModule : Module() {
     } catch (error: Exception) {
       Arrays.fill(plaintext, 0)
       onFailure()
-      promise.reject("VAULT_ENROLL_FAILED", "Secure device enrollment could not be started.", error)
+      Log.e(TAG, "Secure device enrollment could not be started.", error)
+      val classification = PrivateVaultSecurityPolicy.classifyError(error, "enroll")
+      if (classification.shouldWipeStoredIdentity) {
+        rejectInvalidatedIdentity(promise, error)
+      } else {
+        if (isFreshEnrollment) {
+          runCatching { loadKeyStore().deleteEntry(KEY_ALIAS) }
+        }
+        promise.reject(classification.code, classification.userMessage, error)
+      }
     }
   }
 
@@ -524,7 +890,17 @@ class PrivateVaultModule : Module() {
     }
     if (input != null) {
       return@synchronized input.use { stream ->
-        JSONObject(String(stream.readBytes(), Charsets.UTF_8))
+        val raw = String(stream.readBytes(), Charsets.UTF_8)
+        if (raw.isBlank()) {
+          JSONObject()
+        } else {
+          try {
+            JSONObject(raw)
+          } catch (error: JSONException) {
+            Log.e(TAG, "Stored private-vault state JSON is corrupt.", error)
+            throw IllegalStateException("The stored protected device state could not be read.", error)
+          }
+        }
       }
     }
 
@@ -578,21 +954,139 @@ class PrivateVaultModule : Module() {
     }
   }
 
-  private fun failureSummary(error: Throwable): String {
-    var rootCause = error
-    while (rootCause.cause != null && rootCause.cause !== rootCause) {
-      rootCause = rootCause.cause!!
-    }
-    val type = rootCause.javaClass.simpleName.ifBlank { "UnknownError" }
-    val message = rootCause.message?.takeIf { it.isNotBlank() }?.take(160)
-    return if (message == null) type else "$type: $message"
-  }
-
   private fun updateVaultState(update: JSONObject.() -> Unit) {
     synchronized(storageLock) {
       val state = readVaultState()
       state.update()
       writeVaultState(state)
+    }
+  }
+
+  private fun finalizePairingWithMasterKey(
+    state: JSONObject,
+    serializedPending: String,
+    masterKey: ByteArray,
+    normalizedVaultId: String,
+    normalizedDeviceId: String,
+    envelopeBase64: String,
+    signatureBase64: String,
+    primarySigningPublicKeyset: String,
+    promise: expo.modules.kotlin.Promise,
+  ) {
+    var pendingBytes: ByteArray? = null
+    var contentKey: ByteArray? = null
+    var pairedPlaintext: ByteArray? = null
+    try {
+      pendingBytes = decryptWithMasterKey(masterKey, WRAPPED_PENDING_IDENTITY, serializedPending)
+      val pending = JSONObject(String(pendingBytes, Charsets.UTF_8))
+      if (pending.optString("role") != "pending") {
+        throw IllegalStateException("The saved pairing identity is invalid.")
+      }
+      if (!pending.optString("deviceId").equals(normalizedDeviceId, ignoreCase = true)) {
+        throw IllegalArgumentException("The pairing response targets another device.")
+      }
+      val canonicalDeviceId = pending.getString("deviceId")
+      val signaturePayload = pairingSignaturePayload(normalizedVaultId, canonicalDeviceId, envelopeBase64)
+      val verifier = readPublicKeyset(primarySigningPublicKeyset)
+        .getPrimitive(RegistryConfiguration.get(), PublicKeyVerify::class.java)
+      verifier.verify(Base64.decode(signatureBase64, Base64.NO_WRAP), signaturePayload)
+
+      val hpkePrivateKeyset = readPrivateKeyset(pending.getString("hpkePrivateKeyset"))
+      val decryptor = hpkePrivateKeyset.getPrimitive(
+        RegistryConfiguration.get(),
+        HybridDecrypt::class.java,
+      )
+      contentKey = decryptor.decrypt(
+        Base64.decode(envelopeBase64, Base64.NO_WRAP),
+        pairingContext(normalizedVaultId, canonicalDeviceId),
+      )
+      validateContentKey(contentKey!!)
+
+      val paired = JSONObject(pending.toString())
+        .put("vaultId", normalizedVaultId)
+        .put("role", "paired")
+        .put("contentKeyBase64", Base64.encodeToString(contentKey, Base64.NO_WRAP))
+      pairedPlaintext = paired.toString().toByteArray(Charsets.UTF_8)
+      val wrappedVaultSerialized = encryptWithMasterKey(
+        masterKey,
+        WRAPPED_VAULT_BUNDLE,
+        pairedPlaintext!!,
+      )
+      val identityJson = publicIdentityJson(paired)
+      val nextState = JSONObject(state.toString())
+        .apply { remove(WRAPPED_PENDING_IDENTITY) }
+        .put(WRAPPED_VAULT_BUNDLE, wrappedVaultSerialized)
+        .put(PUBLIC_IDENTITY, identityJson)
+      try {
+        writeVaultState(nextState)
+      } catch (writeError: Exception) {
+        runCatching { writeVaultState(state) }
+        throw writeError
+      }
+      replaceSession(paired, contentKey!!.copyOf())
+      clearPendingMasterKey()
+      paired.remove("contentKeyBase64")
+      appContext.currentActivity?.let {
+        if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, true)
+      }
+      promise.resolve(publicIdentity(paired))
+    } catch (error: Exception) {
+      Log.e(TAG, "Pairing approval verification failed.", error)
+      val classification = PrivateVaultSecurityPolicy.classifyError(error, "pairing")
+      if (classification.shouldWipeStoredIdentity) {
+        rejectInvalidatedIdentity(promise, error)
+      } else {
+        promise.reject(classification.code, classification.userMessage, error)
+      }
+    } finally {
+      pendingBytes?.let { Arrays.fill(it, 0) }
+      contentKey?.let { Arrays.fill(it, 0) }
+      pairedPlaintext?.let { Arrays.fill(it, 0) }
+    }
+  }
+
+  private fun encryptWithMasterKey(
+    masterKey: ByteArray,
+    storageKey: String,
+    plaintext: ByteArray,
+  ): String {
+    val cipher = Cipher.getInstance(TRANSFORMATION)
+    cipher.init(Cipher.ENCRYPT_MODE, contentSecretKey(masterKey))
+    cipher.updateAAD(PrivateVaultSecurityPolicy.associatedDataForStorageKey(storageKey))
+    val ciphertext = cipher.doFinal(plaintext)
+    val iv = cipher.iv
+    PrivateVaultSecurityPolicy.validateIvLength(iv)
+    return Base64.encodeToString(iv + ciphertext, Base64.NO_WRAP)
+  }
+
+  private fun decryptWithMasterKey(
+    masterKey: ByteArray,
+    storageKey: String,
+    serialized: String,
+  ): ByteArray {
+    val wrapped = decodeWrapped(serialized)
+    val cipher = Cipher.getInstance(TRANSFORMATION)
+    cipher.init(
+      Cipher.DECRYPT_MODE,
+      contentSecretKey(masterKey),
+      GCMParameterSpec(GCM_TAG_LENGTH_BITS, wrapped.first),
+    )
+    cipher.updateAAD(PrivateVaultSecurityPolicy.associatedDataForStorageKey(storageKey))
+    return cipher.doFinal(wrapped.second)
+  }
+
+  private fun setPendingMasterKey(masterKey: ByteArray) {
+    val copy = masterKey.copyOf()
+    synchronized(sessionLock) {
+      pendingMasterKey?.let { Arrays.fill(it, 0) }
+      pendingMasterKey = copy
+    }
+  }
+
+  private fun clearPendingMasterKey() {
+    synchronized(sessionLock) {
+      pendingMasterKey?.let { Arrays.fill(it, 0) }
+      pendingMasterKey = null
     }
   }
 
@@ -668,97 +1162,172 @@ class PrivateVaultModule : Module() {
   }
 
   private fun pairingContext(vaultId: String, deviceId: String): ByteArray =
-    "arya-vault-key-envelope-v1:$vaultId:$deviceId".toByteArray(Charsets.UTF_8)
+    PrivateVaultSecurityPolicy.pairingContext(vaultId, deviceId)
 
   private fun pairingSignaturePayload(vaultId: String, deviceId: String, envelope: String): ByteArray =
-    "arya-vault-pairing-approval-v1:$vaultId:$deviceId:$envelope".toByteArray(Charsets.UTF_8)
+    PrivateVaultSecurityPolicy.pairingSignaturePayload(vaultId, deviceId, envelope)
 
   private fun pairingCompletionPayload(requestId: String, vaultId: String, deviceId: String): ByteArray =
-    "arya-vault-pairing-complete-v1:$requestId:$vaultId:$deviceId".toByteArray(Charsets.UTF_8)
+    PrivateVaultSecurityPolicy.pairingCompletionPayload(requestId, vaultId, deviceId)
+
+  private fun runAfterBiometricPromptIdle(
+    activity: FragmentActivity,
+    attempt: Int = 0,
+    onUnavailable: () -> Unit,
+    action: () -> Unit,
+  ) {
+    val delayMs = if (attempt == 0) 80L else 25L
+    mainHandler.postDelayed({
+      if (activity.isFinishing || activity.isDestroyed) {
+        onUnavailable()
+        return@postDelayed
+      }
+      val fragmentManager = activity.supportFragmentManager
+      val biometricFragmentActive =
+        fragmentManager.findFragmentByTag(BIOMETRIC_FRAGMENT_TAG) != null ||
+        fragmentManager.findFragmentByTag(FINGERPRINT_DIALOG_TAG) != null
+      val isResumed = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+      if (!biometricAuthInFlight && isResumed && !biometricFragmentActive) {
+        action()
+      } else if (attempt >= MAX_PROMPT_IDLE_WAIT_ATTEMPTS) {
+        Log.w(TAG, "Biometric fragment did not settle before follow-up prompt (active=$biometricFragmentActive, resumed=$isResumed).")
+        onUnavailable()
+      } else {
+        runAfterBiometricPromptIdle(activity, attempt + 1, onUnavailable, action)
+      }
+    }, delayMs)
+  }
 
   private fun authenticate(
     activity: FragmentActivity,
     cipher: Cipher,
     promise: expo.modules.kotlin.Promise,
+    promptSubtitle: String = "Authenticate to continue",
     onFailure: () -> Unit = {},
     onSuccess: (Cipher) -> Unit,
   ) {
+    if (biometricAuthInFlight) {
+      onFailure()
+      promise.reject("VAULT_AUTH_IN_PROGRESS", "Biometric confirmation is already in progress.", null)
+      return
+    }
+    if (activity.isFinishing || activity.isDestroyed) {
+      onFailure()
+      promise.reject("VAULT_ACTIVITY_UNAVAILABLE", "Biometric confirmation requires an active screen.", null)
+      return
+    }
+    val settled = AtomicBoolean(false)
+    biometricAuthInFlight = true
     val prompt = BiometricPrompt(
       activity,
       ContextCompat.getMainExecutor(activity),
       object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          if (!settled.compareAndSet(false, true)) return
+          biometricAuthInFlight = false
           val authenticatedCipher = result.cryptoObject?.cipher
-          if (authenticatedCipher == null) {
+          if (authenticatedCipher == null || authenticatedCipher !== cipher) {
             onFailure()
-            promise.reject("VAULT_AUTHENTICATION_FAILED", "Biometric key authorization failed.", null)
+            promise.reject(
+              "VAULT_AUTHENTICATION_FAILED",
+              "Biometric key authorization could not be verified for this operation.",
+              null,
+            )
             return
           }
           onSuccess(authenticatedCipher)
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-          val code = if (
-            errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-            errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-            errorCode == BiometricPrompt.ERROR_CANCELED
-          ) "USER_CANCELLED" else "VAULT_AUTHENTICATION_FAILED"
+          if (!settled.compareAndSet(false, true)) return
+          biometricAuthInFlight = false
           onFailure()
-          val message = if (code == "USER_CANCELLED") {
-            "Biometric authentication was cancelled."
-          } else {
-            "Biometric authentication failed: $errString"
-          }
+          val (code, message) = PrivateVaultSecurityPolicy.mapBiometricPromptError(errorCode)
+          Log.w(TAG, "Biometric prompt ended with errorCode=$errorCode: $errString")
           promise.reject(code, message, null)
         }
       },
     )
     val promptInfo = BiometricPrompt.PromptInfo.Builder()
       .setTitle("Confirm it's you")
-      .setSubtitle("Authenticate to continue")
+      .setSubtitle(promptSubtitle)
       .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
       .setNegativeButtonText("Cancel")
       .build()
-    prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    try {
+      prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    } catch (error: Exception) {
+      if (settled.compareAndSet(false, true)) {
+        biometricAuthInFlight = false
+        onFailure()
+        Log.e(TAG, "BiometricPrompt.authenticate threw synchronously.", error)
+        promise.reject(
+          "VAULT_AUTHENTICATION_FAILED",
+          "Biometric verification could not be started. Please try again.",
+          error,
+        )
+      }
+    }
   }
 
   private fun requireFragmentActivity(): FragmentActivity {
     val activity = appContext.currentActivity
       ?: throw IllegalStateException("The Android activity is unavailable.")
-    return activity as? FragmentActivity
+    val fragmentActivity = activity as? FragmentActivity
       ?: throw IllegalStateException("Biometric authentication requires a FragmentActivity.")
+    if (fragmentActivity.isFinishing || fragmentActivity.isDestroyed) {
+      throw IllegalStateException("The Android activity is unavailable.")
+    }
+    return fragmentActivity
   }
 
   private fun biometricAvailability(activity: Activity): Map<String, Any> {
     val result = BiometricManager.from(activity)
       .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-    val reason = when (result) {
-      BiometricManager.BIOMETRIC_SUCCESS -> return mapOf("available" to true)
-      BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> "hardware_unavailable"
-      BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> "not_enrolled"
-      BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> "hardware_unavailable"
-      BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED -> "strong_biometrics_unavailable"
-      BiometricManager.BIOMETRIC_ERROR_UNSUPPORTED -> "unsupported"
-      BiometricManager.BIOMETRIC_STATUS_UNKNOWN -> "unsupported"
-      else -> "device_insecure"
+    val (available, reason) = PrivateVaultSecurityPolicy.mapBiometricManagerResult(result)
+    return if (available) {
+      mapOf("available" to true)
+    } else {
+      mapOf("available" to false, "reason" to (reason ?: "unsupported"))
     }
-    return mapOf("available" to false, "reason" to reason)
   }
 
   private fun ensureStrongBiometricsAvailable(activity: Activity) {
-    val availability = biometricAvailability(activity)
-    if (availability["available"] != true) {
-      throw IllegalStateException("Strong biometric authentication is unavailable: ${availability["reason"]}")
+    val result = BiometricManager.from(activity)
+      .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+    val (available, reason) = PrivateVaultSecurityPolicy.mapBiometricManagerResult(result)
+    if (!available) {
+      throw BiometricUnavailableException(reason ?: "unsupported")
     }
   }
 
-  private fun createEncryptionCipher(): Cipher {
+  private fun isPendingWrappingKeyHealthy(serializedPending: String): Boolean {
+    return try {
+      val key = loadKeyStore().getKey(KEY_ALIAS, null) as? SecretKey ?: return false
+      val wrapped = decodeWrapped(serializedPending)
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_LENGTH_BITS, wrapped.first))
+      true
+    } catch (error: Exception) {
+      Log.w(TAG, "Existing pending wrapping key health check failed.", error)
+      false
+    }
+  }
+
+  private fun createEncryptionCipher(allowResetOnInvalid: Boolean): Cipher {
     val keyStore = loadKeyStore()
     var wrappingKey = getOrCreateWrappingKey()
     var cipher = Cipher.getInstance(TRANSFORMATION)
     try {
       cipher.init(Cipher.ENCRYPT_MODE, wrappingKey)
-    } catch (_: KeyPermanentlyInvalidatedException) {
+    } catch (error: Exception) {
+      val recoverable =
+        error is KeyPermanentlyInvalidatedException ||
+        (allowResetOnInvalid && (error is InvalidKeyException || error is KeyStoreException || error is UnrecoverableKeyException))
+      if (!recoverable || !allowResetOnInvalid) {
+        throw error
+      }
+      Log.w(TAG, "Recreating wrapping key during fresh enrollment after key initialization failure.", error)
       keyStore.deleteEntry(KEY_ALIAS)
       wrappingKey = getOrCreateWrappingKey()
       cipher = Cipher.getInstance(TRANSFORMATION)
@@ -794,7 +1363,13 @@ class PrivateVaultModule : Module() {
 
   private fun requireWrappingKey(): SecretKey =
     loadKeyStore().getKey(KEY_ALIAS, null) as? SecretKey
-      ?: throw IllegalStateException("The protected device key is unavailable.")
+      ?: throw UnrecoverableKeyException("The protected device key is unavailable.")
+
+  private fun requireValidUuid(value: String, label: String) {
+    if (!PrivateVaultSecurityPolicy.isValidUuid(value)) {
+      throw IllegalArgumentException("The $label is invalid.")
+    }
+  }
 
   private fun loadKeyStore(): KeyStore =
     KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
@@ -819,7 +1394,7 @@ class PrivateVaultModule : Module() {
     Base64.decode(contentKeyBase64, Base64.NO_WRAP).also(::validateContentKey)
 
   private fun validateContentKey(key: ByteArray) {
-    require(key.size == CONTENT_KEY_BYTES) { "The content key must be 256 bits." }
+    PrivateVaultSecurityPolicy.validateContentKeyLength(key)
   }
 
   private fun requireSessionKey(): ByteArray =
@@ -839,6 +1414,8 @@ class PrivateVaultModule : Module() {
       sessionContentKey?.let { Arrays.fill(it, 0) }
       sessionContentKey = null
       sessionSigningKeyset = null
+      pendingMasterKey?.let { Arrays.fill(it, 0) }
+      pendingMasterKey = null
     }
   }
 
@@ -857,6 +1434,7 @@ class PrivateVaultModule : Module() {
     try {
       lockSession()
       updateVaultState {
+        remove(WRAPPED_MASTER_KEY)
         remove(WRAPPED_VAULT_BUNDLE)
         remove(WRAPPED_PENDING_IDENTITY)
         remove(PUBLIC_IDENTITY)
@@ -885,21 +1463,24 @@ class PrivateVaultModule : Module() {
     const val KEY_ALIAS = "arya.private.vault.device-wrap.v2"
     const val PREFERENCES_NAME = "arya_private_vault"
     const val VAULT_STATE_FILE = "arya_private_vault.json"
-    const val WRAPPED_VAULT_BUNDLE = "wrapped_vault_bundle_v2"
-    const val WRAPPED_PENDING_IDENTITY = "wrapped_pending_identity_v2"
+    const val WRAPPED_MASTER_KEY = PrivateVaultSecurityPolicy.WRAPPED_MASTER_KEY
+    const val WRAPPED_VAULT_BUNDLE = PrivateVaultSecurityPolicy.WRAPPED_VAULT_BUNDLE
+    const val WRAPPED_PENDING_IDENTITY = PrivateVaultSecurityPolicy.WRAPPED_PENDING_IDENTITY
     const val PUBLIC_IDENTITY = "public_device_identity_v2"
     val VAULT_STATE_KEYS = listOf(
+      WRAPPED_MASTER_KEY,
       WRAPPED_VAULT_BUNDLE,
       WRAPPED_PENDING_IDENTITY,
       PUBLIC_IDENTITY,
     )
     const val TRANSFORMATION = "AES/GCM/NoPadding"
     const val CONTENT_KEY_BITS = 256
-    const val CONTENT_KEY_BYTES = 32
-    const val GCM_IV_LENGTH = 12
+    const val CONTENT_KEY_BYTES = PrivateVaultSecurityPolicy.CONTENT_KEY_BYTES
+    const val GCM_IV_LENGTH = PrivateVaultSecurityPolicy.GCM_IV_LENGTH
     const val GCM_TAG_LENGTH_BYTES = 16
     const val GCM_TAG_LENGTH_BITS = 128
-    val VAULT_BUNDLE_AAD = "arya-private-vault-device-bundle-v2".toByteArray(Charsets.UTF_8)
-    val PENDING_BUNDLE_AAD = "arya-private-vault-pending-identity-v2".toByteArray(Charsets.UTF_8)
+    const val BIOMETRIC_FRAGMENT_TAG = "androidx.biometric.BiometricFragment"
+    const val FINGERPRINT_DIALOG_TAG = "androidx.biometric.FingerprintDialogFragment"
+    const val MAX_PROMPT_IDLE_WAIT_ATTEMPTS = 80
   }
 }

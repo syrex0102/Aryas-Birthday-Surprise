@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, StyleProp, ViewStyle } from 'react-native';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 
 export type AppIconName =
   | 'alert-circle'
@@ -9,8 +9,10 @@ export type AppIconName =
   | 'book-open'
   | 'bookmark'
   | 'bookmark-filled'
+  | 'check-circle'
   | 'chevron-left'
   | 'chevron-right'
+  | 'disc'
   | 'maximize'
   | 'gift'
   | 'grid'
@@ -23,10 +25,18 @@ export type AppIconName =
   | 'music'
   | 'pause'
   | 'play'
+  | 'repeat'
   | 'search'
+  | 'shield'
+  | 'shuffle'
+  | 'skip-back'
+  | 'skip-forward'
   | 'star'
+  | 'upload'
   | 'user'
   | 'users'
+  | 'volume-2'
+  | 'volume-x'
   | 'x'
   | 'x-circle';
 
@@ -132,6 +142,71 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
       )}
       {iconName === 'pause' && <Path d="M8 5v14m8-14v14" />}
       {iconName === 'play' && <Path d="m8 5 12 7-12 7V5Z" fill={color} />}
+      {iconName === 'check-circle' && (
+        <>
+          <Circle cx={12} cy={12} r={9} />
+          <Path d="m9 12 2 2 4-4" />
+        </>
+      )}
+      {iconName === 'disc' && (
+        <>
+          <Circle cx={12} cy={12} r={9} />
+          <Circle cx={12} cy={12} r={2.5} />
+        </>
+      )}
+      {iconName === 'repeat' && (
+        <>
+          <Path d="m17 2 4 4-4 4" />
+          <Path d="M3 11V9a4 4 0 0 1 4-4h14" />
+          <Path d="m7 22-4-4 4-4" />
+          <Path d="M21 13v2a4 4 0 0 1-4 4H3" />
+        </>
+      )}
+      {iconName === 'shield' && (
+        <Path d="M12 3 5 6v6c0 5 3.4 8.7 7 9.9 3.6-1.2 7-4.9 7-9.9V6l-7-3Z" />
+      )}
+      {iconName === 'shuffle' && (
+        <>
+          <Path d="M16 3h5v5" />
+          <Path d="M4 20 21 3" />
+          <Path d="M21 16v5h-5" />
+          <Path d="M15 15l6 6" />
+          <Path d="M4 4l5 5" />
+        </>
+      )}
+      {iconName === 'skip-back' && (
+        <>
+          <Path d="M19 20 9 12l10-8v16Z" fill={color} />
+          <Line x1={5} y1={19} x2={5} y2={5} />
+        </>
+      )}
+      {iconName === 'skip-forward' && (
+        <>
+          <Path d="m5 4 10 8-10 8V4Z" fill={color} />
+          <Line x1={19} y1={5} x2={19} y2={19} />
+        </>
+      )}
+      {iconName === 'upload' && (
+        <>
+          <Path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <Path d="m17 8-5-5-5 5" />
+          <Path d="M12 3v12" />
+        </>
+      )}
+      {iconName === 'volume-2' && (
+        <>
+          <Path d="M11 5 6 9H2v6h4l5 4V5Z" />
+          <Path d="M15.5 8.5a5 5 0 0 1 0 7" />
+          <Path d="M19.1 5a10 10 0 0 1 0 14" />
+        </>
+      )}
+      {iconName === 'volume-x' && (
+        <>
+          <Path d="M11 5 6 9H2v6h4l5 4V5Z" />
+          <Path d="m22 9-6 6" />
+          <Path d="m16 9 6 6" />
+        </>
+      )}
       {iconName === 'search' && (
         <>
           <Circle cx={11} cy={11} r={7} />

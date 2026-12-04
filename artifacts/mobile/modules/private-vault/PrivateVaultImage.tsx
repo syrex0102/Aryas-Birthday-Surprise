@@ -10,8 +10,10 @@ type Props = Omit<React.ComponentProps<typeof Image>, 'source' | 'cachePolicy' |
 };
 
 export default function PrivateVaultImage({ assetId, style, onLoad, onError, ...props }: Props) {
-  const { unlocked, loadPrivateImage } = usePrivateAccess();
-  const [uri, setUri] = useState<string | null>(null);
+  const { unlocked, loadPrivateImage, getCachedPrivateImageUri } = usePrivateAccess();
+  const [uri, setUri] = useState<string | null>(() =>
+    unlocked ? getCachedPrivateImageUri(assetId) : null,
+  );
   const [failed, setFailed] = useState(false);
   const onErrorRef = useRef(onError);
 
@@ -21,14 +23,15 @@ export default function PrivateVaultImage({ assetId, style, onLoad, onError, ...
 
   useEffect(() => {
     let active = true;
-    setUri(null);
+    const syncUri = unlocked ? getCachedPrivateImageUri(assetId) : null;
+    setUri(syncUri);
     setFailed(false);
     if (!unlocked) return () => {
       active = false;
     };
 
     void loadPrivateImage(assetId).then((loadedUri) => {
-      if (active) setUri(loadedUri);
+      if (active) setUri((current) => (current === loadedUri ? current : loadedUri));
     }).catch((error: unknown) => {
       if (!active) return;
       setFailed(true);
@@ -38,7 +41,7 @@ export default function PrivateVaultImage({ assetId, style, onLoad, onError, ...
     return () => {
       active = false;
     };
-  }, [assetId, loadPrivateImage, unlocked]);
+  }, [assetId, getCachedPrivateImageUri, loadPrivateImage, unlocked]);
 
   if (!uri || failed) {
     return (

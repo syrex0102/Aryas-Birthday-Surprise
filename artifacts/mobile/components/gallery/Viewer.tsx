@@ -104,15 +104,16 @@ export default function Viewer({
       setActiveIndex(wrapped);
       activeIndexRef.current = wrapped;
       setIsTransitioning(true);
-      setIsUserScrolling(true);
+      setIsUserScrolling(false);
       setReadyIndex(loadedIndexesRef.current.has(wrapped) ? wrapped : null);
       progressAnim.setValue(0);
       scrollOffsetRef.current = wrapped * width;
       listRef.current?.scrollToOffset({ offset: wrapped * width, animated: true });
       clearScrollSettleTimer();
       scrollSettleTimer.current = setTimeout(() => {
+        pendingScrollTargetRef.current = wrapped;
         settleAtOffset(wrapped * width);
-      }, 1200);
+      }, 360);
     },
     [items.length, width, progressAnim, clearScrollSettleTimer, settleAtOffset],
   );
@@ -331,10 +332,10 @@ export default function Viewer({
             listRef.current?.scrollToOffset({ offset: info.index * width, animated: false });
           }}
           showsHorizontalScrollIndicator={false}
-          initialNumToRender={2}
-          maxToRenderPerBatch={2}
-          windowSize={3}
-          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={4}
+          maxToRenderPerBatch={3}
+          windowSize={5}
+          removeClippedSubviews={false}
           accessibilityLabel="Swipe between photos"
         />
 
@@ -485,7 +486,7 @@ const styles = StyleSheet.create({
   loadingFallback: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0D0616',
+    backgroundColor: 'rgba(13, 6, 22, 0.28)',
   },
   segments: {
     position: 'absolute',

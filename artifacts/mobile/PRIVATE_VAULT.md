@@ -14,16 +14,18 @@ The existing source text and some original gallery images remain tracked as plai
 
 ## Configure pairing and encrypted favorites sync
 
-Create a Supabase project, enable anonymous sign-in, and apply both migrations in timestamp order:
+Create a Supabase project, enable anonymous sign-in, and apply the migrations in timestamp order:
 
 1. `../../supabase/migrations/20260525000000_private_vault_sync.sql`
 2. `../../supabase/migrations/20260526000000_private_vault_device_pairing.sql`
+3. `../../supabase/migrations/20260601000000_enforce_two_device_limit.sql`
+4. `../../supabase/migrations/20260602000000_enforce_five_device_limit.sql`
 
 Deploy `../../supabase/functions/private-vault`. Set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` from `.env.example` for local builds; configure the same public values in the EAS build environment. The Edge Function uses Supabase's server-side `SUPABASE_SERVICE_ROLE_KEY`; never put that key in the app.
 
 Device A scans the bootstrap QR and enrolls a strong biometric. While unlocked, tap **Arya** seven times to create a five-minute pairing invitation. Device B taps **Arya**, scans that invitation, and enrolls its own strong biometric. Compare the displayed primary fingerprints out of band; Device A must explicitly approve Device B's displayed fingerprint. The invitation token is hashed server-side, expires, and is consumed atomically on its first pairing request. The content key is sent to Device B only in an HPKE-encrypted envelope signed by Device A; Device B verifies the signature and opens the envelope after its own biometric prompt.
 
-Device A can share the temporary invitation QR image from the hidden pairing panel. Device B can scan it with the camera or choose the image from its photo library. The invitation expires after five minutes and still requires Device A's approval. Send only this invitation QR to the second device; the bootstrap QR contains the vault key and must not be shared. Device A can revoke a paired device from the same hidden pairing panel. Revocation blocks future pairing requests and server sync access. It cannot erase content already downloaded, revoke an offline device's local key, or prevent that phone from decrypting the static content bundled with an earlier APK.
+Device A can share temporary single-use invitation QR images from the hidden pairing panel (up to 4 paired devices plus the primary device, for 5 active devices total). Each invitation expires after five minutes and still requires Device A's approval. Send only invitation QRs to other devices; the bootstrap QR contains the vault key and must not be shared. Device A can revoke any paired device from the same hidden pairing panel. Revocation frees a device slot and blocks future pairing requests and server sync access. It cannot erase content already downloaded, revoke an offline device's local key, or prevent that phone from decrypting the static content bundled with an earlier APK.
 
 ## What is and is not shared
 

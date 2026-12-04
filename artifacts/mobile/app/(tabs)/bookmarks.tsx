@@ -86,11 +86,11 @@ function BookmarksScreenContent() {
 
   const letters = useMemo(
     () => loveLetters.filter((letter) => bookmarkedIds.letter.includes(letter.id)),
-    [bookmarkedIds.letter],
+    [bookmarkedIds.letter, loveLetters],
   );
   const shayaris = useMemo(
     () => shayariList.filter((item) => bookmarkedIds.shayari.includes(item.id)),
-    [bookmarkedIds.shayari],
+    [bookmarkedIds.shayari, shayariList],
   );
   const total = letters.length + shayaris.length;
   const showLetters = filter !== 'shayari';

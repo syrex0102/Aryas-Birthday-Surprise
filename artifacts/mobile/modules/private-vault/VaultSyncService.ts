@@ -88,13 +88,36 @@ async function ensureAnonymousSession(supabase: SupabaseClient) {
   await sessionReady;
 }
 
+async function extractInvokeErrorMessage(error: unknown): Promise<string> {
+  const context = (
+    error as {
+      context?: { clone?: () => { json?: () => Promise<unknown> }; json?: () => Promise<unknown> };
+    } | null
+  )?.context;
+  if (context && typeof context.json === 'function') {
+    try {
+      const target = typeof context.clone === 'function' ? context.clone() : context;
+      if (target && typeof target.json === 'function') {
+        const payload = (await target.json()) as { error?: unknown } | null;
+        if (payload && typeof payload.error === 'string' && payload.error.trim().length > 0) {
+          return payload.error;
+        }
+      }
+    } catch {
+      // Ignore non-JSON error responses and fall through to error.message.
+    }
+  }
+  const message = error instanceof Error ? error.message : 'Unknown error';
+  return `Private-vault service request failed: ${message}`;
+}
+
 async function invokeFunction<T>(action: string, values: Record<string, unknown> = {}): Promise<T> {
   const supabase = getClient();
   await ensureAnonymousSession(supabase);
   const { data, error } = await supabase.functions.invoke<FunctionEnvelope<T>>('private-vault', {
     body: { action, ...values },
   });
-  if (error) throw new Error(`Private-vault service request failed: ${error.message}`);
+  if (error) throw new Error(await extractInvokeErrorMessage(error));
   if (!data) throw new Error('The private-vault service returned an invalid response.');
   if (typeof data.error === 'string') throw new Error(data.error);
   if (data.result === undefined) throw new Error('The private-vault service returned an invalid response.');
@@ -172,6 +195,13 @@ export async function rejectPairingRequest(requestId: string) {
 
 export async function getPairingResult(requestId: string) {
   return invokeFunction<PairingResult>('pairing-status', { requestId });
+}
+
+export async function checkDeviceAccessStatus(vaultId: string, deviceId: string) {
+  return invokeFunction<{ status: 'authorized' | 'revoked' | 'unknown' }>('device-status', {
+    vaultId,
+    deviceId,
+  });
 }
 
 export async function revokeVaultDevice(vaultId: string, primaryDeviceId: string, deviceId: string) {

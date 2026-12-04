@@ -1,17 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, FlatList, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useFocusEffect } from 'expo-router';
+import { useScreenFocused } from '@/components/TabScene';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import type { GalleryItem } from '@/modules/private-vault/types';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { GlassIconButton, HeartButton, Photo, SERIF, selectionFeedback } from './shared';
 import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
 
 /** Every photo gets the same five seconds of active playback after it loads. */
 export const SLIDE_MS = 5000;
-const FADE_MS = 450;
+const FADE_MS = 260;
 
 type Props = {
   items: GalleryItem[];
@@ -36,6 +38,7 @@ export default function Slideshow({
 }: Props) {
   const { height: viewportHeight } = useWindowDimensions();
   const { appForeground } = useAdaptivePerformance();
+  const { loadPrivateImage, unlocked } = usePrivateAccess();
   const total = items.length;
   const compact = viewportHeight < 820;
   // Perfectly proportioned frame height so the photo shines with full visibility
@@ -45,7 +48,7 @@ export default function Slideshow({
     previous: currentSlideIndex ?? 0,
   });
   const [playing, setPlaying] = useState(true);
-  const [focused, setFocused] = useState(false);
+  const focused = useScreenFocused();
   const [loadedItemId, setLoadedItemId] = useState<number | null>(null);
   const [entranceCompleteItemId, setEntranceCompleteItemId] = useState<number | null>(null);
   const fade = useRef(new Animated.Value(0)).current;
@@ -54,23 +57,19 @@ export default function Slideshow({
   const activeItemIdRef = useRef<number | null>(null);
   const currentIndexRef = useRef(layers.current);
   const fullyDisplayedIndexRef = useRef(layers.current);
+  const lastPropSlideIndexRef = useRef(currentSlideIndex);
   const displayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const displayStartedAtRef = useRef<number | null>(null);
   const elapsedDisplayMsRef = useRef(0);
-
-  useFocusEffect(
-    useCallback(() => {
-      setFocused(true);
-      return () => setFocused(false);
-    }, []),
-  );
 
   const goTo = useCallback(
     (next: number) => {
       if (total === 0) return;
       const wrapped = (next + total) % total;
       if (wrapped === currentIndexRef.current) return;
+      const previousVisible = currentIndexRef.current;
       currentIndexRef.current = wrapped;
+      lastPropSlideIndexRef.current = wrapped;
       activeItemIdRef.current = items[wrapped]?.id ?? null;
       if (displayTimerRef.current) clearTimeout(displayTimerRef.current);
       displayTimerRef.current = null;
@@ -79,10 +78,10 @@ export default function Slideshow({
       progress.stopAnimation();
       progress.setValue(0);
       fade.stopAnimation();
-      fade.setValue(0);
+      fade.setValue(0.01);
       setLoadedItemId(null);
       setEntranceCompleteItemId(null);
-      setLayers({ current: wrapped, previous: fullyDisplayedIndexRef.current });
+      setLayers({ current: wrapped, previous: previousVisible });
       onSlideChange?.(wrapped);
     },
     [total, items, onSlideChange, fade, progress],
@@ -95,13 +94,38 @@ export default function Slideshow({
   useEffect(() => {
     if (
       typeof currentSlideIndex === 'number' &&
-      currentSlideIndex !== currentIndexRef.current &&
+      currentSlideIndex !== lastPropSlideIndexRef.current &&
       currentSlideIndex >= 0 &&
       currentSlideIndex < total
     ) {
-      goTo(currentSlideIndex);
+      lastPropSlideIndexRef.current = currentSlideIndex;
+      if (currentSlideIndex !== currentIndexRef.current) {
+        goTo(currentSlideIndex);
+      }
     }
   }, [currentSlideIndex, goTo, total]);
+
+  useEffect(() => {
+    const itemId = item?.id;
+    if (itemId === undefined || loadedItemId === itemId) return;
+    // Failsafe so cached Android images never get stuck invisible if onLoad coalesces or fires synchronously.
+    const fallbackTimer = setTimeout(() => {
+      if (activeItemIdRef.current === itemId) {
+        setLoadedItemId(itemId);
+      }
+    }, 240);
+    return () => clearTimeout(fallbackTimer);
+  }, [item?.id, loadedItemId]);
+
+  useEffect(() => {
+    if (!unlocked || !focused || total <= 1) return;
+    const nextItem = items[(index + 1) % total];
+    const prevItem = items[(index - 1 + total) % total];
+    if (nextItem) void loadPrivateImage(nextItem.assetId).catch(() => undefined);
+    if (prevItem && prevItem.id !== nextItem?.id) {
+      void loadPrivateImage(prevItem.assetId).catch(() => undefined);
+    }
+  }, [focused, index, items, loadPrivateImage, total, unlocked]);
 
   useEffect(() => {
     const itemId = item?.id;
@@ -114,7 +138,6 @@ export default function Slideshow({
     ) return;
 
     fade.stopAnimation();
-    fade.setValue(0);
     const animation = Animated.timing(fade, {
       toValue: 1,
       duration: FADE_MS,
@@ -129,7 +152,7 @@ export default function Slideshow({
       }
     });
     return () => animation.stop();
-  }, [item?.id, loadedItemId, entranceCompleteItemId, fade, focused, appForeground]);
+  }, [item?.id, loadedItemId, entranceCompleteItemId, fade, focused, appForeground, index]);
 
   useEffect(() => {
     const itemId = item?.id;
@@ -219,7 +242,7 @@ export default function Slideshow({
       {/* Main Slideshow Photo Frame: 100% visible without any captions or controls blocking the photo */}
       <View style={[styles.frame, { width, height }]}>
         {previousItem && previousItem.id !== item.id && (
-          <View style={StyleSheet.absoluteFill}>
+          <View key={`prev-${previousItem.id}`} style={StyleSheet.absoluteFill}>
             <Photo
               item={previousItem}
               transition={0}
@@ -229,6 +252,7 @@ export default function Slideshow({
           </View>
         )}
         <Animated.View
+          key={`slide-${item.id}`}
           style={[
             StyleSheet.absoluteFill,
             {
@@ -331,8 +355,8 @@ export default function Slideshow({
           </View>
 
           <View style={styles.playbackGroup}>
-            <GlassIconButton label="Previous photo" onPress={() => goTo(currentIndexRef.current - 1)} size={compact ? 32 : 36}>
-              <AppIcon name="chevron-left" size={compact ? 17 : 19} color="#FFF1F7" />
+            <GlassIconButton label="Previous photo" onPress={() => goTo(currentIndexRef.current - 1)} size={compact ? 36 : 40}>
+              <AppIcon name="chevron-left" size={compact ? 18 : 20} color="#FFF1F7" />
             </GlassIconButton>
             <Pressable
               onPress={() => {
@@ -357,12 +381,12 @@ export default function Slideshow({
               />
               <AppIcon name={playing ? 'pause' : 'play'} size={compact ? 16 : 18} color="#FFFFFF" />
             </Pressable>
-            <GlassIconButton label="Next photo" onPress={() => goTo(currentIndexRef.current + 1)} size={compact ? 32 : 36}>
-              <AppIcon name="chevron-right" size={compact ? 17 : 19} color="#FFF1F7" />
+            <GlassIconButton label="Next photo" onPress={() => goTo(currentIndexRef.current + 1)} size={compact ? 36 : 40}>
+              <AppIcon name="chevron-right" size={compact ? 18 : 20} color="#FFF1F7" />
             </GlassIconButton>
             <View style={styles.controlDivider} />
-            <GlassIconButton label="View full screen" onPress={() => onOpen(index)} size={compact ? 32 : 36}>
-              <AppIcon name="maximize" size={compact ? 15 : 16} color="#FFF1F7" />
+            <GlassIconButton label="View full screen" onPress={() => onOpen(index)} size={compact ? 36 : 40}>
+              <AppIcon name="maximize" size={compact ? 16 : 17} color="#FFF1F7" />
             </GlassIconButton>
           </View>
         </View>
@@ -396,6 +420,13 @@ export default function Slideshow({
           </Text>
         </View>
       </GlassView>
+
+      {/* Slideshow Soundtrack Bar — completely independent of photo transitions */}
+      <SectionSoundtrackBar
+        section="slideshow"
+        variant="slideshow"
+        subtitleOverride="Plays smoothly across all slideshow memories"
+      />
 
       {/* Thumbnail Filmstrip */}
       <FlatList

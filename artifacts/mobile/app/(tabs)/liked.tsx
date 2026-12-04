@@ -194,15 +194,15 @@ function LikedScreenContent() {
 
   const likedLetters = useMemo(
     () => loveLetters.filter((l) => likedIds.letter.includes(l.id)),
-    [likedIds.letter],
+    [likedIds.letter, loveLetters],
   );
   const likedShayaris = useMemo(
     () => shayariList.filter((s) => likedIds.shayari.includes(s.id)),
-    [likedIds.shayari],
+    [likedIds.shayari, shayariList],
   );
   const likedPhotos = useMemo(
     () => galleryItems.filter((photo) => likedIds.photo.includes(photo.id)),
-    [likedIds.photo],
+    [galleryItems, likedIds.photo],
   );
   const totalCount = likedLetters.length + likedShayaris.length + likedPhotos.length;
   const showLetters = filter === 'all' || filter === 'letters';

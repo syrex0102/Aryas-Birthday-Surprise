@@ -139,7 +139,7 @@ export const GlassIconButton = React.memo(function GlassIconButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: active, disabled }}
-      hitSlop={6}
+      hitSlop={10}
       style={({ pressed }) => [
         {
           opacity: disabled ? 0.4 : 1,

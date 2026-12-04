@@ -12,9 +12,12 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useGalleryView, type GalleryViewMode } from '@/components/gallery/GalleryViewContext';
+import { useScreenFocused } from '@/components/TabScene';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon, { type AppIconName } from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
@@ -46,7 +49,9 @@ const MODES: { value: GalleryViewMode; label: string; icon: AppIconName }[] = [
 
 const MODE_GUTTER = 5;
 const MODE_GAP = 2;
-const MODE_SETTLE_SPRING = { damping: 26, stiffness: 320, mass: 0.3 };
+const MODE_SETTLE_MS = 135;
+const MODE_SETTLE_EASING = Easing.out(Easing.cubic);
+const HAPTIC_THROTTLE_MS = 35;
 
 const FILTERS: { value: GalleryFilter; label: string }[] = [
   { value: 'All', label: 'All moments' },
@@ -89,7 +94,15 @@ export default function GalleryExperience() {
   const { isLiked, toggleLike, likedIds } = useLikes();
   const { mode, setMode } = useGalleryView();
   const { galleryItems } = usePrivateContent();
+  const { setActiveSection } = useMusicPlayer();
+  const isFocused = useScreenFocused();
   const [filter, setFilter] = useState<GalleryFilter>('All');
+
+  useEffect(() => {
+    if (isFocused) {
+      setActiveSection(mode === 'slideshow' ? 'slideshow' : 'gallery');
+    }
+  }, [isFocused, mode, setActiveSection]);
 
   const isShortScreen = screenHeight < 820;
   const [viewer, setViewer] = useState<{ items: GalleryItem[]; index: number } | null>(null);
@@ -109,7 +122,7 @@ export default function GalleryExperience() {
     if (filter === 'All') return galleryItems;
     if (filter === 'Loved') return galleryItems.filter((item) => likedIds.photo.includes(item.id));
     return galleryItems.filter((item) => item.category === filter);
-  }, [filter, likedIds.photo]);
+  }, [filter, galleryItems, likedIds.photo]);
 
   const counts = useMemo<Record<GalleryFilter, number>>(
     () => ({
@@ -119,7 +132,7 @@ export default function GalleryExperience() {
       Keepsakes: galleryItems.filter((item) => item.category === 'Keepsakes').length,
       Loved: likedIds.photo.length,
     }),
-    [likedIds.photo],
+    [galleryItems, likedIds.photo],
   );
 
   const checkLiked = useCallback((id: number) => isLiked('photo', id), [isLiked]);
@@ -136,84 +149,99 @@ export default function GalleryExperience() {
   }, []);
   const modeCount = MODES.length;
   const activeModeIndex = MODES.findIndex((entry) => entry.value === mode);
-  const modeSegmentWidth = useSharedValue(initialSegmentWidth);
+  const [modePillWidth, setModePillWidth] = useState(initialSegmentWidth);
   const modeSegmentStep = useSharedValue(initialSegmentStep);
   const modePosition = useSharedValue(activeModeIndex);
   const dragStartModePos = useSharedValue(activeModeIndex);
   const lastHapticMode = useSharedValue(activeModeIndex);
-  const dragInProgress = useRef(false);
-  const requestedModeIndex = useRef<number | null>(null);
-  const dragResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const didStartPan = useSharedValue(false);
+  const isDraggingRef = useRef(false);
+  const activeModeIndexRef = useRef(activeModeIndex);
+  activeModeIndexRef.current = activeModeIndex;
+  const pendingModeIndexRef = useRef<number | null>(null);
+  const lastHapticAtRef = useRef(0);
+  const setModeRef = useRef(setMode);
+  setModeRef.current = setMode;
 
   useEffect(() => {
-    if (dragInProgress.current) return;
-    if (requestedModeIndex.current !== null) {
-      if (requestedModeIndex.current === activeModeIndex) requestedModeIndex.current = null;
+    if (isDraggingRef.current) return;
+    if (pendingModeIndexRef.current !== null) {
+      if (pendingModeIndexRef.current === activeModeIndex) {
+        pendingModeIndexRef.current = null;
+      }
       return;
     }
-    modePosition.value = withSpring(activeModeIndex, MODE_SETTLE_SPRING);
+    modePosition.value = withTiming(activeModeIndex, {
+      duration: MODE_SETTLE_MS,
+      easing: MODE_SETTLE_EASING,
+    });
   }, [activeModeIndex, modePosition]);
-
-  useEffect(
-    () => () => {
-      if (dragResetTimer.current) clearTimeout(dragResetTimer.current);
-    },
-    [],
-  );
 
   const onModeTrackLayout = useCallback((event: LayoutChangeEvent) => {
     const layoutW = event.nativeEvent.layout.width;
     if (layoutW > 0) {
       const availableWidth = layoutW - MODE_GUTTER * 2 - MODE_GAP * (modeCount - 1);
       const segmentWidth = Math.max(0, availableWidth / modeCount);
-      modeSegmentWidth.value = segmentWidth;
       modeSegmentStep.value = segmentWidth + MODE_GAP;
+      setModePillWidth((current) => (Math.abs(current - segmentWidth) > 0.5 ? segmentWidth : current));
     }
-  }, [modeCount, modeSegmentStep, modeSegmentWidth]);
+  }, [modeCount, modeSegmentStep]);
 
-  const selectMode = useCallback((index: number) => {
+  const triggerThrottledHaptic = useCallback(() => {
+    const now = Date.now();
+    if (now - lastHapticAtRef.current < HAPTIC_THROTTLE_MS) return;
+    lastHapticAtRef.current = now;
+    selectionFeedback();
+  }, []);
+
+  const commitModeIndex = useCallback((index: number) => {
     const entry = MODES[index];
-    if (!entry || entry.value === mode) return;
-    selectionFeedback();
-    setMode(entry.value);
-  }, [mode, setMode]);
+    if (!entry) return;
+    const currentTarget = pendingModeIndexRef.current ?? activeModeIndexRef.current;
+    if (index === currentTarget) return;
+    pendingModeIndexRef.current = index === activeModeIndexRef.current ? null : index;
+    triggerThrottledHaptic();
+    setModeRef.current(entry.value);
+  }, [triggerThrottledHaptic]);
 
-  const markModeDrag = useCallback(() => {
-    dragInProgress.current = true;
-    requestedModeIndex.current = null;
-    selectionFeedback();
-  }, []);
-
-  const triggerModeHaptic = useCallback(() => {
-    selectionFeedback();
-  }, []);
+  const markModeDragStart = useCallback(() => {
+    isDraggingRef.current = true;
+    pendingModeIndexRef.current = null;
+    triggerThrottledHaptic();
+  }, [triggerThrottledHaptic]);
 
   const completeModeDrag = useCallback((index: number) => {
-    selectMode(index);
-    if (dragResetTimer.current) clearTimeout(dragResetTimer.current);
-    dragResetTimer.current = setTimeout(() => {
-      dragResetTimer.current = null;
-      dragInProgress.current = false;
-    }, 120);
-  }, [selectMode]);
+    isDraggingRef.current = false;
+    commitModeIndex(index);
+  }, [commitModeIndex]);
 
-  const onModePress = useCallback((index: number) => {
-    if (dragInProgress.current) return;
-    const entry = MODES[index];
-    if (!entry || entry.value === mode) return;
-    requestedModeIndex.current = index;
-    modePosition.value = withSpring(index, MODE_SETTLE_SPRING);
-    selectMode(index);
-  }, [mode, selectMode]);
+  const cancelModeDrag = useCallback(() => {
+    isDraggingRef.current = false;
+    const settleIndex = pendingModeIndexRef.current ?? activeModeIndexRef.current;
+    modePosition.value = withTiming(settleIndex, {
+      duration: MODE_SETTLE_MS,
+      easing: MODE_SETTLE_EASING,
+    });
+  }, [modePosition]);
 
-  const modeGesture = useMemo(
-    () => Gesture.Pan()
+  const onWebModePress = useCallback((index: number) => {
+    if (isDraggingRef.current) return;
+    modePosition.value = withTiming(index, {
+      duration: MODE_SETTLE_MS,
+      easing: MODE_SETTLE_EASING,
+    });
+    commitModeIndex(index);
+  }, [commitModeIndex, modePosition]);
+
+  const modeGesture = useMemo(() => {
+    const panGesture = Gesture.Pan()
       .activeOffsetX([-8, 8])
       .failOffsetY([-12, 12])
       .onStart(() => {
+        didStartPan.value = true;
         dragStartModePos.value = modePosition.value;
         lastHapticMode.value = Math.round(modePosition.value);
-        runOnJS(markModeDrag)();
+        runOnJS(markModeDragStart)();
       })
       .onUpdate((event) => {
         const step = modeSegmentStep.value;
@@ -227,33 +255,72 @@ export default function GalleryExperience() {
         const hoverIndex = Math.max(0, Math.min(modeCount - 1, Math.round(clampedPos)));
         if (hoverIndex !== lastHapticMode.value) {
           lastHapticMode.value = hoverIndex;
-          runOnJS(triggerModeHaptic)();
+          runOnJS(triggerThrottledHaptic)();
         }
       })
-      .onFinalize((event) => {
+      .onEnd((event) => {
+        didStartPan.value = false;
         const step = modeSegmentStep.value;
-        if (step <= 0) return;
+        if (step <= 0) {
+          runOnJS(cancelModeDrag)();
+          return;
+        }
 
         const velocityBonus = Math.max(-0.6, Math.min(0.6, event.velocityX / 2200));
         const nextIndex = Math.max(0, Math.min(modeCount - 1, Math.round(modePosition.value + velocityBonus)));
 
-        modePosition.value = withSpring(nextIndex, MODE_SETTLE_SPRING);
+        modePosition.value = withTiming(nextIndex, {
+          duration: MODE_SETTLE_MS,
+          easing: MODE_SETTLE_EASING,
+        });
         runOnJS(completeModeDrag)(nextIndex);
-      }),
-    [completeModeDrag, dragStartModePos, markModeDrag, modeCount, modePosition, modeSegmentStep, triggerModeHaptic, lastHapticMode],
-  );
+      })
+      .onFinalize((_event, success) => {
+        if (!didStartPan.value) return;
+        didStartPan.value = false;
+        if (!success) {
+          runOnJS(cancelModeDrag)();
+        }
+      });
 
-  const modeIndicatorStyle = useAnimatedStyle(() => {
-    const baseWidth = modeSegmentWidth.value;
-    if (baseWidth <= 0) return {};
+    if (Platform.OS === 'web') {
+      return panGesture;
+    }
 
-    return {
-      width: baseWidth,
-      transform: [
-        { translateX: modePosition.value * modeSegmentStep.value },
-      ],
-    };
-  });
+    const tapGesture = Gesture.Tap()
+      .maxDuration(250)
+      .maxDistance(12)
+      .onEnd((event, success) => {
+        if (!success) return;
+        const step = modeSegmentStep.value;
+        if (step <= 0) return;
+        const rawIndex = Math.floor((event.x - MODE_GUTTER) / step);
+        const nextIndex = Math.max(0, Math.min(modeCount - 1, rawIndex));
+        modePosition.value = withTiming(nextIndex, {
+          duration: MODE_SETTLE_MS,
+          easing: MODE_SETTLE_EASING,
+        });
+        runOnJS(commitModeIndex)(nextIndex);
+      });
+
+    return Gesture.Race(panGesture, tapGesture);
+  }, [
+    cancelModeDrag,
+    commitModeIndex,
+    completeModeDrag,
+    didStartPan,
+    dragStartModePos,
+    lastHapticMode,
+    markModeDragStart,
+    modeCount,
+    modePosition,
+    modeSegmentStep,
+    triggerThrottledHaptic,
+  ]);
+
+  const modeIndicatorStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: modePosition.value * modeSegmentStep.value }],
+  }));
 
   const copy = SECTION_COPY[mode];
 
@@ -300,6 +367,7 @@ export default function GalleryExperience() {
                   key={entry.value}
                   onPress={() => {
                     selectionFeedback();
+                    setSlideshowIndex(0);
                     setFilter(entry.value);
                   }}
                   accessibilityRole="button"
@@ -320,6 +388,8 @@ export default function GalleryExperience() {
             })}
           </ScrollView>
 
+          {mode !== 'slideshow' && <SectionSoundtrackBar section="gallery" />}
+
           <SectionHeading
             eyebrow={copy.eyebrow}
             title={copy.title}
@@ -335,7 +405,10 @@ export default function GalleryExperience() {
               <Text style={styles.emptyTitle}>Your keepsakes start here</Text>
               <Text style={styles.emptyCopy}>Tap the heart on any photo and it will wait for you in Loved.</Text>
               <Pressable
-                onPress={() => setFilter('All')}
+                onPress={() => {
+                  setSlideshowIndex(0);
+                  setFilter('All');
+                }}
                 accessibilityRole="button"
                 style={styles.browse}
               >
@@ -402,7 +475,10 @@ export default function GalleryExperience() {
               onLayout={onModeTrackLayout}
               style={styles.modeTrack}
             >
-              <Animated.View pointerEvents="none" style={[styles.modeIndicator, modeIndicatorStyle]}>
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.modeIndicator, { width: modePillWidth }, modeIndicatorStyle]}
+              >
                 <LinearGradient
                   colors={[
                     'rgba(255, 255, 255, 0.44)',
@@ -425,18 +501,46 @@ export default function GalleryExperience() {
               </Animated.View>
               {MODES.map((entry, index) => {
                 const selected = entry.value === mode;
+                const iconColor = selected ? '#FFFFFF' : '#F3CBDF';
+                const label = (
+                  <>
+                    <AppIcon name={entry.icon} size={16} color={iconColor} />
+                    <Text style={[styles.modeLabel, selected && { color: '#FFFFFF' }]}>{entry.label}</Text>
+                  </>
+                );
+
+                if (Platform.OS === 'web') {
+                  return (
+                    <Pressable
+                      key={entry.value}
+                      onPress={() => onWebModePress(index)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`${entry.label} view`}
+                      style={({ pressed }) => [styles.modeButton, pressed && { opacity: 0.8 }]}
+                    >
+                      {label}
+                    </Pressable>
+                  );
+                }
+
                 return (
-                  <Pressable
+                  <View
                     key={entry.value}
-                    onPress={() => onModePress(index)}
+                    accessible
                     accessibilityRole="button"
                     accessibilityState={{ selected }}
                     accessibilityLabel={`${entry.label} view`}
-                    style={({ pressed }) => [styles.modeButton, pressed && { opacity: 0.8 }]}
+                    accessibilityActions={[{ name: 'activate' }]}
+                    onAccessibilityAction={(event) => {
+                      if (event.nativeEvent.actionName === 'activate') {
+                        commitModeIndex(index);
+                      }
+                    }}
+                    style={styles.modeButton}
                   >
-                    <AppIcon name={entry.icon} size={16} color={selected ? '#FFFFFF' : '#F3CBDF'} />
-                    <Text style={[styles.modeLabel, selected && { color: '#FFFFFF' }]}>{entry.label}</Text>
-                  </Pressable>
+                    {label}
+                  </View>
                 );
               })}
             </Animated.View>

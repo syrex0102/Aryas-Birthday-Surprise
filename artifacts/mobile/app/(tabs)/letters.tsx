@@ -1,4 +1,6 @@
-import TabScene from '@/components/TabScene';
+import TabScene, { useScreenFocused } from '@/components/TabScene';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -171,23 +173,28 @@ function LetterModal({
             style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
           >
             <View style={styles.modalHeader}>
-              <View style={styles.modalHeaderLeft}>
-                <Text style={styles.modalNum}>Letter #{letter.id}</Text>
-                <Text style={styles.modalTitle}>{letter.title}</Text>
+              <View style={styles.modalHeaderTopRow}>
+                <View style={styles.modalHeaderLeft}>
+                  <Text style={styles.modalNum}>Letter #{letter.id}</Text>
+                  <Text style={styles.modalTitle} numberOfLines={2}>{letter.title}</Text>
+                </View>
+                <View style={styles.modalActionsRow}>
+                  <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={17} buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]} />
+                  <BookmarkButton
+                    kind="letter"
+                    id={letter.id}
+                    title={letter.title}
+                    iconSize={17}
+                    buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
+                  />
+                  <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel="Close letter">
+                    <AppIcon name="x" size={22} color="#FF1493" />
+                  </TouchableOpacity>
+                </View>
               </View>
-              <View style={{ flexDirection: 'row', gap: 6 }}>
-                <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={17} buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]} />
-                <BookmarkButton
-                  kind="letter"
-                  id={letter.id}
-                  title={letter.title}
-                  iconSize={17}
-                  buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
-                />
+              <View style={styles.modalSoundtrackRow}>
+                <SectionSoundtrackBar section="letters" variant="pill" />
               </View>
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <AppIcon name="x" size={22} color="#FF1493" />
-              </TouchableOpacity>
             </View>
 
             <ScrollView
@@ -221,6 +228,15 @@ function LetterModal({
 function LettersScreenContent() {
   const insets = useSafeAreaInsets();
   const { loveLetters } = usePrivateContent();
+  const { setActiveSection } = useMusicPlayer();
+  const isFocused = useScreenFocused();
+
+  useEffect(() => {
+    if (isFocused) {
+      setActiveSection('letters');
+    }
+  }, [isFocused, setActiveSection]);
+
   const { letterId, surprise } = useLocalSearchParams<{
     letterId?: string | string[];
     surprise?: string | string[];
@@ -254,7 +270,7 @@ function LettersScreenContent() {
     return loveLetters.filter((letter) =>
       `${letter.title} ${letter.content}`.toLowerCase().includes(query)
     );
-  }, [search]);
+  }, [loveLetters, search]);
 
   useEffect(() => {
     const rawId = Array.isArray(letterId) ? letterId[0] : letterId;
@@ -262,7 +278,7 @@ function LettersScreenContent() {
     const requested = loveLetters.find((letter) => letter.id === Number(rawId));
     const rawSurprise = Array.isArray(surprise) ? surprise[0] : surprise;
     if (requested) setSelected({ letter: requested, isSurprise: rawSurprise === '1' });
-  }, [letterId, surprise]);
+  }, [letterId, loveLetters, surprise]);
 
   const handlePress = useCallback((letter: LoveLetter, isSurprise = false) => {
     if (Platform.OS !== 'web') Haptics.selectionAsync();
@@ -294,7 +310,7 @@ function LettersScreenContent() {
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={Platform.OS === 'android' ? 32 : 16}
         initialNumToRender={Platform.OS === 'android' ? 8 : 16}
         maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 24}
         updateCellsBatchingPeriod={Platform.OS === 'android' ? 30 : 15}
@@ -346,6 +362,9 @@ function LettersScreenContent() {
               <AppIcon name="star" size={15} color="#FFFFFF" />
               <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
             </TouchableOpacity>
+            <View style={{ width: '100%', marginTop: 14 }}>
+              <SectionSoundtrackBar section="letters" />
+            </View>
             <Text style={styles.resultCount}>
               {filteredLetters.length} {filteredLetters.length === 1 ? 'letter' : 'letters'} found
             </Text>
@@ -500,7 +519,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.06)',
   },
   readerBookmarkButton: {
-    marginRight: 8,
     backgroundColor: 'rgba(255,20,147,0.12)',
   },
   cardNum: {
@@ -574,15 +592,30 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
+    gap: 10,
     paddingHorizontal: 24,
     paddingVertical: 16,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255,20,147,0.15)',
   },
+  modalHeaderTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
   modalHeaderLeft: {
     flex: 1,
+    minWidth: 0,
+  },
+  modalActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
+  modalSoundtrackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   modalNum: {
     color: '#FF1493',

@@ -32,7 +32,7 @@
       [
         "expo-audio",
         {
-          "enableBackgroundPlayback": false,
+          "enableBackgroundPlayback": true,
           "enableBackgroundRecording": false,
           "recordAudioAndroid": false,
           "microphonePermission": false

@@ -13,6 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { setAudioModeAsync } from 'expo-audio';
 import { PrivateAccessProvider } from '@/modules/private-vault/PrivateAccessContext';
 import { VaultSyncProvider } from '@/modules/private-vault/VaultSyncContext';
+import { MusicPlayerProvider } from '@/context/MusicPlayerContext';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -31,7 +32,7 @@ export default function RootLayout() {
   useEffect(() => {
     void setAudioModeAsync({
       playsInSilentMode: true,
-      shouldPlayInBackground: false,
+      shouldPlayInBackground: true,
       interruptionMode: 'doNotMix',
     }).catch((error) => console.warn('Audio session could not be configured:', error));
   }, []);
@@ -46,17 +47,19 @@ export default function RootLayout() {
         <AdaptivePerformanceProvider>
           <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0D0018' }}>
             <PrivateAccessProvider>
-              <LikesProvider>
-                <BookmarksProvider>
-                  <VaultSyncProvider>
-                    <KeyboardProvider>
-                      <GalleryViewProvider>
-                        <RootLayoutNav />
-                      </GalleryViewProvider>
-                    </KeyboardProvider>
-                  </VaultSyncProvider>
-                </BookmarksProvider>
-              </LikesProvider>
+              <MusicPlayerProvider>
+                <LikesProvider>
+                  <BookmarksProvider>
+                    <VaultSyncProvider>
+                      <KeyboardProvider>
+                        <GalleryViewProvider>
+                          <RootLayoutNav />
+                        </GalleryViewProvider>
+                      </KeyboardProvider>
+                    </VaultSyncProvider>
+                  </BookmarksProvider>
+                </LikesProvider>
+              </MusicPlayerProvider>
             </PrivateAccessProvider>
           </GestureHandlerRootView>
         </AdaptivePerformanceProvider>

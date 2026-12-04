@@ -25,6 +25,7 @@ export interface PrivateVaultNativeModule {
   getBiometricAvailability(): Promise<BiometricAvailability>;
   hasProvisionedKey(): Promise<boolean>;
   hasPendingIdentity(): Promise<boolean>;
+  hasActivePairingSession(): Promise<boolean>;
   initializePrimaryVault(vaultId: string, contentKeyBase64: string): Promise<DeviceIdentity>;
   createPairingIdentity(): Promise<DeviceIdentity>;
   getDeviceIdentity(): Promise<DeviceIdentity>;
@@ -35,6 +36,7 @@ export interface PrivateVaultNativeModule {
     signatureBase64: string,
     primarySigningPublicKeyset: string,
   ): Promise<DeviceIdentity>;
+  discardPendingIdentity(): Promise<void>;
   discardProvisioning(): Promise<void>;
   unlock(): Promise<void>;
   lock(): Promise<void>;
@@ -59,6 +61,7 @@ const unavailable: PrivateVaultNativeModule = {
   getBiometricAvailability: async () => ({ available: false, reason: 'unsupported' }),
   hasProvisionedKey: async () => false,
   hasPendingIdentity: async () => false,
+  hasActivePairingSession: async () => false,
   initializePrimaryVault: async () => {
     throw new Error('The Android private-vault module is unavailable.');
   },
@@ -71,6 +74,7 @@ const unavailable: PrivateVaultNativeModule = {
   completePairing: async () => {
     throw new Error('The Android private-vault module is unavailable.');
   },
+  discardPendingIdentity: async () => undefined,
   discardProvisioning: async () => undefined,
   unlock: async () => {
     throw new Error('The Android private-vault module is unavailable.');
