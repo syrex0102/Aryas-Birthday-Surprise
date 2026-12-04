@@ -9,8 +9,9 @@ import { useBookmarks, BookmarkKind } from '@/context/BookmarksContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
-import { loveLetters, LoveLetter } from '@/data/loveLetters';
-import { shayariList, Shayari } from '@/data/shayari';
+import type { LoveLetter, Shayari } from '@/modules/private-vault/types';
+import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 
 const CATEGORY_COLORS: Record<string, [string, string]> = {
   Mohabbat: ['rgba(255,20,147,0.25)', 'rgba(255,20,147,0.08)'], Ishq: ['rgba(220,20,60,0.25)', 'rgba(220,20,60,0.08)'],
@@ -72,6 +73,7 @@ function ReaderModal({ saved, onClose }: { saved: SavedItem; onClose: () => void
 function BookmarksScreenContent() {
   const insets = useSafeAreaInsets();
   const { bookmarkedIds } = useBookmarks();
+  const { loveLetters, shayariList } = usePrivateContent();
   const [filter, setFilter] = useState<'all' | BookmarkKind>('all');
   const [active, setActive] = useState<SavedItem | null>(null);
   const [contentHeight, setContentHeight] = useState(0);
@@ -84,11 +86,11 @@ function BookmarksScreenContent() {
 
   const letters = useMemo(
     () => loveLetters.filter((letter) => bookmarkedIds.letter.includes(letter.id)),
-    [bookmarkedIds.letter],
+    [bookmarkedIds.letter, loveLetters],
   );
   const shayaris = useMemo(
     () => shayariList.filter((item) => bookmarkedIds.shayari.includes(item.id)),
-    [bookmarkedIds.shayari],
+    [bookmarkedIds.shayari, shayariList],
   );
   const total = letters.length + shayaris.length;
   const showLetters = filter !== 'shayari';
@@ -203,7 +205,9 @@ const styles = StyleSheet.create({
 export default function BookmarksScreen() {
   return (
     <TabScene>
-      <BookmarksScreenContent />
+      <PrivateContentGate>
+        <BookmarksScreenContent />
+      </PrivateContentGate>
     </TabScene>
   );
 }

@@ -14,6 +14,13 @@ ios/
 android/
 !modules/adaptive-performance/android/
 !modules/adaptive-performance/android/**
+!modules/private-vault/android/
+!modules/private-vault/android/**
+!modules/aaru-audio-system/android/
+!modules/aaru-audio-system/android/**
+modules/adaptive-performance/android/build/
+modules/private-vault/android/build/
+modules/aaru-audio-system/android/build/
 *.orig.*
 *.jks
 *.p8
@@ -41,3 +48,9 @@ yarn-error.*
 .vercel
 
 .env
+
+# Local plaintext source for encrypted private vault assets
+assets/images/photo*.jpg
+assets/images/photo*.jpeg
+assets/images/photo*.webp
+assets/images/roses.png

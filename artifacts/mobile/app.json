@@ -9,7 +9,7 @@
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/images/banner.png",
+      "image": "./assets/images/icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#0D0018"
     },
@@ -19,7 +19,10 @@
     "android": {
       "backgroundColor": "#0D0018",
       "package": "com.anupmandlik2.aryasbirthday",
-      "largeHeap": true
+      "largeHeap": true,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "favicon": "./assets/images/icon.png"
@@ -29,21 +32,27 @@
       [
         "expo-audio",
         {
-          "enableBackgroundPlayback": false,
+          "enableBackgroundPlayback": true,
           "enableBackgroundRecording": false,
           "recordAudioAndroid": false,
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-secure-store",
+      "expo-asset",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Arya's Birthday Surprise to scan a private-access pairing code."
+        }
+      ],
+      "./plugins/with-private-vault"
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
     },
     "extra": {
-      "router": {
-        "origin": "https://gallery-image-adjustments-arya-birthday-galler.v0.build"
-      },
       "eas": {
         "projectId": "6209c999-ab40-4641-8997-2bd102685ccd"
       }

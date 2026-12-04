@@ -2,7 +2,6 @@ import TabScene from '@/components/TabScene';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
-  Image,
   LayoutChangeEvent,
   Modal,
   NativeScrollEvent,
@@ -23,11 +22,12 @@ import { useLikes } from '@/context/LikesContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
-import { loveLetters, LoveLetter } from '@/data/loveLetters';
-import { shayariList, Shayari } from '@/data/shayari';
-import { galleryItems } from '@/data/gallery';
+import type { GalleryItem, LoveLetter, Shayari } from '@/modules/private-vault/types';
+import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
+import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
 import EnvelopeOpening from '@/components/EnvelopeOpening';
 import Viewer from '@/components/gallery/Viewer';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
@@ -171,6 +171,7 @@ type LikedFilter = 'all' | 'letters' | 'shayaris' | 'photos';
 function LikedScreenContent() {
   const insets = useSafeAreaInsets();
   const { likedIds, toggleLike } = useLikes();
+  const { loveLetters, shayariList, galleryItems } = usePrivateContent();
   const [active, setActive] = useState<ActiveModal>(null);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [filter, setFilter] = useState<LikedFilter>('all');
@@ -193,15 +194,15 @@ function LikedScreenContent() {
 
   const likedLetters = useMemo(
     () => loveLetters.filter((l) => likedIds.letter.includes(l.id)),
-    [likedIds.letter],
+    [likedIds.letter, loveLetters],
   );
   const likedShayaris = useMemo(
     () => shayariList.filter((s) => likedIds.shayari.includes(s.id)),
-    [likedIds.shayari],
+    [likedIds.shayari, shayariList],
   );
   const likedPhotos = useMemo(
     () => galleryItems.filter((photo) => likedIds.photo.includes(photo.id)),
-    [likedIds.photo],
+    [galleryItems, likedIds.photo],
   );
   const totalCount = likedLetters.length + likedShayaris.length + likedPhotos.length;
   const showLetters = filter === 'all' || filter === 'letters';
@@ -339,7 +340,7 @@ function LikedScreenContent() {
                   activeOpacity={0.88}
                   onPress={() => setViewerIndex(likedPhotos.findIndex(p => p.id === photo.id))}
                 >
-                  <Image source={photo.source} style={styles.photoImage} resizeMode="cover" accessibilityLabel={photo.title} />
+                  <PrivateVaultImage assetId={photo.assetId} style={styles.photoImage} contentFit="cover" accessibilityLabel={photo.title} />
                   <View style={styles.photoFooter}>
                     <Text style={styles.photoTitle} numberOfLines={1}>{photo.title}</Text>
                     <TouchableOpacity
@@ -617,7 +618,9 @@ const styles = StyleSheet.create({
 export default function LikedScreen() {
   return (
     <TabScene>
-      <LikedScreenContent />
+      <PrivateContentGate>
+        <LikedScreenContent />
+      </PrivateContentGate>
     </TabScene>
   );
 }

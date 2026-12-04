@@ -16,6 +16,8 @@ import * as Haptics from 'expo-haptics';
 import { useAudioPlayer } from 'expo-audio';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { stopTrackedAnimations as stopAnimationSet } from '@/modules/adaptive-performance/src/animationRegistry';
+import { beginForegroundAudio } from '@/context/AudioCoordinator';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 
 const BIRTHDAY_PIANO = require('../assets/audio/happy-birthday-piano.wav');
 const CAKE_ARTWORK = require('../assets/images/cartoon-birthday-cake.png');
@@ -338,6 +340,10 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
   const [showSlices, setShowSlices] = useState(false);
   const [particles, setParticles] = useState<Particle[]>([]);
   const [hearts, setHearts] = useState<RisingHeart[]>([]);
+  const phaseRef = useRef<Phase>(phase);
+  phaseRef.current = phase;
+  const pianoActiveRef = useRef(false);
+  const endForegroundAudioRef = useRef<(() => void) | null>(null);
 
   const float = useRef(new Animated.Value(0)).current;
   const glow = useRef(new Animated.Value(0)).current;
@@ -385,7 +391,17 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
   const stopTrackedAnimations = useCallback(() => {
     stopAnimationSet(activeAnimations.current);
   }, []);
-  const birthdayPlayer = useAudioPlayer(BIRTHDAY_PIANO);
+  const birthdayPlayer = useAudioPlayer(BIRTHDAY_PIANO, {
+    updateInterval: 300,
+    downloadFirst: Platform.OS !== 'web',
+  });
+
+  const finishForegroundAudio = useCallback(() => {
+    pianoActiveRef.current = false;
+    const endAudio = endForegroundAudioRef.current;
+    endForegroundAudioRef.current = null;
+    endAudio?.();
+  }, []);
 
   useEffect(() => {
     try {
@@ -396,16 +412,53 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
     } catch {
       // audio configuration fallback
     }
-  }, [birthdayPlayer]);
+
+    const subscription = birthdayPlayer.addListener?.('playbackStatusUpdate', (status) => {
+      if (pianoActiveRef.current && (status.didJustFinish || (status.playbackState === 'ended' && !status.playing))) {
+        finishForegroundAudio();
+      }
+    });
+
+    return () => {
+      subscription?.remove?.();
+      finishForegroundAudio();
+    };
+  }, [birthdayPlayer, finishForegroundAudio]);
 
   const playBirthdayPiano = useCallback(() => {
-    birthdayPlayer.play();
-  }, [birthdayPlayer]);
+    pianoActiveRef.current = true;
+    endForegroundAudioRef.current?.();
+    endForegroundAudioRef.current = beginForegroundAudio();
+    try {
+      birthdayPlayer.volume = 0.72;
+      if (birthdayPlayer.currentTime > 0.2) {
+        void birthdayPlayer
+          .seekTo(0)
+          .then(() => {
+            if (pianoActiveRef.current) birthdayPlayer.play();
+          })
+          .catch(() => {
+            if (pianoActiveRef.current) birthdayPlayer.play();
+          });
+      } else {
+        birthdayPlayer.play();
+      }
+    } catch {
+      finishForegroundAudio();
+    }
+  }, [birthdayPlayer, finishForegroundAudio]);
 
   const stopBirthdayPiano = useCallback(() => {
-    birthdayPlayer.pause();
-    void birthdayPlayer.seekTo(0).catch(() => undefined);
-  }, [birthdayPlayer]);
+    const wasPlaying = pianoActiveRef.current || Boolean(birthdayPlayer.playing) || birthdayPlayer.currentTime > 0.05;
+    finishForegroundAudio();
+    if (!wasPlaying) return;
+    try {
+      birthdayPlayer.pause();
+      void birthdayPlayer.seekTo(0).catch(() => undefined);
+    } catch {
+      // audio stop fallback
+    }
+  }, [birthdayPlayer, finishForegroundAudio]);
 
   const startFloat = useCallback(() => {
     floatLoop.current?.stop();
@@ -427,9 +480,9 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
     floatLoop.current?.stop();
     floatLoop.current = null;
     stopTrackedAnimations();
-    void stopBirthdayPiano();
+    stopBirthdayPiano();
 
-    if (!resetVisualState) return;
+    if (!resetVisualState || phaseRef.current === 'idle') return;
     float.setValue(0);
     glow.setValue(0);
     buttonPulse.setValue(0);
@@ -454,8 +507,8 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
     words.forEach((value) => value.setValue(0));
     subMessage.setValue(0);
     buttonOpacity.setValue(1);
-    setParticles([]);
-    setHearts([]);
+    setParticles((prev) => (prev.length ? [] : prev));
+    setHearts((prev) => (prev.length ? [] : prev));
     setShowSlices(false);
     setPhase('idle');
   }, [bend, buttonOpacity, buttonPulse, candlesOpacity, cutA, cutB, flickers, flameOuts, float, fireworks, flash, gleam, glow, heartLoops, knifeOpacity, knifeRot, knifeX, knifeY, ring, separate, slice, smokes, stopBirthdayPiano, stopTrackedAnimations, subMessage, wish, words]);
@@ -607,7 +660,10 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
   const handleCut = useCallback(() => {
     if (!active || !appForeground || phase !== 'idle') return;
     setPhase('wishing');
-    void playBirthdayPiano();
+    playBirthdayPiano();
+    later(() => {
+      if (pianoActiveRef.current) finishForegroundAudio();
+    }, 10500);
     haptic('light');
 
     let completionHandled = false;
@@ -1030,6 +1086,13 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
               <Text style={styles.messageSubText}>
                 May every wish you just made come true. This first slice is yours, just like my heart.
               </Text>
+              <View style={{ width: '100%' }}>
+                <SectionSoundtrackBar
+                  section="ending"
+                  variant="ending"
+                  subtitleOverride="Your birthday ending song · Tap play when ready"
+                />
+              </View>
               <TouchableOpacity onPress={handleReset} style={styles.againButton} accessibilityRole="button">
                 <Text style={styles.againText}>Light the candles again</Text>
               </TouchableOpacity>

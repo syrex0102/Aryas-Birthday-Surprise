@@ -1,5 +1,6 @@
 import TabScene from '@/components/TabScene';
 import GalleryExperience from '@/components/GalleryExperience';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 
 function GalleryScreenContent() {
   return <GalleryExperience />;
@@ -8,7 +9,9 @@ function GalleryScreenContent() {
 export default function GalleryScreen() {
   return (
     <TabScene>
-      <GalleryScreenContent />
+      <PrivateContentGate>
+        <GalleryScreenContent />
+      </PrivateContentGate>
     </TabScene>
   );
 }

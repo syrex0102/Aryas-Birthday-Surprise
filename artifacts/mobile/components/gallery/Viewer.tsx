@@ -15,12 +15,12 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
-import type { GalleryItem } from '@/data/gallery';
+import type { GalleryItem } from '@/modules/private-vault/types';
+import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
 import { GlassIconButton, HeartButton, SERIF, selectionFeedback } from './shared';
 import { SLIDE_MS } from './Slideshow';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
@@ -104,15 +104,16 @@ export default function Viewer({
       setActiveIndex(wrapped);
       activeIndexRef.current = wrapped;
       setIsTransitioning(true);
-      setIsUserScrolling(true);
+      setIsUserScrolling(false);
       setReadyIndex(loadedIndexesRef.current.has(wrapped) ? wrapped : null);
       progressAnim.setValue(0);
       scrollOffsetRef.current = wrapped * width;
       listRef.current?.scrollToOffset({ offset: wrapped * width, animated: true });
       clearScrollSettleTimer();
       scrollSettleTimer.current = setTimeout(() => {
+        pendingScrollTargetRef.current = wrapped;
         settleAtOffset(wrapped * width);
-      }, 1200);
+      }, 360);
     },
     [items.length, width, progressAnim, clearScrollSettleTimer, settleAtOffset],
   );
@@ -290,21 +291,19 @@ export default function Viewer({
             <View style={{ width, height, justifyContent: 'center', alignItems: 'center' }}>
               {/* Glowing ambient background on iOS/Web; skipped on Android to conserve GPU memory */}
               {Platform.OS !== 'android' && (
-                <Image
-                  source={item.source}
+                <PrivateVaultImage
+                  assetId={item.assetId}
                   style={[StyleSheet.absoluteFill, { opacity: 0.30 }]}
                   contentFit="cover"
                   blurRadius={32}
-                  cachePolicy="disk"
                   priority="low"
                 />
               )}
               {/* Full resolution contained image */}
-              <Image
-                source={item.source}
+              <PrivateVaultImage
+                assetId={item.assetId}
                 style={StyleSheet.absoluteFill}
                 contentFit="contain"
-                cachePolicy={Math.abs(index - activeIndex) <= 1 ? 'memory-disk' : 'disk'}
                 allowDownscaling
                 recyclingKey={String(item.id)}
                 priority={Math.abs(index - activeIndex) <= 1 ? 'high' : 'low'}
@@ -333,10 +332,10 @@ export default function Viewer({
             listRef.current?.scrollToOffset({ offset: info.index * width, animated: false });
           }}
           showsHorizontalScrollIndicator={false}
-          initialNumToRender={2}
-          maxToRenderPerBatch={2}
-          windowSize={3}
-          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={4}
+          maxToRenderPerBatch={3}
+          windowSize={5}
+          removeClippedSubviews={false}
           accessibilityLabel="Swipe between photos"
         />
 
@@ -487,7 +486,7 @@ const styles = StyleSheet.create({
   loadingFallback: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0D0616',
+    backgroundColor: 'rgba(13, 6, 22, 0.28)',
   },
   segments: {
     position: 'absolute',

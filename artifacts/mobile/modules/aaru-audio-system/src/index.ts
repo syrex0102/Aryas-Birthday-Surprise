@@ -1,0 +1,118 @@
+import { Platform } from 'react-native';
+import { requireOptionalNativeModule } from 'expo-modules-core';
+
+export interface SystemAudioCapabilities {
+  becomingNoisySupported: boolean;
+  callModeSupported: boolean;
+}
+
+export interface AudioFileProbeResult {
+  valid: boolean;
+  durationSec?: number;
+  title?: string | null;
+  artist?: string | null;
+  reason?: string;
+}
+
+export interface PickAuthorizedAudioResult {
+  canceled: boolean;
+  valid: boolean;
+  uri?: string;
+  fileName?: string;
+  sizeBytes?: number;
+  durationSec?: number;
+  reason?: string;
+}
+
+interface NativeAaruAudioSystem {
+  addListener?: (eventName: string, listener: (event: Record<string, unknown>) => void) => { remove: () => void };
+  startSystemAudioMonitoring(): Promise<SystemAudioCapabilities>;
+  stopSystemAudioMonitoring(): Promise<void>;
+  ensurePrivateAudioSandbox(): Promise<{ directoryUri: string; noMediaExists: boolean }>;
+  probeAudioFile(fileUri: string): Promise<AudioFileProbeResult>;
+  pickAndImportAuthorizedAudio(trackId: string): Promise<PickAuthorizedAudioResult>;
+}
+
+function getNativeModule(): NativeAaruAudioSystem | null {
+  if (Platform.OS !== 'android') return null;
+  try {
+    return requireOptionalNativeModule<NativeAaruAudioSystem>('AaruAudioSystem');
+  } catch {
+    return null;
+  }
+}
+
+export const AaruAudioSystem = {
+  isNativeAvailable(): boolean {
+    return getNativeModule() !== null;
+  },
+
+  async startMonitoring(handlers: {
+    onBecomingNoisy: () => void;
+    onCallInterruptionChange: (active: boolean) => void;
+  }): Promise<() => void> {
+    const mod = getNativeModule();
+    if (!mod) return () => {};
+
+    const subscriptions: { remove: () => void }[] = [];
+    if (typeof mod.addListener === 'function') {
+      subscriptions.push(
+        mod.addListener('onAudioBecomingNoisy', () => {
+          handlers.onBecomingNoisy();
+        }),
+      );
+      subscriptions.push(
+        mod.addListener('onAudioInterruption', (event) => {
+          handlers.onCallInterruptionChange(Boolean(event?.active));
+        }),
+      );
+    }
+
+    try {
+      await mod.startSystemAudioMonitoring();
+    } catch {
+      // Safe fallback: ExpoAudio audio focus remains active
+    }
+
+    return () => {
+      for (const sub of subscriptions) {
+        try {
+          sub.remove();
+        } catch {
+          // Ignore teardown errors
+        }
+      }
+      void mod.stopSystemAudioMonitoring().catch(() => undefined);
+    };
+  },
+
+  async ensurePrivateAudioSandbox(): Promise<{ directoryUri: string; noMediaExists: boolean } | null> {
+    const mod = getNativeModule();
+    if (!mod) return null;
+    try {
+      return await mod.ensurePrivateAudioSandbox();
+    } catch {
+      return null;
+    }
+  },
+
+  async probeAudioFile(fileUri: string): Promise<AudioFileProbeResult | null> {
+    const mod = getNativeModule();
+    if (!mod) return null;
+    try {
+      return await mod.probeAudioFile(fileUri);
+    } catch {
+      return null;
+    }
+  },
+
+  async pickAndImportAuthorizedAudio(trackId: string): Promise<PickAuthorizedAudioResult | null> {
+    const mod = getNativeModule();
+    if (!mod) return null;
+    try {
+      return await mod.pickAndImportAuthorizedAudio(trackId);
+    } catch {
+      return null;
+    }
+  },
+};

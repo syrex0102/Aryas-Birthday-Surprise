@@ -11,6 +11,9 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { setAudioModeAsync } from 'expo-audio';
+import { PrivateAccessProvider } from '@/modules/private-vault/PrivateAccessContext';
+import { VaultSyncProvider } from '@/modules/private-vault/VaultSyncContext';
+import { MusicPlayerProvider } from '@/context/MusicPlayerContext';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -29,7 +32,7 @@ export default function RootLayout() {
   useEffect(() => {
     void setAudioModeAsync({
       playsInSilentMode: true,
-      shouldPlayInBackground: false,
+      shouldPlayInBackground: true,
       interruptionMode: 'doNotMix',
     }).catch((error) => console.warn('Audio session could not be configured:', error));
   }, []);
@@ -43,15 +46,21 @@ export default function RootLayout() {
       <ErrorBoundary>
         <AdaptivePerformanceProvider>
           <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0D0018' }}>
-            <LikesProvider>
-              <BookmarksProvider>
-                <KeyboardProvider>
-                  <GalleryViewProvider>
-                    <RootLayoutNav />
-                  </GalleryViewProvider>
-                </KeyboardProvider>
-              </BookmarksProvider>
-            </LikesProvider>
+            <PrivateAccessProvider>
+              <MusicPlayerProvider>
+                <LikesProvider>
+                  <BookmarksProvider>
+                    <VaultSyncProvider>
+                      <KeyboardProvider>
+                        <GalleryViewProvider>
+                          <RootLayoutNav />
+                        </GalleryViewProvider>
+                      </KeyboardProvider>
+                    </VaultSyncProvider>
+                  </BookmarksProvider>
+                </LikesProvider>
+              </MusicPlayerProvider>
+            </PrivateAccessProvider>
           </GestureHandlerRootView>
         </AdaptivePerformanceProvider>
       </ErrorBoundary>

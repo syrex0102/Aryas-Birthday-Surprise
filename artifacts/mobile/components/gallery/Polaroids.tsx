@@ -1,7 +1,7 @@
 import React from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import AppIcon from '@/components/AppIcon';
-import type { GalleryItem } from '@/data/gallery';
+import type { GalleryItem } from '@/modules/private-vault/types';
 import { Photo, SERIF, selectionFeedback } from './shared';
 
 type Props = {
