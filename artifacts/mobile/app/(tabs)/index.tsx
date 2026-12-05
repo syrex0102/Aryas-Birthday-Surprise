@@ -26,6 +26,12 @@ import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
 import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import AppDisguiseModal, { DisguiseIconPreview } from '@/components/AppDisguiseModal';
+import {
+  AppDisguise,
+  getAppDisguisePreset,
+  type AppDisguiseId,
+} from '@/modules/app-disguise';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 
@@ -51,7 +57,10 @@ function HomeScreenContent() {
   const { setActiveSection } = useMusicPlayer();
   const [cakeReady, setCakeReady] = useState(false);
   const [cakeTop, setCakeTop] = useState<number | null>(null);
+  const [activeDisguiseId, setActiveDisguiseId] = useState<AppDisguiseId>('default');
+  const [disguiseModalVisible, setDisguiseModalVisible] = useState(false);
   const hiddenTap = useRef({ count: 0, lastAt: 0 });
+  const activeDisguisePreset = getAppDisguisePreset(activeDisguiseId);
   const todayLetter = loveLetters.length
     ? loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length]
     : null;
@@ -61,6 +70,19 @@ function HomeScreenContent() {
       setActiveSection('home');
     }
   }, [isFocused, setActiveSection]);
+
+  useEffect(() => {
+    if (!unlocked) return;
+    let cancelled = false;
+    void AppDisguise.getState().then((state) => {
+      if (!cancelled) {
+        setActiveDisguiseId(state.activeId);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [unlocked]);
 
   useEffect(() => {
     if (!isFocused) {
@@ -300,10 +322,41 @@ function HomeScreenContent() {
           />
         </View>
 
-        {isPrimaryDevice && (
+        {unlocked && (
           <TouchableOpacity
             activeOpacity={0.82}
             style={styles.manageDevicesCard}
+            onPress={() => setDisguiseModalVisible(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Change app logo and name"
+          >
+            <GlassGradient
+              colors={['rgba(168, 85, 247, 0.16)', 'rgba(255, 20, 147, 0.06)']}
+              style={styles.manageDevicesInner}
+            >
+              <DisguiseIconPreview presetId={activeDisguiseId} size={36} />
+              <View style={styles.manageDevicesTextWrap}>
+                <Text style={styles.manageDevicesTitle}>App Logo & Name</Text>
+                <Text style={styles.manageDevicesSub}>
+                  {activeDisguiseId === 'default'
+                    ? 'Disguise icon & name so others cannot recognize this app'
+                    : `Disguised as "${activeDisguisePreset.appName}" · Tap to switch`}
+                </Text>
+              </View>
+              <View style={styles.disguisePill}>
+                <Text style={styles.disguisePillText}>
+                  {activeDisguiseId === 'default' ? 'Original' : activeDisguisePreset.appName}
+                </Text>
+              </View>
+              <AppIcon name="chevron-right" size={17} color="#FFB3D9" />
+            </GlassGradient>
+          </TouchableOpacity>
+        )}
+
+        {isPrimaryDevice && (
+          <TouchableOpacity
+            activeOpacity={0.82}
+            style={[styles.manageDevicesCard, styles.manageDevicesCardSpaced]}
             onPress={() => void openDeviceManagement()}
             accessibilityRole="button"
             accessibilityLabel="Manage shared devices"
@@ -320,6 +373,13 @@ function HomeScreenContent() {
             </GlassGradient>
           </TouchableOpacity>
         )}
+
+        <AppDisguiseModal
+          visible={disguiseModalVisible}
+          activeId={activeDisguiseId}
+          onClose={() => setDisguiseModalVisible(false)}
+          onApplied={(nextId) => setActiveDisguiseId(nextId)}
+        />
 
       </Animated.ScrollView>
     </View>
@@ -666,6 +726,22 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255, 140, 203, 0.24)',
+  },
+  manageDevicesCardSpaced: {
+    marginTop: 12,
+  },
+  disguisePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 232, 0.28)',
+  },
+  disguisePillText: {
+    color: '#FFE8F4',
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   manageDevicesInner: {
     flexDirection: 'row',

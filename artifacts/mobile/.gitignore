@@ -18,9 +18,12 @@ android/
 !modules/private-vault/android/**
 !modules/aaru-audio-system/android/
 !modules/aaru-audio-system/android/**
+!modules/app-disguise/android/
+!modules/app-disguise/android/**
 modules/adaptive-performance/android/build/
 modules/private-vault/android/build/
 modules/aaru-audio-system/android/build/
+modules/app-disguise/android/build/
 *.orig.*
 *.jks
 *.p8

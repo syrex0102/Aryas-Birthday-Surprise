@@ -53,7 +53,8 @@
           "cameraPermission": "Allow Arya's Birthday Surprise to scan a private-access pairing code."
         }
       ],
-      "./plugins/with-private-vault"
+      "./plugins/with-private-vault",
+      "./plugins/with-app-disguise"
     ],
     "experiments": {
       "typedRoutes": true,

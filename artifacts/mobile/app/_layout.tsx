@@ -13,6 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { setAudioModeAsync } from 'expo-audio';
 import { PrivateAccessProvider } from '@/modules/private-vault/PrivateAccessContext';
 import { VaultSyncProvider } from '@/modules/private-vault/VaultSyncContext';
+import { AppDisguise } from '@/modules/app-disguise';
 import { MusicPlayerProvider } from '@/context/MusicPlayerContext';
 
 SplashScreen.preventAutoHideAsync();
@@ -39,6 +40,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     void SplashScreen.hideAsync();
+    void AppDisguise.syncTaskDescription();
   }, []);
 
   return (
