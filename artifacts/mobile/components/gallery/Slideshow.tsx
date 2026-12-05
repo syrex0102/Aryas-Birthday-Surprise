@@ -222,9 +222,9 @@ export default function Slideshow({
     progress,
   ]);
 
-  const thumbWidth = compact ? 46 : 50;
-  const thumbHeight = compact ? 60 : 66;
-  const thumbStep = thumbWidth + 8;
+  const thumbWidth = compact ? 50 : 54;
+  const thumbHeight = compact ? 66 : 72;
+  const thumbStep = thumbWidth + 9;
 
   useEffect(() => {
     if (layers.current >= total && total > 0) setLayers({ current: 0, previous: 0 });
@@ -363,58 +363,80 @@ export default function Slideshow({
         </View>
       </View>
 
-      {/* Quick-Jump Filmstrip directly anchored below the active frame */}
-      <FlatList
-        ref={stripRef}
-        data={items}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyExtractor={(entry) => String(entry.id)}
-        getItemLayout={(_, thumb) => ({ length: thumbStep, offset: thumb * thumbStep, index: thumb })}
-        renderItem={({ item: entry, index: thumb }) => {
-          const active = thumb === index;
-          return (
-            <Pressable
-              onPress={() => {
-                selectionFeedback();
-                goTo(thumb);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`Show ${entry.title}`}
-              style={[
-                styles.thumb,
-                { width: thumbWidth, height: thumbHeight },
-                active && styles.thumbActive,
-              ]}
-            >
-              <PrivateVaultImage
-                assetId={entry.assetId}
-                style={StyleSheet.absoluteFill}
-                contentFit="cover"
-                contentPosition={entry.focus ? { top: entry.focus, left: '50%' } : 'top'}
-                allowDownscaling
-                decodeFormat={Platform.OS === 'android' && entry.category !== 'Keepsakes' ? 'rgb' : 'argb'}
-                transition={0}
-                priority="low"
-                recyclingKey={String(entry.id)}
-                accessible={false}
-              />
-              {!active && <View style={[StyleSheet.absoluteFill, styles.thumbDim]} />}
-              {active && <View style={styles.thumbActivePip} />}
-            </Pressable>
-          );
-        }}
-        extraData={index}
-        initialNumToRender={4}
-        maxToRenderPerBatch={3}
-        windowSize={3}
-        removeClippedSubviews={Platform.OS === 'android'}
-        onScrollToIndexFailed={({ index: failedIndex }) => {
-          stripRef.current?.scrollToOffset({ offset: failedIndex * thumbStep, animated: false });
-        }}
-        contentContainerStyle={styles.filmstrip}
-        accessibilityLabel="Slideshow thumbnails"
-      />
+      {/* Frosted Small Slideshow Memory Filmstrip */}
+      <GlassView
+        radius={22}
+        intensity={42}
+        tintColor="rgba(30, 8, 44, 0.74)"
+        style={styles.filmstripDock}
+      >
+        <View style={styles.filmstripHeader}>
+          <View style={styles.filmstripLabelRow}>
+            <View style={styles.filmstripSparkDot} />
+            <Text style={styles.filmstripEyebrow}>MEMORIES STRIP</Text>
+          </View>
+          <Text style={styles.filmstripCount}>
+            {String(index + 1).padStart(2, '0')} of {String(total).padStart(2, '0')}
+          </Text>
+        </View>
+
+        <FlatList
+          ref={stripRef}
+          data={items}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyExtractor={(entry) => String(entry.id)}
+          getItemLayout={(_, thumb) => ({ length: thumbStep, offset: thumb * thumbStep, index: thumb })}
+          renderItem={({ item: entry, index: thumb }) => {
+            const active = thumb === index;
+            return (
+              <Pressable
+                onPress={() => {
+                  selectionFeedback();
+                  goTo(thumb);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Show ${entry.title}`}
+                style={[
+                  styles.thumb,
+                  { width: thumbWidth, height: thumbHeight },
+                  active && styles.thumbActive,
+                ]}
+              >
+                <PrivateVaultImage
+                  assetId={entry.assetId}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                  contentPosition={entry.focus ? { top: entry.focus, left: '50%' } : 'top'}
+                  allowDownscaling
+                  decodeFormat={Platform.OS === 'android' && entry.category !== 'Keepsakes' ? 'rgb' : 'argb'}
+                  transition={0}
+                  priority="low"
+                  recyclingKey={String(entry.id)}
+                  accessible={false}
+                />
+                {!active && <View style={[StyleSheet.absoluteFill, styles.thumbDim]} />}
+                {active && (
+                  <>
+                    <View pointerEvents="none" style={styles.thumbActiveTopGleam} />
+                    <View style={styles.thumbActivePip} />
+                  </>
+                )}
+              </Pressable>
+            );
+          }}
+          extraData={index}
+          initialNumToRender={4}
+          maxToRenderPerBatch={3}
+          windowSize={3}
+          removeClippedSubviews={Platform.OS === 'android'}
+          onScrollToIndexFailed={({ index: failedIndex }) => {
+            stripRef.current?.scrollToOffset({ offset: failedIndex * thumbStep, animated: false });
+          }}
+          contentContainerStyle={styles.filmstrip}
+          accessibilityLabel="Slideshow thumbnails"
+        />
+      </GlassView>
 
       {/* Editorial Memory Story & Playback Card: clean, spacious, never duplicates text */}
       <GlassView
@@ -536,39 +558,84 @@ const styles = StyleSheet.create({
           }
         : {}),
   },
-  filmstrip: {
-    gap: 8,
+  filmstripDock: {
+    paddingTop: 10,
+    paddingBottom: 9,
+    paddingHorizontal: 10,
+    gap: 7,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 186, 224, 0.24)',
+  },
+  filmstripHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 4,
+  },
+  filmstripLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  filmstripSparkDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FF8BC6',
+  },
+  filmstripEyebrow: {
+    color: '#F6BFD9',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+  },
+  filmstripCount: {
+    color: '#FFD7E8',
+    fontSize: 10.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  filmstrip: {
+    gap: 9,
+    paddingHorizontal: 3,
     paddingVertical: 4,
   },
   thumb: {
-    borderRadius: 14,
+    borderRadius: 15,
     overflow: 'hidden',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1.4,
+    borderColor: 'rgba(255, 224, 240, 0.20)',
     backgroundColor: '#1E092C',
   },
   thumbActive: {
-    borderColor: '#FF9AC8',
-    borderWidth: 2.2,
-    transform: [{ scale: 1.06 }],
+    borderColor: '#FFA6D0',
+    borderWidth: 2.3,
+    transform: [{ scale: 1.07 }],
     shadowColor: '#FF69B4',
-    shadowOpacity: 0.45,
+    shadowOpacity: 0.5,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
     elevation: Platform.OS === 'android' ? 0 : 4,
   },
   thumbDim: {
-    backgroundColor: 'rgba(12, 3, 24, 0.38)',
+    backgroundColor: 'rgba(12, 3, 24, 0.34)',
+  },
+  thumbActiveTopGleam: {
+    position: 'absolute',
+    top: 0,
+    left: 6,
+    right: 6,
+    height: 1.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
   },
   thumbActivePip: {
     position: 'absolute',
     bottom: 4,
     alignSelf: 'center',
-    width: 14,
-    height: 3,
+    width: 16,
+    height: 3.2,
     borderRadius: 2,
-    backgroundColor: '#FFE0EF',
+    backgroundColor: '#FFE5F2',
   },
   frame: {
     alignSelf: 'center',

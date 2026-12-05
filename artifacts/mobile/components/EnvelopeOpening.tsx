@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import {
   Animated,
   Dimensions,
   Easing,
+  Pressable,
   useWindowDimensions,
   Platform,
   StyleSheet,
@@ -44,7 +45,7 @@ function HeartParticle({ left, delay, icon }: ParticleProps) {
       Animated.delay(delay),
       Animated.timing(progress, {
         toValue: 1,
-        duration: 760,
+        duration: 380,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: USE_NATIVE_DRIVER,
       }),
@@ -96,14 +97,15 @@ export default function EnvelopeOpening({
   const { width: viewportWidth } = useWindowDimensions();
   const responsiveScale = Math.max(0.5, Math.min(1, (viewportWidth - 40) / Math.max(1, ENVELOPE_WIDTH)));
   const sceneOpacity = useRef(new Animated.Value(0)).current;
-  const sceneScale = useRef(new Animated.Value(0.92)).current;
+  const sceneScale = useRef(new Animated.Value(0.94)).current;
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
-  const envelopeScale = useRef(new Animated.Value(0.9)).current;
-  const envelopeY = useRef(new Animated.Value(18)).current;
+  const calledDoneRef = useRef(false);
+  const envelopeScale = useRef(new Animated.Value(0.93)).current;
+  const envelopeY = useRef(new Animated.Value(14)).current;
   const surpriseOpacity = useRef(new Animated.Value(0)).current;
-  const surpriseY = useRef(new Animated.Value(10)).current;
-  const surpriseScale = useRef(new Animated.Value(0.92)).current;
+  const surpriseY = useRef(new Animated.Value(8)).current;
+  const surpriseScale = useRef(new Animated.Value(0.94)).current;
   const sealScale = useRef(new Animated.Value(1)).current;
   const sealOpacity = useRef(new Animated.Value(1)).current;
   const sealGlow = useRef(new Animated.Value(0.4)).current;
@@ -112,6 +114,12 @@ export default function EnvelopeOpening({
   const paperOpacity = useRef(new Animated.Value(0)).current;
   const exitOpacity = useRef(new Animated.Value(1)).current;
   const exitScale = useRef(new Animated.Value(1)).current;
+
+  const completeOnce = useCallback(() => {
+    if (calledDoneRef.current) return;
+    calledDoneRef.current = true;
+    onDoneRef.current();
+  }, []);
 
   const flapTranslateY = flapProgress.interpolate({
     inputRange: [0, 1],
@@ -154,52 +162,52 @@ export default function EnvelopeOpening({
     let cancelled = false;
 
     const run = Animated.sequence([
-      // Entrance: soft fade + spring-like scale.
+      // Crisp, swift entrance
       Animated.parallel([
         Animated.timing(sceneOpacity, {
           toValue: 1,
-          duration: 240,
+          duration: 140,
           easing: Easing.out(Easing.quad),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
-        Animated.spring(sceneScale, {
+        Animated.timing(sceneScale, {
           toValue: 1,
-          friction: 8,
-          tension: 70,
+          duration: 160,
+          easing: Easing.out(Easing.cubic),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
-        Animated.spring(envelopeScale, {
+        Animated.timing(envelopeScale, {
           toValue: 1,
-          friction: 7,
-          tension: 65,
+          duration: 170,
+          easing: Easing.out(Easing.cubic),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(envelopeY, {
           toValue: 0,
-          duration: 480,
+          duration: 170,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         ...(isSurprise
           ? [
               Animated.sequence([
-                Animated.delay(220),
+                Animated.delay(45),
                 Animated.parallel([
                   Animated.timing(surpriseOpacity, {
                     toValue: 1,
-                    duration: 260,
+                    duration: 140,
                     easing: Easing.out(Easing.quad),
                     useNativeDriver: USE_NATIVE_DRIVER,
                   }),
-                  Animated.spring(surpriseScale, {
+                  Animated.timing(surpriseScale, {
                     toValue: 1,
-                    friction: 7,
-                    tension: 90,
+                    duration: 160,
+                    easing: Easing.out(Easing.back(1.2)),
                     useNativeDriver: USE_NATIVE_DRIVER,
                   }),
                   Animated.timing(surpriseY, {
                     toValue: 0,
-                    duration: 300,
+                    duration: 150,
                     easing: Easing.out(Easing.back(1.2)),
                     useNativeDriver: USE_NATIVE_DRIVER,
                   }),
@@ -208,67 +216,65 @@ export default function EnvelopeOpening({
             ]
           : []),
       ]),
-      Animated.delay(220),
+      Animated.delay(40),
 
-      // Seal: glow, pulse, then break.
+      // Seal quick glow & break
       Animated.parallel([
         Animated.sequence([
-          Animated.timing(sealGlow, { toValue: 1, duration: 160, useNativeDriver: USE_NATIVE_DRIVER }),
-          Animated.timing(sealGlow, { toValue: 0, duration: 440, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(sealGlow, { toValue: 1, duration: 85, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(sealGlow, { toValue: 0, duration: 115, useNativeDriver: USE_NATIVE_DRIVER }),
         ]),
         Animated.sequence([
-          Animated.timing(sealScale, { toValue: 1.22, duration: 130, useNativeDriver: USE_NATIVE_DRIVER }),
-          Animated.timing(sealScale, { toValue: 0.86, duration: 90, useNativeDriver: USE_NATIVE_DRIVER }),
-          Animated.timing(sealScale, { toValue: 1.08, duration: 80, useNativeDriver: USE_NATIVE_DRIVER }),
-          Animated.timing(sealScale, { toValue: 1, duration: 70, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(sealScale, { toValue: 1.2, duration: 75, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(sealScale, { toValue: 0.9, duration: 75, useNativeDriver: USE_NATIVE_DRIVER }),
         ]),
       ]),
 
-      // Flap lifts while paper begins to show.
+      // Flap lifts & letter card rises smoothly together
       Animated.parallel([
         Animated.timing(sealOpacity, {
           toValue: 0,
-          duration: 230,
+          duration: 110,
           easing: Easing.in(Easing.quad),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(flapProgress, {
           toValue: 1,
-          duration: 760,
+          duration: 240,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.sequence([
-          Animated.delay(180),
+          Animated.delay(45),
           Animated.parallel([
             Animated.timing(paperOpacity, {
               toValue: 1,
-              duration: 420,
+              duration: 170,
               easing: Easing.out(Easing.quad),
               useNativeDriver: USE_NATIVE_DRIVER,
             }),
-            Animated.spring(paperProgress, {
+            Animated.timing(paperProgress, {
               toValue: 1,
-              friction: 8,
-              tension: 42,
+              duration: 220,
+              easing: Easing.out(Easing.back(1.1)),
               useNativeDriver: USE_NATIVE_DRIVER,
             }),
           ]),
         ]),
       ]),
-      Animated.delay(850),
+      Animated.delay(130),
 
-      // Elegant handoff to the actual letter.
+      // Snappy handoff to letter content
       Animated.parallel([
         Animated.timing(exitOpacity, {
           toValue: 0,
-          duration: 300,
+          duration: 120,
           easing: Easing.in(Easing.quad),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(exitScale, {
-          toValue: 0.97,
-          duration: 380,
+          toValue: 0.98,
+          duration: 120,
           easing: Easing.in(Easing.quad),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
@@ -276,7 +282,7 @@ export default function EnvelopeOpening({
     ]);
 
     run.start(({ finished }) => {
-      if (finished && !cancelled) onDoneRef.current();
+      if (finished && !cancelled) completeOnce();
     });
 
     return () => {
@@ -284,6 +290,7 @@ export default function EnvelopeOpening({
       run.stop();
     };
   }, [
+    completeOnce,
     envelopeScale,
     envelopeY,
     exitOpacity,
@@ -303,15 +310,21 @@ export default function EnvelopeOpening({
   ]);
 
   return (
-    <Animated.View
-      style={[
-        styles.scene,
-        {
-          opacity: Animated.multiply(sceneOpacity, exitOpacity),
-          transform: [{ scale: Animated.multiply(Animated.multiply(sceneScale, exitScale), responsiveScale) }],
-        },
-      ]}
+    <Pressable
+      onPress={completeOnce}
+      style={styles.scenePressable}
+      accessibilityRole="button"
+      accessibilityLabel="Open letter now"
     >
+      <Animated.View
+        style={[
+          styles.scene,
+          {
+            opacity: Animated.multiply(sceneOpacity, exitOpacity),
+            transform: [{ scale: Animated.multiply(Animated.multiply(sceneScale, exitScale), responsiveScale) }],
+          },
+        ]}
+      >
       <Animated.View
         style={[
           styles.envelopeStage,
@@ -379,11 +392,11 @@ export default function EnvelopeOpening({
           </Svg>
 
           <View style={styles.particles} pointerEvents="none">
-            <HeartParticle left={-52} delay={720} icon="heart" />
-            <HeartParticle left={-26} delay={810} icon="heart" />
-            <HeartParticle left={0} delay={900} icon="star" />
-            <HeartParticle left={26} delay={990} icon="heart" />
-            <HeartParticle left={52} delay={1080} icon="star" />
+            <HeartParticle left={-52} delay={220} icon="heart" />
+            <HeartParticle left={-26} delay={250} icon="heart" />
+            <HeartParticle left={0} delay={280} icon="star" />
+            <HeartParticle left={26} delay={310} icon="heart" />
+            <HeartParticle left={52} delay={340} icon="star" />
           </View>
         </LinearGradient>
 
@@ -442,13 +455,17 @@ export default function EnvelopeOpening({
         )}
         <Text style={styles.captionNumber}>LETTER #{letterNum}</Text>
         <Text style={styles.captionTitle} numberOfLines={2}>{title}</Text>
-        <Text style={styles.captionHint}>A little love, sealed just for you</Text>
+        <Text style={styles.captionHint}>Tap anywhere to open right away</Text>
       </Animated.View>
     </Animated.View>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  scenePressable: {
+    flex: 1,
+  },
   scene: {
     flex: 1,
     alignItems: 'center',

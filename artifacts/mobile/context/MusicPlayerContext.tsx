@@ -24,13 +24,11 @@ import { AaruAudioSystem } from '@/modules/aaru-audio-system';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import {
   ensurePrivateAudioSandbox,
-  importAuthorizedTrackIntoSandbox,
   loadPersistedPlaybackState,
   removeCustomImportedTrack,
   resolveTrackArtworkUri,
   resolveTrackAudioSource,
   savePersistedPlaybackState,
-  type ImportTrackOutcome,
   type ResolvedTrackSource,
 } from '@/services/audio/AudioStorageService';
 import {
@@ -109,14 +107,12 @@ export interface MusicPlayerContextValue {
   next: () => Promise<void>;
   previous: () => Promise<void>;
   seekTo: (seconds: number) => Promise<void>;
-  setVolume: (nextVolume: number) => void;
+  setVolume: (nextVolume: number, persist?: boolean) => void;
   toggleMute: () => void;
   cycleRepeatMode: () => void;
   toggleShuffle: () => void;
   setBackgroundPlaybackEnabled: (enabled: boolean) => void;
   setActiveSection: (section: SoundtrackSectionId) => void;
-  importAuthorizedFileForTrack: (trackId: TrackId) => Promise<ImportTrackOutcome>;
-  restoreBundledAudioForTrack: (trackId: TrackId) => Promise<void>;
 }
 
 const MusicPlayerContext = createContext<MusicPlayerContextValue | undefined>(undefined);
@@ -231,9 +227,27 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const syncLockScreen = useCallback(
     async (player: AudioPlayer, trackId: TrackId) => {
       if (Platform.OS === 'web') return;
+      if (!stateRef.current.backgroundPlaybackEnabled) {
+        if (lockScreenAttachedPlayerRef.current === player) {
+          try {
+            player.clearLockScreenControls();
+          } catch {
+            // Ignore cleanup errors when background playback is disabled
+          }
+          lockScreenAttachedPlayerRef.current = null;
+        }
+        return;
+      }
+
       const track = getTrackById(trackId);
       const artworkUrl = await resolveTrackArtworkUri(trackId);
-      if (playerRef.current !== player || !stateRef.current.unlocked) return;
+      if (
+        playerRef.current !== player ||
+        !stateRef.current.unlocked ||
+        !stateRef.current.backgroundPlaybackEnabled
+      ) {
+        return;
+      }
       const metadata = {
         title: track.title,
         artist: track.artist,
@@ -343,8 +357,13 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       if (cancelled) return;
 
       setSandboxProtected(sandboxInfo.noMediaProtected);
-      stateRef.current.importedTracks = persisted.importedTracks;
-      setImportedTracks(persisted.importedTracks);
+      // Always use bundled soundtrack files cleanly (purge any legacy imported audio overrides).
+      const staleImportedIds = Object.keys(persisted.importedTracks ?? {}) as TrackId[];
+      if (staleImportedIds.length > 0) {
+        void Promise.all(staleImportedIds.map((id) => removeCustomImportedTrack(id))).catch(() => undefined);
+      }
+      stateRef.current.importedTracks = {};
+      setImportedTracks({});
       stateRef.current.volume = persisted.volume;
       setVolumeState(persisted.volume);
       stateRef.current.muted = persisted.muted;
@@ -358,21 +377,12 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       userExplicitTrackRef.current = persisted.userExplicitlySelectedTrack;
 
       const initialTrackId = persisted.currentTrackId;
-      const eagerIds = Array.from(
-        new Set<TrackId>([
-          initialTrackId,
-          ...(Object.keys(persisted.importedTracks) as TrackId[]),
-        ]),
-      );
-      const eagerEntries = await Promise.all(
-        eagerIds.map(async (id) => [
-          id,
-          await resolveTrackAudioSource(id, persisted.importedTracks[id]),
-        ] as const),
-      );
+      const initialResolved = await resolveTrackAudioSource(initialTrackId);
       if (cancelled) return;
 
-      const eagerMap = Object.fromEntries(eagerEntries) as Partial<Record<TrackId, ResolvedTrackSource>>;
+      const eagerMap: Partial<Record<TrackId, ResolvedTrackSource>> = {
+        [initialTrackId]: initialResolved,
+      };
       stateRef.current.trackSources = eagerMap;
       setTrackSources((prev) => ({ ...prev, ...eagerMap }));
 
@@ -395,12 +405,15 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       }
 
       hydratedRef.current = true;
+      if (staleImportedIds.length > 0) {
+        persistCurrentState({ importedTracks: {} });
+      }
 
       // Resolve remaining bundled assets gradually after hydration so unlock never stalls low-RAM flash I/O
       const remainingIds = TRACK_ORDER.filter((id) => !(id in eagerMap));
       for (const id of remainingIds) {
         if (cancelled) return;
-        const resolved = await resolveTrackAudioSource(id, persisted.importedTracks[id]);
+        const resolved = await resolveTrackAudioSource(id);
         if (cancelled) return;
         setTrackSources((prev) => {
           if (prev[id]) return prev;
@@ -872,14 +885,53 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     };
   }, [commitPlaybackStatus, persistCurrentState, unlocked]);
 
-  // Graceful AppState background persistence and foreground resync
+  // Graceful AppState background enforcement/persistence and foreground resync
   useEffect(() => {
     if (!unlocked) return;
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'background') {
+        if (!stateRef.current.backgroundPlaybackEnabled) {
+          clearPendingBackgroundResume();
+          intentToPlayRef.current = false;
+          const player = playerRef.current;
+          if (player) {
+            try {
+              if (player.playing) {
+                player.pause();
+              }
+            } catch {
+              // Ignore pause errors during background transition
+            }
+            if (Platform.OS !== 'web' && lockScreenAttachedPlayerRef.current === player) {
+              try {
+                player.clearLockScreenControls();
+              } catch {
+                // Ignore MediaSession cleanup errors
+              }
+              lockScreenAttachedPlayerRef.current = null;
+            }
+          }
+          if (stateRef.current.playbackStatus === 'playing' || stateRef.current.playbackStatus === 'loading') {
+            commitPlaybackStatus('paused');
+          }
+        } else if (playerRef.current && playerRef.current.isLoaded && playerRef.current.playing) {
+          void syncLockScreen(playerRef.current, stateRef.current.currentTrackId);
+        }
+        persistCurrentState();
+        return;
+      }
+
       if (nextState !== 'active') {
         persistCurrentState();
         return;
       }
+
+      void setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: stateRef.current.backgroundPlaybackEnabled,
+        interruptionMode: 'doNotMix',
+      }).catch(() => undefined);
+
       const player = playerRef.current;
       if (!player) return;
       const status = player.currentStatus;
@@ -898,7 +950,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       }
     });
     return () => subscription.remove();
-  }, [commitPlaybackStatus, persistCurrentState, unlocked]);
+  }, [commitPlaybackStatus, persistCurrentState, syncLockScreen, unlocked]);
 
   const selectTrack = useCallback(
     async (trackId: TrackId, options: TrackLoadOptions = {}) => {
@@ -1020,7 +1072,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   );
 
   const setVolume = useCallback(
-    (nextVolume: number) => {
+    (nextVolume: number, persist = true) => {
       const clamped = clampVolume(nextVolume);
       const nextMuted = clamped === 0;
       stateRef.current.volume = clamped;
@@ -1031,7 +1083,9 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         playerRef.current.muted = nextMuted;
         playerRef.current.volume = clamped;
       }
-      persistCurrentState({ volume: clamped, muted: nextMuted });
+      if (persist) {
+        persistCurrentState({ volume: clamped, muted: nextMuted });
+      }
     },
     [persistCurrentState],
   );
@@ -1078,8 +1132,30 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       stateRef.current.backgroundPlaybackEnabled = enabled;
       setBackgroundPlaybackEnabledState(enabled);
       persistCurrentState({ backgroundPlaybackEnabled: enabled });
+
+      void setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: enabled,
+        interruptionMode: 'doNotMix',
+      }).catch(() => undefined);
+
+      const player = playerRef.current;
+      if (Platform.OS !== 'web' && player) {
+        if (!enabled) {
+          if (lockScreenAttachedPlayerRef.current === player) {
+            try {
+              player.clearLockScreenControls();
+            } catch {
+              // Ignore MediaSession cleanup errors
+            }
+            lockScreenAttachedPlayerRef.current = null;
+          }
+        } else if (player.isLoaded) {
+          void syncLockScreen(player, stateRef.current.currentTrackId);
+        }
+      }
     },
-    [persistCurrentState],
+    [persistCurrentState, syncLockScreen],
   );
 
   const setActiveSection = useCallback((section: SoundtrackSectionId) => {
@@ -1106,70 +1182,6 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       PlaybackProgressStore.update(0, dur, true);
     }
   }, [commitTrackId]);
-
-  const importAuthorizedFileForTrack = useCallback(
-    async (trackId: TrackId): Promise<ImportTrackOutcome> => {
-      const outcome = await importAuthorizedTrackIntoSandbox(trackId);
-      if (!outcome.success || !outcome.record) {
-        return outcome;
-      }
-
-      const nextImported: Partial<Record<TrackId, ImportedTrackRecord>> = {
-        ...stateRef.current.importedTracks,
-        [trackId]: outcome.record,
-      };
-      stateRef.current.importedTracks = nextImported;
-      setImportedTracks(nextImported);
-
-      const resolved = await resolveTrackAudioSource(trackId, outcome.record);
-      setTrackSources((prev) => {
-        const next = { ...prev, [trackId]: resolved };
-        stateRef.current.trackSources = next;
-        return next;
-      });
-      persistCurrentState({ importedTracks: nextImported });
-
-      if (stateRef.current.currentTrackId === trackId) {
-        loadedSourceUriRef.current = null;
-        await loadAndOptionallyPlay(trackId, {
-          autoplay: false,
-          startPositionSec: 0,
-          explicitUserChoice: true,
-        });
-      }
-
-      return outcome;
-    },
-    [loadAndOptionallyPlay, persistCurrentState],
-  );
-
-  const restoreBundledAudioForTrack = useCallback(
-    async (trackId: TrackId) => {
-      await removeCustomImportedTrack(trackId);
-      const nextImported = { ...stateRef.current.importedTracks };
-      delete nextImported[trackId];
-      stateRef.current.importedTracks = nextImported;
-      setImportedTracks(nextImported);
-
-      const resolved = await resolveTrackAudioSource(trackId, undefined);
-      setTrackSources((prev) => {
-        const next = { ...prev, [trackId]: resolved };
-        stateRef.current.trackSources = next;
-        return next;
-      });
-      persistCurrentState({ importedTracks: nextImported });
-
-      if (stateRef.current.currentTrackId === trackId) {
-        loadedSourceUriRef.current = null;
-        await loadAndOptionallyPlay(trackId, {
-          autoplay: false,
-          startPositionSec: 0,
-          explicitUserChoice: true,
-        });
-      }
-    },
-    [loadAndOptionallyPlay, persistCurrentState],
-  );
 
   const currentTrack = useMemo(() => getTrackById(currentTrackId), [currentTrackId]);
 
@@ -1205,8 +1217,6 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       toggleShuffle,
       setBackgroundPlaybackEnabled,
       setActiveSection,
-      importAuthorizedFileForTrack,
-      restoreBundledAudioForTrack,
     }),
     [
       currentTrack,
@@ -1236,8 +1246,6 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       toggleShuffle,
       setBackgroundPlaybackEnabled,
       setActiveSection,
-      importAuthorizedFileForTrack,
-      restoreBundledAudioForTrack,
     ],
   );
 

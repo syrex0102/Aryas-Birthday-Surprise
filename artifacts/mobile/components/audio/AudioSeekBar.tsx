@@ -1,12 +1,16 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  PanResponder,
   StyleSheet,
   Text,
   View,
-  type GestureResponderEvent,
   type LayoutChangeEvent,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { usePlaybackProgress } from '@/context/PlaybackProgressStore';
 import { clampSeekPosition, formatAudioTime } from '@/services/audio/soundtrackCatalog';
@@ -19,6 +23,8 @@ interface AudioSeekBarProps {
   accentColor?: string;
 }
 
+const THUMB_HALO_SIZE = 22;
+
 export default function AudioSeekBar({
   durationFallbackSec,
   disabled = false,
@@ -29,10 +35,25 @@ export default function AudioSeekBar({
   const progress = usePlaybackProgress();
   const [barWidth, setBarWidth] = useState(0);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
-  const widthRef = useRef(0);
+
+  const trackWidthSV = useSharedValue(0);
+  const ratioSV = useSharedValue(0);
+  const isDraggingSV = useSharedValue(false);
+  const lastDragUiAtRef = useRef(0);
 
   const effectiveDuration =
     progress.duration > 0 ? progress.duration : Math.max(0, durationFallbackSec);
+
+  const externalRatio = useMemo(() => {
+    if (disabled || effectiveDuration <= 0) return 0;
+    return Math.min(1, Math.max(0, progress.currentTime / effectiveDuration));
+  }, [disabled, effectiveDuration, progress.currentTime]);
+
+  useEffect(() => {
+    if (!isDraggingSV.value && dragRatio === null) {
+      ratioSV.value = externalRatio;
+    }
+  }, [dragRatio, externalRatio, isDraggingSV, ratioSV]);
 
   const displayTime = useMemo(() => {
     if (disabled) return 0;
@@ -42,20 +63,20 @@ export default function AudioSeekBar({
     return Math.min(progress.currentTime, effectiveDuration || progress.currentTime);
   }, [disabled, dragRatio, effectiveDuration, progress.currentTime]);
 
-  const progressRatio = useMemo(() => {
-    if (disabled || effectiveDuration <= 0) return 0;
-    if (dragRatio !== null) return dragRatio;
-    return Math.min(1, Math.max(0, progress.currentTime / effectiveDuration));
-  }, [disabled, dragRatio, effectiveDuration, progress.currentTime]);
+  const updateDragPreview = useCallback((ratio: number) => {
+    const now = Date.now();
+    if (now - lastDragUiAtRef.current < 36) return;
+    lastDragUiAtRef.current = now;
+    setDragRatio(ratio);
+  }, []);
 
-  const ratioFromEvent = useCallback((event: GestureResponderEvent) => {
-    const w = widthRef.current;
-    if (w <= 0) return 0;
-    return Math.min(1, Math.max(0, event.nativeEvent.locationX / w));
+  const clearDragPreview = useCallback(() => {
+    setDragRatio(null);
   }, []);
 
   const commitRatio = useCallback(
     (ratio: number) => {
+      setDragRatio(null);
       if (disabled || effectiveDuration <= 0) return;
       const target = clampSeekPosition(ratio * effectiveDuration, effectiveDuration);
       void onSeek(target);
@@ -63,37 +84,77 @@ export default function AudioSeekBar({
     [disabled, effectiveDuration, onSeek],
   );
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => !disabled && effectiveDuration > 0,
-        onMoveShouldSetPanResponder: () => !disabled && effectiveDuration > 0,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: (event) => {
-          setDragRatio(ratioFromEvent(event));
-        },
-        onPanResponderMove: (event) => {
-          setDragRatio(ratioFromEvent(event));
-        },
-        onPanResponderRelease: (event) => {
-          const finalRatio = ratioFromEvent(event);
-          setDragRatio(null);
-          commitRatio(finalRatio);
-        },
-        onPanResponderTerminate: () => {
-          setDragRatio(null);
-        },
-      }),
-    [commitRatio, disabled, effectiveDuration, ratioFromEvent],
+  const gesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .enabled(!disabled && effectiveDuration > 0)
+      .activeOffsetX([-3, 3])
+      .failOffsetY([-28, 28])
+      .onBegin((event) => {
+        const w = trackWidthSV.value;
+        if (w <= 0) return;
+        isDraggingSV.value = true;
+        const r = Math.min(1, Math.max(0, event.x / w));
+        ratioSV.value = r;
+        runOnJS(updateDragPreview)(r);
+      })
+      .onUpdate((event) => {
+        const w = trackWidthSV.value;
+        if (w <= 0) return;
+        const r = Math.min(1, Math.max(0, event.x / w));
+        ratioSV.value = r;
+        runOnJS(updateDragPreview)(r);
+      })
+      .onEnd((event) => {
+        const w = trackWidthSV.value;
+        const r = w > 0 ? Math.min(1, Math.max(0, event.x / w)) : ratioSV.value;
+        ratioSV.value = r;
+        isDraggingSV.value = false;
+        runOnJS(commitRatio)(r);
+      })
+      .onFinalize(() => {
+        if (isDraggingSV.value) {
+          isDraggingSV.value = false;
+          runOnJS(clearDragPreview)();
+        }
+      });
+
+    const tap = Gesture.Tap()
+      .enabled(!disabled && effectiveDuration > 0)
+      .onEnd((event, success) => {
+        if (!success) return;
+        const w = trackWidthSV.value;
+        if (w <= 0) return;
+        const r = Math.min(1, Math.max(0, event.x / w));
+        ratioSV.value = r;
+        runOnJS(commitRatio)(r);
+      });
+
+    return Gesture.Race(pan, tap);
+  }, [clearDragPreview, commitRatio, disabled, effectiveDuration, isDraggingSV, ratioSV, trackWidthSV, updateDragPreview]);
+
+  const fillStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: Math.max(0, Math.min(1, ratioSV.value)) }],
+  }));
+
+  const thumbStyle = useAnimatedStyle(() => {
+    const maxTravel = Math.max(0, trackWidthSV.value - THUMB_HALO_SIZE);
+    const x = Math.max(0, Math.min(maxTravel, ratioSV.value * trackWidthSV.value - THUMB_HALO_SIZE / 2));
+    return {
+      transform: [
+        { translateX: x },
+        { scale: isDraggingSV.value ? 1.24 : 1 },
+      ],
+    };
+  });
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const w = event.nativeEvent.layout.width;
+      trackWidthSV.value = w;
+      setBarWidth((prev) => (Math.abs(prev - w) < 0.5 ? prev : w));
+    },
+    [trackWidthSV],
   );
-
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    const w = event.nativeEvent.layout.width;
-    widthRef.current = w;
-    setBarWidth(w);
-  }, []);
-
-  const thumbLeft = barWidth > 0 ? Math.max(0, Math.min(barWidth - 14, barWidth * progressRatio - 7)) : 0;
 
   if (disabled) {
     return (
@@ -109,42 +170,37 @@ export default function AudioSeekBar({
 
   return (
     <View style={compact ? styles.compactContainer : styles.container}>
-      <View
-        onLayout={handleLayout}
-        {...panResponder.panHandlers}
-        accessible
-        accessibilityRole="adjustable"
-        accessibilityLabel="Playback seek bar"
-        accessibilityValue={{
-          min: 0,
-          max: Math.round(effectiveDuration),
-          now: Math.round(displayTime),
-        }}
-        style={[styles.touchArea, compact && styles.compactTouchArea]}
-      >
-        <View style={[styles.track, compact && styles.compactTrack]}>
-          <View style={[styles.fillWrap, { width: `${Math.round(progressRatio * 1000) / 10}%` }]}>
-            <LinearGradient
-              colors={[accentColor, '#FF68BE', '#FFD6EB']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={StyleSheet.absoluteFill}
-            />
+      <GestureDetector gesture={gesture}>
+        <Animated.View
+          collapsable={false}
+          onLayout={handleLayout}
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityLabel="Playback seek bar"
+          accessibilityValue={{
+            min: 0,
+            max: Math.round(effectiveDuration),
+            now: Math.round(displayTime),
+          }}
+          style={[styles.touchArea, compact && styles.compactTouchArea]}
+        >
+          <View pointerEvents="none" style={[styles.track, compact && styles.compactTrack]}>
+            <Animated.View pointerEvents="none" style={[styles.fillWrap, fillStyle]}>
+              <LinearGradient
+                colors={[accentColor, '#FF68BE', '#FFD6EB']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
           </View>
-        </View>
-        {!compact && barWidth > 0 && (
-          <View
-            pointerEvents="none"
-            style={[
-              styles.thumbHalo,
-              dragRatio !== null && styles.thumbActive,
-              { left: thumbLeft },
-            ]}
-          >
-            <View style={[styles.thumb, { borderColor: accentColor }]} />
-          </View>
-        )}
-      </View>
+          {!compact && barWidth > 0 && (
+            <Animated.View pointerEvents="none" style={[styles.thumbHalo, thumbStyle]}>
+              <View style={[styles.thumb, { borderColor: accentColor }]} />
+            </Animated.View>
+          )}
+        </Animated.View>
+      </GestureDetector>
 
       <View style={styles.timeRow}>
         <Text style={[styles.timeText, compact && styles.compactTime]}>
@@ -167,12 +223,12 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   touchArea: {
-    height: 30,
+    height: 34,
     justifyContent: 'center',
     position: 'relative',
   },
   compactTouchArea: {
-    height: 20,
+    height: 24,
   },
   track: {
     height: 6,
@@ -190,16 +246,19 @@ const styles = StyleSheet.create({
     marginVertical: 8,
   },
   fillWrap: {
+    width: '100%',
     height: '100%',
     borderRadius: 999,
     overflow: 'hidden',
+    transformOrigin: 'left',
   },
   thumbHalo: {
     position: 'absolute',
-    top: 5,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    left: 0,
+    top: (34 - THUMB_HALO_SIZE) / 2,
+    width: THUMB_HALO_SIZE,
+    height: THUMB_HALO_SIZE,
+    borderRadius: THUMB_HALO_SIZE / 2,
     backgroundColor: 'rgba(255, 140, 203, 0.28)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -210,9 +269,6 @@ const styles = StyleSheet.create({
     borderRadius: 6.5,
     backgroundColor: '#FFF5FA',
     borderWidth: 2,
-  },
-  thumbActive: {
-    transform: [{ scale: 1.22 }],
   },
   timeRow: {
     flexDirection: 'row',

@@ -1,7 +1,6 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
   StyleSheet,
   Text,
@@ -42,10 +41,7 @@ export default function SectionSoundtrackBar({
     playTrack,
     next,
     togglePlayPause,
-    importAuthorizedFileForTrack,
   } = useMusicPlayer();
-
-  const [importing, setImporting] = useState(false);
 
   const recommendedId = getRecommendedTrackIdForSection(section);
   const recommendedTrack = getTrackById(recommendedId);
@@ -65,21 +61,6 @@ export default function SectionSoundtrackBar({
       await playTrack(recommendedId);
     }
   }, [isThisTrackSelected, playTrack, recommendedId, togglePlayPause]);
-
-  const handleImport = useCallback(async () => {
-    setImporting(true);
-    try {
-      const outcome = await importAuthorizedFileForTrack(recommendedId);
-      if (!outcome.canceled) {
-        Alert.alert(
-          outcome.success ? "Saved to Aaru's Melody" : 'Audio Not Added',
-          outcome.message,
-        );
-      }
-    } finally {
-      setImporting(false);
-    }
-  }, [importAuthorizedFileForTrack, recommendedId]);
 
   const openMelodyScreen = useCallback(() => {
     router.push('/(tabs)/melody');
@@ -132,7 +113,7 @@ export default function SectionSoundtrackBar({
   const isEnding = variant === 'ending';
 
   const statusLine = isMissingOrBroken
-    ? sourceState?.errorMessage ?? `Add authorized file: ${recommendedTrack.bundledAudioFilename}`
+    ? sourceState?.errorMessage ?? `Offline asset unavailable (${recommendedTrack.bundledAudioFilename})`
     : isThisPlaying
       ? `Playing now · ${recommendedTrack.artist}`
       : isPlaying
@@ -240,20 +221,9 @@ export default function SectionSoundtrackBar({
           )}
 
           {isMissingOrBroken ? (
-            <TouchableOpacity
-              onPress={() => void handleImport()}
-              disabled={importing}
-              style={styles.importBtn}
-              activeOpacity={0.82}
-              accessibilityRole="button"
-              accessibilityLabel={`Supply audio for ${recommendedTrack.title}`}
-            >
-              {importing ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <AppIcon name="upload" size={15} color="#FFFFFF" />
-              )}
-            </TouchableOpacity>
+            <View style={styles.importBtn}>
+              <AppIcon name="alert-circle" size={15} color="#FFB8D3" />
+            </View>
           ) : (
             <TouchableOpacity
               onPress={() => void handlePrimaryAction()}

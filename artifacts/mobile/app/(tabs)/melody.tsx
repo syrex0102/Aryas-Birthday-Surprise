@@ -1,20 +1,23 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
-  PanResponder,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
-  type GestureResponderEvent,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon from '@/components/AppIcon';
@@ -33,6 +36,8 @@ import {
   type TrackId,
 } from '@/services/audio/soundtrackCatalog';
 
+const VOLUME_KNOB_SIZE = 16;
+
 function VolumeControlRow({
   volume,
   muted,
@@ -41,42 +46,118 @@ function VolumeControlRow({
 }: {
   volume: number;
   muted: boolean;
-  onSetVolume: (next: number) => void;
+  onSetVolume: (next: number, persist?: boolean) => void;
   onToggleMute: () => void;
 }) {
-  const widthRef = useRef(0);
   const [barWidth, setBarWidth] = useState(0);
+  const [dragVolume, setDragVolume] = useState<number | null>(null);
+  const trackWidthSV = useSharedValue(0);
+  const ratioSV = useSharedValue(muted ? 0 : volume);
+  const isDraggingSV = useSharedValue(false);
+  const lastLivePushAtRef = useRef(0);
 
-  const commitFromEvent = useCallback(
-    (event: GestureResponderEvent) => {
-      const w = widthRef.current;
-      if (w <= 0) return;
-      const ratio = Math.min(1, Math.max(0, event.nativeEvent.locationX / w));
-      onSetVolume(ratio);
+  const externalRatio = muted ? 0 : Math.min(1, Math.max(0, volume));
+
+  useEffect(() => {
+    if (!isDraggingSV.value && dragVolume === null) {
+      ratioSV.value = externalRatio;
+    }
+  }, [dragVolume, externalRatio, isDraggingSV, ratioSV]);
+
+  const previewVolume = useCallback(
+    (ratio: number) => {
+      const now = Date.now();
+      if (now - lastLivePushAtRef.current < 42) return;
+      lastLivePushAtRef.current = now;
+      setDragVolume(ratio);
+      onSetVolume(ratio, false);
     },
     [onSetVolume],
   );
 
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: commitFromEvent,
-        onPanResponderMove: commitFromEvent,
-        onPanResponderRelease: commitFromEvent,
-      }),
-    [commitFromEvent],
-  );
-
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    const w = event.nativeEvent.layout.width;
-    widthRef.current = w;
-    setBarWidth(w);
+  const clearDrag = useCallback(() => {
+    setDragVolume(null);
   }, []);
 
-  const effectivePercent = muted ? 0 : Math.round(volume * 100);
+  const commitVolume = useCallback(
+    (ratio: number) => {
+      setDragVolume(null);
+      onSetVolume(ratio, true);
+    },
+    [onSetVolume],
+  );
+
+  const gesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .activeOffsetX([-3, 3])
+      .failOffsetY([-28, 28])
+      .onBegin((event) => {
+        const w = trackWidthSV.value;
+        if (w <= 0) return;
+        isDraggingSV.value = true;
+        const r = Math.min(1, Math.max(0, event.x / w));
+        ratioSV.value = r;
+        runOnJS(previewVolume)(r);
+      })
+      .onUpdate((event) => {
+        const w = trackWidthSV.value;
+        if (w <= 0) return;
+        const r = Math.min(1, Math.max(0, event.x / w));
+        ratioSV.value = r;
+        runOnJS(previewVolume)(r);
+      })
+      .onEnd((event) => {
+        const w = trackWidthSV.value;
+        const r = w > 0 ? Math.min(1, Math.max(0, event.x / w)) : ratioSV.value;
+        ratioSV.value = r;
+        isDraggingSV.value = false;
+        runOnJS(commitVolume)(r);
+      })
+      .onFinalize(() => {
+        if (isDraggingSV.value) {
+          isDraggingSV.value = false;
+          runOnJS(clearDrag)();
+        }
+      });
+
+    const tap = Gesture.Tap().onEnd((event, success) => {
+      if (!success) return;
+      const w = trackWidthSV.value;
+      if (w <= 0) return;
+      const r = Math.min(1, Math.max(0, event.x / w));
+      ratioSV.value = r;
+      runOnJS(commitVolume)(r);
+    });
+
+    return Gesture.Race(pan, tap);
+  }, [clearDrag, commitVolume, isDraggingSV, previewVolume, ratioSV, trackWidthSV]);
+
+  const fillAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: Math.max(0, Math.min(1, ratioSV.value)) }],
+  }));
+
+  const knobAnimatedStyle = useAnimatedStyle(() => {
+    const maxTravel = Math.max(0, trackWidthSV.value - VOLUME_KNOB_SIZE);
+    const x = Math.max(0, Math.min(maxTravel, ratioSV.value * trackWidthSV.value - VOLUME_KNOB_SIZE / 2));
+    return {
+      transform: [
+        { translateX: x },
+        { scale: isDraggingSV.value ? 1.24 : 1 },
+      ],
+    };
+  });
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const w = event.nativeEvent.layout.width;
+      trackWidthSV.value = w;
+      setBarWidth((prev) => (Math.abs(prev - w) < 0.5 ? prev : w));
+    },
+    [trackWidthSV],
+  );
+
+  const displayedRatio = dragVolume ?? externalRatio;
+  const effectivePercent = Math.round(displayedRatio * 100);
 
   return (
     <View style={styles.volumePanel}>
@@ -88,11 +169,11 @@ function VolumeControlRow({
           accessibilityRole="button"
           accessibilityLabel={muted ? 'Unmute audio' : 'Mute audio'}
         >
-          <AppIcon name={muted || volume === 0 ? 'volume-x' : 'volume-2'} size={15} color="#FFD0E8" />
+          <AppIcon name={muted || displayedRatio === 0 ? 'volume-x' : 'volume-2'} size={15} color="#FFD0E8" />
         </TouchableOpacity>
 
         <TouchableOpacity
-          onPress={() => onSetVolume(volume - 0.15)}
+          onPress={() => onSetVolume(Math.max(0, volume - 0.1), true)}
           style={styles.stepVolBtn}
           activeOpacity={0.8}
           accessibilityRole="button"
@@ -101,33 +182,34 @@ function VolumeControlRow({
           <Text style={styles.stepVolText}>-</Text>
         </TouchableOpacity>
 
-        <View
-          style={styles.volumeSliderWrap}
-          onLayout={handleLayout}
-          {...responder.panHandlers}
-          accessible
-          accessibilityRole="adjustable"
-          accessibilityLabel="Music volume"
-        >
-          <View style={styles.volumeRail} />
-          <LinearGradient
-            colors={['#FF70BD', '#FF1493']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={[styles.volumeFill, { width: barWidth * (effectivePercent / 100) }]}
-          />
-          <View
-            style={[
-              styles.volumeKnob,
-              {
-                left: Math.min(Math.max(barWidth * (effectivePercent / 100) - 6, 0), Math.max(0, barWidth - 12)),
-              },
-            ]}
-          />
-        </View>
+        <GestureDetector gesture={gesture}>
+          <Animated.View
+            collapsable={false}
+            style={styles.volumeSliderWrap}
+            onLayout={handleLayout}
+            accessible
+            accessibilityRole="adjustable"
+            accessibilityLabel="Music volume"
+            accessibilityValue={{ min: 0, max: 100, now: effectivePercent }}
+          >
+            <View pointerEvents="none" style={styles.volumeRail}>
+              <Animated.View pointerEvents="none" style={[styles.volumeFillWrap, fillAnimatedStyle]}>
+                <LinearGradient
+                  colors={['#FF70BD', '#FF1493']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Animated.View>
+            </View>
+            {barWidth > 0 && (
+              <Animated.View pointerEvents="none" style={[styles.volumeKnob, knobAnimatedStyle]} />
+            )}
+          </Animated.View>
+        </GestureDetector>
 
         <TouchableOpacity
-          onPress={() => onSetVolume(volume + 0.15)}
+          onPress={() => onSetVolume(Math.min(1, volume + 0.1), true)}
           style={styles.stepVolBtn}
           activeOpacity={0.8}
           accessibilityRole="button"
@@ -149,10 +231,7 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
   isLoadingThis,
   isMissing,
   isCorrupt,
-  isImported,
-  importedName,
   onSelectPlay,
-  onImportFile,
 }: {
   track: SoundtrackTrackMetadata;
   isCurrent: boolean;
@@ -160,10 +239,7 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
   isLoadingThis: boolean;
   isMissing: boolean;
   isCorrupt: boolean;
-  isImported: boolean;
-  importedName?: string;
   onSelectPlay: (trackId: TrackId) => void;
-  onImportFile: (trackId: TrackId) => void;
 }) {
   const artwork = BUNDLED_SOUNDTRACK_ASSETS[track.id].artworkAsset;
   const unavailable = isMissing || isCorrupt;
@@ -248,7 +324,7 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
                 ? isMissing
                   ? 'Missing file'
                   : 'Corrupted file'
-                : `${formatAudioTime(track.expectedDurationSec)}${isImported ? ' · Custom' : ''}`}
+                : formatAudioTime(track.expectedDurationSec)}
             </Text>
           </View>
 
@@ -257,24 +333,9 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
               {buildMissingAudioGuidance(track)}
             </Text>
           )}
-          {isImported && importedName && !unavailable && (
-            <Text style={styles.importedRowNote} numberOfLines={1}>
-              Private Sandbox: {importedName}
-            </Text>
-          )}
         </View>
 
         <View style={styles.trackRight}>
-          <TouchableOpacity
-            onPress={() => onImportFile(track.id)}
-            style={styles.smallImportBtn}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel={`Supply or replace audio file for ${track.title}`}
-          >
-            <AppIcon name="upload" size={14} color="#F2C0DC" />
-          </TouchableOpacity>
-
           <LinearGradient
             colors={
               unavailable
@@ -327,7 +388,6 @@ export default function AarusMelodyScreen() {
     interruptionNotice,
     sandboxProtected,
     trackSources,
-    importedTracks,
     playTrack,
     togglePlayPause,
     next,
@@ -338,18 +398,13 @@ export default function AarusMelodyScreen() {
     cycleRepeatMode,
     toggleShuffle,
     setBackgroundPlaybackEnabled,
-    importAuthorizedFileForTrack,
-    restoreBundledAudioForTrack,
   } = useMusicPlayer();
 
-  const [showVaultManager, setShowVaultManager] = useState(false);
   const [showVolumeDrawer, setShowVolumeDrawer] = useState(false);
   const [showDockedPlayer, setShowDockedPlayer] = useState(false);
-  const [busyTrackId, setBusyTrackId] = useState<TrackId | null>(null);
 
   const currentSource = trackSources[currentTrackId];
   const currentArtwork = BUNDLED_SOUNDTRACK_ASSETS[currentTrackId].artworkAsset;
-  const currentCustomImport = importedTracks[currentTrackId];
   const isCurrentUnavailable =
     playbackStatus === 'missing' ||
     playbackStatus === 'error' ||
@@ -364,36 +419,6 @@ export default function AarusMelodyScreen() {
       }
     },
     [currentTrackId, playTrack, togglePlayPause],
-  );
-
-  const handleImportForTrack = useCallback(
-    async (trackId: TrackId) => {
-      setBusyTrackId(trackId);
-      try {
-        const result = await importAuthorizedFileForTrack(trackId);
-        if (!result.canceled) {
-          Alert.alert(
-            result.success ? "Saved to Private Vault" : 'Unable to Import Audio',
-            result.message,
-          );
-        }
-      } finally {
-        setBusyTrackId(null);
-      }
-    },
-    [importAuthorizedFileForTrack],
-  );
-
-  const handleRestoreBundled = useCallback(
-    async (trackId: TrackId) => {
-      setBusyTrackId(trackId);
-      try {
-        await restoreBundledAudioForTrack(trackId);
-      } finally {
-        setBusyTrackId(null);
-      }
-    },
-    [restoreBundledAudioForTrack],
   );
 
   // Use clean hysteresis so revealing the flex-docked mini bar below ScrollView never oscillates
@@ -422,9 +447,8 @@ export default function AarusMelodyScreen() {
     if (playbackStatus === 'loading') return 'Preparing…';
     if (playbackStatus === 'playing') return 'Playing Offline';
     if (playbackStatus === 'paused') return 'Paused';
-    if (currentCustomImport) return 'Vault Ready';
     return 'Offline Ready';
-  }, [currentCustomImport, playbackStatus]);
+  }, [playbackStatus]);
 
   const effectivePercent = muted ? 0 : Math.round(volume * 100);
 
@@ -534,25 +558,10 @@ export default function AarusMelodyScreen() {
 
             {isCurrentUnavailable && (
               <View style={styles.missingBanner}>
-                <Text style={styles.missingBannerTitle}>Authorized Audio File Needed</Text>
+                <Text style={styles.missingBannerTitle}>Offline Audio Unavailable</Text>
                 <Text style={styles.missingBannerText}>
                   {errorMessage ?? buildMissingAudioGuidance(currentTrack)}
                 </Text>
-                <TouchableOpacity
-                  onPress={() => void handleImportForTrack(currentTrackId)}
-                  disabled={busyTrackId === currentTrackId}
-                  style={styles.supplyActionBtn}
-                  activeOpacity={0.85}
-                >
-                  {busyTrackId === currentTrackId ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <>
-                      <AppIcon name="upload" size={15} color="#FFFFFF" />
-                      <Text style={styles.supplyActionText}>Supply Authorized File</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
               </View>
             )}
 
@@ -684,17 +693,10 @@ export default function AarusMelodyScreen() {
                 </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                onPress={() => setShowVaultManager((prev) => !prev)}
-                style={[styles.optionChip, showVaultManager && styles.optionChipActive]}
-                activeOpacity={0.82}
-                accessibilityRole="button"
-              >
-                <AppIcon name="lock" size={13} color="#FFE58F" />
-                <Text style={styles.optionChipText}>
-                  {showVaultManager ? 'Hide Vault' : 'Audio Vault'}
-                </Text>
-              </TouchableOpacity>
+              <View style={styles.optionChip}>
+                <AppIcon name="shield" size={13} color="#FFE58F" />
+                <Text style={styles.optionChipText}>Offline Ready</Text>
+              </View>
             </View>
 
             {showVolumeDrawer && (
@@ -704,41 +706,6 @@ export default function AarusMelodyScreen() {
                 onSetVolume={setVolume}
                 onToggleMute={toggleMute}
               />
-            )}
-
-            {showVaultManager && (
-              <View style={styles.vaultPanel}>
-                <Text style={styles.vaultPanelTitle}>Private Offline Storage Details</Text>
-                <Text style={styles.vaultPanelText}>
-                  • Source:{' '}
-                  {currentCustomImport
-                    ? `Imported (${currentCustomImport.fileName})`
-                    : `Bundled (${currentTrack.bundledAudioFilename})`}
-                  {'\n'}• Privacy: Protected inside app-private storage with `.nomedia` (excluded
-                  from public music scanners).
-                  {'\n'}• Zero duplicates, zero external uploads, works 100% offline.
-                </Text>
-                <View style={styles.vaultBtnRow}>
-                  <TouchableOpacity
-                    onPress={() => void handleImportForTrack(currentTrackId)}
-                    style={styles.vaultActionBtn}
-                    activeOpacity={0.84}
-                  >
-                    <AppIcon name="upload" size={14} color="#FFFFFF" />
-                    <Text style={styles.vaultActionText}>Import Custom Audio</Text>
-                  </TouchableOpacity>
-
-                  {currentCustomImport && (
-                    <TouchableOpacity
-                      onPress={() => void handleRestoreBundled(currentTrackId)}
-                      style={styles.vaultRestoreBtn}
-                      activeOpacity={0.84}
-                    >
-                      <Text style={styles.vaultRestoreText}>Restore Default</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </View>
             )}
           </GlassView>
 
@@ -770,10 +737,7 @@ export default function AarusMelodyScreen() {
                   isLoadingThis={isCurrent && isLoading}
                   isMissing={src ? src.availability === 'missing' : false}
                   isCorrupt={src ? src.availability === 'corrupt' || src.availability === 'unsupported' : false}
-                  isImported={Boolean(importedTracks[track.id])}
-                  importedName={importedTracks[track.id]?.fileName}
                   onSelectPlay={handleSelectOrToggleTrack}
-                  onImportFile={handleImportForTrack}
                 />
               );
             })}
@@ -1092,21 +1056,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
-  supplyActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: '#FF1493',
-    marginTop: 2,
-  },
-  supplyActionText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
   transportRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1223,25 +1172,30 @@ const styles = StyleSheet.create({
   },
   volumeSliderWrap: {
     flex: 1,
-    height: 28,
+    height: 32,
     justifyContent: 'center',
+    position: 'relative',
   },
   volumeRail: {
-    height: 4.5,
-    borderRadius: 2.25,
+    height: 5,
+    borderRadius: 999,
     backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    overflow: 'hidden',
   },
-  volumeFill: {
-    position: 'absolute',
-    left: 0,
-    height: 4.5,
-    borderRadius: 2.25,
+  volumeFillWrap: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 999,
+    overflow: 'hidden',
+    transformOrigin: 'left',
   },
   volumeKnob: {
     position: 'absolute',
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    left: 0,
+    top: (32 - VOLUME_KNOB_SIZE) / 2,
+    width: VOLUME_KNOB_SIZE,
+    height: VOLUME_KNOB_SIZE,
+    borderRadius: VOLUME_KNOB_SIZE / 2,
     backgroundColor: '#FFFFFF',
     borderWidth: 2,
     borderColor: '#FF69B4',
@@ -1252,58 +1206,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     minWidth: 34,
     textAlign: 'right',
-  },
-  vaultPanel: {
-    marginTop: 12,
-    padding: 13,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 215, 0, 0.30)',
-  },
-  vaultPanelTitle: {
-    color: '#FFE599',
-    fontSize: 12,
-    fontWeight: '800',
-    marginBottom: 6,
-  },
-  vaultPanelText: {
-    color: '#ECC0DB',
-    fontSize: 11.5,
-    lineHeight: 17,
-  },
-  vaultBtnRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 10,
-  },
-  vaultActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: '#FF1493',
-  },
-  vaultActionText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  vaultRestoreBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
-    justifyContent: 'center',
-  },
-  vaultRestoreText: {
-    color: '#FFF0F8',
-    fontSize: 12,
-    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   playlistHeader: {
     marginTop: 22,
@@ -1482,25 +1385,10 @@ const styles = StyleSheet.create({
     marginTop: 4,
     lineHeight: 14,
   },
-  importedRowNote: {
-    color: '#FFE599',
-    fontSize: 10.5,
-    marginTop: 3,
-  },
   trackRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  smallImportBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.10)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 196, 232, 0.25)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   rowPlayCircle: {
     width: 37,

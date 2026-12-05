@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   Easing,
   Image,
@@ -51,10 +50,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
     previous,
     togglePlayPause,
     seekTo,
-    importAuthorizedFileForTrack,
   } = useMusicPlayer();
-
-  const [importingExtra, setImportingExtra] = useState(false);
 
   const rotateAnim = useRef(new Animated.Value(0)).current;
   const edgeGlow = useSharedValue(0);
@@ -127,13 +123,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
   });
 
   const handleSabTerePress = useCallback(async () => {
-    if (sabTereMissingOrError) {
-      const outcome = await importAuthorizedFileForTrack(HOME_SONG.id);
-      if (!outcome.canceled) {
-        Alert.alert(outcome.success ? 'Song Added' : 'Audio Unavailable', outcome.message);
-      }
-      return;
-    }
+    if (sabTereMissingOrError) return;
 
     if (isSabTereSelected) {
       await togglePlayPause();
@@ -141,7 +131,6 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
       await playTrack(HOME_SONG.id);
     }
   }, [
-    importAuthorizedFileForTrack,
     isSabTereSelected,
     playTrack,
     sabTereMissingOrError,
@@ -149,18 +138,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
   ]);
 
   const handleExtraPress = useCallback(async () => {
-    if (extraUnavailable) {
-      setImportingExtra(true);
-      try {
-        const outcome = await importAuthorizedFileForTrack(HOME_EXTRA_SONG.id);
-        if (!outcome.canceled) {
-          Alert.alert(outcome.success ? 'Song Added' : 'Audio Unavailable', outcome.message);
-        }
-      } finally {
-        setImportingExtra(false);
-      }
-      return;
-    }
+    if (extraUnavailable) return;
 
     if (isExtraSelected) {
       await togglePlayPause();
@@ -169,7 +147,6 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
     }
   }, [
     extraUnavailable,
-    importAuthorizedFileForTrack,
     isExtraSelected,
     playTrack,
     togglePlayPause,
@@ -181,7 +158,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
   });
 
   const sabTereStatusText = sabTereMissingOrError
-    ? sabTereSource?.errorMessage ?? errorMessage ?? `Add ${HOME_SONG.bundledAudioFilename}`
+    ? sabTereSource?.errorMessage ?? errorMessage ?? `Offline asset unavailable (${HOME_SONG.bundledAudioFilename})`
     : isSabTereLoading
       ? 'Preparing Sab Tere…'
       : isSabTerePlaying
@@ -274,12 +251,13 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
 
           <TouchableOpacity
             onPress={() => void handleSabTerePress()}
+            disabled={sabTereMissingOrError}
             activeOpacity={0.84}
             accessibilityRole="button"
-            accessibilityState={{ disabled: isSabTereLoading, selected: isSabTerePlaying }}
+            accessibilityState={{ disabled: isSabTereLoading || sabTereMissingOrError, selected: isSabTerePlaying }}
             accessibilityLabel={
               sabTereMissingOrError
-                ? 'Supply authorized Sab Tere audio file'
+                ? 'Sab Tere audio unavailable'
                 : isSabTerePlaying
                   ? 'Pause Sab Tere'
                   : 'Play Sab Tere'
@@ -288,7 +266,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
             <LinearGradient
               colors={
                 sabTereMissingOrError
-                  ? ['rgba(255, 86, 150, 0.78)', 'rgba(180, 48, 108, 0.78)']
+                  ? ['rgba(120, 48, 86, 0.72)', 'rgba(84, 30, 62, 0.72)']
                   : ['#FF2D95', '#C026D3']
               }
               start={{ x: 0, y: 0 }}
@@ -299,7 +277,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
                 <AppIcon
-                  name={sabTereMissingOrError ? 'upload' : isSabTerePlaying ? 'pause' : 'play'}
+                  name={sabTereMissingOrError ? 'alert-circle' : isSabTerePlaying ? 'pause' : 'play'}
                   size={20}
                   color="#FFFFFF"
                 />
@@ -397,7 +375,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
             </Text>
             <Text style={styles.extraArtist} numberOfLines={1}>
               {extraUnavailable
-                ? `Add ${HOME_EXTRA_SONG.bundledAudioFilename}`
+                ? `Unavailable (${HOME_EXTRA_SONG.bundledAudioFilename})`
                 : HOME_EXTRA_SONG.artist}
             </Text>
           </View>
@@ -412,17 +390,17 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
             end={{ x: 1, y: 1 }}
             style={[styles.extraActionPill, isExtraPlaying && styles.extraActionPillActive]}
           >
-            {(isExtraSelected && isLoading) || importingExtra ? (
+            {(isExtraSelected && isLoading) ? (
               <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
               <>
                 <AppIcon
-                  name={extraUnavailable ? 'upload' : isExtraPlaying ? 'pause' : 'play'}
+                  name={extraUnavailable ? 'alert-circle' : isExtraPlaying ? 'pause' : 'play'}
                   size={12}
                   color="#FFFFFF"
                 />
                 <Text style={styles.extraActionText}>
-                  {extraUnavailable ? 'Add' : isExtraPlaying ? 'Pause' : 'Play'}
+                  {extraUnavailable ? 'Offline' : isExtraPlaying ? 'Pause' : 'Play'}
                 </Text>
               </>
             )}
