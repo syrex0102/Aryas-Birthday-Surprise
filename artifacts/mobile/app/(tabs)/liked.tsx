@@ -340,7 +340,13 @@ function LikedScreenContent() {
                   activeOpacity={0.88}
                   onPress={() => setViewerIndex(likedPhotos.findIndex(p => p.id === photo.id))}
                 >
-                  <PrivateVaultImage assetId={photo.assetId} style={styles.photoImage} contentFit="cover" accessibilityLabel={photo.title} />
+                  <PrivateVaultImage
+                    assetId={photo.assetId}
+                    style={styles.photoImage}
+                    contentFit="cover"
+                    contentPosition={photo.focus ? { top: photo.focus, left: '50%' } : 'top'}
+                    accessibilityLabel={photo.title}
+                  />
                   <View style={styles.photoFooter}>
                     <Text style={styles.photoTitle} numberOfLines={1}>{photo.title}</Text>
                     <TouchableOpacity

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   extractQrDataFromScanResults,
   formatPrivateVaultError,
@@ -203,4 +207,67 @@ test('formatPrivateVaultError maps native and backend error codes without leakin
     formatPrivateVaultError(Object.assign(new Error('lockout'), { code: 'BIOMETRIC_LOCKOUT' }), 'Fallback'),
     /Too many failed fingerprint attempts/i,
   );
+});
+
+test('galleryItems has unique ids, non-empty unique titles and captions, and matching vault assets', () => {
+  const mobileRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+  const require = createRequire(import.meta.url);
+  const typescript = require('typescript');
+  require.extensions['.ts'] = (module, filename) => {
+    const source = fs.readFileSync(filename, 'utf8').replace(
+      /require\((['"])([^'"]+\.(?:jpg|jpeg|png|webp))\1\)/g,
+      (_match, _quote, assetPath) => JSON.stringify(path.resolve(path.dirname(filename), assetPath)),
+    );
+    const result = typescript.transpileModule(source, {
+      compilerOptions: {
+        module: typescript.ModuleKind.CommonJS,
+        target: typescript.ScriptTarget.ES2022,
+        esModuleInterop: true,
+      },
+      fileName: filename,
+    });
+    module._compile(result.outputText, filename);
+  };
+  const { galleryItems } = require(path.join(mobileRoot, 'data', 'gallery.ts'));
+  const vaultAssetsDir = path.join(mobileRoot, 'assets', 'private-vault');
+  const generatedAssetsSource = fs.readFileSync(
+    path.join(mobileRoot, 'modules', 'private-vault', 'generatedAssets.ts'),
+    'utf8',
+  );
+
+  assert.equal(galleryItems.length, 18);
+
+  const ids = new Set();
+  const titles = new Set();
+  const captions = new Set();
+
+  for (const item of galleryItems) {
+    assert.ok(Number.isInteger(item.id) && item.id > 0, `Invalid id: ${item.id}`);
+    assert.equal(ids.has(item.id), false, `Duplicate gallery id: ${item.id}`);
+    ids.add(item.id);
+
+    const normalizedTitle = item.title.trim().toLowerCase();
+    assert.ok(normalizedTitle.length > 0, `Empty title for item ${item.id}`);
+    assert.equal(titles.has(normalizedTitle), false, `Duplicate gallery title: ${item.title}`);
+    titles.add(normalizedTitle);
+
+    const normalizedCaption = item.caption.trim().replace(/\s+/g, ' ').toLowerCase();
+    assert.ok(normalizedCaption.length > 0, `Empty caption for item ${item.id}`);
+    assert.equal(captions.has(normalizedCaption), false, `Duplicate gallery caption: ${item.caption}`);
+    captions.add(normalizedCaption);
+
+    assert.ok(item.aspect > 0 && Number.isFinite(item.aspect), `Invalid aspect for item ${item.id}`);
+    assert.ok(
+      ['Portraits', 'Together', 'Keepsakes'].includes(item.category),
+      `Unexpected category ${item.category}`,
+    );
+
+    const encPath = path.join(vaultAssetsDir, `photo-${item.id}.enc`);
+    assert.equal(fs.existsSync(encPath), true, `Missing encrypted vault asset photo-${item.id}.enc`);
+    assert.equal(
+      generatedAssetsSource.includes(`"${item.id}": require('../../assets/private-vault/photo-${item.id}.enc')`),
+      true,
+      `Missing generatedAssets mapping for photo-${item.id}.enc`,
+    );
+  }
 });

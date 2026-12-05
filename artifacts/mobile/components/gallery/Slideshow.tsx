@@ -221,6 +221,10 @@ export default function Slideshow({
     progress,
   ]);
 
+  const thumbWidth = compact ? 46 : 50;
+  const thumbHeight = compact ? 60 : 66;
+  const thumbStep = thumbWidth + 8;
+
   useEffect(() => {
     if (layers.current >= total && total > 0) setLayers({ current: 0, previous: 0 });
   }, [total, layers]);
@@ -239,8 +243,16 @@ export default function Slideshow({
       {/* Soft Ambient Glow behind the frame */}
       <View style={[styles.glow, { width: width - 24, top: 20, height: height - 30 }]} pointerEvents="none" />
 
-      {/* Main Slideshow Photo Frame: 100% visible without any captions or controls blocking the photo */}
+      {/* Main Slideshow Photo Frame: full unobstructed photography */}
       <View style={[styles.frame, { width, height }]}>
+        <LinearGradient
+          pointerEvents="none"
+          colors={['#2A0F3B', '#180726', '#260C32']}
+          start={{ x: 0.1, y: 0 }}
+          end={{ x: 0.9, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+
         {previousItem && previousItem.id !== item.id && (
           <View key={`prev-${previousItem.id}`} style={StyleSheet.absoluteFill}>
             <Photo
@@ -282,11 +294,17 @@ export default function Slideshow({
           />
         </Animated.View>
 
-        {/* Subtle top gradient so story segments and like button stay legible without darkening the photo */}
+        {/* Subtle edge vignettes so story bars and counter read crisply without dimming Arya */}
         <LinearGradient
           pointerEvents="none"
-          colors={['rgba(10,2,20,0.48)', 'rgba(10,2,20,0)']}
-          locations={[0, 0.20]}
+          colors={['rgba(12,3,24,0.52)', 'rgba(12,3,24,0)']}
+          locations={[0, 0.24]}
+          style={StyleSheet.absoluteFill}
+        />
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(12,3,24,0)', 'rgba(14,4,26,0.30)']}
+          locations={[0.8, 1]}
           style={StyleSheet.absoluteFill}
         />
 
@@ -298,7 +316,7 @@ export default function Slideshow({
           accessibilityLabel={`Open ${item.title} full screen`}
         />
 
-        {/* Top Story Segments */}
+        {/* Delicate Top Story Progress Segments */}
         <View style={styles.segments}>
           {items.map((entry, segment) => (
             <Pressable
@@ -313,11 +331,11 @@ export default function Slideshow({
               style={styles.segmentButton}
             >
               <View style={styles.segmentTrack}>
-                {segment < index && <View style={[styles.segmentFill, { width: '100%' }]} />}
+                {segment < index && <View style={[styles.segmentFillPast, { width: '100%' }]} />}
                 {segment === index && (
                   <Animated.View
                     style={[
-                      styles.segmentFill,
+                      styles.segmentFillActive,
                       {
                         width: '100%',
                         transform: [{ scaleX: progress }],
@@ -330,9 +348,10 @@ export default function Slideshow({
           ))}
         </View>
 
-        {/* Top Row: Counter Badge and Heart Like Button */}
+        {/* Top Row: Counter Pill and Floating Heart Button */}
         <View style={styles.topRow} pointerEvents="box-none">
-          <GlassView radius={16} intensity={40} style={styles.counterChip}>
+          <GlassView radius={16} intensity={42} style={styles.counterChip}>
+            <View style={[styles.liveDot, !playing && styles.liveDotPaused]} />
             <Text style={styles.counterText}>
               {String(index + 1).padStart(2, '0')} / {String(total).padStart(2, '0')}
             </Text>
@@ -341,101 +360,14 @@ export default function Slideshow({
         </View>
       </View>
 
-      {/* Dedicated Photo Controls & Story Card: Cleanly placed below the photo so it NEVER obscures Arya */}
-      <GlassView
-        radius={22}
-        intensity={45}
-        floating
-        style={styles.detailsCard}
-      >
-        {/* Controls Row */}
-        <View style={styles.controlsRow}>
-          <View style={styles.categoryBadge}>
-            <Text style={styles.captionKicker}>{item.category.toUpperCase()}</Text>
-          </View>
-
-          <View style={styles.playbackGroup}>
-            <GlassIconButton label="Previous photo" onPress={() => goTo(currentIndexRef.current - 1)} size={compact ? 36 : 40}>
-              <AppIcon name="chevron-left" size={compact ? 18 : 20} color="#FFF1F7" />
-            </GlassIconButton>
-            <Pressable
-              onPress={() => {
-                selectionFeedback();
-                setPlaying((value) => !value);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={playing ? 'Pause slideshow' : 'Play slideshow'}
-              style={({ pressed }) => [styles.playOuter, compact && styles.playOuterCompact, pressed && { transform: [{ scale: 0.94 }] }]}
-            >
-              <LinearGradient
-                colors={['rgba(255,190,220,0.95)', 'rgba(255,92,160,0.85)']}
-                start={{ x: 0.2, y: 0 }}
-                end={{ x: 0.8, y: 1 }}
-                style={StyleSheet.absoluteFill}
-              />
-              <LinearGradient
-                pointerEvents="none"
-                colors={['rgba(255,255,255,0.75)', 'rgba(255,255,255,0)']}
-                locations={[0, 0.55]}
-                style={styles.playSheen}
-              />
-              <AppIcon name={playing ? 'pause' : 'play'} size={compact ? 16 : 18} color="#FFFFFF" />
-            </Pressable>
-            <GlassIconButton label="Next photo" onPress={() => goTo(currentIndexRef.current + 1)} size={compact ? 36 : 40}>
-              <AppIcon name="chevron-right" size={compact ? 18 : 20} color="#FFF1F7" />
-            </GlassIconButton>
-            <View style={styles.controlDivider} />
-            <GlassIconButton label="View full screen" onPress={() => onOpen(index)} size={compact ? 36 : 40}>
-              <AppIcon name="maximize" size={compact ? 16 : 17} color="#FFF1F7" />
-            </GlassIconButton>
-          </View>
-        </View>
-
-        <View style={styles.cardDivider} />
-
-        {/* Photo Story & Details */}
-        <View style={styles.storyWrap}>
-          <View style={styles.captionHeaderRow}>
-            <Text style={styles.captionTitle} numberOfLines={1}>
-              {item.title}
-            </Text>
-            <Pressable
-              onPress={() => {
-                selectionFeedback();
-                onOpen(index);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Tap to open full screen"
-              style={styles.expandPrompt}
-            >
-              <Text style={styles.expandPromptText}>Full view</Text>
-              <AppIcon name="arrow-up-right" size={13} color="#FFB8D3" />
-            </Pressable>
-          </View>
-          <Text
-            style={styles.captionText}
-            accessibilityLabel={item.caption}
-          >
-            {item.caption}
-          </Text>
-        </View>
-      </GlassView>
-
-      {/* Slideshow Soundtrack Bar — completely independent of photo transitions */}
-      <SectionSoundtrackBar
-        section="slideshow"
-        variant="slideshow"
-        subtitleOverride="Plays smoothly across all slideshow memories"
-      />
-
-      {/* Thumbnail Filmstrip */}
+      {/* Quick-Jump Filmstrip directly anchored below the active frame */}
       <FlatList
         ref={stripRef}
         data={items}
         horizontal
         showsHorizontalScrollIndicator={false}
         keyExtractor={(entry) => String(entry.id)}
-        getItemLayout={(_, thumb) => ({ length: 64, offset: thumb * 64, index: thumb })}
+        getItemLayout={(_, thumb) => ({ length: thumbStep, offset: thumb * thumbStep, index: thumb })}
         renderItem={({ item: entry, index: thumb }) => {
           const active = thumb === index;
           return (
@@ -446,32 +378,135 @@ export default function Slideshow({
               }}
               accessibilityRole="button"
               accessibilityLabel={`Show ${entry.title}`}
-              style={[styles.thumb, active && styles.thumbActive]}
+              style={[
+                styles.thumb,
+                { width: thumbWidth, height: thumbHeight },
+                active && styles.thumbActive,
+              ]}
             >
               <PrivateVaultImage
                 assetId={entry.assetId}
                 style={StyleSheet.absoluteFill}
                 contentFit="cover"
-                contentPosition="top"
+                contentPosition={entry.focus ? { top: entry.focus, left: '50%' } : 'top'}
                 allowDownscaling
                 priority="low"
                 recyclingKey={String(entry.id)}
                 accessible={false}
               />
-              {!active && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,2,20,0.35)' }]} />}
+              {!active && <View style={[StyleSheet.absoluteFill, styles.thumbDim]} />}
+              {active && <View style={styles.thumbActivePip} />}
             </Pressable>
           );
         }}
         extraData={index}
-        initialNumToRender={5}
+        initialNumToRender={6}
         maxToRenderPerBatch={4}
-        windowSize={3}
+        windowSize={4}
         removeClippedSubviews={Platform.OS === 'android'}
         onScrollToIndexFailed={({ index: failedIndex }) => {
-          stripRef.current?.scrollToOffset({ offset: failedIndex * 64, animated: false });
+          stripRef.current?.scrollToOffset({ offset: failedIndex * thumbStep, animated: false });
         }}
         contentContainerStyle={styles.filmstrip}
         accessibilityLabel="Slideshow thumbnails"
+      />
+
+      {/* Editorial Memory Story & Playback Card: clean, spacious, never duplicates text */}
+      <GlassView
+        radius={24}
+        intensity={48}
+        floating
+        tintColor="rgba(34, 10, 48, 0.72)"
+        style={styles.detailsCard}
+      >
+        <View style={styles.topMetaRow}>
+          <View style={styles.categoryBadge}>
+            <View style={styles.categoryDot} />
+            <Text style={styles.captionKicker}>{item.category.toUpperCase()}</Text>
+          </View>
+          <View style={styles.statusChip}>
+            <Text style={styles.statusChipText}>
+              {playing ? `Auto · ${Math.round(SLIDE_MS / 1000)}s` : 'Paused'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.storyWrap}>
+          <Text style={styles.captionTitle} numberOfLines={2}>
+            {item.title}
+          </Text>
+          <Text style={styles.captionText} accessibilityLabel={item.caption}>
+            {item.caption}
+          </Text>
+        </View>
+
+        <View style={styles.cardDivider} />
+
+        <View style={styles.controlsRow}>
+          <View style={styles.playbackGroup}>
+            <GlassIconButton
+              label="Previous photo"
+              onPress={() => goTo(currentIndexRef.current - 1)}
+              size={compact ? 36 : 40}
+            >
+              <AppIcon name="chevron-left" size={compact ? 18 : 20} color="#FFF1F7" />
+            </GlassIconButton>
+            <Pressable
+              onPress={() => {
+                selectionFeedback();
+                setPlaying((value) => !value);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={playing ? 'Pause slideshow' : 'Play slideshow'}
+              style={({ pressed }) => [
+                styles.playOuter,
+                compact && styles.playOuterCompact,
+                pressed && { transform: [{ scale: 0.94 }] },
+              ]}
+            >
+              <LinearGradient
+                colors={['#FF9BCE', '#FF4D94']}
+                start={{ x: 0.15, y: 0 }}
+                end={{ x: 0.85, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(255,255,255,0.65)', 'rgba(255,255,255,0)']}
+                locations={[0, 0.52]}
+                style={styles.playSheen}
+              />
+              <AppIcon name={playing ? 'pause' : 'play'} size={compact ? 16 : 18} color="#FFFFFF" />
+            </Pressable>
+            <GlassIconButton
+              label="Next photo"
+              onPress={() => goTo(currentIndexRef.current + 1)}
+              size={compact ? 36 : 40}
+            >
+              <AppIcon name="chevron-right" size={compact ? 18 : 20} color="#FFF1F7" />
+            </GlassIconButton>
+          </View>
+
+          <Pressable
+            onPress={() => {
+              selectionFeedback();
+              onOpen(index);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="View full screen"
+            style={({ pressed }) => [styles.expandPill, pressed && { opacity: 0.8 }]}
+          >
+            <AppIcon name="maximize" size={14} color="#FFD2E6" />
+            <Text style={styles.expandPillText}>Full screen</Text>
+          </Pressable>
+        </View>
+      </GlassView>
+
+      {/* Slideshow Soundtrack Bar — completely independent of photo transitions */}
+      <SectionSoundtrackBar
+        section="slideshow"
+        variant="slideshow"
+        subtitleOverride="Plays smoothly across all slideshow memories"
       />
     </View>
   );
@@ -482,10 +517,10 @@ const styles = StyleSheet.create({
     position: 'absolute',
     alignSelf: 'center',
     borderRadius: 40,
-    backgroundColor: 'rgba(255,70,150,0.38)',
+    backgroundColor: 'rgba(255,70,150,0.34)',
     ...(Platform.OS === 'web'
       ? {
-          boxShadow: '0 25px 70px 18px rgba(255,70,150,0.48)',
+          boxShadow: '0 25px 70px 18px rgba(255,70,150,0.45)',
         }
       : Platform.OS === 'ios'
         ? {
@@ -497,37 +532,46 @@ const styles = StyleSheet.create({
         : {}),
   },
   filmstrip: {
-    gap: 10,
+    gap: 8,
     paddingHorizontal: 4,
-    paddingVertical: 6,
+    paddingVertical: 4,
   },
   thumb: {
-    width: 54,
-    height: 70,
-    borderRadius: 16,
+    borderRadius: 14,
     overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.18)',
-    opacity: 0.88,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: '#1E092C',
   },
   thumbActive: {
-    borderColor: '#FF8DBA',
-    borderWidth: 2.5,
-    transform: [{ scale: 1.08 }],
-    opacity: 1,
+    borderColor: '#FF9AC8',
+    borderWidth: 2.2,
+    transform: [{ scale: 1.06 }],
     shadowColor: '#FF69B4',
-    shadowOpacity: 0.5,
+    shadowOpacity: 0.45,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
     elevation: Platform.OS === 'android' ? 0 : 4,
   },
+  thumbDim: {
+    backgroundColor: 'rgba(12, 3, 24, 0.38)',
+  },
+  thumbActivePip: {
+    position: 'absolute',
+    bottom: 4,
+    alignSelf: 'center',
+    width: 14,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: '#FFE0EF',
+  },
   frame: {
     alignSelf: 'center',
-    borderRadius: 32,
+    borderRadius: 30,
     overflow: 'hidden',
     backgroundColor: '#1A0B26',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
+    borderColor: 'rgba(255, 204, 232, 0.28)',
   },
   segments: {
     position: 'absolute',
@@ -535,20 +579,25 @@ const styles = StyleSheet.create({
     left: 14,
     right: 14,
     flexDirection: 'row',
-    gap: 4,
+    gap: 3,
   },
   segmentButton: {
     flex: 1,
-    height: 24,
+    height: 22,
     justifyContent: 'center',
   },
   segmentTrack: {
-    height: 3,
+    height: 2.5,
     borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.28)',
+    backgroundColor: 'rgba(255,255,255,0.22)',
     overflow: 'hidden',
   },
-  segmentFill: {
+  segmentFillPast: {
+    height: '100%',
+    width: '100%',
+    backgroundColor: 'rgba(255, 198, 224, 0.82)',
+  },
+  segmentFillActive: {
     height: '100%',
     width: '100%',
     backgroundColor: '#FFFFFF',
@@ -556,7 +605,7 @@ const styles = StyleSheet.create({
   },
   topRow: {
     position: 'absolute',
-    top: 26,
+    top: 28,
     left: 14,
     right: 14,
     flexDirection: 'row',
@@ -564,24 +613,37 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   counterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
     paddingHorizontal: 12,
     paddingVertical: 7,
   },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FF6BB0',
+  },
+  liveDotPaused: {
+    backgroundColor: 'rgba(255, 210, 230, 0.55)',
+  },
   counterText: {
-    color: '#FFF1F7',
+    color: '#FFF4F9',
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.2,
+    fontVariant: ['tabular-nums'],
   },
   playOuter: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.7)',
+    borderColor: 'rgba(255,255,255,0.72)',
     ...(Platform.OS === 'web'
       ? {
           boxShadow: '0 8px 22px rgba(255,70,150,0.55), inset 0 1px 1px rgba(255,255,255,0.8)',
@@ -596,89 +658,114 @@ const styles = StyleSheet.create({
         : {}),
   },
   playOuterCompact: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
   },
   playSheen: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    height: '60%',
-  },
-  controlDivider: {
-    width: 1,
-    height: 20,
-    backgroundColor: 'rgba(255,255,255,0.22)',
-    marginHorizontal: 2,
+    height: '58%',
   },
   detailsCard: {
     alignSelf: 'stretch',
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-    gap: 10,
-    backgroundColor: 'rgba(26, 8, 38, 0.52)',
+    paddingHorizontal: 17,
+    paddingVertical: 15,
+    gap: 11,
+    backgroundColor: 'rgba(28, 8, 42, 0.72)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 140, 195, 0.20)',
+    borderColor: 'rgba(255, 165, 210, 0.24)',
+  },
+  topMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  categoryBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 105, 180, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 188, 222, 0.32)',
+  },
+  categoryDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#FF98C9',
+  },
+  captionKicker: {
+    color: '#FFC6DF',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+  },
+  statusChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.10)',
+  },
+  statusChipText: {
+    color: 'rgba(255, 228, 240, 0.78)',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  storyWrap: {
+    gap: 6,
+  },
+  captionTitle: {
+    color: '#FFF9FC',
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '700',
+    fontFamily: SERIF,
+  },
+  captionText: {
+    color: 'rgba(255, 236, 246, 0.90)',
+    fontSize: 13.5,
+    lineHeight: 20,
+  },
+  cardDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255, 200, 228, 0.14)',
+    marginTop: 2,
   },
   controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
   playbackGroup: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+  },
+  expandPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
-  },
-  cardDivider: {
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.10)',
-  },
-  storyWrap: {
-    gap: 4,
-  },
-  captionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 2,
-  },
-  categoryBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 105, 180, 0.22)',
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 130, 190, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 180, 215, 0.35)',
+    borderColor: 'rgba(255, 192, 224, 0.28)',
   },
-  captionKicker: {
-    color: '#FFB8D3',
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.4,
-  },
-  expandPrompt: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  expandPromptText: {
-    color: '#FFB8D3',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  captionTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    lineHeight: 23,
-    fontWeight: '700',
-    fontFamily: SERIF,
-  },
-  captionText: {
-    color: 'rgba(255, 240, 247, 0.88)',
+  expandPillText: {
+    color: '#FFE0EF',
     fontSize: 12,
-    lineHeight: 17,
+    fontWeight: '700',
+    letterSpacing: 0.3,
   },
 });

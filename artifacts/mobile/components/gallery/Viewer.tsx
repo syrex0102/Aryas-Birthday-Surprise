@@ -404,8 +404,8 @@ export default function Viewer({
         <View style={[styles.bottom, { bottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
           <GlassView radius={24} intensity={55} floating style={styles.card}>
             <Text style={styles.kicker}>{activeItem.category.toUpperCase()}</Text>
-            <Text style={styles.title} numberOfLines={1}>{activeItem.title}</Text>
-            <Text style={styles.caption} numberOfLines={2} accessibilityLabel={activeItem.caption}>
+            <Text style={styles.title} numberOfLines={2}>{activeItem.title}</Text>
+            <Text style={styles.caption} numberOfLines={3} accessibilityLabel={activeItem.caption}>
               {activeItem.caption}
             </Text>
             <View style={styles.nav}>
@@ -561,9 +561,9 @@ const styles = StyleSheet.create({
     fontFamily: SERIF,
   },
   caption: {
-    color: 'rgba(255,240,247,0.9)',
-    fontSize: 11,
-    lineHeight: 15,
+    color: 'rgba(255,240,247,0.92)',
+    fontSize: 12.5,
+    lineHeight: 18,
   },
   nav: {
     flexDirection: 'row',
