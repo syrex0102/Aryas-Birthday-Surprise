@@ -22,6 +22,11 @@
       "largeHeap": true,
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO"
+      ],
+      "permissions": [
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {
@@ -52,11 +57,11 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
+    "owner": "syrex0102s-final-team",
     "extra": {
       "eas": {
-        "projectId": "6209c999-ab40-4641-8997-2bd102685ccd"
+        "projectId": "7d3feebe-33a9-4fc0-ab8a-381e2e962187"
       }
-    },
-    "owner": "anup-team-12"
+    }
   }
 }
