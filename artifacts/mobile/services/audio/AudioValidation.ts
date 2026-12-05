@@ -214,6 +214,60 @@ export function serializePlaybackPersistenceState(state: PersistedPlaybackState)
   });
 }
 
+export interface BackgroundPlaybackDescription {
+  pillLabel: string;
+  title: string;
+  summary: string;
+  toggleFeedback: string;
+}
+
+/** Provides user-facing labels and concise behavior copy for Background Play mode. */
+export function describeBackgroundPlaybackMode(enabled: boolean): BackgroundPlaybackDescription {
+  if (enabled) {
+    return {
+      pillLabel: 'Background: On',
+      title: 'Keep Playing in Background',
+      summary: 'Keeps playing when minimized or screen locked, with notification controls.',
+      toggleFeedback:
+        'Background Play On — music stays playing when you switch apps or lock screen.',
+    };
+  }
+  return {
+    pillLabel: 'Background: Off',
+    title: 'Auto-Pause on Leave',
+    summary: 'Pauses automatically whenever you leave the app or turn off the screen.',
+    toggleFeedback:
+      'Background Play Off — music pauses automatically if you leave the app or lock screen.',
+  };
+}
+
+export type BackgroundAppStateAction =
+  | 'pause-on-background'
+  | 'sync-foreground-lockscreen'
+  | 'enforce-paused-on-foreground'
+  | 'resync-foreground'
+  | 'persist-only';
+
+/** Resolves deterministic foreground/background playback transitions across AppState updates. */
+export function evaluateBackgroundAppStateTransition(params: {
+  nextState: 'active' | 'background' | 'inactive' | string;
+  backgroundPlaybackEnabled: boolean;
+  pausedDueToBackgroundPolicy: boolean;
+}): BackgroundAppStateAction {
+  if (params.nextState === 'background') {
+    return params.backgroundPlaybackEnabled
+      ? 'sync-foreground-lockscreen'
+      : 'pause-on-background';
+  }
+  if (params.nextState !== 'active') {
+    return 'persist-only';
+  }
+  if (!params.backgroundPlaybackEnabled && params.pausedDueToBackgroundPolicy) {
+    return 'enforce-paused-on-foreground';
+  }
+  return 'resync-foreground';
+}
+
 // Modular Phase 2 extension contract: strictly disabled in Phase 1 (offline-first).
 export interface OfflineAudioPhaseConfig {
   readonly phase: 'offline-only';

@@ -25,6 +25,8 @@
       ],
       "permissions": [
         "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.WAKE_LOCK",
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO"
       ]

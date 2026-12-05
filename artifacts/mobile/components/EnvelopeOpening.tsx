@@ -45,7 +45,7 @@ function HeartParticle({ left, delay, icon }: ParticleProps) {
       Animated.delay(delay),
       Animated.timing(progress, {
         toValue: 1,
-        duration: 380,
+        duration: 680,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: USE_NATIVE_DRIVER,
       }),
@@ -56,19 +56,19 @@ function HeartParticle({ left, delay, icon }: ParticleProps) {
 
   const translateY = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -92],
+    outputRange: [0, -118],
   });
   const translateX = progress.interpolate({
-    inputRange: [0, 0.5, 1],
-    outputRange: [0, left < 0 ? left - 8 : left + 8, left],
+    inputRange: [0, 0.45, 1],
+    outputRange: [0, left < 0 ? left - 12 : left + 12, left * 1.1],
   });
   const opacity = progress.interpolate({
-    inputRange: [0, 0.12, 0.72, 1],
-    outputRange: [0, 1, 0.8, 0],
+    inputRange: [0, 0.16, 0.72, 1],
+    outputRange: [0, 1, 0.85, 0],
   });
   const scale = progress.interpolate({
-    inputRange: [0, 0.18, 1],
-    outputRange: [0.5, 1, 0.72],
+    inputRange: [0, 0.25, 0.7, 1],
+    outputRange: [0.4, 1.08, 0.95, 0.72],
   });
 
   return (
@@ -97,18 +97,22 @@ export default function EnvelopeOpening({
   const { width: viewportWidth } = useWindowDimensions();
   const responsiveScale = Math.max(0.5, Math.min(1, (viewportWidth - 40) / Math.max(1, ENVELOPE_WIDTH)));
   const sceneOpacity = useRef(new Animated.Value(0)).current;
-  const sceneScale = useRef(new Animated.Value(0.94)).current;
+  const sceneScale = useRef(new Animated.Value(0.9)).current;
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
   const calledDoneRef = useRef(false);
-  const envelopeScale = useRef(new Animated.Value(0.93)).current;
-  const envelopeY = useRef(new Animated.Value(14)).current;
+  const envelopeScale = useRef(new Animated.Value(0.88)).current;
+  const envelopeY = useRef(new Animated.Value(22)).current;
+  const envelopeTilt = useRef(new Animated.Value(0)).current;
+  const envelopeHalo = useRef(new Animated.Value(0.15)).current;
+  const captionOpacity = useRef(new Animated.Value(0)).current;
+  const captionY = useRef(new Animated.Value(12)).current;
   const surpriseOpacity = useRef(new Animated.Value(0)).current;
-  const surpriseY = useRef(new Animated.Value(8)).current;
-  const surpriseScale = useRef(new Animated.Value(0.94)).current;
+  const surpriseY = useRef(new Animated.Value(10)).current;
+  const surpriseScale = useRef(new Animated.Value(0.92)).current;
   const sealScale = useRef(new Animated.Value(1)).current;
   const sealOpacity = useRef(new Animated.Value(1)).current;
-  const sealGlow = useRef(new Animated.Value(0.4)).current;
+  const sealGlow = useRef(new Animated.Value(0.35)).current;
   const flapProgress = useRef(new Animated.Value(0)).current;
   const paperProgress = useRef(new Animated.Value(0)).current;
   const paperOpacity = useRef(new Animated.Value(0)).current;
@@ -121,6 +125,10 @@ export default function EnvelopeOpening({
     onDoneRef.current();
   }, []);
 
+  const envelopeRotate = envelopeTilt.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['-2.2deg', '0deg'],
+  });
   const flapTranslateY = flapProgress.interpolate({
     inputRange: [0, 1],
     outputRange: [0, -FLAP_HEIGHT * 0.08],
@@ -131,84 +139,107 @@ export default function EnvelopeOpening({
   });
   const flapOpacity = flapProgress.interpolate({
     inputRange: [0, 0.72, 1],
-    outputRange: [1, 0.88, 0.14],
+    outputRange: [1, 0.9, 0.16],
   });
   const paperTranslateY = paperProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -(PAPER_HEIGHT * 0.84)],
+    outputRange: [0, -(PAPER_HEIGHT * 0.82)],
   });
   const paperScale = paperProgress.interpolate({
-    inputRange: [0, 0.68, 1],
-    outputRange: [0.94, 1.025, 1],
+    inputRange: [0, 0.65, 1],
+    outputRange: [0.92, 1.03, 1],
   });
   const paperUnfold = paperProgress.interpolate({
-    inputRange: [0, 0.35, 1],
-    outputRange: [0.82, 1.035, 1],
+    inputRange: [0, 0.38, 1],
+    outputRange: [0.84, 1.03, 1],
   });
   const paperRotate = paperProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: ['1.2deg', '0deg'],
+    outputRange: ['1.6deg', '0deg'],
   });
   const glowScale = sealGlow.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.85, 1.45],
+    outputRange: [0.86, 1.56],
   });
   const glowOpacity = sealGlow.interpolate({
     inputRange: [0, 0.45, 1],
-    outputRange: [0.12, 0.55, 0],
+    outputRange: [0.14, 0.62, 0],
   });
 
   useEffect(() => {
     let cancelled = false;
 
     const run = Animated.sequence([
-      // Crisp, swift entrance
+      // 1. Silky romantic arrival (~320ms)
       Animated.parallel([
         Animated.timing(sceneOpacity, {
           toValue: 1,
-          duration: 140,
-          easing: Easing.out(Easing.quad),
+          duration: 280,
+          easing: Easing.out(Easing.cubic),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(sceneScale, {
           toValue: 1,
-          duration: 160,
+          duration: 320,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(envelopeScale, {
           toValue: 1,
-          duration: 170,
-          easing: Easing.out(Easing.cubic),
+          duration: 320,
+          easing: Easing.out(Easing.back(1.1)),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(envelopeY, {
           toValue: 0,
-          duration: 170,
+          duration: 320,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
+        Animated.timing(envelopeTilt, {
+          toValue: 1,
+          duration: 340,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.sequence([
+          Animated.delay(70),
+          Animated.parallel([
+            Animated.timing(captionOpacity, {
+              toValue: 1,
+              duration: 260,
+              easing: Easing.out(Easing.quad),
+              useNativeDriver: USE_NATIVE_DRIVER,
+            }),
+            Animated.timing(captionY, {
+              toValue: 0,
+              duration: 280,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: USE_NATIVE_DRIVER,
+            }),
+          ]),
+        ]),
         ...(isSurprise
           ? [
               Animated.sequence([
-                Animated.delay(45),
+                Animated.delay(95),
                 Animated.parallel([
                   Animated.timing(surpriseOpacity, {
                     toValue: 1,
-                    duration: 140,
+                    duration: 230,
                     easing: Easing.out(Easing.quad),
                     useNativeDriver: USE_NATIVE_DRIVER,
                   }),
                   Animated.timing(surpriseScale, {
                     toValue: 1,
-                    duration: 160,
-                    easing: Easing.out(Easing.back(1.2)),
+                    duration: 260,
+                    easing: Easing.out(Easing.back(1.25)),
                     useNativeDriver: USE_NATIVE_DRIVER,
                   }),
                   Animated.timing(surpriseY, {
                     toValue: 0,
-                    duration: 150,
-                    easing: Easing.out(Easing.back(1.2)),
+                    duration: 250,
+                    easing: Easing.out(Easing.back(1.25)),
                     useNativeDriver: USE_NATIVE_DRIVER,
                   }),
                 ]),
@@ -216,66 +247,127 @@ export default function EnvelopeOpening({
             ]
           : []),
       ]),
-      Animated.delay(40),
+      Animated.delay(60),
 
-      // Seal quick glow & break
+      // 2. Warm double heartbeat pulse & glowing wax seal unlock (~440ms)
       Animated.parallel([
         Animated.sequence([
-          Animated.timing(sealGlow, { toValue: 1, duration: 85, useNativeDriver: USE_NATIVE_DRIVER }),
-          Animated.timing(sealGlow, { toValue: 0, duration: 115, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(sealScale, {
+            toValue: 1.24,
+            duration: 130,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
+          Animated.timing(sealScale, {
+            toValue: 1.0,
+            duration: 110,
+            easing: Easing.inOut(Easing.quad),
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
+          Animated.timing(sealScale, {
+            toValue: 1.18,
+            duration: 100,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
+          Animated.timing(sealScale, {
+            toValue: 0.86,
+            duration: 100,
+            easing: Easing.in(Easing.quad),
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
         ]),
         Animated.sequence([
-          Animated.timing(sealScale, { toValue: 1.2, duration: 75, useNativeDriver: USE_NATIVE_DRIVER }),
-          Animated.timing(sealScale, { toValue: 0.9, duration: 75, useNativeDriver: USE_NATIVE_DRIVER }),
+          Animated.timing(sealGlow, {
+            toValue: 0.95,
+            duration: 150,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
+          Animated.timing(sealGlow, {
+            toValue: 0.45,
+            duration: 100,
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
+          Animated.timing(sealGlow, {
+            toValue: 1,
+            duration: 95,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
+          Animated.timing(sealGlow, {
+            toValue: 0,
+            duration: 155,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: USE_NATIVE_DRIVER,
+          }),
         ]),
+        Animated.timing(envelopeHalo, {
+          toValue: 0.65,
+          duration: 360,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
       ]),
 
-      // Flap lifts & letter card rises smoothly together
+      // 3. Flap unfolds smoothly & rose-cream parchment glides out (~720ms)
       Animated.parallel([
         Animated.timing(sealOpacity, {
           toValue: 0,
-          duration: 110,
+          duration: 180,
           easing: Easing.in(Easing.quad),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(flapProgress, {
           toValue: 1,
-          duration: 240,
+          duration: 480,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(envelopeY, {
+          toValue: 22,
+          duration: 520,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
+        Animated.timing(envelopeHalo, {
+          toValue: 0.35,
+          duration: 520,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
         Animated.sequence([
-          Animated.delay(45),
+          Animated.delay(150),
           Animated.parallel([
             Animated.timing(paperOpacity, {
               toValue: 1,
-              duration: 170,
+              duration: 280,
               easing: Easing.out(Easing.quad),
               useNativeDriver: USE_NATIVE_DRIVER,
             }),
             Animated.timing(paperProgress, {
               toValue: 1,
-              duration: 220,
-              easing: Easing.out(Easing.back(1.1)),
+              duration: 560,
+              easing: Easing.out(Easing.back(1.12)),
               useNativeDriver: USE_NATIVE_DRIVER,
             }),
           ]),
         ]),
       ]),
-      Animated.delay(130),
+      Animated.delay(180),
 
-      // Snappy handoff to letter content
+      // 4. Graceful zoom-bloom handoff into full letter modal (~220ms)
       Animated.parallel([
         Animated.timing(exitOpacity, {
           toValue: 0,
-          duration: 120,
-          easing: Easing.in(Easing.quad),
+          duration: 220,
+          easing: Easing.inOut(Easing.quad),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.timing(exitScale, {
-          toValue: 0.98,
-          duration: 120,
-          easing: Easing.in(Easing.quad),
+          toValue: 1.045,
+          duration: 220,
+          easing: Easing.out(Easing.cubic),
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
       ]),
@@ -290,12 +382,17 @@ export default function EnvelopeOpening({
       run.stop();
     };
   }, [
+    captionOpacity,
+    captionY,
     completeOnce,
+    envelopeHalo,
     envelopeScale,
+    envelopeTilt,
     envelopeY,
     exitOpacity,
     exitScale,
     flapProgress,
+    isSurprise,
     paperOpacity,
     paperProgress,
     sceneOpacity,
@@ -306,7 +403,6 @@ export default function EnvelopeOpening({
     surpriseOpacity,
     surpriseScale,
     surpriseY,
-    isSurprise,
   ]);
 
   return (
@@ -329,10 +425,21 @@ export default function EnvelopeOpening({
         style={[
           styles.envelopeStage,
           {
-            transform: [{ translateY: envelopeY }, { scale: envelopeScale }],
+            transform: [
+              { translateY: envelopeY },
+              { scale: envelopeScale },
+              { rotate: envelopeRotate },
+            ],
           },
         ]}
       >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.envelopeAmbientHalo,
+            { opacity: envelopeHalo },
+          ]}
+        />
         <Animated.View
           style={[
             styles.paper,
@@ -392,11 +499,13 @@ export default function EnvelopeOpening({
           </Svg>
 
           <View style={styles.particles} pointerEvents="none">
-            <HeartParticle left={-52} delay={220} icon="heart" />
-            <HeartParticle left={-26} delay={250} icon="heart" />
-            <HeartParticle left={0} delay={280} icon="star" />
-            <HeartParticle left={26} delay={310} icon="heart" />
-            <HeartParticle left={52} delay={340} icon="star" />
+            <HeartParticle left={-56} delay={860} icon="heart" />
+            <HeartParticle left={-34} delay={920} icon="star" />
+            <HeartParticle left={-14} delay={980} icon="heart" />
+            <HeartParticle left={8} delay={1020} icon="star" />
+            <HeartParticle left={28} delay={1080} icon="heart" />
+            <HeartParticle left={48} delay={1140} icon="star" />
+            <HeartParticle left={64} delay={1180} icon="heart" />
           </View>
         </LinearGradient>
 
@@ -435,7 +544,15 @@ export default function EnvelopeOpening({
         </Animated.View>
       </Animated.View>
 
-      <Animated.View style={styles.caption}>
+      <Animated.View
+        style={[
+          styles.caption,
+          {
+            opacity: captionOpacity,
+            transform: [{ translateY: captionY }],
+          },
+        ]}
+      >
         {isSurprise && (
           <Animated.View
             style={[
@@ -475,6 +592,18 @@ const styles = StyleSheet.create({
   envelopeStage: {
     width: ENVELOPE_WIDTH,
     height: ENVELOPE_HEIGHT,
+  },
+  envelopeAmbientHalo: {
+    position: 'absolute',
+    zIndex: 0,
+    left: -18,
+    right: -18,
+    top: -14,
+    bottom: -14,
+    borderRadius: 24,
+    backgroundColor: 'rgba(255, 45, 149, 0.24)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 215, 122, 0.25)',
   },
   paper: {
     position: 'absolute',

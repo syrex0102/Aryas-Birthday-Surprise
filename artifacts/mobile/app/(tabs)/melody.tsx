@@ -29,7 +29,10 @@ import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEq
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
-import { buildMissingAudioGuidance } from '@/services/audio/AudioValidation';
+import {
+  buildMissingAudioGuidance,
+  describeBackgroundPlaybackMode,
+} from '@/services/audio/AudioValidation';
 import {
   formatAudioTime,
   type SoundtrackTrackMetadata,
@@ -402,6 +405,16 @@ export default function AarusMelodyScreen() {
 
   const [showVolumeDrawer, setShowVolumeDrawer] = useState(false);
   const [showDockedPlayer, setShowDockedPlayer] = useState(false);
+  const [bgFeedbackHighlighted, setBgFeedbackHighlighted] = useState(false);
+  const bgFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (bgFeedbackTimerRef.current) {
+        clearTimeout(bgFeedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const currentSource = trackSources[currentTrackId];
   const currentArtwork = BUNDLED_SOUNDTRACK_ASSETS[currentTrackId].artworkAsset;
@@ -451,6 +464,22 @@ export default function AarusMelodyScreen() {
   }, [playbackStatus]);
 
   const effectivePercent = muted ? 0 : Math.round(volume * 100);
+  const bgDescription = useMemo(
+    () => describeBackgroundPlaybackMode(backgroundPlaybackEnabled),
+    [backgroundPlaybackEnabled],
+  );
+
+  const handleToggleBackgroundPlayback = useCallback(() => {
+    setBackgroundPlaybackEnabled(!backgroundPlaybackEnabled);
+    setBgFeedbackHighlighted(true);
+    if (bgFeedbackTimerRef.current) {
+      clearTimeout(bgFeedbackTimerRef.current);
+    }
+    bgFeedbackTimerRef.current = setTimeout(() => {
+      setBgFeedbackHighlighted(false);
+      bgFeedbackTimerRef.current = null;
+    }, 3200);
+  }, [backgroundPlaybackEnabled, setBackgroundPlaybackEnabled]);
 
   // Subtle particles only when actively playing, screen focused, and device allows headroom
   const heartCount =
@@ -674,7 +703,7 @@ export default function AarusMelodyScreen() {
               </TouchableOpacity>
 
               <TouchableOpacity
-                onPress={() => setBackgroundPlaybackEnabled(!backgroundPlaybackEnabled)}
+                onPress={handleToggleBackgroundPlayback}
                 style={[
                   styles.optionChip,
                   backgroundPlaybackEnabled && styles.optionChipActive,
@@ -682,21 +711,39 @@ export default function AarusMelodyScreen() {
                 activeOpacity={0.82}
                 accessibilityRole="switch"
                 accessibilityState={{ checked: backgroundPlaybackEnabled }}
+                accessibilityLabel={`${bgDescription.pillLabel}. ${bgDescription.summary}`}
               >
                 <AppIcon
                   name="disc"
                   size={13}
                   color={backgroundPlaybackEnabled ? '#FFF0F8' : '#CFA1BE'}
                 />
-                <Text style={styles.optionChipText}>
-                  Bg Play: {backgroundPlaybackEnabled ? 'On' : 'Off'}
-                </Text>
+                <Text style={styles.optionChipText}>{bgDescription.pillLabel}</Text>
               </TouchableOpacity>
 
               <View style={styles.optionChip}>
                 <AppIcon name="shield" size={13} color="#FFE58F" />
                 <Text style={styles.optionChipText}>Offline Ready</Text>
               </View>
+            </View>
+
+            <View
+              style={[
+                styles.bgPolicyStrip,
+                backgroundPlaybackEnabled ? styles.bgPolicyStripOn : styles.bgPolicyStripOff,
+                bgFeedbackHighlighted && styles.bgPolicyStripPulse,
+              ]}
+            >
+              <View
+                style={[
+                  styles.bgPolicyDot,
+                  { backgroundColor: backgroundPlaybackEnabled ? '#5EEAD4' : '#F4A2C8' },
+                ]}
+              />
+              <Text style={styles.bgPolicyText}>
+                <Text style={styles.bgPolicyTitle}>{bgDescription.title} · </Text>
+                {bgFeedbackHighlighted ? bgDescription.toggleFeedback : bgDescription.summary}
+              </Text>
             </View>
 
             {showVolumeDrawer && (
@@ -1133,6 +1180,43 @@ const styles = StyleSheet.create({
     color: '#FFF0F8',
     fontSize: 11,
     fontWeight: '600',
+  },
+  bgPolicyStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 11,
+    borderRadius: 13,
+    borderWidth: 1,
+  },
+  bgPolicyStripOn: {
+    backgroundColor: 'rgba(20, 184, 166, 0.12)',
+    borderColor: 'rgba(94, 234, 212, 0.28)',
+  },
+  bgPolicyStripOff: {
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderColor: 'rgba(255, 182, 224, 0.2)',
+  },
+  bgPolicyStripPulse: {
+    borderColor: 'rgba(255, 175, 226, 0.72)',
+    backgroundColor: 'rgba(255, 20, 147, 0.2)',
+  },
+  bgPolicyDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  bgPolicyText: {
+    flex: 1,
+    color: '#E7C5DB',
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  bgPolicyTitle: {
+    color: '#FFF2FA',
+    fontWeight: '700',
   },
   volumePanel: {
     marginTop: 12,

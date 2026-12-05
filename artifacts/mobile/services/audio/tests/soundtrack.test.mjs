@@ -23,6 +23,8 @@ import {
   AUDIO_PHASE_CONFIG,
   DEFAULT_PERSISTED_PLAYBACK_STATE,
   buildMissingAudioGuidance,
+  describeBackgroundPlaybackMode,
+  evaluateBackgroundAppStateTransition,
   parsePlaybackPersistenceState,
   serializePlaybackPersistenceState,
   validateAudioFileHeader,
@@ -313,4 +315,53 @@ test('AudioCoordinator pauses background playback during celebration cue and res
 
   unregisterStopper();
   unregister();
+});
+
+test('background playback policy helper resolves clear UI copy and deterministic AppState transitions', () => {
+  const onCopy = describeBackgroundPlaybackMode(true);
+  const offCopy = describeBackgroundPlaybackMode(false);
+  assert.equal(onCopy.pillLabel, 'Background: On');
+  assert.equal(offCopy.pillLabel, 'Background: Off');
+  assert.notEqual(onCopy.summary, offCopy.summary);
+
+  assert.equal(
+    evaluateBackgroundAppStateTransition({
+      nextState: 'background',
+      backgroundPlaybackEnabled: true,
+      pausedDueToBackgroundPolicy: false,
+    }),
+    'sync-foreground-lockscreen',
+  );
+  assert.equal(
+    evaluateBackgroundAppStateTransition({
+      nextState: 'background',
+      backgroundPlaybackEnabled: false,
+      pausedDueToBackgroundPolicy: false,
+    }),
+    'pause-on-background',
+  );
+  assert.equal(
+    evaluateBackgroundAppStateTransition({
+      nextState: 'active',
+      backgroundPlaybackEnabled: false,
+      pausedDueToBackgroundPolicy: true,
+    }),
+    'enforce-paused-on-foreground',
+  );
+  assert.equal(
+    evaluateBackgroundAppStateTransition({
+      nextState: 'active',
+      backgroundPlaybackEnabled: true,
+      pausedDueToBackgroundPolicy: false,
+    }),
+    'resync-foreground',
+  );
+  assert.equal(
+    evaluateBackgroundAppStateTransition({
+      nextState: 'inactive',
+      backgroundPlaybackEnabled: false,
+      pausedDueToBackgroundPolicy: false,
+    }),
+    'persist-only',
+  );
 });

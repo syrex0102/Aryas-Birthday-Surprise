@@ -7,7 +7,12 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AppState, Platform, type AppStateStatus } from 'react-native';
+import {
+  AppState,
+  PermissionsAndroid,
+  Platform,
+  type AppStateStatus,
+} from 'react-native';
 import {
   createAudioPlayer,
   setAudioModeAsync,
@@ -34,6 +39,7 @@ import {
 import {
   DEFAULT_PERSISTED_PLAYBACK_STATE,
   buildMissingAudioGuidance,
+  evaluateBackgroundAppStateTransition,
   type ImportedTrackRecord,
   type PersistedPlaybackState,
 } from '@/services/audio/AudioValidation';
@@ -155,6 +161,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const finishedGuardRef = useRef<string | null>(null);
   const ignoringEndedUntilResetRef = useRef<boolean>(false);
   const pausedByCallRef = useRef<boolean>(false);
+  const pausedByBackgroundPolicyRef = useRef<boolean>(false);
+  const notificationPermissionAskedRef = useRef<boolean>(false);
   const userExplicitTrackRef = useRef<boolean>(false);
   const hydratedRef = useRef<boolean>(false);
 
@@ -224,6 +232,25 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     }
   }, []);
 
+  const ensureAndroidNotificationPermission = useCallback(async (backgroundEnabled: boolean) => {
+    if (!backgroundEnabled || Platform.OS !== 'android') return;
+    const androidApi =
+      typeof Platform.Version === 'number' ? Platform.Version : Number(Platform.Version);
+    if (!Number.isFinite(androidApi) || androidApi < 33 || notificationPermissionAskedRef.current) {
+      return;
+    }
+    notificationPermissionAskedRef.current = true;
+    try {
+      const perm = 'android.permission.POST_NOTIFICATIONS' as const;
+      const alreadyGranted = await PermissionsAndroid.check(perm);
+      if (!alreadyGranted) {
+        await PermissionsAndroid.request(perm);
+      }
+    } catch {
+      // Non-fatal: playback still proceeds if system prompt is skipped or declined
+    }
+  }, []);
+
   const syncLockScreen = useCallback(
     async (player: AudioPlayer, trackId: TrackId) => {
       if (Platform.OS === 'web') return;
@@ -239,6 +266,12 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         return;
       }
 
+      // Avoid starting a fresh Android foreground MediaSessionService once already backgrounded
+      // (Android 12+ throws ForegroundServiceStartNotAllowedException). Updating an active one is safe.
+      if (lockScreenAttachedPlayerRef.current !== player && AppState.currentState !== 'active') {
+        return;
+      }
+
       const track = getTrackById(trackId);
       const artworkUrl = await resolveTrackArtworkUri(trackId);
       if (
@@ -246,6 +279,9 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         !stateRef.current.unlocked ||
         !stateRef.current.backgroundPlaybackEnabled
       ) {
+        return;
+      }
+      if (lockScreenAttachedPlayerRef.current !== player && AppState.currentState !== 'active') {
         return;
       }
       const metadata = {
@@ -302,6 +338,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     loadedSourceUriRef.current = null;
     loadedTrackIdRef.current = null;
     lockScreenAttachedPlayerRef.current = null;
+    pausedByBackgroundPolicyRef.current = false;
     playerStatusSubRef.current?.remove();
     playerStatusSubRef.current = null;
     const player = playerRef.current;
@@ -458,8 +495,18 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       pausedByCallRef.current = false;
 
       if (autoplay) {
+        pausedByBackgroundPolicyRef.current = false;
         clearPendingBackgroundResume();
         stopForegroundAudio();
+        void ensureAndroidNotificationPermission(stateRef.current.backgroundPlaybackEnabled);
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          shouldPlayInBackground: stateRef.current.backgroundPlaybackEnabled,
+          interruptionMode: 'doNotMix',
+        }).catch(() => undefined);
+        if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
+          return;
+        }
       }
 
       const customRecord = stateRef.current.importedTracks[trackId];
@@ -671,6 +718,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       commitPlaybackStatus,
       commitTrackId,
       disposePlayer,
+      ensureAndroidNotificationPermission,
       ensurePlayer,
       persistCurrentState,
       syncLockScreen,
@@ -704,7 +752,11 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
           PlaybackProgressStore.update(seekTarget, duration, true);
           void player.seekTo(seekTarget).catch(() => undefined);
         }
-        if (intentToPlayRef.current && !status.playing) {
+        if (
+          intentToPlayRef.current &&
+          !status.playing &&
+          (stateRef.current.backgroundPlaybackEnabled || AppState.currentState === 'active')
+        ) {
           try {
             player.play();
           } catch {
@@ -723,9 +775,22 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       }
 
       if (status.playing) {
+        // Once playback begins and any initial seek has been dispatched, clear pending-autoplay
+        // so pausing from lock-screen controls or system focus loss is respected instead of undone.
+        if (!didInitiatePendingSeek && pendingSeekSecRef.current === null) {
+          intentToPlayRef.current = false;
+        }
+        pausedByBackgroundPolicyRef.current = false;
         ignoringEndedUntilResetRef.current = false;
         commitPlaybackStatus('playing');
         setErrorMessage(null);
+        if (
+          stateRef.current.backgroundPlaybackEnabled &&
+          lockScreenAttachedPlayerRef.current !== player &&
+          AppState.currentState === 'active'
+        ) {
+          void syncLockScreen(player, trackId);
+        }
         const now = Date.now();
         if (now - lastPersistedAtRef.current >= PERSIST_POSITION_INTERVAL_MS) {
           persistCurrentState({ positionSec: currentTime });
@@ -781,7 +846,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     return () => {
       handleStatusRef.current = null;
     };
-  }, [clearLoadTimeout, commitPlaybackStatus, ensurePlayer, persistCurrentState, unlocked]);
+  }, [clearLoadTimeout, commitPlaybackStatus, ensurePlayer, persistCurrentState, syncLockScreen, unlocked]);
 
   // Register single player with AudioCoordinator so CakeAnimation piano never collides
   useEffect(() => {
@@ -889,39 +954,57 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   useEffect(() => {
     if (!unlocked) return;
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
-      if (nextState === 'background') {
-        if (!stateRef.current.backgroundPlaybackEnabled) {
-          clearPendingBackgroundResume();
-          intentToPlayRef.current = false;
-          const player = playerRef.current;
-          if (player) {
+      const action = evaluateBackgroundAppStateTransition({
+        nextState,
+        backgroundPlaybackEnabled: stateRef.current.backgroundPlaybackEnabled,
+        pausedDueToBackgroundPolicy: pausedByBackgroundPolicyRef.current,
+      });
+
+      if (action === 'pause-on-background') {
+        const player = playerRef.current;
+        const wasPlayingOrLoading =
+          Boolean(player && (player.playing || intentToPlayRef.current)) ||
+          stateRef.current.playbackStatus === 'playing' ||
+          stateRef.current.playbackStatus === 'loading';
+        pausedByBackgroundPolicyRef.current = wasPlayingOrLoading;
+        clearPendingBackgroundResume();
+        intentToPlayRef.current = false;
+        if (player) {
+          try {
+            if (player.playing) {
+              player.pause();
+            }
+          } catch {
+            // Ignore pause errors during background transition
+          }
+          if (Platform.OS !== 'web') {
             try {
-              if (player.playing) {
-                player.pause();
-              }
+              player.clearLockScreenControls();
             } catch {
-              // Ignore pause errors during background transition
+              // Ignore MediaSession cleanup errors
             }
-            if (Platform.OS !== 'web' && lockScreenAttachedPlayerRef.current === player) {
-              try {
-                player.clearLockScreenControls();
-              } catch {
-                // Ignore MediaSession cleanup errors
-              }
-              lockScreenAttachedPlayerRef.current = null;
-            }
+            lockScreenAttachedPlayerRef.current = null;
           }
-          if (stateRef.current.playbackStatus === 'playing' || stateRef.current.playbackStatus === 'loading') {
-            commitPlaybackStatus('paused');
-          }
-        } else if (playerRef.current && playerRef.current.isLoaded && playerRef.current.playing) {
-          void syncLockScreen(playerRef.current, stateRef.current.currentTrackId);
+        }
+        if (wasPlayingOrLoading) {
+          commitPlaybackStatus('paused');
+          setInterruptionNotice('Paused automatically because Background Play is Off.');
         }
         persistCurrentState();
         return;
       }
 
-      if (nextState !== 'active') {
+      if (action === 'sync-foreground-lockscreen') {
+        pausedByBackgroundPolicyRef.current = false;
+        const player = playerRef.current;
+        if (player && player.isLoaded && player.playing && lockScreenAttachedPlayerRef.current === player) {
+          void syncLockScreen(player, stateRef.current.currentTrackId);
+        }
+        persistCurrentState();
+        return;
+      }
+
+      if (action === 'persist-only') {
         persistCurrentState();
         return;
       }
@@ -933,6 +1016,32 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       }).catch(() => undefined);
 
       const player = playerRef.current;
+      if (action === 'enforce-paused-on-foreground') {
+        pausedByBackgroundPolicyRef.current = false;
+        intentToPlayRef.current = false;
+        if (player) {
+          // Neutralize native AudioModule.OnActivityEntersForeground auto-resume when Bg Play is Off
+          try {
+            if (player.playing) {
+              player.pause();
+            }
+          } catch {
+            // Ignore
+          }
+          if (Platform.OS !== 'web') {
+            try {
+              player.clearLockScreenControls();
+            } catch {
+              // Ignore
+            }
+            lockScreenAttachedPlayerRef.current = null;
+          }
+        }
+        commitPlaybackStatus('paused');
+        persistCurrentState();
+        return;
+      }
+
       if (!player) return;
       const status = player.currentStatus;
       const fallbackDur =
@@ -981,6 +1090,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       clearPendingBackgroundResume();
       intentToPlayRef.current = false;
       pausedByCallRef.current = false;
+      pausedByBackgroundPolicyRef.current = false;
       try {
         playerRef.current?.pause();
       } catch {
@@ -1131,7 +1241,13 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     (enabled: boolean) => {
       stateRef.current.backgroundPlaybackEnabled = enabled;
       setBackgroundPlaybackEnabledState(enabled);
+      pausedByBackgroundPolicyRef.current = false;
       persistCurrentState({ backgroundPlaybackEnabled: enabled });
+
+      if (enabled) {
+        setInterruptionNotice(null);
+        void ensureAndroidNotificationPermission(true);
+      }
 
       void setAudioModeAsync({
         playsInSilentMode: true,
@@ -1142,20 +1258,18 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       const player = playerRef.current;
       if (Platform.OS !== 'web' && player) {
         if (!enabled) {
-          if (lockScreenAttachedPlayerRef.current === player) {
-            try {
-              player.clearLockScreenControls();
-            } catch {
-              // Ignore MediaSession cleanup errors
-            }
-            lockScreenAttachedPlayerRef.current = null;
+          try {
+            player.clearLockScreenControls();
+          } catch {
+            // Ignore MediaSession cleanup errors
           }
-        } else if (player.isLoaded) {
+          lockScreenAttachedPlayerRef.current = null;
+        } else if (player.isLoaded && AppState.currentState === 'active') {
           void syncLockScreen(player, stateRef.current.currentTrackId);
         }
       }
     },
-    [persistCurrentState, syncLockScreen],
+    [ensureAndroidNotificationPermission, persistCurrentState, syncLockScreen],
   );
 
   const setActiveSection = useCallback((section: SoundtrackSectionId) => {
