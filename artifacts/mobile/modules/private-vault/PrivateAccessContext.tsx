@@ -162,6 +162,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const [pairingRequestId, setPairingRequestId] = useState<string | null>(null);
   const [pairingApproval, setPairingApproval] = useState<PairingResult | null>(null);
   const [pairingBusy, setPairingBusy] = useState(false);
+  const [primarySyncReady, setPrimarySyncReady] = useState(false);
   const handlingCode = useRef(false);
   const completingPairingRef = useRef(false);
   const revokingLocalRef = useRef(false);
@@ -255,6 +256,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const lockPrivateSession = useCallback(() => {
     backgroundedAt.current = null;
     resumeSessionAfterBackground.current = false;
+    setPrimarySyncReady(false);
     clearPrivateContent();
     if (externalActivityRef.current !== 'share') {
       void clearPairingShareCache();
@@ -483,8 +485,8 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
           restorePairingOnActiveRef.current = sharingFromPairing;
         }
         if (unlockedRef.current || provisioningVisibleRef.current || pairingVisibleRef.current) {
-          void PrivateVault.setScreenSecure(true).catch((error) => {
-            console.warn('Screen privacy could not be maintained in the background:', error);
+          void PrivateVault.setScreenSecure(false).catch((error) => {
+            console.warn('Screen privacy could not be updated in the background:', error);
           });
         }
         if (resumeSessionAfterBackground.current) {
@@ -580,18 +582,14 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
 
   useEffect(() => {
     if (Platform.OS !== 'android' || appStateRef.current !== 'active') return;
-    const showingPrimaryInviteQr =
-      pairingVisible && deviceRole === 'primary' && pairingInvitation !== null;
-    const shouldSecureScreen = showingPrimaryInviteQr
-      ? false
-      : unlocked || provisioningVisible || pairingVisible;
-    void PrivateVault.setScreenSecure(shouldSecureScreen).catch((error) => {
+    void PrivateVault.setScreenSecure(false).catch((error) => {
       console.warn('Screen privacy state could not be updated:', error);
     });
   }, [deviceRole, pairingInvitation, pairingVisible, provisioningVisible, unlocked]);
 
   const startPairing = useCallback(async () => {
     const sessionAtStart = sessionVersion.current;
+    setPrimarySyncReady(false);
     setPairingInvitation(null);
     setPairingRequests([]);
     setAuthorizedDevices([]);
@@ -601,11 +599,8 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       const identity = await PrivateVault.getDeviceIdentity();
       assertActiveSession(sessionAtStart);
       setDeviceRole(identity.role);
-      if (identity.role === 'primary' && appStateRef.current === 'active') {
-        // Clear FLAG_SECURE before mounting the opaque pairing Dialog so Android allows QR screenshots.
-        await PrivateVault.setScreenSecure(false);
-      } else {
-        await PrivateVault.setScreenSecure(true);
+      if (appStateRef.current === 'active') {
+        await PrivateVault.setScreenSecure(false).catch(() => undefined);
       }
       assertActiveSession(sessionAtStart);
       setPairingVisible(true);
@@ -617,8 +612,10 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
         setStatus('Pairing requires the private sync service. Local access remains available offline.', 'info');
         return;
       }
-      await registerPrimaryDevice(identity);
+      const vaultVerifier = await PrivateVault.getPrimaryVerifier().catch(() => null);
+      await registerPrimaryDevice(identity, vaultVerifier);
       assertActiveSession(sessionAtStart);
+      setPrimarySyncReady(true);
       const devices = await listVaultDevices(identity.vaultId, identity.deviceId);
       assertActiveSession(sessionAtStart);
       setAuthorizedDevices(devices);
@@ -711,26 +708,26 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
         'error',
       );
       setProvisioningVisible(true);
-      await PrivateVault.setScreenSecure(true);
+      await PrivateVault.setScreenSecure(false).catch(() => undefined);
       return;
     }
     if (!provisioned) {
       if (deviceRole === 'pending' && pairingIdentity && pairingRequestId && pairingInvitation) {
         setStatus('Waiting for the primary device to approve this phone.', 'info');
         setPairingVisible(true);
-        await PrivateVault.setScreenSecure(true);
+        await PrivateVault.setScreenSecure(false).catch(() => undefined);
         return;
       }
       setStatus('');
       setCameraReady(false);
       setProvisioningVisible(true);
-      await PrivateVault.setScreenSecure(true);
+      await PrivateVault.setScreenSecure(false).catch(() => undefined);
       return;
     }
 
     try {
       const sessionAtStart = sessionVersion.current;
-      await PrivateVault.setScreenSecure(true);
+      await PrivateVault.setScreenSecure(false).catch(() => undefined);
       assertActiveSession(sessionAtStart);
       await runWithBiometricPrompt(() => PrivateVault.unlock());
       assertActiveSession(sessionAtStart);
@@ -742,6 +739,12 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       setDeviceRole(identity.role);
       setUnlocked(true);
       setStatus('');
+      if (identity.role === 'primary' && isVaultSyncConfigured()) {
+        void PrivateVault.getPrimaryVerifier()
+          .catch(() => null)
+          .then((vaultVerifier) => registerPrimaryDevice(identity, vaultVerifier))
+          .catch(() => undefined);
+      }
     } catch (error) {
       await PrivateVault.lock().catch((lockError) => {
         console.warn('Private session could not be locked after an unlock error:', lockError);
@@ -770,7 +773,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
         setPairingInvitation(null);
         void clearPendingPairingState();
         setProvisioningVisible(true);
-        await PrivateVault.setScreenSecure(true);
+        await PrivateVault.setScreenSecure(false).catch(() => undefined);
       }
     }
   }, [
@@ -818,9 +821,12 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
         setProvisioningVisible(false);
         void clearPendingPairingState();
         if (isVaultSyncConfigured()) {
-          void registerPrimaryDevice(identity).catch((error: unknown) => {
-            setStatus(errorMessage(error, 'The device is ready locally, but could not register with the sync service.'), 'info');
-          });
+          void PrivateVault.getPrimaryVerifier()
+            .catch(() => null)
+            .then((vaultVerifier) => registerPrimaryDevice(identity, vaultVerifier))
+            .catch((error: unknown) => {
+              setStatus(errorMessage(error, 'The device is ready locally, but could not register with the sync service.'), 'info');
+            });
         }
         return;
       }
@@ -910,7 +916,9 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     setStatus('');
     try {
       const identity = await PrivateVault.getDeviceIdentity();
-      await registerPrimaryDevice(identity);
+      const vaultVerifier = await PrivateVault.getPrimaryVerifier().catch(() => null);
+      await registerPrimaryDevice(identity, vaultVerifier);
+      setPrimarySyncReady(true);
       const devices = await listVaultDevices(identity.vaultId, identity.deviceId);
       setAuthorizedDevices(devices);
       if (hasReachedDeviceLimit(devices)) {
@@ -1121,6 +1129,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       !pairingVisible ||
       !unlocked ||
       deviceRole !== 'primary' ||
+      !primarySyncReady ||
       !isVaultSyncConfigured()
     ) {
       return;
@@ -1152,7 +1161,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [deviceRole, pairingInvitation, pairingVisible, setStatus, unlocked]);
+  }, [deviceRole, pairingInvitation, pairingVisible, primarySyncReady, setStatus, unlocked]);
 
   useEffect(() => {
     if (!pairingVisible || !pairingRequestId || !pairingInvitation) return;
@@ -1256,6 +1265,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
 
   const closePairing = useCallback(() => {
     setPairingVisible(false);
+    setPrimarySyncReady(false);
     setPairingInvitation(null);
     setPairingRequests([]);
     setAuthorizedDevices([]);
@@ -1265,7 +1275,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       setPairingApproval(null);
     }
     if (appStateRef.current === 'active') {
-      void PrivateVault.setScreenSecure(unlockedRef.current || provisioningVisibleRef.current);
+      void PrivateVault.setScreenSecure(false);
     }
   }, [clearPairingShareCache, deviceRole]);
 

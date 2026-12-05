@@ -53,60 +53,36 @@ const LetterCard = React.memo(function LetterCard({
     return lines[2] || letter.content.slice(0, 60) + '...';
   }, [letter.content]);
 
-  const scale = useRef(new Animated.Value(1)).current;
-
-  const onPressIn = useCallback(() => {
-    Animated.spring(scale, {
-      toValue: 0.94,
-      friction: 5,
-      tension: 250,
-      useNativeDriver: true,
-    }).start();
-  }, [scale]);
-
-  const onPressOut = useCallback(() => {
-    Animated.spring(scale, {
-      toValue: 1,
-      friction: 3.5,
-      tension: 180,
-      useNativeDriver: true,
-    }).start();
-  }, [scale]);
-
   return (
     <Pressable
-      style={styles.card}
+      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
       onPress={handlePress}
-      onPressIn={onPressIn}
-      onPressOut={onPressOut}
     >
-      <Animated.View style={[{ flex: 1 }, { transform: [{ scale }] }]}>
-        <GlassGradient
-          colors={['rgba(255,20,147,0.18)', 'rgba(70,6,92,0.72)']}
-          style={styles.cardGradient}
-        >
-          <View style={styles.cardTopRow}>
-            <Text style={styles.cardNum}>#{letter.id}</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={14} buttonStyle={styles.cardBookmark} />
-              <BookmarkButton
-                kind="letter"
-                id={letter.id}
-                title={letter.title}
-                iconSize={14}
-                buttonStyle={styles.cardBookmark}
-              />
-            </View>
+      <GlassGradient
+        colors={['rgba(255,20,147,0.18)', 'rgba(70,6,92,0.72)']}
+        style={styles.cardGradient}
+      >
+        <View style={styles.cardTopRow}>
+          <Text style={styles.cardNum}>#{letter.id}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={14} buttonStyle={styles.cardBookmark} />
+            <BookmarkButton
+              kind="letter"
+              id={letter.id}
+              title={letter.title}
+              iconSize={14}
+              buttonStyle={styles.cardBookmark}
+            />
           </View>
-          <View style={styles.cardIcon}>
-            <AppIcon name="mail" size={18} color="#F4A8C3" />
-          </View>
-          <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
-          <Text style={styles.cardPreview} numberOfLines={2}>
-            {preview}
-          </Text>
-        </GlassGradient>
-      </Animated.View>
+        </View>
+        <View style={styles.cardIcon}>
+          <AppIcon name="mail" size={18} color="#F4A8C3" />
+        </View>
+        <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
+        <Text style={styles.cardPreview} numberOfLines={2}>
+          {preview}
+        </Text>
+      </GlassGradient>
     </Pressable>
   );
 });
@@ -498,6 +474,10 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     elevation: 0,
     shadowOpacity: 0,
+  },
+  cardPressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.97 }],
   },
   cardGradient: {
     flex: 1,

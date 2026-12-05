@@ -128,8 +128,14 @@ function createInvitationToken() {
   return Array.from({ length: 4 }, () => Crypto.randomUUID().replace(/-/g, '')).join('');
 }
 
-export async function registerPrimaryDevice(identity: DeviceIdentity) {
-  return invokeFunction<{ registered: true }>('register-primary', { identity });
+export async function registerPrimaryDevice(
+  identity: DeviceIdentity,
+  vaultVerifier?: string | null,
+) {
+  return invokeFunction<{ registered: true }>('register-primary', {
+    identity,
+    ...(vaultVerifier ? { vaultVerifier } : {}),
+  });
 }
 
 export async function createPairingInvitation(identity: DeviceIdentity): Promise<PairingInvitation> {

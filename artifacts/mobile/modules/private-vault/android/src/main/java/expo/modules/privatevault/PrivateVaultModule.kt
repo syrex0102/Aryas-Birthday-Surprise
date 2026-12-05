@@ -59,6 +59,7 @@ class PrivateVaultModule : Module() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var biometricAuthInFlight = false
   @Volatile private var sessionContentKey: ByteArray? = null
+  @Volatile private var sessionRole: String? = null
   @Volatile private var sessionSigningKeyset: KeysetHandle? = null
   @Volatile private var pendingMasterKey: ByteArray? = null
 
@@ -84,6 +85,10 @@ class PrivateVaultModule : Module() {
       synchronized(sessionLock) {
         pendingMasterKey != null && readVaultState().has(WRAPPED_PENDING_IDENTITY)
       }
+    }
+
+    AsyncFunction("getPrimaryVerifier") {
+      computePrimaryVerifier()
     }
 
     AsyncFunction("initializePrimaryVault") {
@@ -126,7 +131,7 @@ class PrivateVaultModule : Module() {
           sessionKey = null
           bundle.remove("contentKeyBase64")
           appContext.currentActivity?.let {
-            if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, true)
+            if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, false)
           }
           promise.resolve(publicIdentity(bundle))
         }
@@ -436,7 +441,7 @@ class PrivateVaultModule : Module() {
                 Arrays.fill(pairedSessionKey, 0)
                 paired.remove("contentKeyBase64")
                 appContext.currentActivity?.let {
-                  if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, true)
+                  if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, false)
                 }
                 promise.resolve(publicIdentity(paired))
               }
@@ -505,7 +510,7 @@ class PrivateVaultModule : Module() {
               replaceSession(bundle, contentKey!!.copyOf())
               clearPendingMasterKey()
               appContext.currentActivity?.let {
-                if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, true)
+                if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, false)
               }
               promise.resolve(null)
             } catch (error: Exception) {
@@ -551,7 +556,7 @@ class PrivateVaultModule : Module() {
             validateStoredBundle(bundle)
             replaceSession(bundle, contentKey!!.copyOf())
             appContext.currentActivity?.let {
-              if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, true)
+              if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, false)
             }
             promise.resolve(null)
           } catch (error: Exception) {
@@ -613,12 +618,10 @@ class PrivateVaultModule : Module() {
       lockSession()
     }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("setScreenSecure") { enabled: Boolean ->
+    AsyncFunction("setScreenSecure") { _: Boolean ->
       val activity = appContext.currentActivity
-      if (activity == null || activity.isFinishing || activity.isDestroyed) {
-        if (enabled) throw IllegalStateException("Screen privacy cannot be enabled without an active activity.")
-      } else {
-        setWindowSecure(activity, enabled)
+      if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+        setWindowSecure(activity, false)
       }
     }.runOnQueue(Queues.MAIN)
 
@@ -1027,7 +1030,7 @@ class PrivateVaultModule : Module() {
       clearPendingMasterKey()
       paired.remove("contentKeyBase64")
       appContext.currentActivity?.let {
-        if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, true)
+        if (!it.isFinishing && !it.isDestroyed) setWindowSecure(it, false)
       }
       promise.resolve(publicIdentity(paired))
     } catch (error: Exception) {
@@ -1095,6 +1098,7 @@ class PrivateVaultModule : Module() {
     synchronized(sessionLock) {
       sessionContentKey?.let { Arrays.fill(it, 0) }
       sessionContentKey = contentKey
+      sessionRole = bundle.optString("role")
       sessionSigningKeyset = signing
     }
   }
@@ -1409,22 +1413,30 @@ class PrivateVaultModule : Module() {
         ?: throw IllegalStateException("The private content session is locked.")
     }
 
+  private fun computePrimaryVerifier(): String? =
+    synchronized(sessionLock) {
+      if (sessionRole != "primary") return@synchronized null
+      val key = sessionContentKey ?: return@synchronized null
+      val material = "arya-vault-primary-verifier-v1:${Base64.encodeToString(key, Base64.NO_WRAP)}"
+      val digest = MessageDigest.getInstance("SHA-256").digest(material.toByteArray(Charsets.UTF_8))
+      digest.joinToString(separator = "") { byte ->
+        (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+      }
+    }
+
   private fun lockSession() {
     synchronized(sessionLock) {
       sessionContentKey?.let { Arrays.fill(it, 0) }
       sessionContentKey = null
+      sessionRole = null
       sessionSigningKeyset = null
       pendingMasterKey?.let { Arrays.fill(it, 0) }
       pendingMasterKey = null
     }
   }
 
-  private fun setWindowSecure(activity: Activity, enabled: Boolean) {
-    if (enabled) {
-      activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    } else {
-      activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    }
+  private fun setWindowSecure(activity: Activity, @Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+    activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
   }
 
   private fun rejectInvalidatedIdentity(

@@ -316,34 +316,23 @@ async function handleAction(
     case 'register-primary': {
       const identity = await parseDeviceIdentity(body.identity);
       if (identity.role !== 'primary') throw new RequestError('Only a primary identity can register.', 400);
-      const { data: existing, error: existingError } = await admin
-        .from('private_vault_devices')
-        .select('vault_id,device_id,role,auth_user_id,hpke_public_keyset,signing_public_keyset,fingerprint,revoked_at')
-        .eq('auth_user_id', user.id)
-        .maybeSingle();
-      if (existingError) throwDatabaseError(existingError, 'Primary-device registration failed.');
-      if (existing) {
-        const sameIdentity =
-          existing.vault_id === identity.vaultId &&
-          existing.device_id === identity.deviceId &&
-          existing.role === 'primary' &&
-          existing.hpke_public_keyset === identity.hpkePublicKeyset &&
-          existing.signing_public_keyset === identity.signingPublicKeyset &&
-          existing.fingerprint === identity.fingerprint &&
-          existing.revoked_at === null;
-        if (!sameIdentity) throw new RequestError('This account is already registered to another device.', 409);
-        return { registered: true };
+      let vaultVerifier: string | null = null;
+      if (body.vaultVerifier !== undefined && body.vaultVerifier !== null) {
+        const rawVerifier = requireString(body.vaultVerifier, 'Primary verifier', 64).toLowerCase();
+        if (!/^[a-f0-9]{64}$/.test(rawVerifier)) {
+          throw new RequestError('The primary verifier is invalid.', 400);
+        }
+        vaultVerifier = rawVerifier;
       }
 
-      const { error } = await admin.from('private_vault_devices').insert({
-        vault_id: identity.vaultId,
-        device_id: identity.deviceId,
-        auth_user_id: user.id,
-        role: 'primary',
-        hpke_public_keyset: identity.hpkePublicKeyset,
-        signing_public_keyset: identity.signingPublicKeyset,
-        fingerprint: identity.fingerprint,
-        authorized_at: new Date().toISOString(),
+      const { error } = await admin.rpc('register_primary_vault_device', {
+        p_vault_id: identity.vaultId,
+        p_device_id: identity.deviceId,
+        p_auth_user_id: user.id,
+        p_hpke_public_keyset: identity.hpkePublicKeyset,
+        p_signing_public_keyset: identity.signingPublicKeyset,
+        p_fingerprint: identity.fingerprint,
+        p_vault_verifier: vaultVerifier,
       });
       throwDatabaseError(error, 'Primary-device registration failed.');
       return { registered: true };

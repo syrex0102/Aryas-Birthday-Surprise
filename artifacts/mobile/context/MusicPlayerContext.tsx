@@ -67,6 +67,22 @@ interface TrackLoadOptions {
   explicitUserChoice?: boolean;
 }
 
+function isPlayerReadyStatus(status: {
+  didJustFinish?: boolean;
+  isLoaded?: boolean;
+  playbackState?: string;
+}): boolean {
+  if (status.didJustFinish) return false;
+  if (
+    status.playbackState === 'buffering' ||
+    status.playbackState === 'idle' ||
+    status.playbackState === 'ended'
+  ) {
+    return false;
+  }
+  return Boolean(status.isLoaded || status.playbackState === 'ready');
+}
+
 export interface MusicPlayerContextValue {
   tracks: readonly SoundtrackTrackMetadata[];
   currentTrack: SoundtrackTrackMetadata;
@@ -127,6 +143,9 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const activeSectionRef = useRef<SoundtrackSectionId>('home');
 
   const playerRef = useRef<AudioPlayer | null>(null);
+  const lockScreenAttachedPlayerRef = useRef<AudioPlayer | null>(null);
+  const playerStatusSubRef = useRef<{ remove: () => void } | null>(null);
+  const handleStatusRef = useRef<((status: AudioStatus) => void) | null>(null);
   const loadedSourceUriRef = useRef<string | null>(null);
   const loadedTrackIdRef = useRef<TrackId | null>(null);
   const loadGenerationRef = useRef<number>(0);
@@ -214,22 +233,30 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       const track = getTrackById(trackId);
       const artworkUrl = await resolveTrackArtworkUri(trackId);
       if (playerRef.current !== player || !stateRef.current.unlocked) return;
+      const metadata = {
+        title: track.title,
+        artist: track.artist,
+        albumTitle: `Aaru's Melody · ${track.album}`,
+        artworkUrl,
+      };
+      // Reuse the active MediaSession across track switches instead of tearing down and rebuilding
+      // the foreground service session on every song change.
+      if (lockScreenAttachedPlayerRef.current === player) {
+        try {
+          player.updateLockScreenMetadata(metadata);
+          return;
+        } catch {
+          lockScreenAttachedPlayerRef.current = null;
+        }
+      }
       try {
-        player.setActiveForLockScreen(
-          true,
-          {
-            title: track.title,
-            artist: track.artist,
-            albumTitle: `Aaru's Melody · ${track.album}`,
-            artworkUrl,
-          },
-          {
-            showSeekBackward: true,
-            showSeekForward: true,
-          },
-        );
+        lockScreenAttachedPlayerRef.current = player;
+        player.setActiveForLockScreen(true, metadata, {
+          showSeekBackward: true,
+          showSeekForward: true,
+        });
       } catch {
-        // Lock screen controls unavailable on web or older devices
+        lockScreenAttachedPlayerRef.current = null;
       }
     },
     [],
@@ -245,6 +272,10 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     player.volume = stateRef.current.muted ? 0 : clampVolume(stateRef.current.volume);
     player.muted = stateRef.current.muted;
     player.loop = stateRef.current.repeatMode === 'one';
+    playerStatusSubRef.current?.remove();
+    playerStatusSubRef.current = player.addListener('playbackStatusUpdate', (status) => {
+      handleStatusRef.current?.(status);
+    });
     playerRef.current = player;
     return player;
   }, []);
@@ -255,6 +286,9 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     pendingSeekSecRef.current = null;
     loadedSourceUriRef.current = null;
     loadedTrackIdRef.current = null;
+    lockScreenAttachedPlayerRef.current = null;
+    playerStatusSubRef.current?.remove();
+    playerStatusSubRef.current = null;
     const player = playerRef.current;
     playerRef.current = null;
     if (player) {
@@ -525,17 +559,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       loadTimeoutRef.current = setTimeout(() => {
         if (generation !== loadGenerationRef.current) return;
         const activePlayer = playerRef.current;
-        if (activePlayer) {
-          const st = activePlayer.currentStatus;
-          if (
-            !st.didJustFinish &&
-            activePlayer.isLoaded &&
-            st.playbackState !== 'buffering' &&
-            st.playbackState !== 'idle' &&
-            st.playbackState !== 'ended'
-          ) {
-            return;
-          }
+        if (activePlayer && isPlayerReadyStatus(activePlayer.currentStatus)) {
+          return;
         }
         intentToPlayRef.current = false;
         commitPlaybackStatus('error');
@@ -544,46 +569,74 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         );
       }, LOAD_TIMEOUT_MS);
 
-      try {
-        // Pause prior playback first so native/web AudioPlayer.replace() never auto-resumes
-        // against autoplay=false or before pendingSeekSecRef seeks to the resumed position.
-        try {
-          if (player.playing) {
-            player.pause();
+      const sourceUri = resolved.uri;
+      const loadIntoPlayer = (targetPlayer: AudioPlayer) => {
+        // Avoid calling pause() before replace() when transitioning immediately to play from 0:00,
+        // so ExoPlayer keeps playWhenReady=true and audio focus across seamless track switches.
+        if (!autoplay || initialSeek > 0) {
+          try {
+            if (targetPlayer.playing) {
+              targetPlayer.pause();
+            }
+          } catch {
+            // Ignore pause errors prior to source replacement
           }
-        } catch {
-          // Ignore pause errors prior to source replacement
         }
         loadedTrackIdRef.current = trackId;
-        loadedSourceUriRef.current = resolved.uri;
+        loadedSourceUriRef.current = sourceUri;
         ignoringEndedUntilResetRef.current = true;
-        player.replace({ uri: resolved.uri });
-        void syncLockScreen(player, trackId);
+        targetPlayer.replace({ uri: sourceUri });
+        void syncLockScreen(targetPlayer, trackId);
+        if (autoplay && initialSeek === 0) {
+          try {
+            targetPlayer.play();
+          } catch {
+            // Will retry inside playbackStatusUpdate once native preparation finishes
+          }
+        }
+        return targetPlayer;
+      };
 
-        const immediateStatus = player.currentStatus;
-        const readySynchronously =
-          !immediateStatus.didJustFinish &&
-          player.isLoaded &&
-          immediateStatus.playbackState !== 'buffering' &&
-          immediateStatus.playbackState !== 'idle' &&
-          immediateStatus.playbackState !== 'ended';
+      try {
+        let activePlayer = player;
+        try {
+          activePlayer = loadIntoPlayer(player);
+        } catch {
+          // Recover cleanly if an underlying native player instance entered a stale error state.
+          disposePlayer();
+          if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
+            return;
+          }
+          intentToPlayRef.current = autoplay;
+          pendingSeekSecRef.current = initialSeek > 0 ? initialSeek : null;
+          const freshPlayer = ensurePlayer();
+          freshPlayer.volume = stateRef.current.muted ? 0 : clampVolume(stateRef.current.volume);
+          freshPlayer.muted = stateRef.current.muted;
+          freshPlayer.loop = stateRef.current.repeatMode === 'one';
+          activePlayer = loadIntoPlayer(freshPlayer);
+        }
+
+        const immediateStatus = activePlayer.currentStatus;
+        const readySynchronously = isPlayerReadyStatus(immediateStatus);
 
         if (readySynchronously) {
           clearLoadTimeout();
           if (pendingSeekSecRef.current !== null) {
             const seekTarget = pendingSeekSecRef.current;
             pendingSeekSecRef.current = null;
-            await player.seekTo(seekTarget).catch(() => undefined);
+            await activePlayer.seekTo(seekTarget).catch(() => undefined);
             if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
               return;
             }
           }
           if (autoplay) {
-            player.play();
+            activePlayer.play();
             commitPlaybackStatus('playing');
           } else {
             commitPlaybackStatus('paused');
           }
+        } else if (autoplay) {
+          commitPlaybackStatus('loading');
         }
       } catch (err) {
         clearLoadTimeout();
@@ -598,29 +651,32 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
 
       persistCurrentState({ currentTrackId: trackId, positionSec: initialSeek });
     },
-    [clearLoadTimeout, commitPlaybackStatus, commitTrackId, ensurePlayer, persistCurrentState, syncLockScreen],
+    [
+      clearLoadTimeout,
+      commitPlaybackStatus,
+      commitTrackId,
+      disposePlayer,
+      ensurePlayer,
+      persistCurrentState,
+      syncLockScreen,
+    ],
   );
   loadAndOptionallyPlayRef.current = loadAndOptionallyPlay;
 
   // Listen to native Expo AudioPlayer status updates synchronously from the single player instance
   useEffect(() => {
     if (!unlocked) return;
-    const player = ensurePlayer();
 
     const handleStatus = (status: AudioStatus) => {
-      if (!stateRef.current.unlocked) return;
+      const player = playerRef.current;
+      if (!player || !stateRef.current.unlocked) return;
       const trackId = stateRef.current.currentTrackId;
       const fallbackDur =
         stateRef.current.trackSources[trackId]?.durationSec ?? getTrackById(trackId).expectedDurationSec;
       const duration = status.duration > 0 ? status.duration : fallbackDur;
       const currentTime = Math.max(0, status.currentTime ?? 0);
 
-      const statusIsReady =
-        !status.didJustFinish &&
-        status.isLoaded &&
-        status.playbackState !== 'buffering' &&
-        status.playbackState !== 'idle' &&
-        status.playbackState !== 'ended';
+      const statusIsReady = isPlayerReadyStatus(status);
 
       let didInitiatePendingSeek = false;
       if (statusIsReady) {
@@ -705,9 +761,10 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       }
     };
 
-    const subscription = player.addListener('playbackStatusUpdate', handleStatus);
+    handleStatusRef.current = handleStatus;
+    ensurePlayer();
     return () => {
-      subscription.remove();
+      handleStatusRef.current = null;
     };
   }, [clearLoadTimeout, commitPlaybackStatus, ensurePlayer, persistCurrentState, unlocked]);
 

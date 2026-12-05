@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type AccessibilityActionEvent } from 'react-native';
 import { Tabs } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -22,7 +22,7 @@ type TabBarIconRenderer = NonNullable<TabBarProps['descriptors'][string]['option
 const ACTIVE_COLOR = '#FFA6CA';
 const INACTIVE_COLOR = '#CEBBD4';
 const TAB_ROW_INSET = 4;
-const PILL_TIMING = { duration: 130, easing: Easing.out(Easing.cubic) };
+const PILL_TIMING = { duration: 105, easing: Easing.out(Easing.cubic) };
 const HAPTIC_COOLDOWN_MS = 35;
 
 const BottomTabItem = React.memo(
@@ -72,8 +72,6 @@ const BottomTabItem = React.memo(
         {iconElement}
         <Text
           numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.78}
           maxFontSizeMultiplier={1.1}
           style={[styles.label, focused && styles.labelFocused, { color }]}
         >
@@ -144,6 +142,7 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
 
   const pendingTargetRef = useRef<number | null>(null);
   const pendingClearTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduledNavRef = useRef<number | null>(null);
   const lastHapticAt = useRef(0);
 
   const triggerTabHaptic = useCallback(() => {
@@ -177,6 +176,7 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
   useEffect(
     () => () => {
       if (pendingClearTimer.current) clearTimeout(pendingClearTimer.current);
+      if (scheduledNavRef.current !== null) cancelAnimationFrame(scheduledNavRef.current);
     },
     [],
   );
@@ -212,6 +212,10 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
           clearTimeout(pendingClearTimer.current);
           pendingClearTimer.current = null;
         }
+        if (scheduledNavRef.current !== null) {
+          cancelAnimationFrame(scheduledNavRef.current);
+          scheduledNavRef.current = null;
+        }
         setVisualIndex(currentState.index);
         activeIndex.value = withTiming(currentState.index, PILL_TIMING);
         return;
@@ -229,7 +233,18 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
             activeIndex.value = withTiming(committedIndex, PILL_TIMING);
           }
         }, 350);
-        nav.navigate(route.name, route.params);
+
+        if (scheduledNavRef.current !== null) {
+          cancelAnimationFrame(scheduledNavRef.current);
+        }
+        const targetRoute = route;
+        // Let the UI-thread pill glide begin cleanly on the very first frame before React mounts the tab.
+        scheduledNavRef.current = requestAnimationFrame(() => {
+          scheduledNavRef.current = null;
+          startTransition(() => {
+            navigationRef.current.navigate(targetRoute.name, targetRoute.params);
+          });
+        });
       }
     },
     [activeIndex, triggerTabHaptic],
@@ -248,7 +263,7 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
 
   const barGesture = useMemo(() => {
     const panGesture = Gesture.Pan()
-      .activeOffsetX([-16, 16])
+      .activeOffsetX([-18, 18])
       .failOffsetY([-12, 12])
       .onStart(() => {
         dragStartIndex.value = activeIndex.value;
@@ -283,8 +298,8 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
     }
 
     const tapGesture = Gesture.Tap()
-      .maxDistance(16)
-      .maxDuration(450)
+      .maxDistance(14)
+      .maxDuration(250)
       .onEnd((event, success) => {
         if (!success) return;
         const width = tabWidth.value;

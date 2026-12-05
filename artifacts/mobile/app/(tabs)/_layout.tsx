@@ -188,13 +188,13 @@ export default function TabLayout() {
     <View style={styles.root}>
       <AmbientBackdrop />
       <Tabs
-        detachInactiveScreens={false}
+        detachInactiveScreens
         tabBar={renderTabBar}
         screenOptions={{
           headerShown: false,
           sceneStyle: { backgroundColor: 'transparent' },
-          lazy: false,
-          freezeOnBlur: false,
+          lazy: true,
+          freezeOnBlur: true,
           animation: 'none',
         }}
       >

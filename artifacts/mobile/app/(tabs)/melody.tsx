@@ -12,6 +12,8 @@ import {
   View,
   type GestureResponderEvent,
   type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,6 +22,7 @@ import FloatingHearts from '@/components/FloatingHearts';
 import { GlassView } from '@/components/Glass';
 import TabScene, { useScreenFocused } from '@/components/TabScene';
 import AudioSeekBar from '@/components/audio/AudioSeekBar';
+import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
@@ -76,61 +79,65 @@ function VolumeControlRow({
   const effectivePercent = muted ? 0 : Math.round(volume * 100);
 
   return (
-    <View style={styles.volumeRow}>
-      <TouchableOpacity
-        onPress={onToggleMute}
-        style={styles.iconPillBtn}
-        activeOpacity={0.8}
-        accessibilityRole="button"
-        accessibilityLabel={muted ? 'Unmute audio' : 'Mute audio'}
-      >
-        <AppIcon name={muted || volume === 0 ? 'volume-x' : 'volume-2'} size={16} color="#FFB8DB" />
-      </TouchableOpacity>
+    <View style={styles.volumePanel}>
+      <View style={styles.volumeRow}>
+        <TouchableOpacity
+          onPress={onToggleMute}
+          style={styles.iconPillBtn}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel={muted ? 'Unmute audio' : 'Mute audio'}
+        >
+          <AppIcon name={muted || volume === 0 ? 'volume-x' : 'volume-2'} size={15} color="#FFB8DB" />
+        </TouchableOpacity>
 
-      <TouchableOpacity
-        onPress={() => onSetVolume(volume - 0.15)}
-        style={styles.stepVolBtn}
-        activeOpacity={0.8}
-        accessibilityRole="button"
-        accessibilityLabel="Decrease volume"
-      >
-        <Text style={styles.stepVolText}>-</Text>
-      </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => onSetVolume(volume - 0.15)}
+          style={styles.stepVolBtn}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Decrease volume"
+        >
+          <Text style={styles.stepVolText}>-</Text>
+        </TouchableOpacity>
 
-      <View
-        onLayout={handleLayout}
-        {...responder.panHandlers}
-        style={styles.volumeBarTouch}
-        accessible
-        accessibilityRole="adjustable"
-        accessibilityLabel="Volume"
-        accessibilityValue={{ min: 0, max: 100, now: effectivePercent }}
-      >
-        <View style={styles.volumeTrack}>
-          <View style={[styles.volumeFill, { width: `${effectivePercent}%` }]} />
-        </View>
-        {barWidth > 0 && (
+        <View
+          style={styles.volumeSliderWrap}
+          onLayout={handleLayout}
+          {...responder.panHandlers}
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityLabel="Music volume"
+        >
+          <View style={styles.volumeRail} />
+          <LinearGradient
+            colors={['#FF69B4', '#FF1493']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={[styles.volumeFill, { width: barWidth * (effectivePercent / 100) }]}
+          />
           <View
-            pointerEvents="none"
             style={[
-              styles.volumeThumb,
-              { left: Math.max(0, Math.min(barWidth - 10, (barWidth * effectivePercent) / 100 - 5)) },
+              styles.volumeKnob,
+              {
+                left: Math.min(Math.max(barWidth * (effectivePercent / 100) - 6, 0), Math.max(0, barWidth - 12)),
+              },
             ]}
           />
-        )}
+        </View>
+
+        <TouchableOpacity
+          onPress={() => onSetVolume(volume + 0.15)}
+          style={styles.stepVolBtn}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Increase volume"
+        >
+          <Text style={styles.stepVolText}>+</Text>
+        </TouchableOpacity>
+
+        <Text style={styles.volumePct}>{effectivePercent}%</Text>
       </View>
-
-      <TouchableOpacity
-        onPress={() => onSetVolume(volume + 0.15)}
-        style={styles.stepVolBtn}
-        activeOpacity={0.8}
-        accessibilityRole="button"
-        accessibilityLabel="Increase volume"
-      >
-        <Text style={styles.stepVolText}>+</Text>
-      </TouchableOpacity>
-
-      <Text style={styles.volumePctText}>{effectivePercent}%</Text>
     </View>
   );
 }
@@ -164,22 +171,36 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
   return (
     <TouchableOpacity
       onPress={() => onSelectPlay(track.id)}
-      activeOpacity={0.84}
+      activeOpacity={0.8}
       accessibilityRole="button"
       accessibilityLabel={`${track.title} by ${track.artist}, ${track.sectionLabel}`}
       style={styles.trackTouchable}
     >
       <GlassView
-        radius={18}
-        tintColor={isCurrent ? 'rgba(255, 20, 147, 0.19)' : 'rgba(255, 20, 147, 0.06)'}
+        radius={20}
+        tintColor={isCurrent ? 'rgba(255, 20, 147, 0.2)' : 'rgba(255, 20, 147, 0.06)'}
         style={[
           styles.trackCard,
           isCurrent && styles.trackCardActive,
           unavailable && styles.trackCardUnavailable,
         ]}
       >
-        <View style={styles.trackLeft}>
+        {isCurrent && (
+          <LinearGradient
+            colors={['rgba(255, 20, 147, 0.16)', 'rgba(192, 38, 211, 0.08)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        )}
+
+        <View style={[styles.trackLeft, isCurrent && styles.trackLeftActive]}>
           <Image source={artwork} style={styles.trackThumb} />
+          {isPlayingThis && (
+            <View style={styles.trackThumbOverlay}>
+              <MusicEqualizer active size="sm" color="#FFFFFF" />
+            </View>
+          )}
           <View style={styles.trackBadgeNum}>
             <Text style={styles.trackBadgeNumText}>{track.order}</Text>
           </View>
@@ -195,9 +216,14 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
                 <Text style={styles.homeOrigTagText}>HOME</Text>
               </View>
             )}
+            {isCurrent && !track.isOriginalHomeSong && (
+              <View style={styles.activeNowTag}>
+                <Text style={styles.activeNowTagText}>SELECTED</Text>
+              </View>
+            )}
           </View>
 
-          <Text numberOfLines={1} style={styles.trackArtist}>
+          <Text numberOfLines={2} style={styles.trackArtist}>
             {track.artist}
           </Text>
 
@@ -239,7 +265,20 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
             <AppIcon name="upload" size={14} color="#E6B2CE" />
           </TouchableOpacity>
 
-          <View style={[styles.rowPlayCircle, isPlayingThis && styles.rowPlayCircleActive]}>
+          <LinearGradient
+            colors={
+              unavailable
+                ? ['rgba(120, 48, 86, 0.65)', 'rgba(84, 30, 62, 0.65)']
+                : isPlayingThis
+                  ? ['#FF1493', '#C026D3']
+                  : isCurrent
+                    ? ['rgba(255, 20, 147, 0.55)', 'rgba(192, 38, 211, 0.55)']
+                    : ['rgba(255, 105, 180, 0.24)', 'rgba(255, 105, 180, 0.14)']
+            }
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.rowPlayCircle}
+          >
             {isLoadingThis ? (
               <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
@@ -249,7 +288,7 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
                 color="#FFFFFF"
               />
             )}
-          </View>
+          </LinearGradient>
         </View>
       </GlassView>
     </TouchableOpacity>
@@ -259,7 +298,9 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
 export default function AarusMelodyScreen() {
   const insets = useSafeAreaInsets();
   const isFocused = useScreenFocused();
-  const { tier, effectMultiplier } = useAdaptivePerformance();
+  const { tier, effectMultiplier, appForeground } = useAdaptivePerformance();
+  const scrollViewRef = useRef<ScrollView>(null);
+  const dockedShownRef = useRef(false);
   const {
     tracks,
     currentTrack,
@@ -292,6 +333,8 @@ export default function AarusMelodyScreen() {
   } = useMusicPlayer();
 
   const [showVaultManager, setShowVaultManager] = useState(false);
+  const [showVolumeDrawer, setShowVolumeDrawer] = useState(false);
+  const [showDockedPlayer, setShowDockedPlayer] = useState(false);
   const [busyTrackId, setBusyTrackId] = useState<TrackId | null>(null);
 
   const currentSource = trackSources[currentTrackId];
@@ -343,6 +386,18 @@ export default function AarusMelodyScreen() {
     [restoreBundledAudioForTrack],
   );
 
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const shouldShow = event.nativeEvent.contentOffset.y > 300;
+    if (shouldShow !== dockedShownRef.current) {
+      dockedShownRef.current = shouldShow;
+      setShowDockedPlayer(shouldShow);
+    }
+  }, []);
+
+  const scrollToPlayerHero = useCallback(() => {
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  }, []);
+
   const repeatLabel = useMemo(() => {
     if (repeatMode === 'one') return '1';
     if (repeatMode === 'all') return 'All';
@@ -350,313 +405,470 @@ export default function AarusMelodyScreen() {
   }, [repeatMode]);
 
   const statusPillText = useMemo(() => {
-    if (playbackStatus === 'missing') return 'Missing Audio File';
+    if (playbackStatus === 'missing') return 'Missing Audio';
     if (playbackStatus === 'error') return 'File Unplayable';
-    if (playbackStatus === 'loading') return 'Preparing Track…';
+    if (playbackStatus === 'loading') return 'Preparing…';
     if (playbackStatus === 'playing') return 'Playing Offline';
     if (playbackStatus === 'paused') return 'Paused';
-    if (currentCustomImport) return 'Private Sandbox Ready';
+    if (currentCustomImport) return 'Vault Ready';
     return 'Offline Ready';
   }, [currentCustomImport, playbackStatus]);
 
+  const effectivePercent = muted ? 0 : Math.round(volume * 100);
+
   // Subtle particles only when actively playing, screen focused, and device allows headroom
-  const heartCount = isFocused && isPlaying && tier !== 'low' ? Math.max(2, Math.round(3 * effectMultiplier)) : 0;
+  const heartCount =
+    isFocused && appForeground && isPlaying && tier !== 'low'
+      ? Math.max(2, Math.round(3 * effectMultiplier))
+      : 0;
 
   return (
     <TabScene>
       <View style={styles.root}>
         {heartCount > 0 && <FloatingHearts active count={heartCount} />}
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 14,
-            paddingBottom: insets.bottom + 110 + (Platform.OS === 'web' ? 34 : 0),
-          },
-        ]}
-      >
-        {/* Header */}
-        <View style={styles.headerBlock}>
-          <View style={styles.privacyRow}>
-            <View style={styles.privacyPill}>
-              <AppIcon name="shield" size={12} color="#FFD700" />
-              <Text style={styles.privacyPillText}>
-                {sandboxProtected ? 'OFFLINE PRIVATE SANDBOX' : 'OFFLINE ROMANTIC SOUNDTRACK'}
-              </Text>
-            </View>
-          </View>
-          <Text style={styles.screenTitle}>Aaru&apos;s Melody ❤️</Text>
-          <Text style={styles.screenSubtitle}>&quot;Every song reminds me of you ♡&quot;</Text>
-        </View>
-
-        {/* Now Playing Hero Showcase */}
-        <GlassView
-          radius={26}
-          floating
-          tintColor="rgba(255, 20, 147, 0.13)"
-          style={styles.heroCard}
+        <ScrollView
+          ref={scrollViewRef}
+          onScroll={handleScroll}
+          scrollEventThrottle={48}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 12,
+              paddingBottom:
+                insets.bottom + (showDockedPlayer ? 176 : 114) + (Platform.OS === 'web' ? 34 : 0),
+            },
+          ]}
         >
-          <LinearGradient
-            colors={['rgba(255, 20, 147, 0.14)', 'rgba(130, 30, 180, 0.08)', 'rgba(13, 0, 24, 0.35)']}
-            style={StyleSheet.absoluteFill}
-          />
-
-          <View style={styles.statusRow}>
-            <View style={[styles.sectionPill, { borderColor: `${currentTrack.accentColor}66` }]}>
-              <Text style={[styles.sectionPillText, { color: '#FFE8F4' }]}>
-                {currentTrack.sectionLabel}
-              </Text>
-            </View>
-            <View style={[styles.statusBadge, isCurrentUnavailable && styles.statusBadgeError]}>
-              <Text style={styles.statusBadgeText}>{statusPillText}</Text>
-            </View>
-          </View>
-
-          <View style={[styles.artworkFrame, isPlaying && styles.artworkFramePlaying]}>
-            <Image source={currentArtwork} style={styles.heroArtwork} />
-          </View>
-
-          <Text style={styles.heroTitle}>{currentTrack.title}</Text>
-          <Text style={styles.heroArtist}>{currentTrack.artist}</Text>
-          <Text style={styles.heroQuote}>{currentTrack.dedicatedNote}</Text>
-
-          {interruptionNotice && (
-            <View style={styles.noticeBanner}>
-              <AppIcon name="alert-circle" size={14} color="#FFD77A" />
-              <Text style={styles.noticeBannerText}>{interruptionNotice}</Text>
-            </View>
-          )}
-
-          {isCurrentUnavailable && (
-            <View style={styles.missingBanner}>
-              <Text style={styles.missingBannerTitle}>Authorized Audio File Needed</Text>
-              <Text style={styles.missingBannerText}>
-                {errorMessage ?? buildMissingAudioGuidance(currentTrack)}
-              </Text>
-              <TouchableOpacity
-                onPress={() => void handleImportForTrack(currentTrackId)}
-                disabled={busyTrackId === currentTrackId}
-                style={styles.supplyActionBtn}
-                activeOpacity={0.85}
-              >
-                {busyTrackId === currentTrackId ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <>
-                    <AppIcon name="upload" size={15} color="#FFFFFF" />
-                    <Text style={styles.supplyActionText}>Supply Authorized File</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Seek Bar + Timestamps */}
-          <AudioSeekBar
-            durationFallbackSec={currentSource?.durationSec ?? currentTrack.expectedDurationSec}
-            disabled={isCurrentUnavailable}
-            onSeek={seekTo}
-            accentColor={currentTrack.accentColor}
-          />
-
-          {/* Main Transport Controls */}
-          <View style={styles.transportRow}>
-            <TouchableOpacity
-              onPress={toggleShuffle}
-              style={[styles.secondaryCtrlBtn, shuffle && styles.ctrlBtnHighlighted]}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityState={{ selected: shuffle }}
-              accessibilityLabel={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
-            >
-              <AppIcon name="shuffle" size={18} color={shuffle ? '#FF7BC2' : '#CE9BB8'} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => void previous()}
-              style={styles.skipBtn}
-              activeOpacity={0.82}
-              accessibilityRole="button"
-              accessibilityLabel="Previous song"
-            >
-              <AppIcon name="skip-back" size={22} color="#FFE8F4" />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => void togglePlayPause()}
-              disabled={isLoading || isCurrentUnavailable}
-              activeOpacity={0.86}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: isLoading || isCurrentUnavailable, selected: isPlaying }}
-              accessibilityLabel={isPlaying ? `Pause ${currentTrack.title}` : `Play ${currentTrack.title}`}
-            >
-              <LinearGradient
-                colors={
-                  isCurrentUnavailable
-                    ? ['#4B324A', '#362138']
-                    : ['#FF1493', '#C026D3']
-                }
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.heroPlayBtn}
-              >
-                {isLoading ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <AppIcon name={isPlaying ? 'pause' : 'play'} size={26} color="#FFFFFF" />
-                )}
-              </LinearGradient>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => void next()}
-              style={styles.skipBtn}
-              activeOpacity={0.82}
-              accessibilityRole="button"
-              accessibilityLabel="Next song"
-            >
-              <AppIcon name="skip-forward" size={22} color="#FFE8F4" />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={cycleRepeatMode}
-              style={[
-                styles.secondaryCtrlBtn,
-                repeatMode !== 'off' && styles.ctrlBtnHighlighted,
-              ]}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel={`Repeat mode ${repeatMode}`}
-            >
-              <AppIcon
-                name="repeat"
-                size={18}
-                color={repeatMode !== 'off' ? '#FF7BC2' : '#CE9BB8'}
-              />
-              <Text
-                style={[
-                  styles.repeatTag,
-                  repeatMode !== 'off' && styles.repeatTagActive,
-                ]}
-              >
-                {repeatLabel}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Volume Control */}
-          <VolumeControlRow
-            volume={volume}
-            muted={muted}
-            onSetVolume={setVolume}
-            onToggleMute={toggleMute}
-          />
-
-          {/* Quick Options Row */}
-          <View style={styles.optionsRow}>
-            <TouchableOpacity
-              onPress={() => setBackgroundPlaybackEnabled(!backgroundPlaybackEnabled)}
-              style={[
-                styles.optionChip,
-                backgroundPlaybackEnabled && styles.optionChipActive,
-              ]}
-              activeOpacity={0.82}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: backgroundPlaybackEnabled }}
-            >
-              <AppIcon
-                name="disc"
-                size={13}
-                color={backgroundPlaybackEnabled ? '#FFE5F1' : '#BB88A8'}
-              />
-              <Text style={styles.optionChipText}>
-                Background Play: {backgroundPlaybackEnabled ? 'On' : 'Off'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setShowVaultManager((prev) => !prev)}
-              style={styles.optionChip}
-              activeOpacity={0.82}
-              accessibilityRole="button"
-            >
-              <AppIcon name="lock" size={13} color="#FFD700" />
-              <Text style={styles.optionChipText}>
-                {showVaultManager ? 'Hide Private Vault' : 'Audio Storage'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {showVaultManager && (
-            <View style={styles.vaultPanel}>
-              <Text style={styles.vaultPanelTitle}>Private Offline Storage Details</Text>
-              <Text style={styles.vaultPanelText}>
-                • Source: {currentCustomImport ? `Imported (${currentCustomImport.fileName})` : `Bundled (${currentTrack.bundledAudioFilename})`}
-                {'\n'}• Privacy: Protected inside app-private storage with `.nomedia` (excluded from public gallery/music scanners).
-                {'\n'}• Zero duplicates, zero external uploads, works 100% offline.
-              </Text>
-              <View style={styles.vaultBtnRow}>
-                <TouchableOpacity
-                  onPress={() => void handleImportForTrack(currentTrackId)}
-                  style={styles.vaultActionBtn}
-                  activeOpacity={0.84}
-                >
-                  <AppIcon name="upload" size={14} color="#FFFFFF" />
-                  <Text style={styles.vaultActionText}>Import Custom Audio</Text>
-                </TouchableOpacity>
-
-                {currentCustomImport && (
-                  <TouchableOpacity
-                    onPress={() => void handleRestoreBundled(currentTrackId)}
-                    style={styles.vaultRestoreBtn}
-                    activeOpacity={0.84}
-                  >
-                    <Text style={styles.vaultRestoreText}>Restore Default</Text>
-                  </TouchableOpacity>
-                )}
+          {/* Header */}
+          <View style={styles.headerBlock}>
+            <View style={styles.privacyRow}>
+              <View style={styles.privacyPill}>
+                <AppIcon name="shield" size={11} color="#FFD700" />
+                <Text style={styles.privacyPillText}>
+                  {sandboxProtected ? 'OFFLINE PRIVATE SANDBOX' : 'OFFLINE ROMANTIC SOUNDTRACK'}
+                </Text>
               </View>
             </View>
-          )}
-        </GlassView>
+            <Text style={styles.screenTitle}>Aaru&apos;s Melody ❤️</Text>
+            <Text style={styles.screenSubtitle}>&quot;Every song reminds me of you ♡&quot;</Text>
+          </View>
 
-        {/* Full Soundtrack Playlist */}
-        <View style={styles.playlistHeader}>
-          <Text style={styles.playlistHeading}>Your Birthday Soundtrack</Text>
-          <Text style={styles.playlistSubheading}>
-            {tracks.length} tracks · Every section holds its own melody
-          </Text>
-        </View>
+          {/* Now Playing Hero Showcase */}
+          <GlassView
+            radius={28}
+            floating
+            tintColor="rgba(255, 20, 147, 0.14)"
+            style={[styles.heroCard, isPlaying && styles.heroCardPlaying]}
+          >
+            <LinearGradient
+              colors={['rgba(48, 10, 48, 0.90)', 'rgba(22, 5, 32, 0.94)', 'rgba(13, 2, 22, 0.96)']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
 
-        <View style={styles.playlistStack}>
-          {tracks.map((track) => {
-            const src = trackSources[track.id];
-            const isCurrent = track.id === currentTrackId;
-            return (
-              <PlaylistTrackCard
-                key={track.id}
-                track={track}
-                isCurrent={isCurrent}
-                isPlayingThis={isCurrent && isPlaying}
-                isLoadingThis={isCurrent && isLoading}
-                isMissing={src ? src.availability === 'missing' : false}
-                isCorrupt={src ? src.availability === 'corrupt' || src.availability === 'unsupported' : false}
-                isImported={Boolean(importedTracks[track.id])}
-                importedName={importedTracks[track.id]?.fileName}
-                onSelectPlay={handleSelectOrToggleTrack}
-                onImportFile={handleImportForTrack}
+            <View style={styles.statusRow}>
+              <View style={[styles.sectionPill, { borderColor: `${currentTrack.accentColor}77` }]}>
+                <View style={[styles.sectionDot, { backgroundColor: currentTrack.accentColor }]} />
+                <Text style={styles.sectionPillText}>{currentTrack.sectionLabel}</Text>
+              </View>
+
+              <View style={[styles.statusBadge, isCurrentUnavailable && styles.statusBadgeError]}>
+                {isPlaying && (
+                  <MusicEqualizer active={isFocused && appForeground} size="sm" color="#FF8CCB" />
+                )}
+                <Text style={styles.statusBadgeText}>{statusPillText}</Text>
+              </View>
+            </View>
+
+            {/* Artwork Pedestal */}
+            <View style={styles.artworkStage}>
+              <View
+                style={[
+                  styles.artworkOuterGlow,
+                  { borderColor: isPlaying ? `${currentTrack.accentColor}99` : 'rgba(255, 165, 215, 0.28)' },
+                ]}
+              >
+                <View style={styles.artworkFrame}>
+                  <Image source={currentArtwork} style={styles.heroArtwork} />
+                  {isPlaying && (
+                    <View style={styles.artworkLivePill}>
+                      <MusicEqualizer active={isFocused && appForeground} size="sm" color="#FFFFFF" />
+                    </View>
+                  )}
+                </View>
+              </View>
+            </View>
+
+            <Text style={styles.heroTitle}>{currentTrack.title}</Text>
+            <Text style={styles.heroArtist} numberOfLines={2}>
+              {currentTrack.artist}
+            </Text>
+            <Text style={styles.heroQuote}>{currentTrack.dedicatedNote}</Text>
+
+            {interruptionNotice && (
+              <View style={styles.noticeBanner}>
+                <AppIcon name="alert-circle" size={14} color="#FFD77A" />
+                <Text style={styles.noticeBannerText}>{interruptionNotice}</Text>
+              </View>
+            )}
+
+            {isCurrentUnavailable && (
+              <View style={styles.missingBanner}>
+                <Text style={styles.missingBannerTitle}>Authorized Audio File Needed</Text>
+                <Text style={styles.missingBannerText}>
+                  {errorMessage ?? buildMissingAudioGuidance(currentTrack)}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => void handleImportForTrack(currentTrackId)}
+                  disabled={busyTrackId === currentTrackId}
+                  style={styles.supplyActionBtn}
+                  activeOpacity={0.85}
+                >
+                  {busyTrackId === currentTrackId ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <>
+                      <AppIcon name="upload" size={15} color="#FFFFFF" />
+                      <Text style={styles.supplyActionText}>Supply Authorized File</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Seek Bar + Timestamps */}
+            <AudioSeekBar
+              durationFallbackSec={currentSource?.durationSec ?? currentTrack.expectedDurationSec}
+              disabled={isCurrentUnavailable}
+              onSeek={seekTo}
+              accentColor={currentTrack.accentColor}
+            />
+
+            {/* Main 5-Button Transport Deck — Skip buttons always remain responsive */}
+            <View style={styles.transportRow}>
+              <TouchableOpacity
+                onPress={toggleShuffle}
+                style={[styles.secondaryCtrlBtn, shuffle && styles.ctrlBtnHighlighted]}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={{ selected: shuffle }}
+                accessibilityLabel={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
+              >
+                <AppIcon name="shuffle" size={17} color={shuffle ? '#FF7BC2' : '#CE9BB8'} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => void previous()}
+                style={styles.skipBtn}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Previous song"
+              >
+                <AppIcon name="skip-back" size={21} color="#FFE8F4" />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => void togglePlayPause()}
+                disabled={isCurrentUnavailable}
+                activeOpacity={0.86}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: isCurrentUnavailable, selected: isPlaying }}
+                accessibilityLabel={isPlaying ? `Pause ${currentTrack.title}` : `Play ${currentTrack.title}`}
+              >
+                <LinearGradient
+                  colors={
+                    isCurrentUnavailable ? ['#4B324A', '#362138'] : ['#FF1493', '#C026D3']
+                  }
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.heroPlayBtn}
+                >
+                  {isLoading ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <AppIcon name={isPlaying ? 'pause' : 'play'} size={25} color="#FFFFFF" />
+                  )}
+                </LinearGradient>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => void next()}
+                style={styles.skipBtn}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Next song"
+              >
+                <AppIcon name="skip-forward" size={21} color="#FFE8F4" />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={cycleRepeatMode}
+                style={[
+                  styles.secondaryCtrlBtn,
+                  repeatMode !== 'off' && styles.ctrlBtnHighlighted,
+                ]}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`Repeat mode ${repeatMode}`}
+              >
+                <AppIcon
+                  name="repeat"
+                  size={17}
+                  color={repeatMode !== 'off' ? '#FF7BC2' : '#CE9BB8'}
+                />
+                <Text
+                  style={[
+                    styles.repeatTag,
+                    repeatMode !== 'off' && styles.repeatTagActive,
+                  ]}
+                >
+                  {repeatLabel}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Compact Utility Strip */}
+            <View style={styles.optionsRow}>
+              <TouchableOpacity
+                onPress={() => setShowVolumeDrawer((prev) => !prev)}
+                style={[styles.optionChip, showVolumeDrawer && styles.optionChipActive]}
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                accessibilityLabel="Adjust audio volume"
+              >
+                <AppIcon
+                  name={muted || volume === 0 ? 'volume-x' : 'volume-2'}
+                  size={13}
+                  color="#FFB8DB"
+                />
+                <Text style={styles.optionChipText}>{effectivePercent}%</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setBackgroundPlaybackEnabled(!backgroundPlaybackEnabled)}
+                style={[
+                  styles.optionChip,
+                  backgroundPlaybackEnabled && styles.optionChipActive,
+                ]}
+                activeOpacity={0.82}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: backgroundPlaybackEnabled }}
+              >
+                <AppIcon
+                  name="disc"
+                  size={13}
+                  color={backgroundPlaybackEnabled ? '#FFE5F1' : '#BB88A8'}
+                />
+                <Text style={styles.optionChipText}>
+                  Bg Play: {backgroundPlaybackEnabled ? 'On' : 'Off'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setShowVaultManager((prev) => !prev)}
+                style={[styles.optionChip, showVaultManager && styles.optionChipActive]}
+                activeOpacity={0.82}
+                accessibilityRole="button"
+              >
+                <AppIcon name="lock" size={13} color="#FFD700" />
+                <Text style={styles.optionChipText}>
+                  {showVaultManager ? 'Hide Vault' : 'Audio Vault'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {showVolumeDrawer && (
+              <VolumeControlRow
+                volume={volume}
+                muted={muted}
+                onSetVolume={setVolume}
+                onToggleMute={toggleMute}
               />
-            );
-          })}
-        </View>
+            )}
 
-        {/* Emotional Footer */}
-        <GlassView radius={20} tintColor="rgba(255, 20, 147, 0.08)" style={styles.footerCard}>
-          <Text style={styles.footerQuote}>&quot;Our love, our memories, our forever.&quot;</Text>
-          <Text style={styles.footerSignature}>Made with endless love by Anup ❤️</Text>
-        </GlassView>
-      </ScrollView>
+            {showVaultManager && (
+              <View style={styles.vaultPanel}>
+                <Text style={styles.vaultPanelTitle}>Private Offline Storage Details</Text>
+                <Text style={styles.vaultPanelText}>
+                  • Source:{' '}
+                  {currentCustomImport
+                    ? `Imported (${currentCustomImport.fileName})`
+                    : `Bundled (${currentTrack.bundledAudioFilename})`}
+                  {'\n'}• Privacy: Protected inside app-private storage with `.nomedia` (excluded
+                  from public music scanners).
+                  {'\n'}• Zero duplicates, zero external uploads, works 100% offline.
+                </Text>
+                <View style={styles.vaultBtnRow}>
+                  <TouchableOpacity
+                    onPress={() => void handleImportForTrack(currentTrackId)}
+                    style={styles.vaultActionBtn}
+                    activeOpacity={0.84}
+                  >
+                    <AppIcon name="upload" size={14} color="#FFFFFF" />
+                    <Text style={styles.vaultActionText}>Import Custom Audio</Text>
+                  </TouchableOpacity>
+
+                  {currentCustomImport && (
+                    <TouchableOpacity
+                      onPress={() => void handleRestoreBundled(currentTrackId)}
+                      style={styles.vaultRestoreBtn}
+                      activeOpacity={0.84}
+                    >
+                      <Text style={styles.vaultRestoreText}>Restore Default</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+            )}
+          </GlassView>
+
+          {/* Full Soundtrack Playlist */}
+          <View style={styles.playlistHeader}>
+            <View>
+              <Text style={styles.playlistHeading}>Your Birthday Soundtrack</Text>
+              <Text style={styles.playlistSubheading}>
+                {tracks.length} songs · Tap any song to play immediately
+              </Text>
+            </View>
+            <View style={styles.queueCountPill}>
+              <Text style={styles.queueCountText}>
+                {currentTrack.order} / {tracks.length}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.playlistStack}>
+            {tracks.map((track) => {
+              const src = trackSources[track.id];
+              const isCurrent = track.id === currentTrackId;
+              return (
+                <PlaylistTrackCard
+                  key={track.id}
+                  track={track}
+                  isCurrent={isCurrent}
+                  isPlayingThis={isCurrent && isPlaying}
+                  isLoadingThis={isCurrent && isLoading}
+                  isMissing={src ? src.availability === 'missing' : false}
+                  isCorrupt={src ? src.availability === 'corrupt' || src.availability === 'unsupported' : false}
+                  isImported={Boolean(importedTracks[track.id])}
+                  importedName={importedTracks[track.id]?.fileName}
+                  onSelectPlay={handleSelectOrToggleTrack}
+                  onImportFile={handleImportForTrack}
+                />
+              );
+            })}
+          </View>
+
+          {/* Emotional Footer */}
+          <GlassView radius={22} tintColor="rgba(255, 20, 147, 0.09)" style={styles.footerCard}>
+            <Text style={styles.footerQuote}>&quot;Our love, our memories, our forever.&quot;</Text>
+            <Text style={styles.footerSignature}>Made with endless love by Anup ❤️</Text>
+          </GlassView>
+        </ScrollView>
+
+        {/* Docked Sticky Now Playing Mini-Bar when scrolled down the queue so controls never disappear */}
+        {showDockedPlayer && (
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.dockWrap,
+              { bottom: insets.bottom + 84 + (Platform.OS === 'web' ? 18 : 0) },
+            ]}
+          >
+            <GlassView
+              radius={20}
+              floating
+              tintColor="rgba(26, 6, 36, 0.92)"
+              style={styles.dockCard}
+            >
+              <LinearGradient
+                colors={['rgba(50, 10, 48, 0.94)', 'rgba(20, 4, 28, 0.97)']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+
+              <TouchableOpacity
+                onPress={scrollToPlayerHero}
+                activeOpacity={0.85}
+                style={styles.dockInfoPressable}
+                accessibilityRole="button"
+                accessibilityLabel={`Scroll to ${currentTrack.title} player`}
+              >
+                <Image source={currentArtwork} style={styles.dockArtwork} />
+                <View style={styles.dockTextCol}>
+                  <View style={styles.dockTitleRow}>
+                    <MusicEqualizer
+                      active={isFocused && appForeground && isPlaying}
+                      size="sm"
+                      color="#FF8CCB"
+                    />
+                    <Text numberOfLines={1} style={styles.dockTitle}>
+                      {currentTrack.title}
+                    </Text>
+                  </View>
+                  <Text numberOfLines={1} style={styles.dockSubtitle}>
+                    {isCurrentUnavailable ? 'Audio file missing' : currentTrack.artist}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
+              <View style={styles.dockControls}>
+                <TouchableOpacity
+                  onPress={() => void previous()}
+                  style={styles.dockStepBtn}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous song"
+                >
+                  <AppIcon name="skip-back" size={16} color="#FFE5F1" />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => void togglePlayPause()}
+                  disabled={isCurrentUnavailable}
+                  activeOpacity={0.84}
+                  accessibilityRole="button"
+                  accessibilityLabel={isPlaying ? 'Pause song' : 'Play song'}
+                >
+                  <LinearGradient
+                    colors={['#FF1493', '#C026D3']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.dockPlayBtn}
+                  >
+                    {isLoading ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <AppIcon name={isPlaying ? 'pause' : 'play'} size={16} color="#FFFFFF" />
+                    )}
+                  </LinearGradient>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => void next()}
+                  style={styles.dockStepBtn}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Next song"
+                >
+                  <AppIcon name="skip-forward" size={16} color="#FFE5F1" />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.dockHairlineWrap}>
+                <MiniProgressHairline
+                  durationFallbackSec={currentSource?.durationSec ?? currentTrack.expectedDurationSec}
+                  visible={!isCurrentUnavailable}
+                  accentColor={currentTrack.accentColor}
+                />
+              </View>
+            </GlassView>
+          </View>
+        )}
       </View>
     </TabScene>
   );
@@ -671,236 +883,302 @@ const styles = StyleSheet.create({
   },
   headerBlock: {
     alignItems: 'center',
-    marginBottom: 18,
+    marginBottom: 14,
   },
   privacyRow: {
-    marginBottom: 8,
+    marginBottom: 7,
   },
   privacyPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingVertical: 4.5,
     borderRadius: 16,
-    backgroundColor: 'rgba(255, 215, 0, 0.10)',
+    backgroundColor: 'rgba(255, 215, 0, 0.11)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 215, 0, 0.25)',
+    borderColor: 'rgba(255, 215, 0, 0.28)',
   },
   privacyPillText: {
     color: '#FFE599',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.4,
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.35,
   },
   screenTitle: {
     color: '#FFE5F1',
-    fontSize: 27,
+    fontSize: 26,
     fontWeight: '800',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
     textAlign: 'center',
   },
   screenSubtitle: {
     color: '#E5A3C7',
-    fontSize: 14,
+    fontSize: 13.5,
     fontStyle: 'italic',
-    marginTop: 4,
+    marginTop: 3,
     textAlign: 'center',
   },
   heroCard: {
     padding: 18,
     overflow: 'hidden',
-    alignItems: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255, 130, 200, 0.28)',
-    marginBottom: 24,
+    borderColor: 'rgba(255, 165, 215, 0.26)',
+  },
+  heroCardPlaying: {
+    borderColor: 'rgba(255, 105, 180, 0.62)',
   },
   statusRow: {
-    width: '100%',
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   sectionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 4.5,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 20, 147, 0.16)',
     borderWidth: 1,
-    flexShrink: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  sectionDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   sectionPillText: {
-    fontSize: 11,
+    color: '#FFE8F4',
+    fontSize: 10.5,
     fontWeight: '700',
+    letterSpacing: 0.4,
   },
   statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 4.5,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: 'rgba(255, 20, 147, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 140, 203, 0.34)',
   },
   statusBadgeError: {
-    backgroundColor: 'rgba(239, 68, 68, 0.24)',
+    backgroundColor: 'rgba(255, 70, 95, 0.22)',
+    borderColor: 'rgba(255, 120, 140, 0.42)',
   },
   statusBadgeText: {
-    color: '#FFD9EB',
+    color: '#FFE5F1',
     fontSize: 10.5,
     fontWeight: '700',
   },
-  artworkFrame: {
-    width: 176,
-    height: 176,
-    borderRadius: 24,
-    padding: 4,
-    backgroundColor: 'rgba(255, 105, 180, 0.14)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 180, 224, 0.35)',
-    marginBottom: 16,
+  artworkStage: {
+    alignItems: 'center',
+    marginBottom: 12,
   },
-  artworkFramePlaying: {
-    borderColor: '#FF69B4',
+  artworkOuterGlow: {
+    padding: 4,
+    borderRadius: 28,
+    borderWidth: 1.5,
+    backgroundColor: 'rgba(255, 20, 147, 0.08)',
+  },
+  artworkFrame: {
+    position: 'relative',
+    width: 158,
+    height: 158,
+    borderRadius: 24,
+    overflow: 'hidden',
+    backgroundColor: '#1B0726',
   },
   heroArtwork: {
     width: '100%',
     height: '100%',
-    borderRadius: 20,
+  },
+  artworkLivePill: {
+    position: 'absolute',
+    right: 10,
+    bottom: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: 'rgba(22, 4, 28, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 140, 203, 0.55)',
   },
   heroTitle: {
-    color: '#FFF0F7',
+    color: '#FFF2F8',
     fontSize: 22,
     fontWeight: '800',
     textAlign: 'center',
+    letterSpacing: 0.3,
   },
   heroArtist: {
-    color: '#EDAAC9',
-    fontSize: 13,
+    color: '#F5B8DC',
+    fontSize: 13.5,
     fontWeight: '600',
     textAlign: 'center',
-    marginTop: 4,
+    marginTop: 3,
+    lineHeight: 18,
   },
   heroQuote: {
-    color: '#CA8CAE',
+    color: '#CFA1BE',
     fontSize: 12.5,
     fontStyle: 'italic',
     textAlign: 'center',
-    marginTop: 6,
-    marginBottom: 12,
-    paddingHorizontal: 8,
+    marginTop: 5,
+    marginBottom: 14,
   },
   noticeBanner: {
-    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 12,
     paddingVertical: 8,
+    paddingHorizontal: 12,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 215, 0, 0.12)',
+    backgroundColor: 'rgba(255, 195, 75, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 215, 0, 0.25)',
-    marginBottom: 10,
+    borderColor: 'rgba(255, 215, 122, 0.32)',
+    marginBottom: 12,
   },
   noticeBannerText: {
-    color: '#FFE6A3',
-    fontSize: 12,
     flex: 1,
+    color: '#FFE9A8',
+    fontSize: 12,
+    fontWeight: '600',
   },
   missingBanner: {
-    width: '100%',
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    padding: 13,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 72, 118, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(248, 113, 113, 0.36)',
-    marginBottom: 10,
+    borderColor: 'rgba(255, 126, 162, 0.38)',
+    marginBottom: 14,
+    gap: 8,
   },
   missingBannerTitle: {
-    color: '#FFD4DA',
-    fontSize: 13,
-    fontWeight: '700',
-    marginBottom: 4,
+    color: '#FFE0EA',
+    fontSize: 13.5,
+    fontWeight: '800',
   },
   missingBannerText: {
-    color: '#FBCFE8',
+    color: '#FFBBD0',
     fontSize: 12,
     lineHeight: 17,
-    marginBottom: 10,
   },
   supplyActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    backgroundColor: '#FF1493',
-    paddingVertical: 9,
-    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 12,
+    backgroundColor: '#FF1493',
+    marginTop: 2,
   },
   supplyActionText: {
     color: '#FFFFFF',
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '700',
   },
   transportRow: {
-    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: 14,
-    paddingHorizontal: 4,
-  },
-  secondaryCtrlBtn: {
-    minWidth: 46,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    gap: 3,
     paddingHorizontal: 6,
   },
-  ctrlBtnHighlighted: {
-    backgroundColor: 'rgba(255, 20, 147, 0.18)',
+  secondaryCtrlBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 123, 194, 0.42)',
+    borderColor: 'rgba(255, 180, 220, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ctrlBtnHighlighted: {
+    backgroundColor: 'rgba(255, 20, 147, 0.22)',
+    borderColor: 'rgba(255, 123, 194, 0.48)',
   },
   repeatTag: {
-    color: '#CE9BB8',
-    fontSize: 10,
-    fontWeight: '700',
+    position: 'absolute',
+    bottom: 2,
+    right: 3,
+    color: '#BA8BA8',
+    fontSize: 8.5,
+    fontWeight: '800',
   },
   repeatTagActive: {
-    color: '#FF7BC2',
+    color: '#FF9CD0',
   },
   skipBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 180, 220, 0.24)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   heroPlayBtn: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 62,
+    height: 62,
+    borderRadius: 31,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  volumeRow: {
-    width: '100%',
+  optionsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
     marginTop: 16,
   },
-  iconPillBtn: {
-    width: 32,
-    height: 32,
+  optionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 180, 220, 0.20)',
+  },
+  optionChipActive: {
+    backgroundColor: 'rgba(255, 20, 147, 0.2)',
+    borderColor: 'rgba(255, 123, 194, 0.45)',
+  },
+  optionChipText: {
+    color: '#FFE5F1',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  volumePanel: {
+    marginTop: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
     borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 180, 220, 0.16)',
+  },
+  volumeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  iconPillBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -908,7 +1186,7 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: 'rgba(255, 105, 180, 0.14)',
+    backgroundColor: 'rgba(255, 105, 180, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -918,101 +1196,70 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: 18,
   },
-  volumeBarTouch: {
+  volumeSliderWrap: {
     flex: 1,
-    height: 26,
+    height: 28,
     justifyContent: 'center',
-    position: 'relative',
   },
-  volumeTrack: {
+  volumeRail: {
     height: 4,
-    borderRadius: 999,
+    borderRadius: 2,
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    overflow: 'hidden',
   },
   volumeFill: {
-    height: '100%',
-    backgroundColor: '#FF69B4',
-  },
-  volumeThumb: {
     position: 'absolute',
-    top: 8,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#FFF5FA',
+    left: 0,
+    height: 4,
+    borderRadius: 2,
   },
-  volumePctText: {
-    color: '#D8A2C0',
+  volumeKnob: {
+    position: 'absolute',
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 2,
+    borderColor: '#FF69B4',
+  },
+  volumePct: {
+    color: '#E6B2CE',
     fontSize: 11,
     fontWeight: '700',
-    width: 34,
+    minWidth: 34,
     textAlign: 'right',
-    fontVariant: ['tabular-nums'],
-  },
-  optionsRow: {
-    width: '100%',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    justifyContent: 'center',
-    marginTop: 14,
-  },
-  optionChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 180, 224, 0.18)',
-  },
-  optionChipActive: {
-    backgroundColor: 'rgba(255, 20, 147, 0.2)',
-    borderColor: 'rgba(255, 105, 180, 0.45)',
-  },
-  optionChipText: {
-    color: '#FFE5F1',
-    fontSize: 11.5,
-    fontWeight: '600',
   },
   vaultPanel: {
-    width: '100%',
-    marginTop: 14,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: 'rgba(13, 0, 24, 0.65)',
+    marginTop: 12,
+    padding: 13,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 180, 224, 0.22)',
+    borderColor: 'rgba(255, 215, 0, 0.24)',
   },
   vaultPanelTitle: {
-    color: '#FFD700',
+    color: '#FFE599',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
     marginBottom: 6,
   },
   vaultPanelText: {
-    color: '#DEB2CD',
+    color: '#E6B2CE',
     fontSize: 11.5,
     lineHeight: 17,
   },
   vaultBtnRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 10,
     marginTop: 10,
   },
   vaultActionBtn: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
     backgroundColor: '#FF1493',
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderRadius: 11,
   },
   vaultActionText: {
     color: '#FFFFFF',
@@ -1020,76 +1267,108 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   vaultRestoreBtn: {
-    paddingVertical: 9,
     paddingHorizontal: 12,
-    borderRadius: 11,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 180, 224, 0.35)',
+    borderColor: 'rgba(255, 255, 255, 0.22)',
     justifyContent: 'center',
   },
   vaultRestoreText: {
-    color: '#FFB8DB',
+    color: '#FFE5F1',
     fontSize: 12,
     fontWeight: '600',
   },
   playlistHeader: {
+    marginTop: 22,
     marginBottom: 12,
     paddingHorizontal: 2,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
   },
   playlistHeading: {
     color: '#FFE5F1',
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '800',
   },
   playlistSubheading: {
-    color: '#CA8CAE',
+    color: '#CFA1BE',
     fontSize: 12,
     marginTop: 2,
   },
+  queueCountPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 20, 147, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 140, 203, 0.3)',
+  },
+  queueCountText: {
+    color: '#FF9BD1',
+    fontSize: 11,
+    fontWeight: '800',
+  },
   playlistStack: {
     gap: 10,
-    marginBottom: 22,
   },
   trackTouchable: {
-    borderRadius: 18,
+    width: '100%',
   },
   trackCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 11,
-    gap: 11,
+    padding: 12,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 165, 215, 0.18)',
+    overflow: 'hidden',
   },
   trackCardActive: {
-    borderWidth: 1,
-    borderColor: 'rgba(255, 105, 180, 0.58)',
+    borderColor: 'rgba(255, 105, 180, 0.72)',
   },
   trackCardUnavailable: {
-    borderWidth: 1,
-    borderColor: 'rgba(248, 113, 113, 0.35)',
+    borderColor: 'rgba(255, 110, 140, 0.42)',
   },
   trackLeft: {
     position: 'relative',
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 180, 222, 0.28)',
+  },
+  trackLeftActive: {
+    borderColor: 'rgba(255, 105, 180, 0.85)',
   },
   trackThumb: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
+    width: '100%',
+    height: '100%',
+  },
+  trackThumbOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(18, 2, 24, 0.48)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   trackBadgeNum: {
     position: 'absolute',
-    top: -4,
-    left: -4,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: '#1A0030',
+    left: 4,
+    top: 4,
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    backgroundColor: 'rgba(13, 0, 24, 0.78)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 160, 212, 0.5)',
+    borderColor: 'rgba(255, 180, 220, 0.4)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   trackBadgeNumText: {
-    color: '#FFD700',
+    color: '#FFE5F1',
     fontSize: 9.5,
     fontWeight: '800',
   },
@@ -1103,30 +1382,46 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   trackTitle: {
-    color: '#FFE5F1',
-    fontSize: 14.5,
+    color: '#FFF0F7',
+    fontSize: 15,
     fontWeight: '700',
     flexShrink: 1,
   },
   trackTitleActive: {
-    color: '#FFA6CA',
+    color: '#FFA8D7',
   },
   homeOrigTag: {
     paddingHorizontal: 6,
     paddingVertical: 1.5,
-    borderRadius: 6,
+    borderRadius: 7,
     backgroundColor: 'rgba(255, 215, 0, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 215, 0, 0.36)',
   },
   homeOrigTagText: {
-    color: '#FFD700',
-    fontSize: 9,
+    color: '#FFE58F',
+    fontSize: 8.5,
     fontWeight: '800',
     letterSpacing: 0.6,
   },
+  activeNowTag: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 7,
+    backgroundColor: 'rgba(255, 20, 147, 0.26)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 140, 203, 0.48)',
+  },
+  activeNowTagText: {
+    color: '#FFE5F1',
+    fontSize: 8,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
   trackArtist: {
-    color: '#C995B2',
-    fontSize: 11.5,
-    marginTop: 1,
+    color: '#E3B4CF',
+    fontSize: 12,
+    marginTop: 1.5,
   },
   trackMetaRow: {
     flexDirection: 'row',
@@ -1135,43 +1430,47 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
   sectionChip: {
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.07)',
-    maxWidth: '72%',
+    borderRadius: 9,
+    backgroundColor: 'rgba(255, 105, 180, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 140, 203, 0.25)',
+    flexShrink: 1,
   },
   sectionChipText: {
-    color: '#F3B8D8',
+    color: '#FFB8DB',
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   trackDurationText: {
-    color: '#AA7896',
+    color: '#B884A3',
     fontSize: 10.5,
     fontWeight: '600',
-    fontVariant: ['tabular-nums'],
   },
   missingRowNote: {
-    color: '#FCA5A5',
+    color: '#FF9FB8',
     fontSize: 10.5,
     marginTop: 4,
+    lineHeight: 14,
   },
   importedRowNote: {
-    color: '#FCD34D',
+    color: '#FFE599',
     fontSize: 10.5,
-    marginTop: 4,
+    marginTop: 3,
   },
   trackRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 8,
   },
   smallImportBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 180, 220, 0.20)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1179,30 +1478,105 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(255, 20, 147, 0.85)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rowPlayCircleActive: {
-    backgroundColor: '#C026D3',
-  },
   footerCard: {
-    padding: 18,
+    marginTop: 22,
+    paddingVertical: 20,
+    paddingHorizontal: 18,
     alignItems: 'center',
-    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 165, 215, 0.20)',
   },
   footerQuote: {
     color: '#FFE5F1',
-    fontSize: 14,
+    fontSize: 14.5,
     fontStyle: 'italic',
     fontWeight: '600',
     textAlign: 'center',
   },
   footerSignature: {
-    color: '#FF78B8',
-    fontSize: 13,
-    fontWeight: '700',
+    color: '#FFB3D9',
+    fontSize: 13.5,
+    fontWeight: '800',
     marginTop: 6,
     textAlign: 'center',
+  },
+  dockWrap: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    zIndex: 30,
+  },
+  dockCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 9,
+    paddingHorizontal: 11,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 120, 195, 0.45)',
+    overflow: 'hidden',
+  },
+  dockInfoPressable: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dockArtwork: {
+    width: 40,
+    height: 40,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 180, 222, 0.36)',
+  },
+  dockTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  dockTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dockTitle: {
+    color: '#FFF2F8',
+    fontSize: 13.5,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  dockSubtitle: {
+    color: '#CFA1BE',
+    fontSize: 11,
+    marginTop: 1,
+  },
+  dockControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dockStepBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dockPlayBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dockHairlineWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
 });

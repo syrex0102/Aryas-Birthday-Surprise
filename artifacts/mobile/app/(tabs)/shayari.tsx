@@ -60,57 +60,33 @@ const ShayariCard = React.memo(function ShayariCard({
     onPress(item);
   }, [item, onPress]);
 
-  const scale = useRef(new Animated.Value(1)).current;
-
-  const onPressIn = useCallback(() => {
-    Animated.spring(scale, {
-      toValue: 0.95,
-      friction: 5,
-      tension: 250,
-      useNativeDriver: true,
-    }).start();
-  }, [scale]);
-
-  const onPressOut = useCallback(() => {
-    Animated.spring(scale, {
-      toValue: 1,
-      friction: 3.5,
-      tension: 180,
-      useNativeDriver: true,
-    }).start();
-  }, [scale]);
-
   return (
     <Pressable
       onPress={handlePress}
-      onPressIn={onPressIn}
-      onPressOut={onPressOut}
-      style={styles.card}
+      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
     >
-      <Animated.View style={[{ flex: 1 }, { transform: [{ scale }] }]}>
-        <GlassGradient colors={colors} style={styles.cardInner}>
-          <View style={styles.cardHeader}>
-            <Text style={styles.cardNum}>#{item.id}</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <View style={styles.categoryBadge}>
-                <Text style={styles.categoryText}>{item.category}</Text>
-              </View>
-              <LikeButton kind="shayari" id={item.id} title={item.title} iconSize={14} buttonStyle={styles.cardBookmark} />
-              <BookmarkButton
-                kind="shayari"
-                id={item.id}
-                title={item.title}
-                iconSize={14}
-                buttonStyle={styles.cardBookmark}
-              />
+      <GlassGradient colors={colors} style={styles.cardInner}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardNum}>#{item.id}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={styles.categoryBadge}>
+              <Text style={styles.categoryText}>{item.category}</Text>
             </View>
+            <LikeButton kind="shayari" id={item.id} title={item.title} iconSize={14} buttonStyle={styles.cardBookmark} />
+            <BookmarkButton
+              kind="shayari"
+              id={item.id}
+              title={item.title}
+              iconSize={14}
+              buttonStyle={styles.cardBookmark}
+            />
           </View>
-          <Text style={styles.cardTitle}>{item.title}</Text>
-          <Text style={styles.cardLine} numberOfLines={1}>{item.lines[0]}</Text>
-          <Text style={styles.cardLine} numberOfLines={1}>{item.lines[1]}</Text>
-          <Text style={styles.tapHint}>Tap to read full shayari →</Text>
-        </GlassGradient>
-      </Animated.View>
+        </View>
+        <Text style={styles.cardTitle}>{item.title}</Text>
+        <Text style={styles.cardLine} numberOfLines={1}>{item.lines[0]}</Text>
+        <Text style={styles.cardLine} numberOfLines={1}>{item.lines[1]}</Text>
+        <Text style={styles.tapHint}>Tap to read full shayari →</Text>
+      </GlassGradient>
     </Pressable>
   );
 });
@@ -456,6 +432,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.2)',
+  },
+  cardPressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.975 }],
   },
   cardInner: {
     padding: 16,

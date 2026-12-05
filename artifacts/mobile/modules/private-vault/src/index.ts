@@ -26,6 +26,7 @@ export interface PrivateVaultNativeModule {
   hasProvisionedKey(): Promise<boolean>;
   hasPendingIdentity(): Promise<boolean>;
   hasActivePairingSession(): Promise<boolean>;
+  getPrimaryVerifier(): Promise<string | null>;
   initializePrimaryVault(vaultId: string, contentKeyBase64: string): Promise<DeviceIdentity>;
   createPairingIdentity(): Promise<DeviceIdentity>;
   getDeviceIdentity(): Promise<DeviceIdentity>;
@@ -62,6 +63,7 @@ const unavailable: PrivateVaultNativeModule = {
   hasProvisionedKey: async () => false,
   hasPendingIdentity: async () => false,
   hasActivePairingSession: async () => false,
+  getPrimaryVerifier: async () => null,
   initializePrimaryVault: async () => {
     throw new Error('The Android private-vault module is unavailable.');
   },
