@@ -125,7 +125,7 @@ export default function AudioSeekBar({
         <View style={[styles.track, compact && styles.compactTrack]}>
           <View style={[styles.fillWrap, { width: `${Math.round(progressRatio * 1000) / 10}%` }]}>
             <LinearGradient
-              colors={[accentColor, '#FF1493']}
+              colors={[accentColor, '#FF68BE', '#FFD6EB']}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
               style={StyleSheet.absoluteFill}
@@ -136,11 +136,13 @@ export default function AudioSeekBar({
           <View
             pointerEvents="none"
             style={[
-              styles.thumb,
+              styles.thumbHalo,
               dragRatio !== null && styles.thumbActive,
-              { left: thumbLeft, borderColor: accentColor },
+              { left: thumbLeft },
             ]}
-          />
+          >
+            <View style={[styles.thumb, { borderColor: accentColor }]} />
+          </View>
         )}
       </View>
 
@@ -173,13 +175,15 @@ const styles = StyleSheet.create({
     height: 20,
   },
   track: {
-    height: 5,
+    height: 6,
     borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    backgroundColor: 'rgba(255, 224, 242, 0.16)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     overflow: 'hidden',
   },
   compactTrack: {
-    height: 4,
+    height: 4.5,
   },
   disabledTrack: {
     backgroundColor: 'rgba(255, 105, 180, 0.14)',
@@ -190,17 +194,25 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     overflow: 'hidden',
   },
-  thumb: {
+  thumbHalo: {
     position: 'absolute',
-    top: 8,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    top: 5,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 140, 203, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  thumb: {
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
     backgroundColor: '#FFF5FA',
     borderWidth: 2,
   },
   thumbActive: {
-    transform: [{ scale: 1.2 }],
+    transform: [{ scale: 1.22 }],
   },
   timeRow: {
     flexDirection: 'row',
@@ -208,7 +220,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   timeText: {
-    color: '#D8A2C0',
+    color: '#F4BCDB',
     fontSize: 11.5,
     fontVariant: ['tabular-nums'],
     fontWeight: '600',

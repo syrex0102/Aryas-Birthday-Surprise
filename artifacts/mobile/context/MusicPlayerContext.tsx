@@ -17,6 +17,7 @@ import {
 import {
   clearPendingBackgroundResume,
   registerBackgroundMusic,
+  stopForegroundAudio,
 } from '@/context/AudioCoordinator';
 import { PlaybackProgressStore } from '@/context/PlaybackProgressStore';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system';
@@ -445,6 +446,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
 
       if (autoplay) {
         clearPendingBackgroundResume();
+        stopForegroundAudio();
       }
 
       const customRecord = stateRef.current.importedTracks[trackId];
@@ -787,6 +789,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       },
       resume: () => {
         if (!stateRef.current.unlocked) return;
+        stopForegroundAudio();
         const player = playerRef.current;
         if (player && player.isLoaded) {
           intentToPlayRef.current = true;

@@ -5,8 +5,29 @@ type BackgroundMusicControls = {
 };
 
 let backgroundControls: BackgroundMusicControls | null = null;
+let foregroundStopper: (() => void) | null = null;
 let resumeBackgroundAfterForegroundAudio = false;
 const activeForegroundTokens = new Set<symbol>();
+
+/**
+ * Registers the active foreground cue stopper (such as CakeAnimation piano) so starting
+ * any music track stops the foreground cue cleanly with zero overlapping audio.
+ */
+export function registerForegroundAudioStopper(stop: () => void): () => void {
+  foregroundStopper = stop;
+  return () => {
+    if (foregroundStopper === stop) {
+      foregroundStopper = null;
+    }
+  };
+}
+
+/** Stops any playing foreground cue and cancels automatic background resume. */
+export function stopForegroundAudio(): void {
+  resumeBackgroundAfterForegroundAudio = false;
+  activeForegroundTokens.clear();
+  foregroundStopper?.();
+}
 
 /**
  * Registers the persistent background song player so foreground celebration cues

@@ -113,11 +113,11 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
     const borderColor = interpolateColor(
       edgeGlow.value,
       [0, 0.5, 1],
-      ['rgba(255, 92, 168, 0.72)', 'rgba(216, 140, 255, 0.88)', 'rgba(255, 92, 168, 0.72)'],
+      ['rgba(255, 120, 190, 0.78)', 'rgba(255, 215, 140, 0.85)', 'rgba(255, 120, 190, 0.78)'],
     );
     return {
       borderColor,
-      opacity: 0.75 + edgeGlow.value * 0.25,
+      opacity: 0.78 + edgeGlow.value * 0.22,
     };
   });
 
@@ -194,22 +194,23 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
   return (
     <View style={[styles.playerShell, isPlaying && styles.playerShellActive]}>
       <GlassView
-        radius={24}
+        radius={26}
         floating
-        tintColor="rgba(255, 20, 147, 0.13)"
+        tintColor="rgba(255, 20, 147, 0.14)"
         style={styles.sanctuaryCard}
       >
         <LinearGradient
-          colors={['rgba(44, 10, 44, 0.86)', 'rgba(24, 5, 32, 0.92)', 'rgba(14, 3, 22, 0.95)']}
+          colors={['rgba(116, 24, 96, 0.72)', 'rgba(48, 10, 62, 0.88)', 'rgba(20, 4, 32, 0.95)']}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
         />
+        <View pointerEvents="none" style={styles.topCrystalHighlight} />
 
         {/* Card Header Bar */}
         <View style={styles.headerBar}>
           <View style={styles.eyebrowGroup}>
-            <MusicEqualizer active={active && appForeground && isPlaying} size="sm" color="#FF8CCB" />
+            <MusicEqualizer active={active && appForeground && isPlaying} size="sm" color="#FFB6DE" />
             <Text style={styles.headerEyebrow}>HOME SOUNDTRACK</Text>
           </View>
 
@@ -220,21 +221,24 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
             accessibilityRole="button"
             accessibilityLabel="Open Aaru's Melody full music player"
           >
-            <AppIcon name="music" size={12} color="#FFD700" />
+            <AppIcon name="music" size={12} color="#FFE58F" />
             <Text style={styles.melodyChipText}>Aaru&apos;s Melody</Text>
-            <AppIcon name="chevron-right" size={13} color="#FFB8DB" />
+            <AppIcon name="chevron-right" size={13} color="#FFD0E9" />
           </TouchableOpacity>
         </View>
 
         {/* Preserved Original Home Song — Sab Tere ❤️ */}
         <View style={styles.featuredRow}>
-          <View style={[styles.discHalo, isSabTerePlaying && styles.discHaloActive]}>
-            <Animated.View style={[styles.disc, { transform: [{ rotate }] }]}>
-              <Image
-                source={BUNDLED_SOUNDTRACK_ASSETS[HOME_SONG.id].artworkAsset}
-                style={styles.artworkThumb}
-              />
-            </Animated.View>
+          <View style={[styles.discOuterAura, isSabTerePlaying && styles.discOuterAuraActive]}>
+            <View style={[styles.discHalo, isSabTerePlaying && styles.discHaloActive]}>
+              <Animated.View style={[styles.disc, { transform: [{ rotate }] }]}>
+                <Image
+                  source={BUNDLED_SOUNDTRACK_ASSETS[HOME_SONG.id].artworkAsset}
+                  style={styles.artworkThumb}
+                />
+                <View style={styles.discCenterPin} />
+              </Animated.View>
+            </View>
           </View>
 
           <View style={styles.info}>
@@ -279,8 +283,8 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
             <LinearGradient
               colors={
                 sabTereMissingOrError
-                  ? ['rgba(255, 86, 150, 0.72)', 'rgba(180, 48, 108, 0.72)']
-                  : ['#FF1493', '#C026D3']
+                  ? ['rgba(255, 86, 150, 0.78)', 'rgba(180, 48, 108, 0.78)']
+                  : ['#FF2D95', '#C026D3']
               }
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
@@ -291,7 +295,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
               ) : (
                 <AppIcon
                   name={sabTereMissingOrError ? 'upload' : isSabTerePlaying ? 'pause' : 'play'}
-                  size={19}
+                  size={20}
                   color="#FFFFFF"
                 />
               )}
@@ -393,7 +397,16 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
             </Text>
           </View>
 
-          <View style={[styles.extraActionPill, isExtraPlaying && styles.extraActionPillActive]}>
+          <LinearGradient
+            colors={
+              isExtraPlaying
+                ? ['#C026D3', '#7E22CE']
+                : ['rgba(255, 20, 147, 0.36)', 'rgba(192, 38, 211, 0.28)']
+            }
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[styles.extraActionPill, isExtraPlaying && styles.extraActionPillActive]}
+          >
             {(isExtraSelected && isLoading) || importingExtra ? (
               <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
@@ -408,7 +421,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
                 </Text>
               </>
             )}
-          </View>
+          </LinearGradient>
         </TouchableOpacity>
       </GlassView>
 
@@ -422,40 +435,48 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
 const styles = StyleSheet.create({
   playerShell: {
     position: 'relative',
-    borderRadius: 25,
+    borderRadius: 27,
     borderWidth: 1,
-    borderColor: 'rgba(255, 165, 215, 0.22)',
+    borderColor: 'rgba(255, 180, 224, 0.34)',
   },
   playerShellActive: {
-    borderColor: 'rgba(216, 130, 255, 0.72)',
+    borderColor: 'rgba(255, 130, 200, 0.78)',
     ...(Platform.OS === 'web'
       ? {
-          boxShadow: '0 0 16px rgba(180, 104, 255, 0.55), 0 0 28px rgba(255, 20, 147, 0.24)',
+          boxShadow: '0 0 18px rgba(255, 63, 164, 0.45), 0 0 32px rgba(180, 104, 255, 0.28)',
         }
       : Platform.OS === 'ios'
         ? {
-            shadowColor: '#B468FF',
+            shadowColor: '#FF69B4',
             shadowOffset: { width: 0, height: 0 },
             shadowOpacity: 0.42,
-            shadowRadius: 10,
+            shadowRadius: 12,
           }
         : {}),
   },
   sanctuaryCard: {
-    paddingVertical: 14,
+    paddingVertical: 15,
     paddingHorizontal: 15,
     overflow: 'hidden',
   },
+  topCrystalHighlight: {
+    position: 'absolute',
+    top: 0,
+    left: 24,
+    right: 24,
+    height: 1,
+    backgroundColor: 'rgba(255, 232, 246, 0.45)',
+  },
   glowFrame: {
     ...(StyleSheet.absoluteFillObject as ViewStyle),
-    borderRadius: 25,
+    borderRadius: 27,
     borderWidth: 1.5,
   },
   headerBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 13,
   },
   eyebrowGroup: {
     flexDirection: 'row',
@@ -472,15 +493,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 20, 147, 0.16)',
+    paddingHorizontal: 11,
+    paddingVertical: 5.5,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 20, 147, 0.22)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 140, 203, 0.34)',
+    borderColor: 'rgba(255, 180, 222, 0.42)',
   },
   melodyChipText: {
-    color: '#FFE8F4',
+    color: '#FFF0F8',
     fontSize: 11,
     fontWeight: '700',
   },
@@ -489,25 +510,44 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 13,
   },
-  discHalo: {
+  discOuterAura: {
     padding: 3,
+    borderRadius: 37,
+    backgroundColor: 'rgba(255, 105, 180, 0.14)',
+  },
+  discOuterAuraActive: {
+    backgroundColor: 'rgba(255, 20, 147, 0.26)',
+  },
+  discHalo: {
+    padding: 2.5,
     borderRadius: 34,
     borderWidth: 1.5,
-    borderColor: 'rgba(255, 160, 212, 0.32)',
-    backgroundColor: 'rgba(255, 20, 147, 0.08)',
+    borderColor: 'rgba(255, 200, 232, 0.46)',
+    backgroundColor: 'rgba(24, 4, 34, 0.65)',
   },
   discHaloActive: {
-    borderColor: 'rgba(255, 105, 180, 0.88)',
+    borderColor: 'rgba(255, 215, 0, 0.85)',
   },
   disc: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
     overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   artworkThumb: {
     width: '100%',
     height: '100%',
+  },
+  discCenterPin: {
+    position: 'absolute',
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(255, 238, 248, 0.92)',
+    borderWidth: 2,
+    borderColor: 'rgba(255, 20, 147, 0.72)',
   },
   info: {
     flex: 1,
@@ -519,8 +559,8 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   title: {
-    color: '#FFF2F8',
-    fontSize: 18,
+    color: '#FFF5FA',
+    fontSize: 18.5,
     fontWeight: '800',
     letterSpacing: 0.2,
   },
@@ -528,38 +568,40 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2.5,
     borderRadius: 9,
-    backgroundColor: 'rgba(255, 215, 0, 0.15)',
+    backgroundColor: 'rgba(255, 215, 0, 0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 215, 0, 0.36)',
+    borderColor: 'rgba(255, 215, 0, 0.42)',
   },
   homeTagText: {
-    color: '#FFE680',
+    color: '#FFE885',
     fontSize: 8.5,
     fontWeight: '800',
     letterSpacing: 0.9,
   },
   artistLine: {
-    color: '#F4B6D7',
+    color: '#F7C2DF',
     fontSize: 12,
     lineHeight: 16,
     marginTop: 2,
   },
   statusLine: {
-    color: '#C78BB0',
+    color: '#DBA6C5',
     fontSize: 11,
     marginTop: 3,
   },
   statusLineActive: {
-    color: '#FF9BD1',
-    fontWeight: '600',
+    color: '#FFADE0',
+    fontWeight: '700',
   },
   errorText: {
     color: '#FF99B0',
   },
   playBtn: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 220, 240, 0.45)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -573,28 +615,28 @@ const styles = StyleSheet.create({
     gap: 9,
     paddingVertical: 8,
     paddingHorizontal: 10,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 20, 147, 0.10)',
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 20, 147, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 140, 203, 0.24)',
+    borderColor: 'rgba(255, 180, 222, 0.30)',
   },
   nowPlayingThumb: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 9,
   },
   nowPlayingInfo: {
     flex: 1,
     minWidth: 0,
   },
   nowPlayingLabel: {
-    color: '#FFB3D9',
+    color: '#FFB8DF',
     fontSize: 8.5,
     fontWeight: '800',
     letterSpacing: 0.9,
   },
   nowPlayingTitle: {
-    color: '#FFF0F7',
+    color: '#FFF2F8',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -607,7 +649,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -616,32 +658,32 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: 1,
-    backgroundColor: 'rgba(255, 165, 215, 0.14)',
+    backgroundColor: 'rgba(255, 195, 230, 0.18)',
     marginVertical: 12,
   },
   extraRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingVertical: 8,
+    paddingVertical: 9,
     paddingHorizontal: 10,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderRadius: 17,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 160, 212, 0.18)',
+    borderColor: 'rgba(255, 180, 222, 0.24)',
   },
   extraRowActive: {
-    backgroundColor: 'rgba(255, 20, 147, 0.14)',
-    borderColor: 'rgba(255, 105, 180, 0.48)',
+    backgroundColor: 'rgba(255, 20, 147, 0.18)',
+    borderColor: 'rgba(255, 140, 203, 0.56)',
   },
   extraArtworkWrap: {
     position: 'relative',
-    width: 38,
-    height: 38,
-    borderRadius: 11,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 180, 222, 0.3)',
+    borderColor: 'rgba(255, 200, 232, 0.42)',
   },
   extraArtwork: {
     width: '100%',
@@ -649,7 +691,7 @@ const styles = StyleSheet.create({
   },
   extraEqOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(18, 2, 24, 0.45)',
+    backgroundColor: 'rgba(18, 2, 24, 0.42)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -669,34 +711,32 @@ const styles = StyleSheet.create({
     letterSpacing: 1.0,
   },
   extraNowTag: {
-    color: '#FF8CCB',
+    color: '#FF9BD1',
     fontSize: 9.5,
     fontWeight: '700',
   },
   extraTitle: {
-    color: '#FFF0F7',
-    fontSize: 13.5,
+    color: '#FFF2F8',
+    fontSize: 14,
     fontWeight: '700',
     marginTop: 1,
   },
   extraArtist: {
-    color: '#CFA1BE',
+    color: '#DFB0CB',
     fontSize: 11,
   },
   extraActionPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255, 20, 147, 0.28)',
+    paddingHorizontal: 12,
+    paddingVertical: 7.5,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(255, 140, 203, 0.4)',
+    borderColor: 'rgba(255, 180, 222, 0.42)',
   },
   extraActionPillActive: {
-    backgroundColor: '#C026D3',
-    borderColor: 'rgba(245, 208, 254, 0.55)',
+    borderColor: 'rgba(245, 208, 254, 0.62)',
   },
   extraActionText: {
     color: '#FFFFFF',

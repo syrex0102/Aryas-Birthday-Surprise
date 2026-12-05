@@ -1,4 +1,4 @@
-import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type AccessibilityActionEvent } from 'react-native';
 import { Tabs } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -19,10 +19,10 @@ import Animated, {
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 type TabBarIconRenderer = NonNullable<TabBarProps['descriptors'][string]['options']['tabBarIcon']>;
 
-const ACTIVE_COLOR = '#FFA6CA';
+const ACTIVE_COLOR = '#FFB6D9';
 const INACTIVE_COLOR = '#CEBBD4';
 const TAB_ROW_INSET = 4;
-const PILL_TIMING = { duration: 105, easing: Easing.out(Easing.cubic) };
+const PILL_TIMING = { duration: 60, easing: Easing.out(Easing.cubic) };
 const HAPTIC_COOLDOWN_MS = 35;
 
 const BottomTabItem = React.memo(
@@ -134,15 +134,13 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
   const dragStartIndex = useSharedValue(state.index);
   const lastHapticIndex = useSharedValue(state.index);
   const tabWidth = useSharedValue(0);
+  const isDragging = useSharedValue(false);
 
   const stateRef = useRef(state);
   const navigationRef = useRef(navigation);
   stateRef.current = state;
   navigationRef.current = navigation;
 
-  const pendingTargetRef = useRef<number | null>(null);
-  const pendingClearTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scheduledNavRef = useRef<number | null>(null);
   const lastHapticAt = useRef(0);
 
   const triggerTabHaptic = useCallback(() => {
@@ -158,28 +156,11 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
   }));
 
   useEffect(() => {
-    if (pendingTargetRef.current !== null) {
-      if (pendingTargetRef.current === state.index) {
-        pendingTargetRef.current = null;
-        if (pendingClearTimer.current) {
-          clearTimeout(pendingClearTimer.current);
-          pendingClearTimer.current = null;
-        }
-        setVisualIndex(state.index);
-      }
-      return;
-    }
     setVisualIndex(state.index);
-    activeIndex.value = withTiming(state.index, PILL_TIMING);
-  }, [activeIndex, state.index]);
-
-  useEffect(
-    () => () => {
-      if (pendingClearTimer.current) clearTimeout(pendingClearTimer.current);
-      if (scheduledNavRef.current !== null) cancelAnimationFrame(scheduledNavRef.current);
-    },
-    [],
-  );
+    if (!isDragging.value) {
+      activeIndex.value = withTiming(state.index, PILL_TIMING);
+    }
+  }, [activeIndex, isDragging, state.index]);
 
   const handleSelectIndex = useCallback(
     (index: number, animatePill = true) => {
@@ -194,7 +175,8 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
         activeIndex.value = withTiming(index, PILL_TIMING);
       }
 
-      if (pendingTargetRef.current === index && currentState.index === index) {
+      if (currentState.index === index) {
+        setVisualIndex(index);
         return;
       }
 
@@ -207,45 +189,12 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
       });
 
       if (event.defaultPrevented) {
-        pendingTargetRef.current = null;
-        if (pendingClearTimer.current) {
-          clearTimeout(pendingClearTimer.current);
-          pendingClearTimer.current = null;
-        }
-        if (scheduledNavRef.current !== null) {
-          cancelAnimationFrame(scheduledNavRef.current);
-          scheduledNavRef.current = null;
-        }
         setVisualIndex(currentState.index);
         activeIndex.value = withTiming(currentState.index, PILL_TIMING);
         return;
       }
 
-      if (currentState.index !== index || pendingTargetRef.current !== null) {
-        pendingTargetRef.current = index;
-        if (pendingClearTimer.current) clearTimeout(pendingClearTimer.current);
-        pendingClearTimer.current = setTimeout(() => {
-          pendingClearTimer.current = null;
-          if (pendingTargetRef.current !== null) {
-            pendingTargetRef.current = null;
-            const committedIndex = stateRef.current.index;
-            setVisualIndex(committedIndex);
-            activeIndex.value = withTiming(committedIndex, PILL_TIMING);
-          }
-        }, 350);
-
-        if (scheduledNavRef.current !== null) {
-          cancelAnimationFrame(scheduledNavRef.current);
-        }
-        const targetRoute = route;
-        // Let the UI-thread pill glide begin cleanly on the very first frame before React mounts the tab.
-        scheduledNavRef.current = requestAnimationFrame(() => {
-          scheduledNavRef.current = null;
-          startTransition(() => {
-            navigationRef.current.navigate(targetRoute.name, targetRoute.params);
-          });
-        });
-      }
+      nav.navigate(route.name, route.params);
     },
     [activeIndex, triggerTabHaptic],
   );
@@ -263,9 +212,10 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
 
   const barGesture = useMemo(() => {
     const panGesture = Gesture.Pan()
-      .activeOffsetX([-18, 18])
+      .activeOffsetX([-12, 12])
       .failOffsetY([-12, 12])
       .onStart(() => {
+        isDragging.value = true;
         dragStartIndex.value = activeIndex.value;
         lastHapticIndex.value = Math.round(activeIndex.value);
         runOnJS(triggerTabHaptic)();
@@ -281,16 +231,14 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
           runOnJS(triggerTabHaptic)();
         }
       })
-      .onEnd((event) => {
-        const width = tabWidth.value;
-        if (width <= 0) return;
-        const velocityBias = Math.max(-0.45, Math.min(0.45, event.velocityX / 2400));
-        const targetIndex = Math.max(
-          0,
-          Math.min(routeCount - 1, Math.round(activeIndex.value + velocityBias)),
-        );
+      .onEnd(() => {
+        const targetIndex = Math.max(0, Math.min(routeCount - 1, Math.round(activeIndex.value)));
+        isDragging.value = false;
         activeIndex.value = withTiming(targetIndex, PILL_TIMING);
         runOnJS(handleSelectFromGesture)(targetIndex);
+      })
+      .onFinalize(() => {
+        isDragging.value = false;
       });
 
     if (Platform.OS === 'web') {
@@ -298,8 +246,8 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
     }
 
     const tapGesture = Gesture.Tap()
-      .maxDistance(14)
-      .maxDuration(250)
+      .maxDistance(22)
+      .maxDuration(450)
       .onEnd((event, success) => {
         if (!success) return;
         const width = tabWidth.value;
@@ -311,7 +259,16 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
       });
 
     return Gesture.Race(panGesture, tapGesture);
-  }, [activeIndex, dragStartIndex, handleSelectFromGesture, lastHapticIndex, routeCount, tabWidth, triggerTabHaptic]);
+  }, [
+    activeIndex,
+    dragStartIndex,
+    handleSelectFromGesture,
+    isDragging,
+    lastHapticIndex,
+    routeCount,
+    tabWidth,
+    triggerTabHaptic,
+  ]);
 
   const handleRowLayout = useCallback(
     (event: { nativeEvent: { layout: { width: number } } }) => {
@@ -332,7 +289,7 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
             {pillWidth > 0 && (
               <Animated.View pointerEvents="none" style={[styles.activePill, { width: pillWidth }, pillStyle]}>
                 <LinearGradient
-                  colors={['rgba(255, 118, 186, 0.24)', 'rgba(28, 8, 46, 0.56)']}
+                  colors={['rgba(255, 118, 190, 0.34)', 'rgba(176, 38, 211, 0.24)', 'rgba(28, 8, 46, 0.62)']}
                   start={{ x: 0.5, y: 0 }}
                   end={{ x: 0.5, y: 1 }}
                   style={StyleSheet.absoluteFill}
@@ -400,8 +357,8 @@ const styles = StyleSheet.create({
     borderRadius: 21,
     overflow: 'hidden',
     backgroundColor: 'rgba(18, 6, 32, 0.56)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 190, 224, 0.36)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 230, 0.50)',
   },
   pillTopSheen: {
     position: 'absolute',
@@ -409,7 +366,7 @@ const styles = StyleSheet.create({
     left: 14,
     right: 14,
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.45)',
+    backgroundColor: 'rgba(255, 255, 255, 0.55)',
   },
   tab: {
     flex: 1,

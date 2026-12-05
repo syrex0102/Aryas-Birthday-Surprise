@@ -31,6 +31,8 @@ import {
   beginForegroundAudio,
   clearPendingBackgroundResume,
   registerBackgroundMusic,
+  registerForegroundAudioStopper,
+  stopForegroundAudio,
 } from '../../../context/AudioCoordinator.ts';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -298,5 +300,17 @@ test('AudioCoordinator pauses background playback during celebration cue and res
   endCue2();
   assert.equal(resumeCalls, 1);
 
+  // Starting background music stops any playing foreground celebration cue cleanly
+  let foregroundStopped = 0;
+  const unregisterStopper = registerForegroundAudioStopper(() => {
+    foregroundStopped += 1;
+  });
+  const endCue3 = beginForegroundAudio();
+  stopForegroundAudio();
+  assert.equal(foregroundStopped, 1);
+  endCue3();
+  assert.equal(resumeCalls, 1);
+
+  unregisterStopper();
   unregister();
 });

@@ -87,6 +87,7 @@ export default function SectionSoundtrackBar({
 
   if (variant === 'pill') {
     const activeForDisplay = isPlaying ? activeTrack : recommendedTrack;
+    const displayArtwork = BUNDLED_SOUNDTRACK_ASSETS[activeForDisplay.id].artworkAsset;
     return (
       <View style={styles.pillRow}>
         <TouchableOpacity
@@ -98,12 +99,13 @@ export default function SectionSoundtrackBar({
             isPlaying ? `Pause ${activeTrack.title}` : `Play ${recommendedTrack.title}`
           }
         >
+          <Image source={displayArtwork} style={styles.pillThumb} />
           {isThisLoading ? (
             <ActivityIndicator size="small" color="#FFE5F1" />
           ) : isPlaying ? (
-            <MusicEqualizer active size="sm" color="#FF8CCB" />
+            <MusicEqualizer active size="sm" color="#FFB6DC" />
           ) : (
-            <AppIcon name="play" size={13} color="#FFE5F1" />
+            <AppIcon name="play" size={12} color="#FFE5F1" />
           )}
           <Text numberOfLines={1} style={styles.pillText}>
             {isPlaying ? activeForDisplay.title : recommendedTrack.title}
@@ -139,16 +141,22 @@ export default function SectionSoundtrackBar({
           ? `Paused · ${recommendedTrack.artist}`
           : subtitleOverride ?? recommendedTrack.dedicatedNote;
 
+  const gradientColors: [string, string, string] = isEnding
+    ? ['rgba(122, 24, 88, 0.72)', 'rgba(54, 10, 56, 0.88)', 'rgba(22, 4, 30, 0.94)']
+    : isSlideshow
+      ? ['rgba(58, 18, 92, 0.82)', 'rgba(28, 7, 50, 0.90)', 'rgba(15, 3, 28, 0.95)']
+      : ['rgba(108, 22, 92, 0.68)', 'rgba(46, 10, 62, 0.86)', 'rgba(20, 4, 32, 0.94)'];
+
   return (
     <GlassView
-      radius={isSlideshow ? 18 : 20}
+      radius={isSlideshow ? 20 : 22}
       floating
       tintColor={
         isEnding
           ? 'rgba(255, 112, 166, 0.16)'
           : isSlideshow
-            ? 'rgba(18, 4, 34, 0.78)'
-            : 'rgba(255, 20, 147, 0.11)'
+            ? 'rgba(40, 12, 68, 0.78)'
+            : 'rgba(255, 20, 147, 0.12)'
       }
       style={[
         styles.stripOuter,
@@ -158,26 +166,34 @@ export default function SectionSoundtrackBar({
       ]}
     >
       <LinearGradient
-        colors={
-          isEnding
-            ? ['rgba(58, 12, 48, 0.85)', 'rgba(26, 5, 30, 0.92)']
-            : isSlideshow
-              ? ['rgba(26, 6, 38, 0.88)', 'rgba(14, 3, 24, 0.94)']
-              : ['rgba(44, 10, 44, 0.72)', 'rgba(20, 4, 28, 0.84)']
-        }
+        colors={gradientColors}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
+      <View pointerEvents="none" style={styles.topSpecularSheen} />
 
       <View style={styles.stripInner}>
-        <View style={[styles.artworkWrap, isThisPlaying && styles.artworkWrapActive]}>
-          <Image source={artworkSource} style={styles.thumb} />
-          {isThisPlaying && (
-            <View style={styles.thumbEqOverlay}>
-              <MusicEqualizer active size="sm" color="#FFFFFF" />
-            </View>
-          )}
+        <View
+          style={[
+            styles.artworkHalo,
+            {
+              borderColor: isThisPlaying
+                ? isEnding
+                  ? 'rgba(255, 215, 0, 0.85)'
+                  : recommendedTrack.accentColor
+                : 'rgba(255, 196, 232, 0.36)',
+            },
+          ]}
+        >
+          <View style={styles.artworkWrap}>
+            <Image source={artworkSource} style={styles.thumb} />
+            {isThisPlaying && (
+              <View style={styles.thumbEqOverlay}>
+                <MusicEqualizer active size="sm" color="#FFFFFF" />
+              </View>
+            )}
+          </View>
         </View>
 
         <View style={styles.infoCol}>
@@ -219,7 +235,7 @@ export default function SectionSoundtrackBar({
               accessibilityRole="button"
               accessibilityLabel="Next soundtrack song"
             >
-              <AppIcon name="skip-forward" size={14} color="#F7C2E0" />
+              <AppIcon name="skip-forward" size={14} color="#FCE0F0" />
             </TouchableOpacity>
           )}
 
@@ -249,9 +265,11 @@ export default function SectionSoundtrackBar({
             >
               <LinearGradient
                 colors={
-                  isThisPlaying
-                    ? ['#FF2D95', '#C026D3']
-                    : ['#FF1493', '#D92694']
+                  isEnding
+                    ? ['#FF2D95', '#EAB308']
+                    : isThisPlaying
+                      ? ['#FF2D95', '#C026D3']
+                      : ['#FF1493', '#D92694']
                 }
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
@@ -277,7 +295,7 @@ export default function SectionSoundtrackBar({
             accessibilityRole="button"
             accessibilityLabel="Open Aaru's Melody"
           >
-            <AppIcon name="music" size={14} color="#FFD2EB" />
+            <AppIcon name="music" size={14} color="#FFD8EE" />
           </TouchableOpacity>
         </View>
       </View>
@@ -294,37 +312,46 @@ export default function SectionSoundtrackBar({
 const styles = StyleSheet.create({
   stripOuter: {
     borderWidth: 1,
-    borderColor: 'rgba(255, 165, 215, 0.24)',
+    borderColor: 'rgba(255, 178, 224, 0.34)',
     overflow: 'hidden',
   },
   stripOuterActive: {
-    borderColor: 'rgba(255, 110, 185, 0.62)',
+    borderColor: 'rgba(255, 130, 198, 0.78)',
   },
   slideshowOuter: {
-    borderColor: 'rgba(255, 160, 212, 0.34)',
+    borderColor: 'rgba(202, 168, 255, 0.44)',
   },
   endingOuter: {
-    borderColor: 'rgba(255, 215, 0, 0.34)',
+    borderColor: 'rgba(255, 215, 0, 0.44)',
     marginTop: 14,
+  },
+  topSpecularSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 20,
+    right: 20,
+    height: 1,
+    backgroundColor: 'rgba(255, 232, 246, 0.38)',
   },
   stripInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 11,
+    paddingVertical: 12,
     paddingHorizontal: 13,
     gap: 12,
+  },
+  artworkHalo: {
+    padding: 2.5,
+    borderRadius: 17,
+    borderWidth: 1.5,
+    backgroundColor: 'rgba(255, 20, 147, 0.12)',
   },
   artworkWrap: {
     position: 'relative',
     width: 48,
     height: 48,
-    borderRadius: 13,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 180, 222, 0.32)',
+    borderRadius: 14,
     overflow: 'hidden',
-  },
-  artworkWrapActive: {
-    borderColor: 'rgba(255, 105, 180, 0.85)',
   },
   thumb: {
     width: '100%',
@@ -332,7 +359,7 @@ const styles = StyleSheet.create({
   },
   thumbEqOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(18, 2, 24, 0.48)',
+    backgroundColor: 'rgba(18, 2, 24, 0.42)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -346,43 +373,43 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   eyebrowDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   eyebrow: {
-    color: '#F5B8DC',
+    color: '#FFE599',
     fontSize: 9.5,
     fontWeight: '800',
     letterSpacing: 1.15,
     flexShrink: 1,
   },
   eyebrowEnding: {
-    color: '#FFE066',
+    color: '#FFE87A',
   },
   liveTag: {
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
     paddingVertical: 1.5,
-    borderRadius: 6,
-    backgroundColor: 'rgba(255, 20, 147, 0.28)',
+    borderRadius: 7,
+    backgroundColor: 'rgba(255, 20, 147, 0.34)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 140, 203, 0.45)',
+    borderColor: 'rgba(255, 170, 218, 0.56)',
   },
   liveTagText: {
-    color: '#FFE5F1',
+    color: '#FFF0F8',
     fontSize: 8,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
   title: {
-    color: '#FFF2F8',
-    fontSize: 15.5,
-    fontWeight: '700',
-    letterSpacing: 0.15,
+    color: '#FFF5FA',
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: 0.2,
     marginTop: 2,
   },
   subtitle: {
-    color: '#D59CBE',
+    color: '#EAC0D8',
     fontSize: 11.5,
     marginTop: 2,
   },
@@ -395,39 +422,41 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   miniStepBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    width: 31,
+    height: 31,
+    borderRadius: 15.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 180, 220, 0.2)',
+    borderColor: 'rgba(255, 200, 232, 0.26)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   playBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 210, 238, 0.38)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   importBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255, 86, 150, 0.42)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 86, 150, 0.45)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 160, 200, 0.48)',
+    borderColor: 'rgba(255, 180, 215, 0.52)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   openBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 105, 180, 0.15)',
+    width: 33,
+    height: 33,
+    borderRadius: 16.5,
+    backgroundColor: 'rgba(255, 105, 180, 0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 180, 220, 0.26)',
+    borderColor: 'rgba(255, 196, 230, 0.32)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -441,20 +470,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 6.5,
+    paddingLeft: 5,
+    paddingRight: 11,
+    paddingVertical: 5,
     borderRadius: 18,
-    backgroundColor: 'rgba(42, 8, 44, 0.85)',
+    backgroundColor: 'rgba(62, 12, 60, 0.90)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 140, 203, 0.36)',
-    maxWidth: 156,
+    borderColor: 'rgba(255, 165, 215, 0.42)',
+    maxWidth: 168,
   },
   pillPlayBtnActive: {
-    backgroundColor: 'rgba(255, 20, 147, 0.24)',
-    borderColor: 'rgba(255, 140, 203, 0.68)',
+    backgroundColor: 'rgba(255, 20, 147, 0.28)',
+    borderColor: 'rgba(255, 165, 215, 0.72)',
+  },
+  pillThumb: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 200, 232, 0.45)',
   },
   pillText: {
-    color: '#FFF0F7',
+    color: '#FFF2F8',
     fontSize: 11.5,
     fontWeight: '700',
     flexShrink: 1,
@@ -463,9 +500,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 14,
-    backgroundColor: 'rgba(192, 38, 211, 0.24)',
+    backgroundColor: 'rgba(192, 38, 211, 0.28)',
     borderWidth: 1,
-    borderColor: 'rgba(232, 121, 249, 0.34)',
+    borderColor: 'rgba(232, 121, 249, 0.38)',
     maxWidth: 108,
   },
   pillSwitchText: {

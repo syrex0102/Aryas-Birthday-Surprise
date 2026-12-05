@@ -16,7 +16,7 @@ import * as Haptics from 'expo-haptics';
 import { useAudioPlayer } from 'expo-audio';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { stopTrackedAnimations as stopAnimationSet } from '@/modules/adaptive-performance/src/animationRegistry';
-import { beginForegroundAudio } from '@/context/AudioCoordinator';
+import { beginForegroundAudio, registerForegroundAudioStopper } from '@/context/AudioCoordinator';
 import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 
 const BIRTHDAY_PIANO = require('../assets/audio/happy-birthday-piano.wav');
@@ -424,6 +424,19 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
       finishForegroundAudio();
     };
   }, [birthdayPlayer, finishForegroundAudio]);
+
+  useEffect(() => {
+    return registerForegroundAudioStopper(() => {
+      pianoActiveRef.current = false;
+      endForegroundAudioRef.current = null;
+      try {
+        birthdayPlayer.pause();
+        void birthdayPlayer.seekTo(0).catch(() => undefined);
+      } catch {
+        // audio stop fallback
+      }
+    });
+  }, [birthdayPlayer]);
 
   const playBirthdayPiano = useCallback(() => {
     pianoActiveRef.current = true;
