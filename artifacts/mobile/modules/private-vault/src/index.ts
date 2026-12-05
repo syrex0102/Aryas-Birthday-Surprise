@@ -53,6 +53,8 @@ export interface PrivateVaultNativeModule {
   decryptData(ciphertextBase64: string, associatedData: string): Promise<string>;
   decryptText(ciphertextBase64: string, associatedData: string): Promise<string>;
   encryptText(plaintext: string, associatedData: string): Promise<string>;
+  scanQrFromImageUri(imageUri: string): Promise<string | null>;
+  generateQrPngBase64(content: string, sizePx?: number): Promise<string>;
   addListener(eventName: 'onLocked', listener: (event: { reason: 'background' | 'destroy' }) => void): {
     remove(): void;
   };
@@ -102,6 +104,10 @@ const unavailable: PrivateVaultNativeModule = {
     throw new Error('The Android private-vault module is unavailable.');
   },
   encryptText: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  scanQrFromImageUri: async () => null,
+  generateQrPngBase64: async () => {
     throw new Error('The Android private-vault module is unavailable.');
   },
   addListener: () => ({ remove: () => undefined }),

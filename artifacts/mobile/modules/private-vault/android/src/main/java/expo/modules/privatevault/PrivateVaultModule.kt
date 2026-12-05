@@ -2,6 +2,13 @@ package expo.modules.privatevault
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +25,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
+import com.google.android.gms.tasks.Tasks
 import com.google.crypto.tink.HybridDecrypt
 import com.google.crypto.tink.HybridEncrypt
 import com.google.crypto.tink.InsecureSecretKeyAccess
@@ -30,12 +38,30 @@ import com.google.crypto.tink.hybrid.HpkeParameters
 import com.google.crypto.tink.hybrid.HybridConfig
 import com.google.crypto.tink.signature.Ed25519Parameters
 import com.google.crypto.tink.signature.SignatureConfig
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.EncodeHintType
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.ReaderException
+import com.google.zxing.common.GlobalHistogramBinarizer
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.security.InvalidKeyException
 import java.security.KeyStore
@@ -44,7 +70,9 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.UnrecoverableKeyException
 import java.util.Arrays
+import java.util.EnumMap
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -729,6 +757,14 @@ class PrivateVaultModule : Module() {
         Arrays.fill(key, 0)
         Arrays.fill(plaintextBytes, 0)
       }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("scanQrFromImageUri") { imageUri: String ->
+      scanQrFromImageUri(imageUri)
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("generateQrPngBase64") { content: String, sizePx: Int? ->
+      generateQrPngBase64(content, sizePx ?: 1024)
     }.runOnQueue(Queues.DEFAULT)
 
     OnDestroy {
@@ -1437,6 +1473,397 @@ class PrivateVaultModule : Module() {
 
   private fun setWindowSecure(activity: Activity, @Suppress("UNUSED_PARAMETER") enabled: Boolean) {
     activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+  }
+
+  private fun scanQrFromImageUri(rawUri: String): String? {
+    val bytes = readImageBytesFromUri(rawUri)
+    val baseBitmap = decodeNormalizedBitmap(bytes)
+    try {
+      return decodeQrFromBitmapWithFallbacks(baseBitmap)
+    } finally {
+      baseBitmap.recycle()
+    }
+  }
+
+  private fun readImageBytesFromUri(rawUri: String): ByteArray {
+    val trimmed = rawUri.trim()
+    if (trimmed.isEmpty()) {
+      throw IllegalArgumentException("The selected image could not be opened.")
+    }
+    if (trimmed.startsWith("data:", ignoreCase = true)) {
+      val comma = trimmed.indexOf(',')
+      if (comma >= 0) {
+        return Base64.decode(trimmed.substring(comma + 1), Base64.DEFAULT)
+      }
+    }
+    val context = appContext.reactContext
+      ?: throw IllegalStateException("Application storage is unavailable.")
+    val uri = Uri.parse(trimmed)
+    val scheme = uri.scheme?.lowercase()
+    val stream = if (scheme == "content" || scheme == "file") {
+      runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+        ?: if (scheme == "file" && !uri.path.isNullOrBlank()) FileInputStream(File(uri.path!!)) else null
+    } else {
+      FileInputStream(File(trimmed))
+    }
+    stream?.use { input ->
+      val data = input.readBytes()
+      if (data.isNotEmpty()) return data
+    }
+    throw IllegalArgumentException("The selected image could not be opened.")
+  }
+
+  private fun decodeNormalizedBitmap(bytes: ByteArray): Bitmap {
+    val rotationDegrees = runCatching {
+      val exif = ExifInterface(ByteArrayInputStream(bytes))
+      when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+        else -> 0f
+      }
+    }.getOrDefault(0f)
+
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+      throw IllegalArgumentException("The selected file is not a valid image.")
+    }
+
+    val maxDim = 3000
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+      sampleSize *= 2
+    }
+
+    val decodeOpts = BitmapFactory.Options().apply {
+      inSampleSize = sampleSize
+      inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+      ?: throw IllegalArgumentException("The selected image could not be decoded.")
+
+    val upright = if (rotationDegrees != 0f) {
+      val matrix = Matrix().apply { postRotate(rotationDegrees) }
+      try {
+        Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+      } finally {
+        decoded.recycle()
+      }
+    } else {
+      decoded
+    }
+
+    return flattenOntoWhite(upright)
+  }
+
+  private fun flattenOntoWhite(source: Bitmap): Bitmap {
+    if (!source.hasAlpha() && source.config == Bitmap.Config.ARGB_8888) {
+      return source
+    }
+    val flattened = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(flattened)
+    canvas.drawColor(Color.WHITE)
+    canvas.drawBitmap(source, 0f, 0f, null)
+    source.recycle()
+    return flattened
+  }
+
+  private fun isVaultQrPayload(text: String): Boolean {
+    val trimmed = text.trim()
+    return trimmed.startsWith("arya-vault-")
+  }
+
+  private fun decodeQrFromBitmapWithFallbacks(fullBitmap: Bitmap): String? {
+    var nonVaultFallback: String? = null
+
+    fun inspectCandidate(candidate: Bitmap, allowUpscale: Boolean): String? {
+      val zxingDirect = tryDecodeZxing(candidate)
+      if (zxingDirect != null) {
+        if (isVaultQrPayload(zxingDirect)) return zxingDirect
+        if (nonVaultFallback == null) nonVaultFallback = zxingDirect
+      }
+      if (allowUpscale && minOf(candidate.width, candidate.height) in 16..760) {
+        val factor = if (minOf(candidate.width, candidate.height) < 380) 3 else 2
+        val nearest = Bitmap.createScaledBitmap(
+          candidate,
+          candidate.width * factor,
+          candidate.height * factor,
+          false,
+        )
+        try {
+          val zxingNearest = tryDecodeZxing(nearest)
+          if (zxingNearest != null) {
+            if (isVaultQrPayload(zxingNearest)) return zxingNearest
+            if (nonVaultFallback == null) nonVaultFallback = zxingNearest
+          }
+        } finally {
+          nearest.recycle()
+        }
+      }
+      return null
+    }
+
+    // 1. Full image (covers shared PNGs, standalone QRs, and sharp screenshots).
+    inspectCandidate(fullBitmap, allowUpscale = true)?.let { return it }
+
+    // 2. Locate bright card/QR box inside dark screenshots (e.g. Share & Pair Devices screen).
+    val brightCrop = extractBrightCardCrop(fullBitmap)
+    if (brightCrop != null) {
+      try {
+        inspectCandidate(brightCrop, allowUpscale = true)?.let { return it }
+        tryDecodeMlKit(brightCrop)?.let {
+          if (isVaultQrPayload(it)) return it
+          if (nonVaultFallback == null) nonVaultFallback = it
+        }
+      } finally {
+        brightCrop.recycle()
+      }
+    }
+
+    // 3. Geometric center / upper / lower regions catch tightly embedded QRs regardless of theme color.
+    val crops = buildStrategicCrops(fullBitmap)
+    for (crop in crops) {
+      try {
+        inspectCandidate(crop, allowUpscale = true)?.let { return it }
+        val stretched = stretchLuminanceContrast(crop)
+        try {
+          tryDecodeZxing(stretched)?.let {
+            if (isVaultQrPayload(it)) return it
+            if (nonVaultFallback == null) nonVaultFallback = it
+          }
+        } finally {
+          stretched.recycle()
+        }
+      } finally {
+        crop.recycle()
+      }
+    }
+
+    // 4. ML Kit Vision fallback handles angled or perspective camera photos of screens.
+    tryDecodeMlKit(fullBitmap)?.let {
+      if (isVaultQrPayload(it)) return it
+      if (nonVaultFallback == null) nonVaultFallback = it
+    }
+    val centerCrop = cropFraction(fullBitmap, 0.14f, 0.22f, 0.86f, 0.78f)
+    if (centerCrop != null) {
+      try {
+        tryDecodeMlKit(centerCrop)?.let {
+          if (isVaultQrPayload(it)) return it
+          if (nonVaultFallback == null) nonVaultFallback = it
+        }
+      } finally {
+        centerCrop.recycle()
+      }
+    }
+
+    return nonVaultFallback
+  }
+
+  private fun extractBrightCardCrop(bitmap: Bitmap): Bitmap? {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 64 || h < 64) return null
+
+    val stride = maxOf(2, minOf(w, h) / 260)
+    val startX = (w * 0.06f).toInt()
+    val endX = (w * 0.94f).toInt()
+    val startY = (h * 0.10f).toInt()
+    val endY = (h * 0.92f).toInt()
+
+    var minX = w
+    var minY = h
+    var maxX = -1
+    var maxY = -1
+    var hitCount = 0
+
+    val rowPixels = IntArray(w)
+    var y = startY
+    while (y < endY) {
+      bitmap.getPixels(rowPixels, 0, w, 0, y, w, 1)
+      var x = startX
+      while (x < endX) {
+        val px = rowPixels[x]
+        val r = (px ushr 16) and 0xff
+        val g = (px ushr 8) and 0xff
+        val b = px and 0xff
+        val lum = (r * 30 + g * 59 + b * 11) / 100
+        if (lum >= 185) {
+          hitCount++
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+        }
+        x += stride
+      }
+      y += stride
+    }
+
+    if (hitCount < 25 || maxX <= minX || maxY <= minY) return null
+    val boxW = maxX - minX
+    val boxH = maxY - minY
+    if (boxW < w * 0.14f || boxH < h * 0.08f) return null
+    if (boxW > w * 0.90f && boxH > h * 0.86f) return null
+
+    val pad = maxOf(20, maxOf(boxW, boxH) / 10)
+    val left = maxOf(0, minX - pad)
+    val top = maxOf(0, minY - pad)
+    val right = minOf(w, maxX + pad)
+    val bottom = minOf(h, maxY + pad)
+    val cropW = right - left
+    val cropH = bottom - top
+    if (cropW < 32 || cropH < 32) return null
+    return Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
+  }
+
+  private fun buildStrategicCrops(bitmap: Bitmap): List<Bitmap> {
+    val specs = listOf(
+      floatArrayOf(0.08f, 0.24f, 0.92f, 0.78f),
+      floatArrayOf(0.14f, 0.34f, 0.86f, 0.74f),
+      floatArrayOf(0.10f, 0.45f, 0.90f, 0.95f),
+      floatArrayOf(0.14f, 0.14f, 0.86f, 0.56f),
+      floatArrayOf(0.20f, 0.38f, 0.80f, 0.68f),
+    )
+    return specs.mapNotNull { s -> cropFraction(bitmap, s[0], s[1], s[2], s[3]) }
+  }
+
+  private fun cropFraction(
+    bitmap: Bitmap,
+    leftFrac: Float,
+    topFrac: Float,
+    rightFrac: Float,
+    bottomFrac: Float,
+  ): Bitmap? {
+    val left = (bitmap.width * leftFrac).toInt().coerceIn(0, maxOf(0, bitmap.width - 1))
+    val top = (bitmap.height * topFrac).toInt().coerceIn(0, maxOf(0, bitmap.height - 1))
+    val right = (bitmap.width * rightFrac).toInt().coerceIn(left + 1, bitmap.width)
+    val bottom = (bitmap.height * bottomFrac).toInt().coerceIn(top + 1, bitmap.height)
+    val w = right - left
+    val h = bottom - top
+    if (w < 40 || h < 40) return null
+    return Bitmap.createBitmap(bitmap, left, top, w, h)
+  }
+
+  private fun stretchLuminanceContrast(bitmap: Bitmap): Bitmap {
+    val w = bitmap.width
+    val h = bitmap.height
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    var minL = 255
+    var maxL = 0
+    for (px in pixels) {
+      val r = (px ushr 16) and 0xff
+      val g = (px ushr 8) and 0xff
+      val b = px and 0xff
+      val l = (r * 30 + g * 59 + b * 11) / 100
+      if (l < minL) minL = l
+      if (l > maxL) maxL = l
+    }
+    val span = maxOf(1, maxL - minL)
+    if (span < 12 || (minL < 18 && maxL > 235)) {
+      return bitmap.copy(Bitmap.Config.ARGB_8888, false)
+    }
+    val out = IntArray(pixels.size)
+    for (i in pixels.indices) {
+      val px = pixels[i]
+      val r = (px ushr 16) and 0xff
+      val g = (px ushr 8) and 0xff
+      val b = px and 0xff
+      val l = (r * 30 + g * 59 + b * 11) / 100
+      val stretched = (((l - minL) * 255) / span).coerceIn(0, 255)
+      out[i] = Color.rgb(stretched, stretched, stretched)
+    }
+    return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+  }
+
+  private fun tryDecodeZxing(bitmap: Bitmap): String? {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return null
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+    val source = RGBLuminanceSource(w, h, pixels)
+    val hints = EnumMap<DecodeHintType, Any>(DecodeHintType::class.java).apply {
+      put(DecodeHintType.TRY_HARDER, true)
+      put(DecodeHintType.CHARACTER_SET, "UTF-8")
+      put(DecodeHintType.ALSO_INVERTED, true)
+    }
+    val reader = QRCodeReader()
+
+    val binarizers = listOf(
+      BinaryBitmap(HybridBinarizer(source)),
+      BinaryBitmap(GlobalHistogramBinarizer(source)),
+      BinaryBitmap(HybridBinarizer(source.invert())),
+    )
+    for (binary in binarizers) {
+      try {
+        val decoded = reader.decode(binary, hints)?.text?.trim()
+        if (!decoded.isNullOrEmpty()) return decoded
+      } catch (_: ReaderException) {
+        // Continue trying alternate binarizer pass
+      } catch (_: Exception) {
+        // Ignore unexpected reader failures
+      } finally {
+        reader.reset()
+      }
+    }
+    return null
+  }
+
+  private fun tryDecodeMlKit(bitmap: Bitmap): String? {
+    val options = BarcodeScannerOptions.Builder()
+      .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+      .build()
+    val scanner = BarcodeScanning.getClient(options)
+    return try {
+      val inputImage = InputImage.fromBitmap(bitmap, 0)
+      val barcodes = Tasks.await(scanner.process(inputImage), 4, TimeUnit.SECONDS)
+      var fallback: String? = null
+      for (barcode in barcodes) {
+        val text = (barcode.rawValue
+          ?: barcode.rawBytes?.let { String(it, Charsets.UTF_8) }
+          ?: barcode.displayValue)?.trim()
+        if (!text.isNullOrEmpty()) {
+          if (isVaultQrPayload(text)) return text
+          if (fallback == null) fallback = text
+        }
+      }
+      fallback
+    } catch (_: Throwable) {
+      null
+    } finally {
+      runCatching { scanner.close() }
+    }
+  }
+
+  private fun generateQrPngBase64(content: String, sizePx: Int): String {
+    require(content.isNotBlank()) { "QR content cannot be empty." }
+    val targetSize = sizePx.coerceIn(256, 2048)
+    val hints = EnumMap<EncodeHintType, Any>(EncodeHintType::class.java).apply {
+      put(EncodeHintType.CHARACTER_SET, "UTF-8")
+      put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.L)
+      put(EncodeHintType.MARGIN, 4)
+    }
+    val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, targetSize, targetSize, hints)
+    val width = matrix.width
+    val height = matrix.height
+    val pixels = IntArray(width * height)
+    for (y in 0 until height) {
+      val rowOffset = y * width
+      for (x in 0 until width) {
+        pixels[rowOffset + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
+      }
+    }
+    val bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    try {
+      val stream = ByteArrayOutputStream()
+      bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+      return Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+    } finally {
+      bitmap.recycle()
+    }
   }
 
   private fun rejectInvalidatedIdentity(

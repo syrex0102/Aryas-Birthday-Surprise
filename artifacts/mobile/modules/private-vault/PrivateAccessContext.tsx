@@ -60,6 +60,7 @@ import {
   PAIRING_PREFIX,
   parseBootstrapCode,
   parsePairingCode,
+  parseProvisioningOrPairingCode,
 } from './pairingProtocol';
 import { PrivateVault, type BiometricAvailability, type DeviceIdentity } from './src';
 import type { PrivateContentData } from './types';
@@ -1697,13 +1698,18 @@ function ProvisioningModal({
       const imageUri = selection.assets[0]?.uri;
       if (!imageUri) throw new Error('The selected image could not be opened.');
 
-      const codes = await scanFromURLAsync(imageUri, ['qr']);
-      const data = extractQrDataFromScanResults(codes);
-      if (!data) throw new Error('No QR code was found in that image.');
-      if (!data.trim().startsWith(PAIRING_PREFIX)) {
-        throw new Error('Choose a pairing invitation QR. The primary setup QR must stay on Device 1.');
+      // Prefer the multi-pass native scanner (handles full-screen screenshots, low-res PNGs,
+      // rotated photos, and transparent PNGs); fall back to Expo Camera URL scanner if needed.
+      let data = await PrivateVault.scanQrFromImageUri(imageUri).catch(() => null);
+      if (!data) {
+        const codes = await scanFromURLAsync(imageUri, ['qr']).catch(() => []);
+        data = extractQrDataFromScanResults(codes);
       }
-      onCode(data);
+      if (!data) {
+        throw new Error('No QR code was found in that image.');
+      }
+      const parsed = parseProvisioningOrPairingCode(data);
+      onCode(parsed.data);
     } catch (error) {
       setImportError(errorMessage(error, 'The invitation QR could not be read.'));
     } finally {
@@ -1894,7 +1900,7 @@ function ProvisioningModal({
             </Text>
           </Pressable>
           <Text style={styles.helperCaption}>
-            For invited devices: select a QR screenshot or image shared from the primary phone.
+            Select a saved Setup QR image or a shared Invitation QR screenshot from your gallery.
           </Text>
         </View>
       ) : null}
@@ -1966,24 +1972,30 @@ function PairingModal({
     setSharingInvitation(true);
     onExternalShareChange(true);
     try {
-      if (!qrCodeRef.current) throw new Error('The invitation QR is not ready yet.');
+      if (!invitation) throw new Error('The invitation QR is not ready yet.');
       if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is unavailable on this device.');
       if (!FileSystem.cacheDirectory) throw new Error('Temporary file storage is unavailable.');
 
-      const rawBase64 = await new Promise<string>((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          reject(new Error('QR image rendering timed out.'));
-        }, 5000);
-        try {
-          qrCodeRef.current?.toDataURL((result: string) => {
+      let rawBase64 = await PrivateVault.generateQrPngBase64(pairingCodeValue(invitation), 1024).catch(
+        () => '',
+      );
+      if (!rawBase64) {
+        if (!qrCodeRef.current) throw new Error('The invitation QR is not ready yet.');
+        rawBase64 = await new Promise<string>((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            reject(new Error('QR image rendering timed out.'));
+          }, 5000);
+          try {
+            qrCodeRef.current?.toDataURL((result: string) => {
+              clearTimeout(timeout);
+              resolve(result);
+            });
+          } catch (renderError) {
             clearTimeout(timeout);
-            resolve(result);
-          });
-        } catch (renderError) {
-          clearTimeout(timeout);
-          reject(renderError);
-        }
-      });
+            reject(renderError);
+          }
+        });
+      }
       const base64 = rawBase64.replace(/^data:image\/[^;]+;base64,/i, '').replace(/\s+/g, '');
       if (!base64) {
         throw new Error('The pairing QR image could not be generated.');
@@ -2048,8 +2060,11 @@ function PairingModal({
                 <View style={styles.qrFrame}>
                   <QRCode
                     value={pairingCodeValue(invitation)}
-                    size={200}
-                    quietZone={16}
+                    size={232}
+                    quietZone={18}
+                    ecl="L"
+                    color="#000000"
+                    backgroundColor="#FFFFFF"
                     getRef={(ref) => {
                       qrCodeRef.current = ref;
                     }}

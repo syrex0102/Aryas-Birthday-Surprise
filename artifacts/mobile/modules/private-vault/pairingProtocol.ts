@@ -62,24 +62,56 @@ export function parsePairingCode(data: string, nowMs: number = Date.now()): Pair
   return decoded;
 }
 
+export type ParsedQrPayload =
+  | { kind: 'bootstrap'; data: string; vaultId: string; contentKeyBase64: string }
+  | { kind: 'pairing'; data: string; invitation: PairingInvitation };
+
+export function parseProvisioningOrPairingCode(
+  rawData: string,
+  nowMs: number = Date.now(),
+): ParsedQrPayload {
+  const trimmed = rawData.trim();
+  const bootstrapMatch = parseBootstrapCode(trimmed);
+  if (bootstrapMatch) {
+    return {
+      kind: 'bootstrap',
+      data: trimmed,
+      vaultId: bootstrapMatch.vaultId,
+      contentKeyBase64: bootstrapMatch.contentKeyBase64,
+    };
+  }
+  if (trimmed.startsWith(PAIRING_PREFIX)) {
+    return {
+      kind: 'pairing',
+      data: trimmed,
+      invitation: parsePairingCode(trimmed, nowMs),
+    };
+  }
+  throw new Error('This QR code is not a valid private-vault setup or pairing invitation.');
+}
+
 export function extractQrDataFromScanResults(
   results: ReadonlyArray<{ type?: unknown; data?: unknown; raw?: unknown }>,
 ): string | null {
   for (const code of results) {
     if (!code || typeof code !== 'object') continue;
     const rawType = code.type;
+    const candidate =
+      typeof code.data === 'string' && code.data.trim().length > 0
+        ? code.data
+        : typeof code.raw === 'string' && code.raw.trim().length > 0
+          ? code.raw
+          : null;
+    if (!candidate) continue;
     const isQrType =
       rawType === 'qr' ||
       rawType === 256 ||
       rawType === '256' ||
       rawType === 'org.iso.QRCode' ||
       (typeof rawType === 'string' && rawType.toLowerCase().includes('qr'));
-    if (!isQrType) continue;
-    if (typeof code.data === 'string' && code.data.trim().length > 0) {
-      return code.data;
-    }
-    if (typeof code.raw === 'string' && code.raw.trim().length > 0) {
-      return code.raw;
+    const trimmed = candidate.trim();
+    if (isQrType || trimmed.startsWith(BOOTSTRAP_PREFIX) || trimmed.startsWith(PAIRING_PREFIX)) {
+      return candidate;
     }
   }
   return null;

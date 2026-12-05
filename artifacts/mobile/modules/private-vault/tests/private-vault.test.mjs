@@ -8,6 +8,7 @@ import {
   PAIRING_PREFIX,
   parseBootstrapCode,
   parsePairingCode,
+  parseProvisioningOrPairingCode,
 } from '../pairingProtocol.ts';
 
 const VALID_UUID_1 = '11111111-2222-4333-8444-555555555555';
@@ -101,6 +102,40 @@ test('extractQrDataFromScanResults handles Android integer barcode type 256 and 
   assert.equal(
     extractQrDataFromScanResults([{ type: 32, data: '1234567890' }]),
     null,
+  );
+  assert.equal(
+    extractQrDataFromScanResults([{ type: 'unknown', data: `arya-vault-bootstrap:v2:${VALID_UUID_1}:${VALID_CONTENT_KEY}` }]),
+    `arya-vault-bootstrap:v2:${VALID_UUID_1}:${VALID_CONTENT_KEY}`,
+  );
+});
+
+test('parseProvisioningOrPairingCode accepts both setup bootstrap QRs and pairing invitation QRs', () => {
+  const now = 1_750_000_000_000;
+  const bootstrapQr = `  arya-vault-bootstrap:v2:${VALID_UUID_1}:${VALID_CONTENT_KEY}  `;
+  const parsedBootstrap = parseProvisioningOrPairingCode(bootstrapQr, now);
+  assert.equal(parsedBootstrap.kind, 'bootstrap');
+  if (parsedBootstrap.kind === 'bootstrap') {
+    assert.equal(parsedBootstrap.vaultId, VALID_UUID_1);
+    assert.equal(parsedBootstrap.contentKeyBase64, VALID_CONTENT_KEY);
+  }
+
+  const invitation = makeValidInvitation({
+    expiresAt: new Date(now + 120_000).toISOString(),
+  });
+  const pairingQr = encodePairingCode(invitation);
+  const parsedPairing = parseProvisioningOrPairingCode(pairingQr, now);
+  assert.equal(parsedPairing.kind, 'pairing');
+  if (parsedPairing.kind === 'pairing') {
+    assert.equal(parsedPairing.invitation.invitationId, VALID_UUID_2);
+  }
+
+  assert.throws(
+    () => parseProvisioningOrPairingCode('https://example.com', now),
+    /not a valid private-vault setup or pairing invitation/,
+  );
+  assert.throws(
+    () => parseProvisioningOrPairingCode(encodePairingCode(makeValidInvitation({ expiresAt: new Date(now - 1000).toISOString() })), now),
+    /expired/,
   );
 });
 
