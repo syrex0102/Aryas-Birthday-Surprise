@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AppIcon from '@/components/AppIcon';
 import AmbientBackdrop from '@/components/AmbientBackdrop';
 import BottomNavigation from '@/components/BottomNavigation';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 
 const LOCK_SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
@@ -15,10 +16,16 @@ type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tab
 
 function LockedLandingScreen() {
   const { activateHiddenAccess } = usePrivateAccess();
+  const { appForeground, tier } = useAdaptivePerformance();
   const taps = useRef({ count: 0, lastAt: 0 });
   const auraAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (!appForeground || tier === 'low') {
+      auraAnim.setValue(0.45);
+      return;
+    }
+
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(auraAnim, {
@@ -37,7 +44,7 @@ function LockedLandingScreen() {
     );
     loop.start();
     return () => loop.stop();
-  }, [auraAnim]);
+  }, [appForeground, auraAnim, tier]);
 
   const handleTap = useCallback(() => {
     const now = Date.now();

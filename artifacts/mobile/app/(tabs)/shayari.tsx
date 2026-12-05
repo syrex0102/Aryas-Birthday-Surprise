@@ -1,7 +1,7 @@
 import TabScene, { useScreenFocused } from '@/components/TabScene';
 import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
@@ -25,6 +25,7 @@ import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import type { Shayari } from '@/modules/private-vault/types';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import BookmarkButton from '@/components/BookmarkButton';
@@ -190,8 +191,10 @@ function ShayariScreenContent() {
     () => ['All', ...Array.from(new Set(shayariList.map((item) => item.category)))],
     [shayariList],
   );
+  const { tier } = useAdaptivePerformance();
   const [selected, setSelected] = useState<Shayari | null>(null);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [listContentHeight, setListContentHeight] = useState(0);
   const [listViewportHeight, setListViewportHeight] = useState(0);
@@ -214,14 +217,25 @@ function ShayariScreenContent() {
     setListContentHeight(height);
   }, []);
 
+  const indexedShayari = useMemo(
+    () =>
+      shayariList.map((item) => ({
+        item,
+        searchText: `${item.title} ${item.category} ${item.lines.join(' ')}`.toLowerCase(),
+      })),
+    [shayariList],
+  );
+
   const filteredShayaris = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return shayariList.filter((item) => {
-      const matchesCategory = selectedCategory === 'All' || item.category === selectedCategory;
-      const searchableText = `${item.title} ${item.category} ${item.lines.join(' ')}`.toLowerCase();
-      return matchesCategory && (!query || searchableText.includes(query));
-    });
-  }, [search, selectedCategory, shayariList]);
+    const query = deferredSearch.trim().toLowerCase();
+    const matches: Shayari[] = [];
+    for (const entry of indexedShayari) {
+      if (selectedCategory !== 'All' && entry.item.category !== selectedCategory) continue;
+      if (query && !entry.searchText.includes(query)) continue;
+      matches.push(entry.item);
+    }
+    return matches;
+  }, [deferredSearch, indexedShayari, selectedCategory]);
 
   const handlePress = useCallback((item: Shayari) => {
     if (Platform.OS !== 'web') Haptics.selectionAsync();
@@ -231,6 +245,8 @@ function ShayariScreenContent() {
   const renderItem = useCallback(({ item }: { item: Shayari }) => (
     <ShayariCard item={item} onPress={handlePress} />
   ), [handlePress]);
+
+  const isLowEndAndroid = Platform.OS === 'android' && tier === 'low';
 
   return (
     <View style={styles.root}>
@@ -242,10 +258,10 @@ function ShayariScreenContent() {
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
         scrollEventThrottle={Platform.OS === 'android' ? 32 : 16}
-        initialNumToRender={Platform.OS === 'android' ? 8 : 16}
-        maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 24}
-        updateCellsBatchingPeriod={Platform.OS === 'android' ? 30 : 15}
-        windowSize={Platform.OS === 'web' ? 7 : (Platform.OS === 'android' ? 5 : 7)}
+        initialNumToRender={isLowEndAndroid ? 6 : Platform.OS === 'android' ? 8 : 16}
+        maxToRenderPerBatch={isLowEndAndroid ? 6 : Platform.OS === 'android' ? 8 : 24}
+        updateCellsBatchingPeriod={isLowEndAndroid ? 40 : Platform.OS === 'android' ? 30 : 15}
+        windowSize={isLowEndAndroid ? 4 : Platform.OS === 'android' ? 5 : 7}
         removeClippedSubviews={Platform.OS === 'android'}
         keyExtractor={(item) => item.id.toString()}
         renderItem={renderItem}

@@ -67,6 +67,10 @@ export const Photo = React.memo(function Photo({
     );
   }
 
+  const androidOpaqueFormat = Platform.OS === 'android' && item.category !== 'Keepsakes' ? 'rgb' : 'argb';
+  const effectiveTransition =
+    transition === 0 ? 0 : Platform.OS === 'android' ? Math.min(transition, 80) : transition;
+
   if (isContained(item, containPortraits)) {
     return (
       <View style={[StyleSheet.absoluteFill, styles.photoBackground]}>
@@ -83,8 +87,9 @@ export const Photo = React.memo(function Photo({
           assetId={item.assetId}
           style={StyleSheet.absoluteFill}
           contentFit="contain"
-          transition={transition === 0 ? 0 : Platform.OS === 'android' ? 100 : transition}
+          transition={effectiveTransition}
           allowDownscaling
+          decodeFormat={androidOpaqueFormat}
           recyclingKey={String(item.id)}
           priority={priority}
           accessibilityLabel={item.title}
@@ -101,8 +106,9 @@ export const Photo = React.memo(function Photo({
       style={[StyleSheet.absoluteFill, styles.photoBackground]}
       contentFit="cover"
       contentPosition={item.focus ? { top: item.focus, left: '50%' } : 'top'}
-      transition={transition === 0 ? 0 : Platform.OS === 'android' ? 100 : transition}
+      transition={effectiveTransition}
       allowDownscaling
+      decodeFormat={androidOpaqueFormat}
       recyclingKey={String(item.id)}
       priority={priority}
       accessibilityLabel={item.title}

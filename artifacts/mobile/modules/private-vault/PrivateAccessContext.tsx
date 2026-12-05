@@ -67,6 +67,24 @@ import type { PrivateContentData } from './types';
 
 type StatusTone = 'info' | 'success' | 'error';
 
+type ImageLoadPriority = 'low' | 'normal' | 'high';
+
+type QueuedDecryptJob = {
+  loadKey: string;
+  priorityRank: number;
+  session: number;
+  run: () => Promise<string>;
+  resolve: (uri: string) => void;
+  reject: (error: unknown) => void;
+};
+
+const PRIORITY_RANK: Record<ImageLoadPriority, number> = {
+  low: 0,
+  normal: 1,
+  high: 2,
+};
+const MAX_CONCURRENT_IMAGE_DECRYPTS = Platform.OS === 'android' ? 2 : 3;
+
 type PrivateAccessContextValue = {
   unlocked: boolean;
   ready: boolean;
@@ -76,7 +94,7 @@ type PrivateAccessContextValue = {
   activateHiddenAccess(): Promise<void>;
   openDeviceManagement(): Promise<void>;
   handleRemoteDeviceRevoked(): Promise<void>;
-  loadPrivateImage(assetId: string): Promise<string>;
+  loadPrivateImage(assetId: string, priority?: ImageLoadPriority): Promise<string>;
   getCachedPrivateImageUri(assetId: string): string | null;
 };
 
@@ -181,6 +199,8 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const lastInactivityResetAt = useRef(0);
   const imageLoads = useRef(new Map<string, Promise<string>>());
   const cachedImageUris = useRef(new Map<string, string>());
+  const decryptQueue = useRef<QueuedDecryptJob[]>([]);
+  const activeDecryptCount = useRef(0);
   const privateCachePath = `${FileSystem.cacheDirectory ?? ''}private-vault/`;
   const pairingSharePath = `${FileSystem.cacheDirectory ?? ''}pairing-share/`;
   const runWithBiometricPrompt = useCallback(async <T,>(operation: () => Promise<T>) => {
@@ -352,55 +372,106 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     return cachedImageUris.current.get(`${sessionVersion.current}:${assetId}`) ?? null;
   }, []);
 
-  const loadPrivateImage = useCallback((assetId: string) => {
-    if (!unlockedRef.current) return Promise.reject(new Error('Private content is locked.'));
-    const sessionAtStart = sessionVersion.current;
-    const loadKey = `${sessionAtStart}:${assetId}`;
-    const alreadyCachedUri = cachedImageUris.current.get(loadKey);
-    if (alreadyCachedUri) return Promise.resolve(alreadyCachedUri);
-    const currentLoad = imageLoads.current.get(loadKey);
-    if (currentLoad) return currentLoad;
-
-    const load = (async () => {
-      const assetModule = encryptedImageModules[assetId];
-      if (assetModule === undefined) throw new Error(`Encrypted image ${assetId} is missing.`);
-      const targetUri = `${privateCachePath}${assetId}.img`;
-      const existing = await FileSystem.getInfoAsync(targetUri);
-      if (!unlockedRef.current || sessionAtStart !== sessionVersion.current) {
-        throw new Error('Private content was locked while the image was loading.');
+  const pumpDecryptQueue = useCallback(() => {
+    while (activeDecryptCount.current < MAX_CONCURRENT_IMAGE_DECRYPTS && decryptQueue.current.length > 0) {
+      let bestIndex = 0;
+      for (let i = 1; i < decryptQueue.current.length; i += 1) {
+        if (decryptQueue.current[i].priorityRank > decryptQueue.current[bestIndex].priorityRank) {
+          bestIndex = i;
+        }
       }
-      if (existing.exists) {
-        cachedImageUris.current.set(loadKey, targetUri);
-        return targetUri;
+      const [job] = decryptQueue.current.splice(bestIndex, 1);
+      if (!unlockedRef.current || job.session !== sessionVersion.current) {
+        job.reject(new Error('Private content was locked while the image was loading.'));
+        continue;
       }
 
-      const asset = Asset.fromModule(assetModule);
-      await asset.downloadAsync();
-      if (!asset.localUri) throw new Error(`Encrypted image ${assetId} is unavailable.`);
-      const ciphertext = await FileSystem.readAsStringAsync(asset.localUri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-      const plaintext = await PrivateVault.decryptData(ciphertext, `image:${assetId}`);
-      if (!unlockedRef.current || sessionAtStart !== sessionVersion.current) {
-        throw new Error('Private content was locked while the image was loading.');
+      activeDecryptCount.current += 1;
+      void job
+        .run()
+        .then(job.resolve, job.reject)
+        .finally(() => {
+          activeDecryptCount.current = Math.max(0, activeDecryptCount.current - 1);
+          pumpDecryptQueue();
+        });
+    }
+  }, []);
+
+  const loadPrivateImage = useCallback(
+    (assetId: string, priority: ImageLoadPriority = 'normal') => {
+      if (!unlockedRef.current) return Promise.reject(new Error('Private content is locked.'));
+      const sessionAtStart = sessionVersion.current;
+      const loadKey = `${sessionAtStart}:${assetId}`;
+      const alreadyCachedUri = cachedImageUris.current.get(loadKey);
+      if (alreadyCachedUri) return Promise.resolve(alreadyCachedUri);
+
+      const priorityRank = PRIORITY_RANK[priority];
+      const queuedJob = decryptQueue.current.find((entry) => entry.loadKey === loadKey);
+      if (queuedJob && priorityRank > queuedJob.priorityRank) {
+        queuedJob.priorityRank = priorityRank;
       }
 
-      await FileSystem.makeDirectoryAsync(privateCachePath, { intermediates: true });
-      await FileSystem.writeAsStringAsync(targetUri, plaintext, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-      if (!unlockedRef.current || sessionAtStart !== sessionVersion.current) {
-        await FileSystem.deleteAsync(targetUri, { idempotent: true });
-        throw new Error('Private content was locked while the image was loading.');
-      }
-      cachedImageUris.current.set(loadKey, targetUri);
-      return targetUri;
-    })();
+      const currentLoad = imageLoads.current.get(loadKey);
+      if (currentLoad) return currentLoad;
 
-    imageLoads.current.set(loadKey, load);
-    void load.finally(() => imageLoads.current.delete(loadKey)).catch(() => undefined);
-    return load;
-  }, [privateCachePath]);
+      const load = (async () => {
+        const assetModule = encryptedImageModules[assetId];
+        if (assetModule === undefined) throw new Error(`Encrypted image ${assetId} is missing.`);
+        const targetUri = `${privateCachePath}${assetId}.img`;
+        const existing = await FileSystem.getInfoAsync(targetUri);
+        if (!unlockedRef.current || sessionAtStart !== sessionVersion.current) {
+          throw new Error('Private content was locked while the image was loading.');
+        }
+        if (existing.exists) {
+          cachedImageUris.current.set(loadKey, targetUri);
+          return targetUri;
+        }
+
+        // Queue heavy Base64 + AES-GCM decryption & disk writes so large grids don't freeze low-end devices.
+        return await new Promise<string>((resolve, reject) => {
+          decryptQueue.current.push({
+            loadKey,
+            priorityRank,
+            session: sessionAtStart,
+            resolve,
+            reject,
+            run: async () => {
+              const cachedAfterWait = cachedImageUris.current.get(loadKey);
+              if (cachedAfterWait) return cachedAfterWait;
+
+              const asset = Asset.fromModule(assetModule);
+              await asset.downloadAsync();
+              if (!asset.localUri) throw new Error(`Encrypted image ${assetId} is unavailable.`);
+              const ciphertext = await FileSystem.readAsStringAsync(asset.localUri, {
+                encoding: FileSystem.EncodingType.Base64,
+              });
+              const plaintext = await PrivateVault.decryptData(ciphertext, `image:${assetId}`);
+              if (!unlockedRef.current || sessionAtStart !== sessionVersion.current) {
+                throw new Error('Private content was locked while the image was loading.');
+              }
+
+              await FileSystem.makeDirectoryAsync(privateCachePath, { intermediates: true });
+              await FileSystem.writeAsStringAsync(targetUri, plaintext, {
+                encoding: FileSystem.EncodingType.Base64,
+              });
+              if (!unlockedRef.current || sessionAtStart !== sessionVersion.current) {
+                await FileSystem.deleteAsync(targetUri, { idempotent: true });
+                throw new Error('Private content was locked while the image was loading.');
+              }
+              cachedImageUris.current.set(loadKey, targetUri);
+              return targetUri;
+            },
+          });
+          pumpDecryptQueue();
+        });
+      })();
+
+      imageLoads.current.set(loadKey, load);
+      void load.finally(() => imageLoads.current.delete(loadKey)).catch(() => undefined);
+      return load;
+    },
+    [privateCachePath, pumpDecryptQueue],
+  );
 
   useEffect(() => {
     let active = true;

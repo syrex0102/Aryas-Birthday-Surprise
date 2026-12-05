@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import AppIcon from '@/components/AppIcon';
 import type { GalleryItem } from '@/modules/private-vault/types';
@@ -54,7 +54,7 @@ const PolaroidPrint = React.memo(function PolaroidPrint({
         accessibilityLabel={`Open ${item.title}`}
       >
         <View style={[styles.photo, { height: photoHeight }]}>
-          <Photo item={item} />
+          <Photo item={item} priority={index < 2 ? 'high' : 'low'} transition={Platform.OS === 'android' ? 0 : 220} />
         </View>
       </Pressable>
       <View style={styles.footer}>
@@ -80,6 +80,10 @@ const PolaroidPrint = React.memo(function PolaroidPrint({
 export default function Polaroids({ items, width, isLiked, onToggleLike, onOpen }: Props) {
   const cardWidth = Math.round(Math.min(width * 0.72, 300));
   const photoHeight = Math.round(cardWidth * 1.15);
+  const likedKey = useMemo(
+    () => items.map((item) => (isLiked(item.id) ? '1' : '0')).join(''),
+    [isLiked, items],
+  );
 
   return (
     <FlatList
@@ -103,9 +107,9 @@ export default function Polaroids({ items, width, isLiked, onToggleLike, onOpen 
           onToggleLike={onToggleLike}
         />
       )}
-      extraData={items.map((item) => isLiked(item.id))}
-      initialNumToRender={3}
-      maxToRenderPerBatch={3}
+      extraData={likedKey}
+      initialNumToRender={2}
+      maxToRenderPerBatch={2}
       windowSize={3}
       removeClippedSubviews={Platform.OS === 'android'}
       snapToInterval={cardWidth + 18}

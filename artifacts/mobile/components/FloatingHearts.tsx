@@ -82,6 +82,8 @@ function SingleHeart({
 
   return (
     <Animated.View
+      renderToHardwareTextureAndroid={USE_NATIVE}
+      shouldRasterizeIOS
       style={[
         styles.heart,
         {
@@ -104,9 +106,11 @@ export default function FloatingHearts({
   active?: boolean;
 }) {
   const { width, height } = useWindowDimensions();
+  const { tier } = useAdaptivePerformance();
+  const effectiveCount = tier === 'low' ? Math.min(count, 4) : count;
   const hearts = useMemo<Heart[]>(
     () =>
-      Array.from({ length: count }, (_, i) => ({
+      Array.from({ length: effectiveCount }, (_, i) => ({
         id: i,
         x: Math.random() * (Math.max(width, 320) - 40),
         size: 16 + Math.random() * 20,
@@ -117,7 +121,7 @@ export default function FloatingHearts({
         scaleTo: 1 + Math.random() * 0.5,
         spin: Math.random() > 0.5 ? 1 : -1,
       })),
-    [count, width],
+    [effectiveCount, width],
   );
 
   return (

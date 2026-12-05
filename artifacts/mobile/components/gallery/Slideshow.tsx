@@ -37,8 +37,9 @@ export default function Slideshow({
   onSlideChange,
 }: Props) {
   const { height: viewportHeight } = useWindowDimensions();
-  const { appForeground } = useAdaptivePerformance();
+  const { appForeground, tier } = useAdaptivePerformance();
   const { loadPrivateImage, unlocked } = usePrivateAccess();
+  const enableKenBurns = !(Platform.OS === 'android' && tier === 'low');
   const total = items.length;
   const compact = viewportHeight < 820;
   // Perfectly proportioned frame height so the photo shines with full visibility
@@ -267,17 +268,19 @@ export default function Slideshow({
           key={`slide-${item.id}`}
           style={[
             StyleSheet.absoluteFill,
-            {
-              opacity: fade,
-              transform: [
-                {
-                  scale: progress.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [1, 1.035],
-                  }),
-                },
-              ],
-            },
+            enableKenBurns
+              ? {
+                  opacity: fade,
+                  transform: [
+                    {
+                      scale: progress.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [1, 1.035],
+                      }),
+                    },
+                  ],
+                }
+              : { opacity: fade },
           ]}
         >
           <Photo
@@ -390,6 +393,8 @@ export default function Slideshow({
                 contentFit="cover"
                 contentPosition={entry.focus ? { top: entry.focus, left: '50%' } : 'top'}
                 allowDownscaling
+                decodeFormat={Platform.OS === 'android' && entry.category !== 'Keepsakes' ? 'rgb' : 'argb'}
+                transition={0}
                 priority="low"
                 recyclingKey={String(entry.id)}
                 accessible={false}
@@ -400,9 +405,9 @@ export default function Slideshow({
           );
         }}
         extraData={index}
-        initialNumToRender={6}
-        maxToRenderPerBatch={4}
-        windowSize={4}
+        initialNumToRender={4}
+        maxToRenderPerBatch={3}
+        windowSize={3}
         removeClippedSubviews={Platform.OS === 'android'}
         onScrollToIndexFailed={({ index: failedIndex }) => {
           stripRef.current?.scrollToOffset({ offset: failedIndex * thumbStep, animated: false });

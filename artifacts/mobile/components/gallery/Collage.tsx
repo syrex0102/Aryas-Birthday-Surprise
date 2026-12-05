@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import type { GalleryItem } from '@/modules/private-vault/types';
 import PhotoTile from './PhotoTile';
 
@@ -56,6 +56,8 @@ const FramedTile = React.memo(function FramedTile({
         radius={featured ? 21 : 17}
         compact
         containPortraits
+        priority={openIndex < 4 ? 'high' : openIndex < 8 ? 'normal' : 'low'}
+        transition={Platform.OS === 'android' ? 0 : 220}
         liked={liked}
         onOpen={handleOpen}
         onToggleLike={handleToggleLike}

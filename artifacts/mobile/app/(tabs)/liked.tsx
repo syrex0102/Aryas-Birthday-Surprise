@@ -192,18 +192,18 @@ function LikedScreenContent() {
     setScrollContentHeight(height);
   }, []);
 
-  const likedLetters = useMemo(
-    () => loveLetters.filter((l) => likedIds.letter.includes(l.id)),
-    [likedIds.letter, loveLetters],
-  );
-  const likedShayaris = useMemo(
-    () => shayariList.filter((s) => likedIds.shayari.includes(s.id)),
-    [likedIds.shayari, shayariList],
-  );
-  const likedPhotos = useMemo(
-    () => galleryItems.filter((photo) => likedIds.photo.includes(photo.id)),
-    [galleryItems, likedIds.photo],
-  );
+  const likedLetters = useMemo(() => {
+    const idSet = new Set(likedIds.letter);
+    return loveLetters.filter((l) => idSet.has(l.id));
+  }, [likedIds.letter, loveLetters]);
+  const likedShayaris = useMemo(() => {
+    const idSet = new Set(likedIds.shayari);
+    return shayariList.filter((s) => idSet.has(s.id));
+  }, [likedIds.shayari, shayariList]);
+  const likedPhotos = useMemo(() => {
+    const idSet = new Set(likedIds.photo);
+    return galleryItems.filter((photo) => idSet.has(photo.id));
+  }, [galleryItems, likedIds.photo]);
   const totalCount = likedLetters.length + likedShayaris.length + likedPhotos.length;
   const showLetters = filter === 'all' || filter === 'letters';
   const showShayaris = filter === 'all' || filter === 'shayaris';
@@ -223,6 +223,7 @@ function LikedScreenContent() {
       <ScrollView
         ref={scrollRef}
         style={styles.scrollView}
+        removeClippedSubviews={Platform.OS === 'android'}
         onLayout={handleScrollLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleScroll}
@@ -333,18 +334,22 @@ function LikedScreenContent() {
           <>
             <Text style={[styles.sectionTitle, { marginTop: likedLetters.length + likedShayaris.length > 0 ? 20 : 0 }]}>Photos</Text>
             <View style={styles.grid}>
-              {likedPhotos.map(photo => (
+              {likedPhotos.map((photo, index) => (
                 <TouchableOpacity
                   key={photo.id}
                   style={styles.photoCard}
                   activeOpacity={0.88}
-                  onPress={() => setViewerIndex(likedPhotos.findIndex(p => p.id === photo.id))}
+                  onPress={() => setViewerIndex(index)}
                 >
                   <PrivateVaultImage
                     assetId={photo.assetId}
                     style={styles.photoImage}
                     contentFit="cover"
                     contentPosition={photo.focus ? { top: photo.focus, left: '50%' } : 'top'}
+                    allowDownscaling
+                    decodeFormat={Platform.OS === 'android' && photo.category !== 'Keepsakes' ? 'rgb' : 'argb'}
+                    priority={index < 4 ? 'normal' : 'low'}
+                    recyclingKey={String(photo.id)}
                     accessibilityLabel={photo.title}
                   />
                   <View style={styles.photoFooter}>

@@ -9,7 +9,14 @@ type Props = Omit<React.ComponentProps<typeof Image>, 'source' | 'cachePolicy' |
   onError?: () => void;
 };
 
-export default function PrivateVaultImage({ assetId, style, onLoad, onError, ...props }: Props) {
+const PrivateVaultImage = React.memo(function PrivateVaultImage({
+  assetId,
+  style,
+  onLoad,
+  onError,
+  priority,
+  ...props
+}: Props) {
   const { unlocked, loadPrivateImage, getCachedPrivateImageUri } = usePrivateAccess();
   const [uri, setUri] = useState<string | null>(() =>
     unlocked ? getCachedPrivateImageUri(assetId) : null,
@@ -30,9 +37,9 @@ export default function PrivateVaultImage({ assetId, style, onLoad, onError, ...
       active = false;
     };
 
-    void loadPrivateImage(assetId).then((loadedUri) => {
+    void loadPrivateImage(assetId, priority ?? 'normal').then((loadedUri) => {
       if (active) setUri((current) => (current === loadedUri ? current : loadedUri));
-    }).catch((error: unknown) => {
+    }).catch(() => {
       if (!active) return;
       setFailed(true);
       onErrorRef.current?.();
@@ -41,7 +48,7 @@ export default function PrivateVaultImage({ assetId, style, onLoad, onError, ...
     return () => {
       active = false;
     };
-  }, [assetId, getCachedPrivateImageUri, loadPrivateImage, unlocked]);
+  }, [assetId, getCachedPrivateImageUri, loadPrivateImage, priority, unlocked]);
 
   if (!uri || failed) {
     return (
@@ -55,6 +62,7 @@ export default function PrivateVaultImage({ assetId, style, onLoad, onError, ...
     <View style={style}>
       <Image
         {...props}
+        priority={priority}
         source={{ uri }}
         style={StyleSheet.absoluteFill}
         cachePolicy="none"
@@ -66,7 +74,9 @@ export default function PrivateVaultImage({ assetId, style, onLoad, onError, ...
       />
     </View>
   );
-}
+});
+
+export default PrivateVaultImage;
 
 const styles = StyleSheet.create({
   placeholder: {

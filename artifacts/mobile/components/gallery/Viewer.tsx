@@ -305,6 +305,7 @@ export default function Viewer({
                 style={StyleSheet.absoluteFill}
                 contentFit="contain"
                 allowDownscaling
+                decodeFormat={Platform.OS === 'android' && item.category !== 'Keepsakes' ? 'rgb' : 'argb'}
                 recyclingKey={String(item.id)}
                 priority={Math.abs(index - activeIndex) <= 1 ? 'high' : 'low'}
                 accessibilityLabel={item.title}

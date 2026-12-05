@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import type { GalleryItem } from '@/modules/private-vault/types';
 import PhotoTile from './PhotoTile';
 
@@ -45,6 +45,8 @@ const MasonryTile = React.memo(function MasonryTile({
       width={width}
       height={height}
       compact
+      priority={index < 4 ? 'high' : index < 8 ? 'normal' : 'low'}
+      transition={Platform.OS === 'android' ? 0 : 220}
       liked={liked}
       onOpen={handleOpen}
       onToggleLike={handleToggleLike}

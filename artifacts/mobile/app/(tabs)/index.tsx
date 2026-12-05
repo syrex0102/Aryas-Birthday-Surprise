@@ -4,12 +4,10 @@ import {
   AppState,
   Animated,
   Dimensions,
-  Image,
   Platform,
   Pressable,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -17,6 +15,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import GlassGradient from '@/components/GlassGradient';
@@ -136,12 +135,21 @@ function HomeScreenContent() {
           },
         ]}
         showsVerticalScrollIndicator={false}
+        removeClippedSubviews={Platform.OS === 'android'}
         onScroll={scrollHandler}
-        scrollEventThrottle={16}
+        scrollEventThrottle={Platform.OS === 'android' ? 32 : 16}
       >
         {/* Hero Banner */}
         <Animated.View style={styles.heroSection}>
-          <Image source={bannerImage} style={styles.bannerImage} resizeMode="cover" />
+          <ExpoImage
+            source={bannerImage}
+            style={styles.bannerImage}
+            contentFit="cover"
+            allowDownscaling
+            decodeFormat={Platform.OS === 'android' ? 'rgb' : 'argb'}
+            priority="high"
+            accessible={false}
+          />
           <LinearGradient
             colors={['transparent', 'rgba(13,0,24,0.85)', '#0D0018']}
             style={styles.bannerGradient}

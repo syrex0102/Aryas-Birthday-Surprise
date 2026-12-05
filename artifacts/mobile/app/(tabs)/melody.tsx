@@ -444,6 +444,7 @@ export default function AarusMelodyScreen() {
           style={styles.scrollView}
           onScroll={handleScroll}
           scrollEventThrottle={48}
+          removeClippedSubviews={Platform.OS === 'android'}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
             styles.scrollContent,

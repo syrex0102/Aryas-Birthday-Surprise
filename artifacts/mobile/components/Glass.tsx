@@ -16,11 +16,14 @@ type GlassViewProps = {
 };
 
 const isWeb = Platform.OS === 'web';
+const isAndroid = Platform.OS === 'android';
 
 /**
  * iOS 27 ultra-luxurious liquid glass: saturated backdrop refraction,
  * dual specular caustic sheens falling from top and bottom rims,
  * chromatic dispersion highlights, and soft liquid luminescence.
+ * On Android: skips native BlurView and limits multi-stop LinearGradient
+ * shaders to floating hero cards so scrolling lists stay smooth on low-end GPUs.
  */
 export const GlassView = React.memo(function GlassView({
   children,
@@ -31,12 +34,13 @@ export const GlassView = React.memo(function GlassView({
   floating = false,
 }: GlassViewProps) {
   const round = { borderRadius: radius };
+  const renderSheenGradients = !isAndroid || floating;
 
   return (
     <View
       style={[
         round,
-        Platform.OS === 'android' ? { backgroundColor: 'rgba(24, 6, 40, 0.84)' } : undefined,
+        isAndroid ? styles.androidBase : undefined,
         floating && styles.floating,
         style,
         styles.clip,
@@ -58,28 +62,36 @@ export const GlassView = React.memo(function GlassView({
             } as ViewStyle,
           ]}
         />
-      ) : Platform.OS !== 'android' ? (
+      ) : !isAndroid ? (
         <BlurView intensity={intensity} tint="dark" style={[StyleSheet.absoluteFill, styles.clip, round]} />
       ) : null}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, round, { backgroundColor: tintColor }]} />
-      {/* Specular Liquid Caustic Gradient Layer */}
-      <LinearGradient
+      {renderSheenGradients && (
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(255,255,255,0.26)', 'rgba(255,180,225,0.08)', 'rgba(255,255,255,0)', 'rgba(255,120,195,0.12)']}
+          locations={[0, 0.28, 0.70, 1]}
+          style={[StyleSheet.absoluteFill, round]}
+        />
+      )}
+      <View
         pointerEvents="none"
-        colors={['rgba(255,255,255,0.26)', 'rgba(255,180,225,0.08)', 'rgba(255,255,255,0)', 'rgba(255,120,195,0.12)']}
-        locations={[0, 0.28, 0.70, 1]}
-        style={[StyleSheet.absoluteFill, round]}
+        style={[
+          StyleSheet.absoluteFill,
+          isAndroid ? styles.androidRim : styles.rim,
+          round,
+        ]}
       />
-      {/* Liquid Glass Perimeter Rim & Inner Bevel */}
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.rim, round]} />
-      {/* High-Gloss Top Rim Specular Highlight (iOS 27 glass reflection) */}
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.92)', 'rgba(255,210,238,0.75)', 'rgba(255,255,255,0)']}
-        locations={[0, 0.35, 0.65, 1]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
-        style={[styles.topHighlight, { left: radius * 0.35, right: radius * 0.35 }]}
-      />
+      {renderSheenGradients && (
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.92)', 'rgba(255,210,238,0.75)', 'rgba(255,255,255,0)']}
+          locations={[0, 0.35, 0.65, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={[styles.topHighlight, { left: radius * 0.35, right: radius * 0.35 }]}
+        />
+      )}
       {children}
     </View>
   );
@@ -88,6 +100,14 @@ export const GlassView = React.memo(function GlassView({
 const styles = StyleSheet.create({
   clip: {
     overflow: 'hidden',
+  },
+  androidBase: {
+    backgroundColor: 'rgba(24, 6, 40, 0.84)',
+  },
+  androidRim: {
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
+    borderTopColor: 'rgba(255, 224, 242, 0.48)',
   },
   floating: isWeb
     ? ({

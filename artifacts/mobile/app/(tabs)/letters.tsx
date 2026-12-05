@@ -1,7 +1,7 @@
 import TabScene, { useScreenFocused } from '@/components/TabScene';
 import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
@@ -26,6 +26,7 @@ import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import type { LoveLetter } from '@/modules/private-vault/types';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import BookmarkButton from '@/components/BookmarkButton';
@@ -37,21 +38,28 @@ import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
 
+function extractLetterPreview(content: string): string {
+  const firstBreak = content.indexOf('\n');
+  if (firstBreak === -1) return `${content.slice(0, 60)}...`;
+  const secondBreak = content.indexOf('\n', firstBreak + 1);
+  if (secondBreak === -1) return `${content.slice(0, 60)}...`;
+  const thirdBreak = content.indexOf('\n', secondBreak + 1);
+  const thirdLine = thirdBreak === -1 ? content.slice(secondBreak + 1) : content.slice(secondBreak + 1, thirdBreak);
+  return thirdLine || `${content.slice(0, 60)}...`;
+}
+
 const LetterCard = React.memo(function LetterCard({
   letter,
+  preview,
   onPress,
 }: {
   letter: LoveLetter;
+  preview: string;
   onPress: (letter: LoveLetter) => void;
 }) {
   const handlePress = useCallback(() => {
     onPress(letter);
   }, [letter, onPress]);
-
-  const preview = useMemo(() => {
-    const lines = letter.content.split('\n');
-    return lines[2] || letter.content.slice(0, 60) + '...';
-  }, [letter.content]);
 
   return (
     <Pressable
@@ -205,6 +213,7 @@ function LettersScreenContent() {
   const insets = useSafeAreaInsets();
   const { loveLetters } = usePrivateContent();
   const { setActiveSection } = useMusicPlayer();
+  const { tier } = useAdaptivePerformance();
   const isFocused = useScreenFocused();
 
   useEffect(() => {
@@ -218,6 +227,7 @@ function LettersScreenContent() {
     surprise?: string | string[];
   }>();
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [selected, setSelected] = useState<{ letter: LoveLetter; isSurprise: boolean } | null>(null);
   const [listContentHeight, setListContentHeight] = useState(0);
   const [listViewportHeight, setListViewportHeight] = useState(0);
@@ -240,13 +250,33 @@ function LettersScreenContent() {
     setListContentHeight(height);
   }, []);
 
+  const indexedLetters = useMemo(
+    () =>
+      loveLetters.map((letter) => ({
+        letter,
+        preview: extractLetterPreview(letter.content),
+        searchText: `${letter.title}\n${letter.content}`.toLowerCase(),
+      })),
+    [loveLetters],
+  );
+
+  const previewById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const entry of indexedLetters) {
+      map.set(entry.letter.id, entry.preview);
+    }
+    return map;
+  }, [indexedLetters]);
+
   const filteredLetters = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = deferredSearch.trim().toLowerCase();
     if (!query) return loveLetters;
-    return loveLetters.filter((letter) =>
-      `${letter.title} ${letter.content}`.toLowerCase().includes(query)
-    );
-  }, [loveLetters, search]);
+    const matches: LoveLetter[] = [];
+    for (const entry of indexedLetters) {
+      if (entry.searchText.includes(query)) matches.push(entry.letter);
+    }
+    return matches;
+  }, [deferredSearch, indexedLetters, loveLetters]);
 
   useEffect(() => {
     const rawId = Array.isArray(letterId) ? letterId[0] : letterId;
@@ -268,14 +298,17 @@ function LettersScreenContent() {
   const renderItem = useCallback(({ item: letter }: { item: LoveLetter }) => (
     <LetterCard
       letter={letter}
+      preview={previewById.get(letter.id) ?? extractLetterPreview(letter.content)}
       onPress={handleCardPress}
     />
-  ), [handleCardPress]);
+  ), [handleCardPress, previewById]);
 
   const openRandomLetter = () => {
     const pool = filteredLetters.length > 0 ? filteredLetters : loveLetters;
     handlePress(pool[Math.floor(Math.random() * pool.length)], true);
   };
+
+  const isLowEndAndroid = Platform.OS === 'android' && tier === 'low';
 
   return (
     <View style={styles.root}>
@@ -287,10 +320,10 @@ function LettersScreenContent() {
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
         scrollEventThrottle={Platform.OS === 'android' ? 32 : 16}
-        initialNumToRender={Platform.OS === 'android' ? 8 : 16}
-        maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 24}
-        updateCellsBatchingPeriod={Platform.OS === 'android' ? 30 : 15}
-        windowSize={Platform.OS === 'web' ? 7 : (Platform.OS === 'android' ? 5 : 7)}
+        initialNumToRender={isLowEndAndroid ? 6 : Platform.OS === 'android' ? 8 : 16}
+        maxToRenderPerBatch={isLowEndAndroid ? 6 : Platform.OS === 'android' ? 8 : 24}
+        updateCellsBatchingPeriod={isLowEndAndroid ? 40 : Platform.OS === 'android' ? 30 : 15}
+        windowSize={isLowEndAndroid ? 4 : Platform.OS === 'android' ? 5 : 7}
         removeClippedSubviews={Platform.OS === 'android'}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}

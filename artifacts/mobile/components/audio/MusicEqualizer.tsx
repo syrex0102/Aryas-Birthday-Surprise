@@ -9,7 +9,6 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import { LinearGradient } from 'expo-linear-gradient';
 import { usePlaybackProgress } from '@/context/PlaybackProgressStore';
 
 interface MusicEqualizerProps {
@@ -127,6 +126,7 @@ export const MusicEqualizer = React.memo(function MusicEqualizer({
 
 /**
  * Isolated leaf progress hairline subscribed to PlaybackProgressStore so host cards never re-render per tick.
+ * Uses UI scaleX transform to eliminate Yoga layout recalculation on every tick.
  */
 export const MiniProgressHairline = React.memo(function MiniProgressHairline({
   durationFallbackSec,
@@ -142,15 +142,19 @@ export const MiniProgressHairline = React.memo(function MiniProgressHairline({
 
   const duration = progress.duration > 0 ? progress.duration : Math.max(1, durationFallbackSec);
   const ratio = Math.min(1, Math.max(0, progress.currentTime / duration));
-  const widthPct = `${Math.round(ratio * 1000) / 10}%` as `${number}%`;
 
   return (
     <View pointerEvents="none" style={styles.hairlineTrack}>
-      <LinearGradient
-        colors={[accentColor, '#FFD6EB']}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
-        style={[styles.hairlineFill, { width: widthPct }]}
+      <View
+        style={[
+          styles.hairlineFill,
+          {
+            width: '100%',
+            backgroundColor: accentColor,
+            transformOrigin: 'left',
+            transform: [{ scaleX: ratio }],
+          },
+        ]}
       />
     </View>
   );

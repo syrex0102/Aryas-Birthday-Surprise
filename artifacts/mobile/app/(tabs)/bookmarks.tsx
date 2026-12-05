@@ -84,14 +84,14 @@ function BookmarksScreenContent() {
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y), []);
   const handleLayout = useCallback((event: LayoutChangeEvent) => setViewportHeight(event.nativeEvent.layout.height), []);
 
-  const letters = useMemo(
-    () => loveLetters.filter((letter) => bookmarkedIds.letter.includes(letter.id)),
-    [bookmarkedIds.letter, loveLetters],
-  );
-  const shayaris = useMemo(
-    () => shayariList.filter((item) => bookmarkedIds.shayari.includes(item.id)),
-    [bookmarkedIds.shayari, shayariList],
-  );
+  const letters = useMemo(() => {
+    const idSet = new Set(bookmarkedIds.letter);
+    return loveLetters.filter((letter) => idSet.has(letter.id));
+  }, [bookmarkedIds.letter, loveLetters]);
+  const shayaris = useMemo(() => {
+    const idSet = new Set(bookmarkedIds.shayari);
+    return shayariList.filter((item) => idSet.has(item.id));
+  }, [bookmarkedIds.shayari, shayariList]);
   const total = letters.length + shayaris.length;
   const showLetters = filter !== 'shayari';
   const showShayari = filter !== 'letter';
@@ -101,6 +101,7 @@ function BookmarksScreenContent() {
       <ScrollView
         ref={scrollRef}
         style={styles.scrollView}
+        removeClippedSubviews={Platform.OS === 'android'}
         onLayout={handleLayout}
         onContentSizeChange={(_, height) => setContentHeight(height)}
         onScroll={handleScroll}

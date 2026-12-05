@@ -37,7 +37,7 @@ const { existing: HOME_SONG, additional: HOME_EXTRA_SONG } = getHomeRecommendati
 
 export default function MusicPlayer({ active = true }: { active?: boolean }) {
   const router = useRouter();
-  const { appForeground } = useAdaptivePerformance();
+  const { appForeground, tier } = useAdaptivePerformance();
   const {
     currentTrack,
     currentTrackId,
@@ -99,6 +99,11 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
       return;
     }
 
+    if (tier === 'low') {
+      edgeGlow.value = 0.45;
+      return;
+    }
+
     edgeGlow.value = withRepeat(
       withSequence(
         withTiming(1, { duration: 1600, easing: ReanimatedEasing.inOut(ReanimatedEasing.ease) }),
@@ -107,7 +112,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
       -1,
       false,
     );
-  }, [active, appForeground, edgeGlow, isPlaying]);
+  }, [active, appForeground, edgeGlow, isPlaying, tier]);
 
   const edgeAnimatedStyle = useAnimatedStyle(() => {
     const borderColor = interpolateColor(
