@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
+import Reanimated, { useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
@@ -91,6 +91,64 @@ const LetterCard = React.memo(function LetterCard({
   );
 });
 
+const LettersListHeader = React.memo(function LettersListHeader({
+  totalCount,
+  filteredCount,
+  search,
+  onChangeSearch,
+  onClearSearch,
+  onSurprise,
+}: {
+  totalCount: number;
+  filteredCount: number;
+  search: string;
+  onChangeSearch: (value: string) => void;
+  onClearSearch: () => void;
+  onSurprise: () => void;
+}) {
+  return (
+    <View style={styles.header}>
+      <View style={styles.headerIcon}>
+        <AppIcon name="mail" size={24} color="#F4A8C3" />
+      </View>
+      <Text style={styles.headerTitle}>{totalCount} Love Letters</Text>
+      <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
+      <View style={styles.searchBox}>
+        <AppIcon name="search" size={17} color="#FF8CCB" />
+        <TextInput
+          value={search}
+          onChangeText={onChangeSearch}
+          placeholder="Search by title or text"
+          placeholderTextColor="#A86491"
+          style={styles.searchInput}
+          returnKeyType="search"
+        />
+        {search.length > 0 && (
+          <TouchableOpacity onPress={onClearSearch} hitSlop={10}>
+            <AppIcon name="x-circle" size={17} color="#FF8CCB" />
+          </TouchableOpacity>
+        )}
+      </View>
+      <TouchableOpacity
+        style={styles.surpriseButton}
+        onPress={onSurprise}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel="Surprise me with a letter"
+      >
+        <AppIcon name="star" size={15} color="#FFFFFF" />
+        <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
+      </TouchableOpacity>
+      <View style={{ width: '100%', marginTop: 14 }}>
+        <SectionSoundtrackBar section="letters" />
+      </View>
+      <Text style={styles.resultCount}>
+        {filteredCount} {filteredCount === 1 ? 'letter' : 'letters'} found
+      </Text>
+    </View>
+  );
+});
+
 function LettersScreenContent() {
   const insets = useSafeAreaInsets();
   const { loveLetters } = usePrivateContent();
@@ -117,19 +175,17 @@ function LettersScreenContent() {
   const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
   const scrollToOffset = useCallback((offset: number) => {
     listRef.current?.scrollToOffset({ offset, animated: false });
-  }, []);
-  const scrollToOffsetOnUI = useCallback((offset: number) => {
-    'worklet';
-    scrollTo(listRef, 0, offset, false);
   }, [listRef]);
   const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
   }, []);
   const handleListLayout = useCallback((event: LayoutChangeEvent) => {
-    setListViewportHeight(event.nativeEvent.layout.height);
+    const nextHeight = Math.round(event.nativeEvent.layout.height);
+    setListViewportHeight((prev) => (Math.abs(prev - nextHeight) < 2 ? prev : nextHeight));
   }, []);
   const handleContentSizeChange = useCallback((_contentWidth: number, height: number) => {
-    setListContentHeight(height);
+    const nextHeight = Math.round(height);
+    setListContentHeight((prev) => (Math.abs(prev - nextHeight) < 2 ? prev : nextHeight));
   }, []);
 
   const indexedLetters = useMemo(
@@ -188,10 +244,39 @@ function LettersScreenContent() {
     />
   ), [handleCardPress, previewById]);
 
-  const openRandomLetter = () => {
+  const openRandomLetter = useCallback(() => {
     const pool = filteredLetters.length > 0 ? filteredLetters : loveLetters;
     handlePress(pool[Math.floor(Math.random() * pool.length)], true);
-  };
+  }, [filteredLetters, handlePress, loveLetters]);
+
+  const handleClearSearch = useCallback(() => {
+    setSearch('');
+  }, []);
+
+  const listContentContainerStyle = useMemo(
+    () => [
+      styles.scrollContent,
+      {
+        paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
+        paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
+      },
+    ],
+    [insets.bottom, insets.top],
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <LettersListHeader
+        totalCount={loveLetters.length}
+        filteredCount={filteredLetters.length}
+        search={search}
+        onChangeSearch={setSearch}
+        onClearSearch={handleClearSearch}
+        onSurprise={openRandomLetter}
+      />
+    ),
+    [filteredLetters.length, handleClearSearch, loveLetters.length, openRandomLetter, search],
+  );
 
   const isLowEndAndroid = Platform.OS === 'android' && tier === 'low';
 
@@ -204,66 +289,20 @@ function LettersScreenContent() {
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
-        scrollEventThrottle={Platform.OS === 'android' ? 32 : 16}
-        initialNumToRender={isLowEndAndroid ? 6 : Platform.OS === 'android' ? 8 : 16}
-        maxToRenderPerBatch={isLowEndAndroid ? 6 : Platform.OS === 'android' ? 8 : 24}
-        updateCellsBatchingPeriod={isLowEndAndroid ? 40 : Platform.OS === 'android' ? 30 : 15}
-        windowSize={isLowEndAndroid ? 4 : Platform.OS === 'android' ? 5 : 7}
-        removeClippedSubviews={Platform.OS === 'android'}
+        scrollEventThrottle={16}
+        initialNumToRender={isLowEndAndroid ? 10 : 12}
+        maxToRenderPerBatch={isLowEndAndroid ? 10 : 12}
+        updateCellsBatchingPeriod={16}
+        windowSize={isLowEndAndroid ? 9 : 13}
+        removeClippedSubviews={false}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
         columnWrapperStyle={styles.letterRow}
         renderItem={renderItem}
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
-            paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
-          },
-        ]}
+        contentContainerStyle={listContentContainerStyle}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <View style={styles.headerIcon}>
-              <AppIcon name="mail" size={24} color="#F4A8C3" />
-            </View>
-            <Text style={styles.headerTitle}>{loveLetters.length} Love Letters</Text>
-            <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
-            <View style={styles.searchBox}>
-              <AppIcon name="search" size={17} color="#FF8CCB" />
-              <TextInput
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search by title or text"
-                placeholderTextColor="#A86491"
-                style={styles.searchInput}
-                returnKeyType="search"
-              />
-              {search.length > 0 && (
-                <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
-                  <AppIcon name="x-circle" size={17} color="#FF8CCB" />
-                </TouchableOpacity>
-              )}
-            </View>
-            <TouchableOpacity
-              style={styles.surpriseButton}
-              onPress={openRandomLetter}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel="Surprise me with a letter"
-            >
-              <AppIcon name="star" size={15} color="#FFFFFF" />
-              <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
-            </TouchableOpacity>
-            <View style={{ width: '100%', marginTop: 14 }}>
-              <SectionSoundtrackBar section="letters" />
-            </View>
-            <Text style={styles.resultCount}>
-              {filteredLetters.length} {filteredLetters.length === 1 ? 'letter' : 'letters'} found
-            </Text>
-          </View>
-        }
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <View style={styles.emptyIcon}>
@@ -280,7 +319,6 @@ function LettersScreenContent() {
           contentHeight={listContentHeight}
           viewportHeight={listViewportHeight}
           onScrollTo={scrollToOffset}
-          scrollToOnUI={scrollToOffsetOnUI}
           accessibilityLabel="Scroll through letters"
         />
       )}
@@ -384,6 +422,7 @@ const styles = StyleSheet.create({
   },
   card: {
     width: CARD_WIDTH,
+    height: 184,
     borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,
@@ -400,7 +439,6 @@ const styles = StyleSheet.create({
   cardGradient: {
     flex: 1,
     padding: 14,
-    minHeight: 150,
   },
   cardTopRow: {
     flexDirection: 'row',

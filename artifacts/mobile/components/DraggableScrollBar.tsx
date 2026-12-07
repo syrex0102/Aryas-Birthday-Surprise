@@ -50,6 +50,16 @@ const DraggableScrollBar = forwardRef(
       : 0;
     const thumbTravel = Math.max(0, usableTrackHeight - thumbHeight);
 
+    const maxScrollSV = useSharedValue(maxScroll);
+    const thumbHeightSV = useSharedValue(thumbHeight);
+    const thumbTravelSV = useSharedValue(thumbTravel);
+
+    useEffect(() => {
+      maxScrollSV.value = maxScroll;
+      thumbHeightSV.value = thumbHeight;
+      thumbTravelSV.value = thumbTravel;
+    }, [maxScroll, maxScrollSV, thumbHeight, thumbHeightSV, thumbTravel, thumbTravelSV]);
+
     useEffect(() => {
       return () => {
         if (dragCooldownTimer.current) clearTimeout(dragCooldownTimer.current);
@@ -119,10 +129,12 @@ const DraggableScrollBar = forwardRef(
 
     const scrollToThumbPosition = useCallback((top: number) => {
       'worklet';
-      if (maxScroll <= 0 || thumbTravel <= 0) return 0;
+      const curMaxScroll = maxScrollSV.value;
+      const curThumbTravel = thumbTravelSV.value;
+      if (curMaxScroll <= 0 || curThumbTravel <= 0) return 0;
 
-      const nextTop = clamp(top, trackInset, trackInset + thumbTravel);
-      const nextOffset = ((nextTop - trackInset) / thumbTravel) * maxScroll;
+      const nextTop = clamp(top, trackInset, trackInset + curThumbTravel);
+      const nextOffset = ((nextTop - trackInset) / curThumbTravel) * curMaxScroll;
       scrollOffset.value = nextOffset;
       if (scrollToOnUI) {
         scrollToOnUI(nextOffset);
@@ -130,7 +142,7 @@ const DraggableScrollBar = forwardRef(
         runOnJS(dispatchScrollJs)(nextOffset);
       }
       return nextOffset;
-    }, [dispatchScrollJs, maxScroll, scrollOffset, scrollToOnUI, thumbTravel, trackInset]);
+    }, [dispatchScrollJs, maxScrollSV, scrollOffset, scrollToOnUI, thumbTravelSV, trackInset]);
 
     const panGesture = useMemo(
       () => Gesture.Pan()
@@ -140,13 +152,16 @@ const DraggableScrollBar = forwardRef(
           thumbScale.value = 1.12;
           runOnJS(startDragJs)();
 
-          const currentThumbTop = trackInset + (maxScroll > 0 && thumbTravel > 0
-            ? (clamp(scrollOffset.value, 0, maxScroll) / maxScroll) * thumbTravel
+          const curMaxScroll = maxScrollSV.value;
+          const curThumbTravel = thumbTravelSV.value;
+          const curThumbHeight = thumbHeightSV.value;
+          const currentThumbTop = trackInset + (curMaxScroll > 0 && curThumbTravel > 0
+            ? (clamp(scrollOffset.value, 0, curMaxScroll) / curMaxScroll) * curThumbTravel
             : 0);
           const pointerTop = event.y;
-          const isHandle = pointerTop >= currentThumbTop && pointerTop <= currentThumbTop + thumbHeight;
-          const startTop = isHandle ? currentThumbTop : pointerTop - thumbHeight / 2;
-          dragStartTop.value = clamp(startTop, trackInset, trackInset + thumbTravel);
+          const isHandle = pointerTop >= currentThumbTop && pointerTop <= currentThumbTop + curThumbHeight;
+          const startTop = isHandle ? currentThumbTop : pointerTop - curThumbHeight / 2;
+          dragStartTop.value = clamp(startTop, trackInset, trackInset + curThumbTravel);
           if (!isHandle) {
             scrollToThumbPosition(dragStartTop.value);
           }
@@ -160,12 +175,14 @@ const DraggableScrollBar = forwardRef(
           const currentOffset = scrollOffset.value;
           runOnJS(endDragJs)(currentOffset);
         }),
-      [dragStartTop, endDragJs, isDragging, maxScroll, scrollOffset, scrollToThumbPosition, startDragJs, thumbHeight, thumbScale, thumbTravel, trackInset],
+      [dragStartTop, endDragJs, isDragging, maxScrollSV, scrollOffset, scrollToThumbPosition, startDragJs, thumbHeightSV, thumbScale, thumbTravelSV, trackInset],
     );
 
     const thumbAnimatedStyle = useAnimatedStyle(() => {
-      const offset = maxScroll > 0 && thumbTravel > 0
-        ? (clamp(scrollOffset.value, 0, maxScroll) / maxScroll) * thumbTravel
+      const curMaxScroll = maxScrollSV.value;
+      const curThumbTravel = thumbTravelSV.value;
+      const offset = curMaxScroll > 0 && curThumbTravel > 0
+        ? (clamp(scrollOffset.value, 0, curMaxScroll) / curMaxScroll) * curThumbTravel
         : 0;
       return {
         transform: [
@@ -174,7 +191,7 @@ const DraggableScrollBar = forwardRef(
           { scaleY: thumbScale.value },
         ],
       };
-    }, [maxScroll, thumbScale, thumbTravel]);
+    }, [maxScrollSV, scrollOffset, thumbScale, thumbTravelSV]);
 
     const handleTrackLayout = useCallback((event: LayoutChangeEvent) => {
       setTrackHeight(event.nativeEvent.layout.height);

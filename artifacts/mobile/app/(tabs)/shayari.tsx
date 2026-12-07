@@ -21,7 +21,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
+import Reanimated, { useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
@@ -83,7 +83,7 @@ const ShayariCard = React.memo(function ShayariCard({
             />
           </View>
         </View>
-        <Text style={styles.cardTitle}>{item.title}</Text>
+        <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
         <Text style={styles.cardLine} numberOfLines={1}>{item.lines[0]}</Text>
         <Text style={styles.cardLine} numberOfLines={1}>{item.lines[1]}</Text>
         <Text style={styles.tapHint}>Tap to read full shayari →</Text>
@@ -176,6 +176,80 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
   );
 }
 
+const ShayariListHeader = React.memo(function ShayariListHeader({
+  totalCount,
+  filteredCount,
+  search,
+  onChangeSearch,
+  onClearSearch,
+  categories,
+  selectedCategory,
+  onSelectCategory,
+}: {
+  totalCount: number;
+  filteredCount: number;
+  search: string;
+  onChangeSearch: (value: string) => void;
+  onClearSearch: () => void;
+  categories: string[];
+  selectedCategory: string;
+  onSelectCategory: (category: string) => void;
+}) {
+  return (
+    <View style={styles.header}>
+      <View style={styles.headerIcon}>
+        <AppIcon name="book-open" size={24} color="#F4A8C3" />
+      </View>
+      <Text style={styles.headerTitle}>{totalCount} Shayaris</Text>
+      <Text style={styles.headerSub}>Words from the heart, just for you</Text>
+      <View style={styles.searchBox}>
+        <AppIcon name="search" size={17} color="#FF8CCB" />
+        <TextInput
+          value={search}
+          onChangeText={onChangeSearch}
+          placeholder="Search by title or text"
+          placeholderTextColor="#A86491"
+          style={styles.searchInput}
+          returnKeyType="search"
+        />
+        {search.length > 0 && (
+          <TouchableOpacity onPress={onClearSearch} hitSlop={10}>
+            <AppIcon name="x-circle" size={17} color="#FF8CCB" />
+          </TouchableOpacity>
+        )}
+      </View>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.categoryScroll}
+        style={styles.categoryScroller}
+      >
+        {categories.map((category) => {
+          const active = category === selectedCategory;
+          return (
+            <TouchableOpacity
+              key={category}
+              onPress={() => onSelectCategory(category)}
+              activeOpacity={0.8}
+              style={[styles.categoryFilter, active && styles.categoryFilterActive]}
+            >
+              <Text style={[styles.categoryFilterText, active && styles.categoryFilterTextActive]}>
+                {category}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+      <View style={{ width: '100%', marginTop: 12 }}>
+        <SectionSoundtrackBar section="shayari" />
+      </View>
+      <Text style={styles.resultCount}>
+        {filteredCount} {filteredCount === 1 ? 'shayari' : 'shayaris'} found
+      </Text>
+    </View>
+  );
+});
+
 function ShayariScreenContent() {
   const insets = useSafeAreaInsets();
   const { shayariList } = usePrivateContent();
@@ -202,19 +276,17 @@ function ShayariScreenContent() {
   const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
   const scrollToOffset = useCallback((offset: number) => {
     listRef.current?.scrollToOffset({ offset, animated: false });
-  }, []);
-  const scrollToOffsetOnUI = useCallback((offset: number) => {
-    'worklet';
-    scrollTo(listRef, 0, offset, false);
   }, [listRef]);
   const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
   }, []);
   const handleListLayout = useCallback((event: LayoutChangeEvent) => {
-    setListViewportHeight(event.nativeEvent.layout.height);
+    const nextHeight = Math.round(event.nativeEvent.layout.height);
+    setListViewportHeight((prev) => (Math.abs(prev - nextHeight) < 2 ? prev : nextHeight));
   }, []);
   const handleContentSizeChange = useCallback((_contentWidth: number, height: number) => {
-    setListContentHeight(height);
+    const nextHeight = Math.round(height);
+    setListContentHeight((prev) => (Math.abs(prev - nextHeight) < 2 ? prev : nextHeight));
   }, []);
 
   const indexedShayari = useMemo(
@@ -246,6 +318,37 @@ function ShayariScreenContent() {
     <ShayariCard item={item} onPress={handlePress} />
   ), [handlePress]);
 
+  const handleClearSearch = useCallback(() => {
+    setSearch('');
+  }, []);
+
+  const listContentContainerStyle = useMemo(
+    () => [
+      styles.listContent,
+      {
+        paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
+        paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
+      },
+    ],
+    [insets.bottom, insets.top],
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <ShayariListHeader
+        totalCount={shayariList.length}
+        filteredCount={filteredShayaris.length}
+        search={search}
+        onChangeSearch={setSearch}
+        onClearSearch={handleClearSearch}
+        categories={categories}
+        selectedCategory={selectedCategory}
+        onSelectCategory={setSelectedCategory}
+      />
+    ),
+    [categories, filteredShayaris.length, handleClearSearch, search, selectedCategory, shayariList.length],
+  );
+
   const isLowEndAndroid = Platform.OS === 'android' && tier === 'low';
 
   return (
@@ -257,76 +360,18 @@ function ShayariScreenContent() {
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
-        scrollEventThrottle={Platform.OS === 'android' ? 32 : 16}
-        initialNumToRender={isLowEndAndroid ? 6 : Platform.OS === 'android' ? 8 : 16}
-        maxToRenderPerBatch={isLowEndAndroid ? 6 : Platform.OS === 'android' ? 8 : 24}
-        updateCellsBatchingPeriod={isLowEndAndroid ? 40 : Platform.OS === 'android' ? 30 : 15}
-        windowSize={isLowEndAndroid ? 4 : Platform.OS === 'android' ? 5 : 7}
-        removeClippedSubviews={Platform.OS === 'android'}
+        scrollEventThrottle={16}
+        initialNumToRender={isLowEndAndroid ? 10 : 12}
+        maxToRenderPerBatch={isLowEndAndroid ? 10 : 12}
+        updateCellsBatchingPeriod={16}
+        windowSize={isLowEndAndroid ? 9 : 13}
+        removeClippedSubviews={false}
         keyExtractor={(item) => item.id.toString()}
         renderItem={renderItem}
-        contentContainerStyle={[
-          styles.listContent,
-          {
-            paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
-            paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
-          },
-        ]}
+        contentContainerStyle={listContentContainerStyle}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <View style={styles.headerIcon}>
-              <AppIcon name="book-open" size={24} color="#F4A8C3" />
-            </View>
-            <Text style={styles.headerTitle}>{shayariList.length} Shayaris</Text>
-            <Text style={styles.headerSub}>Words from the heart, just for you</Text>
-            <View style={styles.searchBox}>
-              <AppIcon name="search" size={17} color="#FF8CCB" />
-              <TextInput
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search by title or text"
-                placeholderTextColor="#A86491"
-                style={styles.searchInput}
-                returnKeyType="search"
-              />
-              {search.length > 0 && (
-                <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
-                  <AppIcon name="x-circle" size={17} color="#FF8CCB" />
-                </TouchableOpacity>
-              )}
-            </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.categoryScroll}
-              style={styles.categoryScroller}
-            >
-              {categories.map((category) => {
-                const active = category === selectedCategory;
-                return (
-                  <TouchableOpacity
-                    key={category}
-                    onPress={() => setSelectedCategory(category)}
-                    activeOpacity={0.8}
-                    style={[styles.categoryFilter, active && styles.categoryFilterActive]}
-                  >
-                    <Text style={[styles.categoryFilterText, active && styles.categoryFilterTextActive]}>
-                      {category}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-            <View style={{ width: '100%', marginTop: 12 }}>
-              <SectionSoundtrackBar section="shayari" />
-            </View>
-            <Text style={styles.resultCount}>
-              {filteredShayaris.length} {filteredShayaris.length === 1 ? 'shayari' : 'shayaris'} found
-            </Text>
-          </View>
-        }
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <View style={styles.emptyIcon}>
@@ -343,7 +388,6 @@ function ShayariScreenContent() {
           contentHeight={listContentHeight}
           viewportHeight={listViewportHeight}
           onScrollTo={scrollToOffset}
-          scrollToOnUI={scrollToOffsetOnUI}
           accessibilityLabel="Scroll through shayari"
         />
       )}
