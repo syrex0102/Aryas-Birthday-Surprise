@@ -14,7 +14,7 @@ const DISGUISE_MANIFEST_PRESETS = [
     aliasSuffix: '.MainActivityDefault',
     labelRef: '@string/app_name',
     iconRef: '@mipmap/ic_launcher',
-    roundIconRef: '@mipmap/ic_launcher_round',
+    roundIconRef: '@mipmap/ic_launcher',
     defaultEnabled: true,
   },
   {
@@ -107,28 +107,36 @@ function applyDisguiseManifest(manifest) {
       );
     }
 
+    const defaultAppIcon = application.$?.['android:icon'] || '@mipmap/ic_launcher';
+    const defaultAppRoundIcon = application.$?.['android:roundIcon'] || defaultAppIcon;
+
     const managedNames = new Set(DISGUISE_MANIFEST_PRESETS.map((p) => p.aliasSuffix));
     const existingAliases = Array.isArray(application['activity-alias'])
       ? application['activity-alias'].filter((alias) => !managedNames.has(alias?.$?.['android:name']))
       : [];
 
-    const generatedAliases = DISGUISE_MANIFEST_PRESETS.map((preset) => ({
-      $: {
-        'android:name': preset.aliasSuffix,
-        'android:enabled': preset.defaultEnabled ? 'true' : 'false',
-        'android:exported': 'true',
-        'android:icon': preset.iconRef,
-        'android:roundIcon': preset.roundIconRef,
-        'android:label': preset.labelRef,
-        'android:targetActivity': mainName,
-      },
-      'intent-filter': [
-        {
-          action: [{ $: { 'android:name': 'android.intent.action.MAIN' } }],
-          category: [{ $: { 'android:name': 'android.intent.category.LAUNCHER' } }],
+    const generatedAliases = DISGUISE_MANIFEST_PRESETS.map((preset) => {
+      const resolvedIcon = preset.id === 'default' ? defaultAppIcon : preset.iconRef;
+      const resolvedRoundIcon =
+        preset.id === 'default' ? defaultAppRoundIcon : preset.roundIconRef;
+      return {
+        $: {
+          'android:name': preset.aliasSuffix,
+          'android:enabled': preset.defaultEnabled ? 'true' : 'false',
+          'android:exported': 'true',
+          'android:icon': resolvedIcon,
+          'android:roundIcon': resolvedRoundIcon,
+          'android:label': preset.labelRef,
+          'android:targetActivity': mainName,
         },
-      ],
-    }));
+        'intent-filter': [
+          {
+            action: [{ $: { 'android:name': 'android.intent.action.MAIN' } }],
+            category: [{ $: { 'android:name': 'android.intent.category.LAUNCHER' } }],
+          },
+        ],
+      };
+    });
 
     application['activity-alias'] = [...existingAliases, ...generatedAliases];
   }

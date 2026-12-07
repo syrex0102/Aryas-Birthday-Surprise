@@ -87,6 +87,7 @@ const MAX_CONCURRENT_IMAGE_DECRYPTS = Platform.OS === 'android' ? 2 : 3;
 
 type PrivateAccessContextValue = {
   unlocked: boolean;
+  audioAuthorized: boolean;
   ready: boolean;
   isPrimaryDevice: boolean;
   availability: BiometricAvailability | null;
@@ -158,6 +159,7 @@ function errorMessage(error: unknown, fallback: string) {
 
 export function PrivateAccessProvider({ children }: { children: React.ReactNode }) {
   const [unlocked, setUnlocked] = useState(false);
+  const [audioAuthorized, setAudioAuthorized] = useState(false);
   const [ready, setReady] = useState(false);
   const [availability, setAvailability] = useState<BiometricAvailability | null>(null);
   const [privateContent, setPrivateContent] = useState<PrivateContentData | null>(null);
@@ -244,6 +246,12 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   unlockedRef.current = unlocked;
   provisioningVisibleRef.current = provisioningVisible;
   pairingVisibleRef.current = pairingVisible;
+
+  useEffect(() => {
+    if (unlocked) {
+      setAudioAuthorized(true);
+    }
+  }, [unlocked]);
 
   const clearPrivateCache = useCallback(async () => {
     try {
@@ -528,6 +536,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
 
     const nativeSubscription = PrivateVault.addListener('onLocked', () => {
       lockPrivateSession();
+      setAudioAuthorized(false);
       restorePairingOnActiveRef.current = false;
       setCameraReady(false);
       setProvisioningVisible(false);
@@ -730,6 +739,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       await SecureStore.deleteItemAsync(PENDING_PAIRING_CONFIRMATION_KEY).catch(() => undefined);
       await SecureStore.deleteItemAsync('arya-private-vault-sync-state-v1').catch(() => undefined);
       lockPrivateSession();
+      setAudioAuthorized(false);
       setProvisioned(false);
       setDeviceRole(null);
       setPairingIdentity(null);
@@ -1356,6 +1366,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const contextValue = useMemo(
     () => ({
       unlocked,
+      audioAuthorized,
       ready,
       isPrimaryDevice,
       availability,
@@ -1368,6 +1379,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     }),
     [
       unlocked,
+      audioAuthorized,
       ready,
       isPrimaryDevice,
       availability,

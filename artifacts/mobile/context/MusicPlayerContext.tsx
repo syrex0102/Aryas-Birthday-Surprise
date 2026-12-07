@@ -128,7 +128,10 @@ const STATUS_POLL_INTERVAL_MS = 450;
 const PERSIST_POSITION_INTERVAL_MS = 4000;
 
 export function MusicPlayerProvider({ children }: { children: React.ReactNode }) {
-  const { unlocked } = usePrivateAccess();
+  const { unlocked: vaultUnlocked, audioAuthorized } = usePrivateAccess();
+  // Keep music alive across temporary background vault UI clears (screen off / app switching);
+  // only lock audio before first unlock in this launch or after explicit device revocation/destroy.
+  const unlocked = audioAuthorized || vaultUnlocked;
 
   const [currentTrackId, setCurrentTrackId] = useState<TrackId>('sab-tere');
   const [playbackStatus, setPlaybackStatus] = useState<CentralizedPlaybackStatus>('idle');
@@ -236,16 +239,17 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     if (!backgroundEnabled || Platform.OS !== 'android') return;
     const androidApi =
       typeof Platform.Version === 'number' ? Platform.Version : Number(Platform.Version);
-    if (!Number.isFinite(androidApi) || androidApi < 33 || notificationPermissionAskedRef.current) {
+    if (!Number.isFinite(androidApi) || androidApi < 33) {
       return;
     }
-    notificationPermissionAskedRef.current = true;
     try {
       const perm = 'android.permission.POST_NOTIFICATIONS' as const;
       const alreadyGranted = await PermissionsAndroid.check(perm);
-      if (!alreadyGranted) {
-        await PermissionsAndroid.request(perm);
+      if (alreadyGranted || notificationPermissionAskedRef.current) {
+        return;
       }
+      notificationPermissionAskedRef.current = true;
+      await PermissionsAndroid.request(perm);
     } catch {
       // Non-fatal: playback still proceeds if system prompt is skipped or declined
     }
@@ -273,7 +277,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       }
 
       const track = getTrackById(trackId);
-      const artworkUrl = await resolveTrackArtworkUri(trackId);
+      const rawArtworkUrl = await resolveTrackArtworkUri(trackId);
       if (
         playerRef.current !== player ||
         !stateRef.current.unlocked ||
@@ -284,12 +288,21 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       if (lockScreenAttachedPlayerRef.current !== player && AppState.currentState !== 'active') {
         return;
       }
-      const metadata = {
+      // Expo Audio records coerce artworkUrl via java.net.URL on Android; reject bare drawable names
+      // so a MalformedURLException never silently blocks MediaSession foreground service startup.
+      const validArtworkUrl =
+        rawArtworkUrl && /^(file|https?):\/\//i.test(rawArtworkUrl)
+          ? rawArtworkUrl
+          : undefined;
+      const baseMetadata = {
         title: track.title,
         artist: track.artist,
         albumTitle: `Aaru's Melody · ${track.album}`,
-        artworkUrl,
       };
+      const metadata = validArtworkUrl
+        ? { ...baseMetadata, artworkUrl: validArtworkUrl }
+        : baseMetadata;
+
       // Reuse the active MediaSession across track switches instead of tearing down and rebuilding
       // the foreground service session on every song change.
       if (lockScreenAttachedPlayerRef.current === player) {
@@ -297,7 +310,16 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
           player.updateLockScreenMetadata(metadata);
           return;
         } catch {
-          lockScreenAttachedPlayerRef.current = null;
+          if (validArtworkUrl) {
+            try {
+              player.updateLockScreenMetadata(baseMetadata);
+              return;
+            } catch {
+              lockScreenAttachedPlayerRef.current = null;
+            }
+          } else {
+            lockScreenAttachedPlayerRef.current = null;
+          }
         }
       }
       try {
@@ -307,7 +329,19 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
           showSeekForward: true,
         });
       } catch {
-        lockScreenAttachedPlayerRef.current = null;
+        if (validArtworkUrl) {
+          try {
+            player.setActiveForLockScreen(true, baseMetadata, {
+              showSeekBackward: true,
+              showSeekForward: true,
+            });
+            return;
+          } catch {
+            lockScreenAttachedPlayerRef.current = null;
+          }
+        } else {
+          lockScreenAttachedPlayerRef.current = null;
+        }
       }
     },
     [],

@@ -3,16 +3,13 @@ import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated,
   Dimensions,
   FlatList,
   LayoutChangeEvent,
-  Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -21,7 +18,6 @@ import {
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
@@ -32,7 +28,7 @@ import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext'
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
-import EnvelopeOpening from '@/components/EnvelopeOpening';
+import LetterReaderModal from '@/components/LetterReaderModal';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 
 const { width } = Dimensions.get('window');
@@ -94,120 +90,6 @@ const LetterCard = React.memo(function LetterCard({
     </Pressable>
   );
 });
-
-function LetterModal({
-  letter,
-  isSurprise = false,
-  onClose,
-}: {
-  letter: LoveLetter;
-  isSurprise?: boolean;
-  onClose: () => void;
-}) {
-  const insets = useSafeAreaInsets();
-  const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
-  const entranceAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (phase === 'reading') {
-      Animated.spring(entranceAnim, {
-        toValue: 1,
-        friction: 5,
-        tension: 180,
-        useNativeDriver: true,
-      }).start();
-    }
-  }, [phase, entranceAnim]);
-
-  return (
-    <Modal visible animationType="fade" transparent onRequestClose={onClose}>
-      {phase === 'opening' ? (
-        /* ── Envelope animation phase ─────────────────────────── */
-        <View style={styles.animOverlay}>
-          <EnvelopeOpening
-            title={letter.title}
-            letterNum={letter.id}
-            isSurprise={isSurprise}
-            onDone={() => {
-              if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setPhase('reading');
-            }}
-          />
-        </View>
-      ) : (
-        /* ── Letter content phase ─────────────────────────────── */
-        <Animated.View
-          style={[
-            styles.modalOverlay,
-            {
-              opacity: entranceAnim,
-              transform: [
-                {
-                  scale: entranceAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0.90, 1],
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
-          <LinearGradient
-            colors={['#1A0030', '#0D0018']}
-            style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
-          >
-            <View style={styles.modalHeader}>
-              <View style={styles.modalHeaderTopRow}>
-                <View style={styles.modalHeaderLeft}>
-                  <Text style={styles.modalNum}>Letter #{letter.id}</Text>
-                  <Text style={styles.modalTitle} numberOfLines={2}>{letter.title}</Text>
-                </View>
-                <View style={styles.modalActionsRow}>
-                  <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={17} buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]} />
-                  <BookmarkButton
-                    kind="letter"
-                    id={letter.id}
-                    title={letter.title}
-                    iconSize={17}
-                    buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
-                  />
-                  <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel="Close letter">
-                    <AppIcon name="x" size={22} color="#FF1493" />
-                  </TouchableOpacity>
-                </View>
-              </View>
-              <View style={styles.modalSoundtrackRow}>
-                <SectionSoundtrackBar section="letters" variant="pill" />
-              </View>
-            </View>
-
-            <ScrollView
-              style={styles.modalScroll}
-              showsVerticalScrollIndicator
-              indicatorStyle="white"
-              persistentScrollbar
-            >
-              <View style={styles.modalIllustration}>
-                <AppIcon name="mail" size={28} color="#F4A8C3" />
-              </View>
-              {letter.content.split('\n').map((line, i) => (
-                <Text
-                  key={i}
-                  style={line.trim() === '' ? styles.modalSpacer : styles.modalContent}
-                >
-                  {line}
-                </Text>
-              ))}
-              <View style={styles.modalFooter}>
-                <Text style={styles.modalFooterText}>With all my love</Text>
-              </View>
-            </ScrollView>
-          </LinearGradient>
-        </Animated.View>
-      )}
-    </Modal>
-  );
-}
 
 function LettersScreenContent() {
   const insets = useSafeAreaInsets();
@@ -401,7 +283,7 @@ function LettersScreenContent() {
       )}
 
       {selected && (
-        <LetterModal
+        <LetterReaderModal
           letter={selected.letter}
           isSurprise={selected.isSurprise}
           onClose={() => setSelected(null)}
@@ -531,9 +413,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.06)',
   },
-  readerBookmarkButton: {
-    backgroundColor: 'rgba(255,20,147,0.12)',
-  },
   cardNum: {
     color: '#FF1493',
     fontSize: 11,
@@ -585,102 +464,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 6,
     textAlign: 'center',
-  },
-  animOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(5,0,18,0.96)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'flex-end',
-  },
-  modalContainer: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    maxHeight: '90%',
-    minHeight: '65%',
-    paddingTop: 8,
-  },
-  modalHeader: {
-    gap: 10,
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,20,147,0.15)',
-  },
-  modalHeaderTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-  },
-  modalHeaderLeft: {
-    flex: 1,
-    minWidth: 0,
-  },
-  modalActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexShrink: 0,
-  },
-  modalSoundtrackRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  modalNum: {
-    color: '#FF1493',
-    fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  modalTitle: {
-    color: '#FFD700',
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,20,147,0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalScroll: {
-    flex: 1,
-    minHeight: 0,
-    paddingHorizontal: 24,
-  },
-  modalIllustration: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignSelf: 'center',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,20,147,0.12)',
-    marginTop: 20,
-    marginBottom: 16,
-  },
-  modalContent: {
-    color: '#FFE0EE',
-    fontSize: 15,
-    lineHeight: 26,
-  },
-  modalSpacer: {
-    height: 10,
-  },
-  modalFooter: {
-    alignItems: 'center',
-    paddingVertical: 24,
-  },
-  modalFooterText: {
-    color: '#FF69B4',
-    fontSize: 16,
-    fontWeight: '600',
   },
 });
 

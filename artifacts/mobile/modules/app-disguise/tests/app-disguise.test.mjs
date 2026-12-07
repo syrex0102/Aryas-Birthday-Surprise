@@ -113,6 +113,8 @@ test('applyDisguiseManifest moves MAIN/LAUNCHER into idempotent activity-alias e
   assert.equal(enabledAliases.length, 1);
   assert.equal(enabledAliases[0].$['android:name'], '.MainActivityDefault');
   assert.equal(enabledAliases[0].$['android:targetActivity'], '.MainActivity');
+  assert.equal(enabledAliases[0].$['android:icon'], '@mipmap/ic_launcher');
+  assert.equal(enabledAliases[0].$['android:roundIcon'], '@mipmap/ic_launcher');
 });
 
 test('writeDisguiseIconResources creates valid adaptive icons, vectors, and fallback PNGs', () => {

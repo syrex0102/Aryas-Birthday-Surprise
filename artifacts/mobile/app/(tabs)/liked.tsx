@@ -25,7 +25,7 @@ import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/Dragg
 import type { GalleryItem, LoveLetter, Shayari } from '@/modules/private-vault/types';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
-import EnvelopeOpening from '@/components/EnvelopeOpening';
+import LetterReaderModal from '@/components/LetterReaderModal';
 import Viewer from '@/components/gallery/Viewer';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 
@@ -47,76 +47,13 @@ const CATEGORY_COLORS: Record<string, [string, string]> = {
   default: ['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.05)'],
 };
 
-// ── Letter modal ────────────────────────────────────────────────────────────
-function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => void }) {
-  const insets = useSafeAreaInsets();
-  const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
-
-  return (
-    <Modal visible animationType="fade" transparent onRequestClose={onClose}>
-      {phase === 'opening' ? (
-        <View style={styles.animOverlay}>
-          <EnvelopeOpening
-            title={letter.title}
-            letterNum={letter.id}
-            onDone={() => {
-              if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setPhase('reading');
-            }}
-          />
-        </View>
-      ) : (
-        <View style={styles.modalOverlay}>
-          <LinearGradient
-            colors={['#1A0030', '#0D0018']}
-            style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
-          >
-            <View style={styles.modalHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.modalNum}>Letter #{letter.id}</Text>
-                <Text style={styles.modalTitle}>{letter.title}</Text>
-              </View>
-              <BookmarkButton
-                kind="letter"
-                id={letter.id}
-                title={letter.title}
-                iconSize={17}
-                buttonStyle={styles.bookmarkButton}
-              />
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <AppIcon name="x" size={22} color="#FF1493" />
-              </TouchableOpacity>
-            </View>
-            <ScrollView
-              style={styles.modalScroll}
-              showsVerticalScrollIndicator
-              indicatorStyle="white"
-              persistentScrollbar
-            >
-              <View style={styles.modalIllustration}>
-                <AppIcon name="mail" size={28} color="#F4A8C3" />
-              </View>
-              {letter.content.split('\n').map((line, i) => (
-                <Text key={i} style={line.trim() === '' ? { height: 10 } : styles.modalContent}>{line}</Text>
-              ))}
-              <View style={{ alignItems: 'center', paddingVertical: 24 }}>
-                <Text style={{ color: '#FF69B4', fontSize: 16, fontWeight: '600' }}>🌹 With all my love 🌹</Text>
-              </View>
-            </ScrollView>
-          </LinearGradient>
-        </View>
-      )}
-    </Modal>
-  );
-}
-
 // ── Shayari modal ────────────────────────────────────────────────────────────
 function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
 
   return (
-    <Modal visible animationType="fade" transparent onRequestClose={onClose}>
+    <Modal visible animationType="fade" transparent statusBarTranslucent onRequestClose={onClose}>
       <View style={styles.shayariOverlay}>
         <LinearGradient
           colors={['#1A0030', '#0D0018']}
@@ -428,7 +365,7 @@ function LikedScreenContent() {
       )}
 
       {active?.kind === 'letter' && (
-        <LetterModal letter={active.item} onClose={() => setActive(null)} />
+        <LetterReaderModal letter={active.item} onClose={() => setActive(null)} />
       )}
       {active?.kind === 'shayari' && (
         <ShayariModal item={active.item} onClose={() => setActive(null)} />
@@ -592,21 +529,6 @@ const styles = StyleSheet.create({
   catBadge: { backgroundColor: 'rgba(255,215,0,0.15)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,215,0,0.3)' },
   catText: { color: '#FFD700', fontSize: 11, fontWeight: '600' },
   // Modals
-  animOverlay: { flex: 1, backgroundColor: 'rgba(5,0,18,0.96)', justifyContent: 'center', alignItems: 'center' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
-  modalContainer: { borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '90%', minHeight: '65%', paddingTop: 8 },
-  modalScroll: { flex: 1, minHeight: 0, paddingHorizontal: 24 },
-  modalIllustration: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignSelf: 'center',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,20,147,0.12)',
-    marginTop: 20,
-    marginBottom: 16,
-  },
   readerScroll: { flexShrink: 1, minHeight: 0 },
   readerScrollContent: { paddingBottom: 8 },
   modalHeader: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 24, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,20,147,0.15)' },
@@ -614,7 +536,6 @@ const styles = StyleSheet.create({
   closeBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,20,147,0.15)', alignItems: 'center', justifyContent: 'center' },
   modalNum: { color: '#FF1493', fontSize: 12, fontWeight: '700', marginBottom: 2 },
   modalTitle: { color: '#FFD700', fontSize: 20, fontWeight: '800' },
-  modalContent: { color: '#FFE0EE', fontSize: 15, lineHeight: 26 },
   shayariOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 },
   shayariContainer: { borderRadius: 28, padding: 24, maxHeight: '85%' },
   categoryBadge: { paddingHorizontal: 14, paddingVertical: 5, borderRadius: 20 },

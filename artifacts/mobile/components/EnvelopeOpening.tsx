@@ -129,21 +129,27 @@ export default function EnvelopeOpening({
     inputRange: [0, 1],
     outputRange: ['-2.2deg', '0deg'],
   });
-  const flapTranslateY = flapProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, -FLAP_HEIGHT * 0.08],
+  // Use hinge-pinned scaleY across closed outer flap (0..0.5) and open inner flap (0.45..1)
+  // so Android never suffers 3D rotateX backface clipping glitches mid-opening.
+  const closedFlapScaleY = flapProgress.interpolate({
+    inputRange: [0, 0.5, 1],
+    outputRange: [1, 0, 0],
   });
-  const flapRotateX = flapProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '-178deg'],
+  const closedFlapOpacity = flapProgress.interpolate({
+    inputRange: [0, 0.44, 0.52, 1],
+    outputRange: [1, 0.92, 0, 0],
   });
-  const flapOpacity = flapProgress.interpolate({
-    inputRange: [0, 0.72, 1],
-    outputRange: [1, 0.9, 0.16],
+  const openFlapScaleY = flapProgress.interpolate({
+    inputRange: [0, 0.46, 1],
+    outputRange: [0, 0, 1],
+  });
+  const openFlapOpacity = flapProgress.interpolate({
+    inputRange: [0, 0.44, 0.54, 1],
+    outputRange: [0, 0, 1, 1],
   });
   const paperTranslateY = paperProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -(PAPER_HEIGHT * 0.82)],
+    outputRange: [0, -(PAPER_HEIGHT * 0.84)],
   });
   const paperScale = paperProgress.interpolate({
     inputRange: [0, 0.65, 1],
@@ -440,6 +446,31 @@ export default function EnvelopeOpening({
             { opacity: envelopeHalo },
           ]}
         />
+        {/* Inner opened top flap (behind rising letter paper) */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.openFlap,
+            {
+              opacity: openFlapOpacity,
+              transform: [
+                { translateY: FLAP_HEIGHT / 2 },
+                { scaleY: openFlapScaleY },
+                { translateY: -FLAP_HEIGHT / 2 },
+              ],
+            },
+          ]}
+        >
+          <View style={styles.openFlapTriangle} />
+        </Animated.View>
+
+        {/* Back pocket surface */}
+        <LinearGradient
+          colors={['#3D1631', '#210E27']}
+          style={styles.envelopeBack}
+        />
+
+        {/* Rising letter parchment tucked cleanly inside front pocket */}
         <Animated.View
           style={[
             styles.paper,
@@ -467,59 +498,60 @@ export default function EnvelopeOpening({
           </View>
         </Animated.View>
 
-        <LinearGradient
-          colors={['#572342', '#24142C']}
-          style={styles.envelopeBody}
-        >
+        {/* Front envelope V-pocket that conceals the lower parchment cleanly */}
+        <View pointerEvents="none" style={styles.envelopeBody}>
           <Svg
-            pointerEvents="none"
             width={ENVELOPE_WIDTH}
             height={ENVELOPE_HEIGHT}
             style={styles.envelopeSeams}
             viewBox={`0 0 ${ENVELOPE_WIDTH} ${ENVELOPE_HEIGHT}`}
           >
             <Path
-              d={`M 0 ${ENVELOPE_HEIGHT * 0.38} L ${ENVELOPE_WIDTH / 2} ${
-                ENVELOPE_HEIGHT
-              } L ${ENVELOPE_WIDTH} ${ENVELOPE_HEIGHT * 0.38}`}
-              fill="rgba(238, 190, 128, 0.1)"
+              d={`M 0 0 L ${ENVELOPE_WIDTH / 2} ${ENVELOPE_HEIGHT * 0.56} L 0 ${ENVELOPE_HEIGHT} Z`}
+              fill="#4A1D3B"
+            />
+            <Path
+              d={`M ${ENVELOPE_WIDTH} 0 L ${ENVELOPE_WIDTH / 2} ${ENVELOPE_HEIGHT * 0.56} L ${ENVELOPE_WIDTH} ${ENVELOPE_HEIGHT} Z`}
+              fill="#411934"
+            />
+            <Path
+              d={`M 0 ${ENVELOPE_HEIGHT} L ${ENVELOPE_WIDTH / 2} ${ENVELOPE_HEIGHT * 0.44} L ${ENVELOPE_WIDTH} ${ENVELOPE_HEIGHT} Z`}
+              fill="#562244"
               stroke="rgba(238, 190, 128, 0.72)"
-              strokeWidth={2}
+              strokeWidth={1.6}
               strokeLinejoin="round"
             />
             <Path
-              d={`M 0 0 L ${ENVELOPE_WIDTH / 2} ${
-                ENVELOPE_HEIGHT * 0.62
-              } L ${ENVELOPE_WIDTH} 0`}
+              d={`M 0 0 L ${ENVELOPE_WIDTH / 2} ${ENVELOPE_HEIGHT * 0.56} L ${ENVELOPE_WIDTH} 0`}
               fill="none"
-              stroke="rgba(255, 224, 185, 0.58)"
-              strokeWidth={1.5}
+              stroke="rgba(255, 224, 185, 0.45)"
+              strokeWidth={1.4}
               strokeLinejoin="round"
             />
           </Svg>
+        </View>
 
-          <View style={styles.particles} pointerEvents="none">
-            <HeartParticle left={-56} delay={860} icon="heart" />
-            <HeartParticle left={-34} delay={920} icon="star" />
-            <HeartParticle left={-14} delay={980} icon="heart" />
-            <HeartParticle left={8} delay={1020} icon="star" />
-            <HeartParticle left={28} delay={1080} icon="heart" />
-            <HeartParticle left={48} delay={1140} icon="star" />
-            <HeartParticle left={64} delay={1180} icon="heart" />
-          </View>
-        </LinearGradient>
+        <View style={styles.particles} pointerEvents="none">
+          <HeartParticle left={-56} delay={860} icon="heart" />
+          <HeartParticle left={-34} delay={920} icon="star" />
+          <HeartParticle left={-14} delay={980} icon="heart" />
+          <HeartParticle left={8} delay={1020} icon="star" />
+          <HeartParticle left={28} delay={1080} icon="heart" />
+          <HeartParticle left={48} delay={1140} icon="star" />
+          <HeartParticle left={64} delay={1180} icon="heart" />
+        </View>
 
+        {/* Closed front flap (hinges smoothly up along top edge 0..90 deg) */}
         <Animated.View
+          pointerEvents="none"
           style={[
             styles.flap,
             {
-              opacity: flapOpacity,
+              opacity: closedFlapOpacity,
               transform: [
-                { perspective: 900 },
-                { translateY: FLAP_HEIGHT / 2 },
-                { rotateX: flapRotateX },
                 { translateY: -FLAP_HEIGHT / 2 },
-                { translateY: flapTranslateY },
+                { scaleY: closedFlapScaleY },
+                { translateY: FLAP_HEIGHT / 2 },
               ],
             },
           ]}
@@ -582,6 +614,7 @@ export default function EnvelopeOpening({
 const styles = StyleSheet.create({
   scenePressable: {
     flex: 1,
+    width: '100%',
   },
   scene: {
     flex: 1,
@@ -607,18 +640,19 @@ const styles = StyleSheet.create({
   },
   paper: {
     position: 'absolute',
-    zIndex: 1,
+    zIndex: 2,
     left: 14,
     bottom: 10,
     width: PAPER_WIDTH,
     height: PAPER_HEIGHT,
     borderRadius: 7,
     backgroundColor: '#FFF9EF',
+    borderWidth: 1,
+    borderColor: 'rgba(238, 190, 128, 0.45)',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.32,
-    shadowRadius: 9,
-    elevation: 7,
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
   },
   paperInner: {
     padding: 16,
@@ -641,9 +675,21 @@ const styles = StyleSheet.create({
     marginTop: 5,
     alignItems: 'center',
   },
+  envelopeBack: {
+    position: 'absolute',
+    zIndex: 1,
+    top: 0,
+    left: 0,
+    width: ENVELOPE_WIDTH,
+    height: ENVELOPE_HEIGHT,
+    borderBottomLeftRadius: 10,
+    borderBottomRightRadius: 10,
+    borderWidth: 1.5,
+    borderColor: 'rgba(238, 190, 128, 0.55)',
+  },
   envelopeBody: {
     position: 'absolute',
-    zIndex: 2,
+    zIndex: 3,
     top: 0,
     left: 0,
     width: ENVELOPE_WIDTH,
@@ -652,7 +698,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(238, 190, 128, 0.82)',
     borderBottomLeftRadius: 10,
     borderBottomRightRadius: 10,
-    overflow: 'visible',
+    overflow: 'hidden',
   },
   envelopeSeams: {
     position: 'absolute',
@@ -686,12 +732,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.8,
     shadowRadius: 11,
     shadowOffset: { width: 0, height: 0 },
-    elevation: 8,
   },
 
   particles: {
     position: 'absolute',
-    zIndex: 8,
+    zIndex: 4,
     top: ENVELOPE_HEIGHT / 2 - 8,
     left: ENVELOPE_WIDTH / 2,
     width: 1,
@@ -701,6 +746,26 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
   },
+  openFlap: {
+    position: 'absolute',
+    zIndex: 1,
+    top: -FLAP_HEIGHT,
+    left: 0,
+    width: ENVELOPE_WIDTH,
+    height: FLAP_HEIGHT,
+    alignItems: 'center',
+  },
+  openFlapTriangle: {
+    width: 0,
+    height: 0,
+    borderLeftWidth: ENVELOPE_WIDTH / 2,
+    borderRightWidth: ENVELOPE_WIDTH / 2,
+    borderBottomWidth: FLAP_HEIGHT,
+    borderStyle: 'solid',
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+    borderBottomColor: '#66314F',
+  },
   flap: {
     position: 'absolute',
     zIndex: 5,
@@ -709,7 +774,6 @@ const styles = StyleSheet.create({
     width: ENVELOPE_WIDTH,
     height: FLAP_HEIGHT,
     alignItems: 'center',
-    backfaceVisibility: 'hidden',
   },
   flapTriangle: {
     width: 0,
