@@ -7,9 +7,11 @@ import {
   type AppDisguiseId,
   type AppDisguisePreset,
 } from './disguiseCatalog';
+import { createSerializedDisguiseApplier } from './disguiseQueue';
 
 export {
   APP_DISGUISE_PRESETS,
+  createSerializedDisguiseApplier,
   getAppDisguisePreset,
   isValidAppDisguiseId,
   type AppDisguiseId,
@@ -48,6 +50,55 @@ function getNativeModule(): NativeAppDisguiseModule | null {
   }
 }
 
+const serializedApplyPreset = createSerializedDisguiseApplier<AppDisguiseId, ApplyAppDisguiseResult>(
+  async (presetId) => {
+    if (!isValidAppDisguiseId(presetId)) {
+      const current = await AppDisguise.getState();
+      return {
+        success: false,
+        activeId: current.activeId,
+        changed: false,
+        message: 'Selected icon option is not valid.',
+      };
+    }
+    const preset = getAppDisguisePreset(presetId);
+    const mod = getNativeModule();
+    if (!mod) {
+      return {
+        success: false,
+        activeId: 'default',
+        changed: false,
+        message: 'App icon and name switching requires an installed Android APK build.',
+      };
+    }
+    try {
+      const result = await mod.applyDisguise(presetId);
+      const resolvedId = isValidAppDisguiseId(result?.activeId) ? result.activeId : 'default';
+      return {
+        success: Boolean(result?.success),
+        activeId: resolvedId,
+        changed: Boolean(result?.changed),
+        message:
+          result?.message ||
+          (result?.success
+            ? `App icon and name switched to "${preset.appName}".`
+            : 'Could not switch app icon. Previous icon kept.'),
+      };
+    } catch (error) {
+      const current = await AppDisguise.getState();
+      return {
+        success: false,
+        activeId: current.activeId,
+        changed: false,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Unable to update the launcher icon and app name on this device.',
+      };
+    }
+  },
+);
+
 export const AppDisguise = {
   isPlatformSupported(): boolean {
     return Platform.OS === 'android' && getNativeModule() !== null;
@@ -69,39 +120,8 @@ export const AppDisguise = {
     }
   },
 
-  async applyPreset(presetId: AppDisguiseId): Promise<ApplyAppDisguiseResult> {
-    const preset = getAppDisguisePreset(presetId);
-    const mod = getNativeModule();
-    if (!mod) {
-      return {
-        success: false,
-        activeId: 'default',
-        changed: false,
-        message: 'App icon and name switching requires an installed Android APK build.',
-      };
-    }
-    try {
-      const result = await mod.applyDisguise(presetId);
-      const activeId = isValidAppDisguiseId(result?.activeId) ? result.activeId : presetId;
-      return {
-        success: Boolean(result?.success),
-        activeId,
-        changed: Boolean(result?.changed),
-        message:
-          result?.message ||
-          `App icon and name switched to "${preset.appName}".`,
-      };
-    } catch (error) {
-      return {
-        success: false,
-        activeId: 'default',
-        changed: false,
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Unable to update the launcher icon and app name on this device.',
-      };
-    }
+  applyPreset(presetId: AppDisguiseId): Promise<ApplyAppDisguiseResult> {
+    return serializedApplyPreset(presetId);
   },
 
   async syncTaskDescription(): Promise<void> {

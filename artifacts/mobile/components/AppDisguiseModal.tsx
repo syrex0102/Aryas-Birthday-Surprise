@@ -230,6 +230,7 @@ export default function AppDisguiseModal({
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'info' | 'error'; text: string } | null>(
     null,
   );
+  const applyBusyRef = React.useRef(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -240,41 +241,61 @@ export default function AppDisguiseModal({
       if (cancelled) return;
       setSupported(state.supported);
       setSelectedId(state.activeId);
+      if (state.activeId !== activeId) {
+        onApplied(state.activeId);
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [activeId, visible]);
+  }, [activeId, onApplied, visible]);
 
   const selectedPreset = getAppDisguisePreset(selectedId);
   const applying = applyingId !== null;
   const isAlreadyActive = selectedId === activeId;
 
-  const handleApplyPreset = useCallback(
-    async (targetId: AppDisguiseId) => {
-      setSelectedId(targetId);
-      if (applyingId !== null) return;
-      const preset = getAppDisguisePreset(targetId);
-      setApplyingId(targetId);
-      setFeedback(null);
-      try {
-        const result = await AppDisguise.applyPreset(targetId);
-        if (result.success) {
-          onApplied(result.activeId);
-          setSelectedId(result.activeId);
-          setFeedback({
-            kind: 'success',
-            text: `App logo & app name changed to "${preset.appName}" and saved.`,
-          });
-        } else {
-          setFeedback({ kind: 'error', text: result.message });
-        }
-      } finally {
-        setApplyingId(null);
+  const handleSelectPreset = useCallback((targetId: AppDisguiseId) => {
+    if (applyBusyRef.current) return;
+    setSelectedId(targetId);
+    setFeedback(null);
+  }, []);
+
+  const handleConfirmDone = useCallback(async () => {
+    if (applyBusyRef.current) return;
+    if (selectedId === activeId) {
+      onClose();
+      return;
+    }
+
+    const preset = getAppDisguisePreset(selectedId);
+    applyBusyRef.current = true;
+    setApplyingId(selectedId);
+    setFeedback(null);
+    try {
+      const result = await AppDisguise.applyPreset(selectedId);
+      if (result.success) {
+        onApplied(result.activeId);
+        setSelectedId(result.activeId);
+        setFeedback({
+          kind: 'success',
+          text:
+            result.message ||
+            `App logo & name switched to "${preset.appName}" and saved.`,
+        });
+      } else {
+        onApplied(result.activeId);
+        setFeedback({ kind: 'error', text: result.message });
       }
-    },
-    [applyingId, onApplied],
-  );
+    } catch {
+      setFeedback({
+        kind: 'error',
+        text: 'Could not update the phone icon. Your previous icon remains active.',
+      });
+    } finally {
+      applyBusyRef.current = false;
+      setApplyingId(null);
+    }
+  }, [activeId, onApplied, onClose, selectedId]);
 
   return (
     <Modal
@@ -367,14 +388,14 @@ export default function AppDisguiseModal({
                     key={preset.id}
                     activeOpacity={0.82}
                     disabled={applying}
-                    onPress={() => void handleApplyPreset(preset.id)}
+                    onPress={() => handleSelectPreset(preset.id)}
                     style={[
                       styles.presetTile,
                       isSelected && styles.presetTileSelected,
                     ]}
                     accessibilityRole="radio"
-                    accessibilityState={{ checked: isCurrent, busy: isThisApplying }}
-                    accessibilityLabel={`Switch app logo and name to ${preset.appName}. ${preset.subtitle}`}
+                    accessibilityState={{ checked: isSelected, busy: isThisApplying }}
+                    accessibilityLabel={`Select ${preset.appName} icon and app name. ${preset.subtitle}`}
                   >
                     <DisguiseIconPreview presetId={preset.id} size={44} />
                     <Text style={styles.presetName} numberOfLines={2}>
@@ -386,6 +407,8 @@ export default function AppDisguiseModal({
                       <View style={styles.currentBadge}>
                         <Text style={styles.currentBadgeText}>Active</Text>
                       </View>
+                    ) : isSelected ? (
+                      <Text style={styles.selectedHint}>Selected</Text>
                     ) : preset.id === 'default' ? (
                       <Text style={styles.presetHint}>Original</Text>
                     ) : null}
@@ -425,20 +448,14 @@ export default function AppDisguiseModal({
             </Text>
           </ScrollView>
 
-          {/* Footer CTA */}
+          {/* Footer CTA — validates, runs native PackageManager switch, and persists only on success */}
           <TouchableOpacity
-            onPress={() => {
-              if (isAlreadyActive) {
-                onClose();
-              } else {
-                void handleApplyPreset(selectedId);
-              }
-            }}
+            onPress={() => void handleConfirmDone()}
             disabled={applying}
             activeOpacity={0.86}
             accessibilityRole="button"
             accessibilityState={{ busy: applying }}
-            accessibilityLabel={isAlreadyActive ? 'Done' : `Use ${selectedPreset.appName}`}
+            accessibilityLabel={isAlreadyActive ? 'Done' : `Apply ${selectedPreset.appName} and Done`}
           >
             <LinearGradient
               colors={
@@ -461,7 +478,7 @@ export default function AppDisguiseModal({
                     color="#FFFFFF"
                   />
                   <Text style={styles.applyBtnText}>
-                    {isAlreadyActive ? 'Done' : `Use ${selectedPreset.appName}`}
+                    {isAlreadyActive ? 'Done' : `Use ${selectedPreset.appName} · Done`}
                   </Text>
                 </>
               )}
@@ -633,6 +650,11 @@ const styles = StyleSheet.create({
     color: '#B895AE',
     fontSize: 9.5,
     fontWeight: '600',
+  },
+  selectedHint: {
+    color: '#F5D28A',
+    fontSize: 9.5,
+    fontWeight: '800',
   },
   currentBadge: {
     paddingHorizontal: 7,

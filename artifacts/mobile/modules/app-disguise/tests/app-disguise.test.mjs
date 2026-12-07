@@ -11,6 +11,7 @@ import {
   getAppDisguisePreset,
   isValidAppDisguiseId,
 } from '../src/disguiseCatalog.ts';
+import { createSerializedDisguiseApplier } from '../src/disguiseQueue.ts';
 
 const require = createRequire(import.meta.url);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -57,7 +58,7 @@ test('disguise catalog stays consistent between TypeScript, Kotlin, and Expo con
     assert.equal(pluginMatch.defaultEnabled, preset.defaultEnabled);
   }
 
-  // Verify Kotlin module stays synchronized with all alias suffixes
+  // Verify Kotlin module stays synchronized with all alias suffixes & post-success commit safety
   const ktPath = path.join(
     mobileRoot,
     'modules',
@@ -76,6 +77,11 @@ test('disguise catalog stays consistent between TypeScript, Kotlin, and Expo con
     assert.ok(ktSource.includes(`"${preset.aliasSuffix}"`), `Kotlin missing ${preset.aliasSuffix}`);
     assert.ok(ktSource.includes(`"${preset.mipmapName}"`), `Kotlin missing ${preset.mipmapName}`);
   }
+  assert.ok(ktSource.includes('operationLock'), 'Kotlin should serialize launcher alias changes');
+  assert.ok(
+    ktSource.indexOf('switchOutcome.isFailure') < ktSource.indexOf('.commit()'),
+    'Kotlin must persist preference strictly after PackageManager succeeds',
+  );
 });
 
 test('applyDisguiseManifest moves MAIN/LAUNCHER into idempotent activity-alias entries while preserving deep links', () => {
@@ -156,4 +162,52 @@ test('writeDisguiseIconResources creates valid adaptive icons, vectors, and fall
   } finally {
     fs.rmSync(tmpAndroidRoot, { recursive: true, force: true });
   }
+});
+
+test('createSerializedDisguiseApplier runs icon switches sequentially and retains prior state on error', async () => {
+  const events = [];
+  let activeState = 'default';
+  let inFlight = 0;
+  let maxConcurrent = 0;
+
+  const serializedApply = createSerializedDisguiseApplier(async (presetId) => {
+    inFlight += 1;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    events.push(`start:${presetId}`);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, presetId === 'weather' ? 25 : 5));
+      if (presetId === 'notes') {
+        throw new Error('PackageManager rejected component swap');
+      }
+      activeState = presetId;
+      events.push(`done:${presetId}`);
+      return {
+        success: true,
+        activeId: presetId,
+        changed: true,
+        message: 'ok',
+      };
+    } finally {
+      inFlight -= 1;
+    }
+  });
+
+  const p1 = serializedApply('weather');
+  const p2 = serializedApply('notes').catch((err) => ({ error: err.message }));
+  const p3 = serializedApply('clock');
+
+  const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+
+  assert.equal(maxConcurrent, 1, 'Serialized applier must never run two switches concurrently');
+  assert.deepEqual(events, [
+    'start:weather',
+    'done:weather',
+    'start:notes',
+    'start:clock',
+    'done:clock',
+  ]);
+  assert.equal(r1.activeId, 'weather');
+  assert.equal(r2.error, 'PackageManager rejected component swap');
+  assert.equal(r3.activeId, 'clock');
+  assert.equal(activeState, 'clock');
 });

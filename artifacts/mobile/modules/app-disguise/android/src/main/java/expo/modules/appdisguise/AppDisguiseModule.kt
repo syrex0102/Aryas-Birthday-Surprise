@@ -118,131 +118,184 @@ private val DISGUISE_SPECS = listOf(
 
 class AppDisguiseModule : Module() {
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val operationLock = Any()
   private var pendingLauncherCommit: Runnable? = null
+  private var requestEpoch: Long = 0L
 
   override fun definition() = ModuleDefinition {
     Name("AppDisguise")
 
     OnActivityEntersForeground {
-      val context = appContext.reactContext ?: return@OnActivityEntersForeground
-      val activity = appContext.currentActivity ?: return@OnActivityEntersForeground
-      val activeId = resolveActivePresetId(context)
-      if (areAliasesRegistered(context)) {
-        syncPersistedAliasIfNeeded(context, activeId)
+      runCatching {
+        val context = appContext.reactContext ?: return@OnActivityEntersForeground
+        val activity = appContext.currentActivity ?: return@OnActivityEntersForeground
+        val activeId = resolveActivePresetId(context)
+        if (areAliasesRegistered(context)) {
+          syncPersistedAliasIfNeeded(context, activeId)
+        }
+        syncTaskDescription(activity, context, activeId)
+      }.onFailure { err ->
+        Log.w(TAG, "Non-fatal foreground disguise reconciliation error", err)
       }
-      syncTaskDescription(activity, context, activeId)
     }
 
     AsyncFunction("getDisguiseState") {
-      val context = requireContext()
-      val supported = areAliasesRegistered(context)
-      val activeId = if (supported) resolveActivePresetId(context) else "default"
-      mapOf(
-        "supported" to supported,
-        "activeId" to activeId,
-      )
+      synchronized(operationLock) {
+        val context = requireContext()
+        val supported = areAliasesRegistered(context)
+        val activeId = if (supported) resolveActivePresetId(context) else "default"
+        mapOf(
+          "supported" to supported,
+          "activeId" to activeId,
+        )
+      }
     }
 
     AsyncFunction("applyDisguise") { presetId: String ->
-      val context = requireContext()
-      val target = DISGUISE_SPECS.firstOrNull { it.id == presetId }
-        ?: throw IllegalArgumentException("Unknown app disguise preset: $presetId")
+      synchronized(operationLock) {
+        val context = requireContext()
+        val target = DISGUISE_SPECS.firstOrNull { it.id == presetId }
+          ?: return@AsyncFunction mapOf(
+            "success" to false,
+            "activeId" to resolveActivePresetId(context),
+            "changed" to false,
+            "message" to "Selected app icon is invalid.",
+          )
 
-      if (!areAliasesRegistered(context)) {
-        return@AsyncFunction mapOf(
-          "success" to false,
-          "activeId" to "default",
-          "changed" to false,
-          "message" to "Launcher disguise aliases are only active inside compiled Android APK builds.",
-        )
-      }
-
-      val previousId = resolveActivePresetId(context)
-      val changed = previousId != target.id
-      val pm = context.packageManager
-      val pkg = context.packageName
-
-      // Synchronously commit preference before Android terminates/restarts launcher component bindings
-      context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .edit()
-        .putString(PREF_ACTIVE_ID, target.id)
-        .commit()
-
-      pendingLauncherCommit?.let { mainHandler.removeCallbacks(it) }
-      pendingLauncherCommit = null
-
-      val targetComponent = ComponentName(pkg, "$pkg${target.aliasSuffix}")
-      if (pm.getComponentEnabledSetting(targetComponent) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-        pm.setComponentEnabledSetting(
-          targetComponent,
-          PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-          PackageManager.DONT_KILL_APP,
-        )
-      }
-
-      // Only disable aliases that are actually active (explicitly ENABLED or default-enabled).
-      // Disable the previously active launcher alias LAST with flags = 0 (no DONT_KILL_APP)
-      // so OxygenOS / ColorOS / MIUI / OneUI receive a full ACTION_PACKAGE_CHANGED broadcast
-      // and update both Home Screen & App Drawer icons cleanly.
-      val componentsToDisable = DISGUISE_SPECS.filter { it.id != target.id }.mapNotNull { spec ->
-        val component = ComponentName(pkg, "$pkg${spec.aliasSuffix}")
-        val state = runCatching { pm.getComponentEnabledSetting(component) }.getOrNull()
-        val currentlyActiveInPm =
-          state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-            (spec.defaultEnabled && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-        if (currentlyActiveInPm) {
-          component to (spec.id == previousId || spec.defaultEnabled)
-        } else {
-          null
+        if (!areAliasesRegistered(context)) {
+          return@AsyncFunction mapOf(
+            "success" to false,
+            "activeId" to "default",
+            "changed" to false,
+            "message" to "Launcher icon switching requires an installed Android APK build.",
+          )
         }
-      }
 
-      val deferredFinalDisable = componentsToDisable.firstOrNull { it.second }?.first
-        ?: componentsToDisable.lastOrNull()?.first
-
-      for ((component, _) in componentsToDisable) {
-        if (component == deferredFinalDisable) continue
-        pm.setComponentEnabledSetting(
-          component,
-          PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-          PackageManager.DONT_KILL_APP,
-        )
-      }
-
-      appContext.currentActivity?.let { activity ->
-        syncTaskDescription(activity, context, target.id)
-      }
-
-      if (deferredFinalDisable != null) {
-        val commitRunnable = Runnable {
-          pendingLauncherCommit = null
-          runCatching {
-            appContext.currentActivity?.finishAndRemoveTask()
-          }
-          runCatching {
-            // flags = 0 (no DONT_KILL_APP) triggers immediate PackageManager + Launcher refresh
-            pm.setComponentEnabledSetting(
-              deferredFinalDisable,
-              PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-              0,
+        if (target.id != "default") {
+          val iconResId = context.resources.getIdentifier(target.mipmapName, "mipmap", context.packageName)
+          if (iconResId == 0) {
+            val activeId = resolveActivePresetId(context)
+            return@AsyncFunction mapOf(
+              "success" to false,
+              "activeId" to activeId,
+              "changed" to false,
+              "message" to "The icon resource for \"${target.fallbackLabel}\" is missing in this build.",
             )
           }
         }
-        pendingLauncherCommit = commitRunnable
-        mainHandler.postDelayed(commitRunnable, 350L)
-      }
 
-      val displayLabel = resolvePresetLabel(context, target)
-      mapOf(
-        "success" to true,
-        "activeId" to target.id,
-        "changed" to changed,
-        "message" to if (deferredFinalDisable != null) {
-          "Applying \"$displayLabel\" to your Home Screen. The app will close briefly so your launcher updates cleanly."
-        } else {
-          "\"$displayLabel\" is already active."
-        },
-      )
+        val previousId = resolveActivePresetId(context)
+        val changed = previousId != target.id
+        val pm = context.packageManager
+        val pkg = context.packageName
+        val targetComponent = ComponentName(pkg, "$pkg${target.aliasSuffix}")
+        val targetOriginalState = runCatching { pm.getComponentEnabledSetting(targetComponent) }
+          .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+
+        pendingLauncherCommit?.let { mainHandler.removeCallbacks(it) }
+        pendingLauncherCommit = null
+        val epoch = ++requestEpoch
+
+        val componentsToDisable = DISGUISE_SPECS.filter { it.id != target.id }.mapNotNull { spec ->
+          val component = ComponentName(pkg, "$pkg${spec.aliasSuffix}")
+          val state = runCatching { pm.getComponentEnabledSetting(component) }.getOrNull()
+          val currentlyActiveInPm =
+            state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+              (spec.defaultEnabled && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+          if (currentlyActiveInPm) {
+            component to (spec.id == previousId || spec.defaultEnabled)
+          } else {
+            null
+          }
+        }
+
+        val deferredFinalDisable = componentsToDisable.firstOrNull { it.second }?.first
+          ?: componentsToDisable.lastOrNull()?.first
+
+        val switchOutcome = runCatching {
+          if (targetOriginalState != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+            pm.setComponentEnabledSetting(
+              targetComponent,
+              PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+              PackageManager.DONT_KILL_APP,
+            )
+          }
+
+          for ((component, _) in componentsToDisable) {
+            if (component == deferredFinalDisable) continue
+            pm.setComponentEnabledSetting(
+              component,
+              PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+              PackageManager.DONT_KILL_APP,
+            )
+          }
+        }
+
+        if (switchOutcome.isFailure) {
+          // Restore previous enabled target state so previous icon remains active on failure
+          runCatching {
+            if (targetOriginalState != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+              pm.setComponentEnabledSetting(
+                targetComponent,
+                targetOriginalState,
+                PackageManager.DONT_KILL_APP,
+              )
+            }
+          }
+          Log.w(TAG, "Failed switching launcher alias to $presetId", switchOutcome.exceptionOrNull())
+          return@AsyncFunction mapOf(
+            "success" to false,
+            "activeId" to previousId,
+            "changed" to false,
+            "message" to "Could not switch the phone icon cleanly. Your previous icon was kept.",
+          )
+        }
+
+        // Persist ONLY after native PackageManager activation succeeded cleanly
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+          .edit()
+          .putString(PREF_ACTIVE_ID, target.id)
+          .commit()
+
+        appContext.currentActivity?.let { activity ->
+          syncTaskDescription(activity, context, target.id)
+        }
+
+        if (deferredFinalDisable != null) {
+          val commitRunnable = Runnable {
+            synchronized(operationLock) {
+              if (epoch != requestEpoch) return@synchronized
+              pendingLauncherCommit = null
+              runCatching {
+                appContext.currentActivity?.finishAndRemoveTask()
+              }
+              runCatching {
+                pm.setComponentEnabledSetting(
+                  deferredFinalDisable,
+                  PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                  0,
+                )
+              }.onFailure { err ->
+                Log.w(TAG, "Deferred launcher disable failed for $deferredFinalDisable", err)
+              }
+            }
+          }
+          pendingLauncherCommit = commitRunnable
+          mainHandler.postDelayed(commitRunnable, 420L)
+        }
+
+        val displayLabel = resolvePresetLabel(context, target)
+        mapOf(
+          "success" to true,
+          "activeId" to target.id,
+          "changed" to changed,
+          "message" to if (deferredFinalDisable != null) {
+            "Switched icon and name to \"$displayLabel\". Reopen from your launcher in a moment."
+          } else {
+            "\"$displayLabel\" is active."
+          },
+        )
+      }
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("syncTaskDescription") {
