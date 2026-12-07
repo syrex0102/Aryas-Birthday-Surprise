@@ -72,7 +72,7 @@ function HomeScreenContent() {
   }, [isFocused, setActiveSection]);
 
   useEffect(() => {
-    if (!unlocked) return;
+    if (!unlocked || !isFocused) return;
     let cancelled = false;
     void AppDisguise.getState().then((state) => {
       if (!cancelled) {
@@ -82,7 +82,7 @@ function HomeScreenContent() {
     return () => {
       cancelled = true;
     };
-  }, [unlocked]);
+  }, [isFocused, unlocked]);
 
   useEffect(() => {
     if (!isFocused) {

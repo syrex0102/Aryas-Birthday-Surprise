@@ -18,18 +18,20 @@ const mobileRoot = path.resolve(testDir, '..', '..', '..');
 const plugin = require(path.join(mobileRoot, 'plugins', 'with-app-disguise.js'));
 
 test('disguise catalog stays consistent between TypeScript, Kotlin, and Expo config plugin', () => {
-  assert.equal(APP_DISGUISE_PRESETS.length, 6);
+  assert.equal(APP_DISGUISE_PRESETS.length, 7);
 
   const ids = new Set(APP_DISGUISE_PRESETS.map((p) => p.id));
   const aliases = new Set(APP_DISGUISE_PRESETS.map((p) => p.aliasSuffix));
   const mipmaps = new Set(APP_DISGUISE_PRESETS.map((p) => p.mipmapName));
   const labels = new Set(APP_DISGUISE_PRESETS.map((p) => p.appName));
 
-  assert.equal(ids.size, 6);
-  assert.equal(aliases.size, 6);
-  assert.equal(mipmaps.size, 6);
-  assert.equal(labels.size, 6);
+  assert.equal(ids.size, 7);
+  assert.equal(aliases.size, 7);
+  assert.equal(mipmaps.size, 7);
+  assert.equal(labels.size, 7);
 
+  assert.equal(isValidAppDisguiseId('simtool'), true);
+  assert.equal(getAppDisguisePreset('simtool').appName, 'SimTool');
   assert.equal(isValidAppDisguiseId('notes'), true);
   assert.equal(isValidAppDisguiseId('unknown'), false);
   assert.equal(getAppDisguisePreset('default').defaultEnabled, true);
@@ -107,7 +109,7 @@ test('applyDisguiseManifest moves MAIN/LAUNCHER into idempotent activity-alias e
   assert.equal(mainActivity['intent-filter'][0].action[0].$['android:name'], 'android.intent.action.VIEW');
 
   const aliases = app['activity-alias'];
-  assert.equal(aliases.length, 6);
+  assert.equal(aliases.length, 7);
 
   const enabledAliases = aliases.filter((a) => a.$['android:enabled'] === 'true');
   assert.equal(enabledAliases.length, 1);

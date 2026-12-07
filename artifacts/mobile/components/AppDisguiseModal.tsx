@@ -132,6 +132,20 @@ export function DisguiseIconPreview({ presetId, size = 48 }: DisguiseBadgeProps)
             <Circle cx={54} cy={54} r={3.8} fill="#F43F5E" />
           </>
         )}
+        {presetId === 'simtool' && (
+          <>
+            <Path
+              d="M 27 18 L 62 18 L 81 37 L 81 86 Q 81 90 77 90 L 31 90 Q 27 90 27 86 Z"
+              fill="#F8FAFC"
+            />
+            <Rect x={36} y={44} width={36} height={32} rx={5} fill="#F59E0B" />
+            <Line x1={36} y1={54.5} x2={72} y2={54.5} stroke="#78350F" strokeWidth={2.5} strokeLinecap="round" />
+            <Line x1={36} y1={65.5} x2={72} y2={65.5} stroke="#78350F" strokeWidth={2.5} strokeLinecap="round" />
+            <Line x1={48} y1={44} x2={48} y2={76} stroke="#78350F" strokeWidth={2.5} strokeLinecap="round" />
+            <Line x1={60} y1={44} x2={60} y2={76} stroke="#78350F" strokeWidth={2.5} strokeLinecap="round" />
+            <Rect x={49} y={55.5} width={10} height={9} rx={1.5} fill="#FEF3C7" />
+          </>
+        )}
       </Svg>
     </View>
   );
@@ -151,7 +165,7 @@ export default function AppDisguiseModal({
   onApplied,
 }: AppDisguiseModalProps) {
   const [selectedId, setSelectedId] = useState<AppDisguiseId>(activeId);
-  const [applying, setApplying] = useState(false);
+  const [applyingId, setApplyingId] = useState<AppDisguiseId | null>(null);
   const [supported, setSupported] = useState(true);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'info' | 'error'; text: string } | null>(
     null,
@@ -173,24 +187,34 @@ export default function AppDisguiseModal({
   }, [activeId, visible]);
 
   const selectedPreset = getAppDisguisePreset(selectedId);
+  const applying = applyingId !== null;
   const isAlreadyActive = selectedId === activeId;
 
-  const handleApply = useCallback(async () => {
-    if (applying) return;
-    setApplying(true);
-    setFeedback(null);
-    try {
-      const result = await AppDisguise.applyPreset(selectedId);
-      if (result.success) {
-        onApplied(result.activeId);
-        setFeedback({ kind: 'success', text: result.message });
-      } else {
-        setFeedback({ kind: 'error', text: result.message });
+  const handleApplyPreset = useCallback(
+    async (targetId: AppDisguiseId) => {
+      setSelectedId(targetId);
+      if (applyingId !== null) return;
+      const preset = getAppDisguisePreset(targetId);
+      setApplyingId(targetId);
+      setFeedback(null);
+      try {
+        const result = await AppDisguise.applyPreset(targetId);
+        if (result.success) {
+          onApplied(result.activeId);
+          setSelectedId(result.activeId);
+          setFeedback({
+            kind: 'success',
+            text: `App logo & app name changed to "${preset.appName}" and saved.`,
+          });
+        } else {
+          setFeedback({ kind: 'error', text: result.message });
+        }
+      } finally {
+        setApplyingId(null);
       }
-    } finally {
-      setApplying(false);
-    }
-  }, [applying, onApplied, selectedId]);
+    },
+    [applyingId, onApplied],
+  );
 
   return (
     <Modal
@@ -257,39 +281,40 @@ export default function AppDisguiseModal({
               <Text style={styles.previewSubtitle}>{selectedPreset.subtitle}</Text>
             </View>
 
-            {/* Preset Grid */}
-            <Text style={styles.sectionLabel}>Choose Disguise Identity</Text>
+            {/* Preset Grid — tapping any logo option updates both icon & app name immediately */}
+            <Text style={styles.sectionLabel}>Tap Any Logo Option (Updates Both Icon & Name)</Text>
             <View style={styles.grid}>
               {APP_DISGUISE_PRESETS.map((preset) => {
                 const isSelected = preset.id === selectedId;
                 const isCurrent = preset.id === activeId;
+                const isThisApplying = applyingId === preset.id;
                 return (
                   <TouchableOpacity
                     key={preset.id}
                     activeOpacity={0.82}
-                    onPress={() => {
-                      setSelectedId(preset.id);
-                      setFeedback(null);
-                    }}
+                    disabled={applying}
+                    onPress={() => void handleApplyPreset(preset.id)}
                     style={[
                       styles.presetTile,
                       isSelected && styles.presetTileSelected,
                     ]}
                     accessibilityRole="radio"
-                    accessibilityState={{ checked: isSelected }}
-                    accessibilityLabel={`${preset.appName}. ${preset.subtitle}`}
+                    accessibilityState={{ checked: isCurrent, busy: isThisApplying }}
+                    accessibilityLabel={`Switch app logo and name to ${preset.appName}. ${preset.subtitle}`}
                   >
                     <DisguiseIconPreview presetId={preset.id} size={44} />
                     <Text style={styles.presetName} numberOfLines={1}>
                       {preset.appName}
                     </Text>
-                    {isCurrent ? (
+                    {isThisApplying ? (
+                      <ActivityIndicator size="small" color="#F5D28A" />
+                    ) : isCurrent ? (
                       <View style={styles.currentBadge}>
                         <Text style={styles.currentBadgeText}>Active</Text>
                       </View>
                     ) : (
                       <Text style={styles.presetHint} numberOfLines={1}>
-                        {preset.id === 'default' ? 'Original' : 'Stealth'}
+                        {preset.id === 'default' ? 'Original' : `→ ${preset.appName}`}
                       </Text>
                     )}
                   </TouchableOpacity>
@@ -330,16 +355,22 @@ export default function AppDisguiseModal({
 
           {/* Footer CTA */}
           <TouchableOpacity
-            onPress={() => void handleApply()}
-            disabled={applying || isAlreadyActive}
+            onPress={() => {
+              if (isAlreadyActive) {
+                onClose();
+              } else {
+                void handleApplyPreset(selectedId);
+              }
+            }}
+            disabled={applying}
             activeOpacity={0.86}
             accessibilityRole="button"
-            accessibilityState={{ disabled: applying || isAlreadyActive }}
+            accessibilityState={{ busy: applying }}
           >
             <LinearGradient
               colors={
                 isAlreadyActive
-                  ? ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.08)']
+                  ? ['rgba(94, 234, 212, 0.22)', 'rgba(16, 185, 129, 0.14)']
                   : ['#FF2D95', '#C026D3']
               }
               start={{ x: 0, y: 0 }}
@@ -353,16 +384,11 @@ export default function AppDisguiseModal({
                   <AppIcon
                     name={isAlreadyActive ? 'check-circle' : 'shield'}
                     size={16}
-                    color={isAlreadyActive ? '#C9A8BE' : '#FFFFFF'}
+                    color={isAlreadyActive ? '#5EEAD4' : '#FFFFFF'}
                   />
-                  <Text
-                    style={[
-                      styles.applyBtnText,
-                      isAlreadyActive && styles.applyBtnTextMuted,
-                    ]}
-                  >
+                  <Text style={styles.applyBtnText}>
                     {isAlreadyActive
-                      ? `${selectedPreset.appName} is Currently Active`
+                      ? `Done · Active: "${selectedPreset.appName}"`
                       : `Use "${selectedPreset.appName}" Logo & Name`}
                   </Text>
                 </>

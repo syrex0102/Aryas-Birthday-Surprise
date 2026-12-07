@@ -1,5 +1,6 @@
 export type AppDisguiseId =
   | 'default'
+  | 'simtool'
   | 'calculator'
   | 'notes'
   | 'calendar'
@@ -28,6 +29,17 @@ export const APP_DISGUISE_PRESETS: readonly AppDisguisePreset[] = [
     defaultEnabled: true,
     accentColor: '#FF4FA3',
     surfaceColor: '#2B0835',
+  },
+  {
+    id: 'simtool',
+    appName: 'SimTool',
+    subtitle: 'SIM Toolkit card icon · changes app name to SimTool',
+    aliasSuffix: '.MainActivitySimTool',
+    mipmapName: 'ic_disguise_simtool',
+    stringKey: 'app_disguise_simtool',
+    defaultEnabled: false,
+    accentColor: '#F59E0B',
+    surfaceColor: '#0F766E',
   },
   {
     id: 'calculator',

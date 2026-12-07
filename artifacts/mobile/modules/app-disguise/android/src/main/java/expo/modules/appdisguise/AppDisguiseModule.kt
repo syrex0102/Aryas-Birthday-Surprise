@@ -31,6 +31,13 @@ private val DISGUISE_SPECS = listOf(
     defaultEnabled = true,
   ),
   DisguiseAliasSpec(
+    id = "simtool",
+    aliasSuffix = ".MainActivitySimTool",
+    fallbackLabel = "SimTool",
+    mipmapName = "ic_disguise_simtool",
+    defaultEnabled = false,
+  ),
+  DisguiseAliasSpec(
     id = "calculator",
     aliasSuffix = ".MainActivityCalculator",
     fallbackLabel = "Calculator",
@@ -77,6 +84,9 @@ class AppDisguiseModule : Module() {
       val context = appContext.reactContext ?: return@OnActivityEntersForeground
       val activity = appContext.currentActivity ?: return@OnActivityEntersForeground
       val activeId = resolveActivePresetId(context)
+      if (areAliasesRegistered(context)) {
+        syncPersistedAliasIfNeeded(context, activeId)
+      }
       syncTaskDescription(activity, context, activeId)
     }
 
@@ -209,6 +219,35 @@ class AppDisguiseModule : Module() {
     }
 
     return DISGUISE_SPECS.first { it.defaultEnabled }.id
+  }
+
+  private fun syncPersistedAliasIfNeeded(context: Context, activeId: String) {
+    val target = DISGUISE_SPECS.firstOrNull { it.id == activeId } ?: return
+    val pm = context.packageManager
+    val pkg = context.packageName
+    val targetComponent = ComponentName(pkg, "$pkg${target.aliasSuffix}")
+    val currentState = runCatching { pm.getComponentEnabledSetting(targetComponent) }.getOrNull()
+    val expectedDefaultState =
+      target.defaultEnabled && currentState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+    if (currentState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || expectedDefaultState) {
+      return
+    }
+
+    runCatching {
+      pm.setComponentEnabledSetting(
+        targetComponent,
+        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+        PackageManager.DONT_KILL_APP,
+      )
+      for (spec in DISGUISE_SPECS) {
+        if (spec.id == target.id) continue
+        pm.setComponentEnabledSetting(
+          ComponentName(pkg, "$pkg${spec.aliasSuffix}"),
+          PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+          PackageManager.DONT_KILL_APP,
+        )
+      }
+    }
   }
 
   private fun resolvePresetLabel(context: Context, spec: DisguiseAliasSpec): String {

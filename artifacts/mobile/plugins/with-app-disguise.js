@@ -18,6 +18,17 @@ const DISGUISE_MANIFEST_PRESETS = [
     defaultEnabled: true,
   },
   {
+    id: 'simtool',
+    aliasSuffix: '.MainActivitySimTool',
+    stringKey: 'app_disguise_simtool',
+    stringValue: 'SimTool',
+    labelRef: '@string/app_disguise_simtool',
+    mipmapName: 'ic_disguise_simtool',
+    iconRef: '@mipmap/ic_disguise_simtool',
+    roundIconRef: '@mipmap/ic_disguise_simtool',
+    defaultEnabled: false,
+  },
+  {
     id: 'calculator',
     aliasSuffix: '.MainActivityCalculator',
     stringKey: 'app_disguise_calculator',
@@ -209,6 +220,24 @@ ${body}
 }
 
 const DISGUISE_ICON_SPECS = {
+  ic_disguise_simtool: {
+    bgColor: '#0F766E',
+    paths: [
+      // Notched Android SIM Toolkit card silhouette centered in safe zone
+      {
+        fillColor: '#F8FAFC',
+        d: 'M 35 28 L 59 28 L 73 42 L 73 79 Q 73 82 70 82 L 38 82 Q 35 82 35 79 Z',
+      },
+      // Golden SIM microchip plate
+      { fillColor: '#F59E0B', d: roundedRectPath(41, 47, 26, 23, 3.5) },
+      // Microchip etched contact grooves
+      { strokeColor: '#78350F', strokeWidth: '1.8', strokeLineCap: 'round', d: 'M 41 54.5 L 67 54.5' },
+      { strokeColor: '#78350F', strokeWidth: '1.8', strokeLineCap: 'round', d: 'M 41 62.5 L 67 62.5' },
+      { strokeColor: '#78350F', strokeWidth: '1.8', strokeLineCap: 'round', d: 'M 49.5 47 L 49.5 70' },
+      { strokeColor: '#78350F', strokeWidth: '1.8', strokeLineCap: 'round', d: 'M 58.5 47 L 58.5 70' },
+      { fillColor: '#FEF3C7', d: roundedRectPath(50.5, 55.5, 7, 6, 1.2) },
+    ],
+  },
   ic_disguise_calculator: {
     bgColor: '#1E2430',
     paths: [
@@ -304,7 +333,9 @@ function parseHexRgb(hex) {
 function drawRoundedIconPngBuffer(mipmapName, size = 192) {
   const spec = DISGUISE_ICON_SPECS[mipmapName];
   const bg = parseHexRgb(spec.bgColor);
-  const accentPath = spec.paths.find((p) => p.fillColor && p.fillColor !== '#FFFFFF') || spec.paths[0];
+  const accentPath =
+    spec.paths.find((p) => p.fillColor && p.fillColor !== '#FFFFFF' && p.fillColor !== '#F8FAFC') ||
+    spec.paths[0];
   const fg = parseHexRgb(accentPath.fillColor || '#FFFFFF');
 
   const raw = Buffer.alloc(size * (1 + size * 4));
