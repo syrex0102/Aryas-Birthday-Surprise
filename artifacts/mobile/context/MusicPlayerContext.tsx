@@ -119,6 +119,10 @@ export interface MusicPlayerContextValue {
   toggleShuffle: () => void;
   setBackgroundPlaybackEnabled: (enabled: boolean) => void;
   setActiveSection: (section: SoundtrackSectionId) => void;
+  isFullPlayerOpen: boolean;
+  fullPlayerShowQueue: boolean;
+  openFullPlayer: (options?: { showQueue?: boolean }) => void;
+  closeFullPlayer: () => void;
 }
 
 const MusicPlayerContext = createContext<MusicPlayerContextValue | undefined>(undefined);
@@ -145,11 +149,14 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const [sandboxProtected, setSandboxProtected] = useState<boolean>(false);
   const [trackSources, setTrackSources] = useState<Partial<Record<TrackId, ResolvedTrackSource>>>({});
   const [importedTracks, setImportedTracks] = useState<Partial<Record<TrackId, ImportedTrackRecord>>>({});
+  const [isFullPlayerOpen, setIsFullPlayerOpen] = useState<boolean>(false);
+  const [fullPlayerShowQueue, setFullPlayerShowQueue] = useState<boolean>(false);
 
   const activeSectionRef = useRef<SoundtrackSectionId>('home');
 
   const playerRef = useRef<AudioPlayer | null>(null);
   const lockScreenAttachedPlayerRef = useRef<AudioPlayer | null>(null);
+  const lockScreenRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerStatusSubRef = useRef<{ remove: () => void } | null>(null);
   const handleStatusRef = useRef<((status: AudioStatus) => void) | null>(null);
   const loadedSourceUriRef = useRef<string | null>(null);
@@ -328,6 +335,25 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
           showSeekBackward: true,
           showSeekForward: true,
         });
+        if (lockScreenRetryTimerRef.current !== null) {
+          clearTimeout(lockScreenRetryTimerRef.current);
+        }
+        // Re-sync metadata once AudioControlsService completes async foreground binding
+        lockScreenRetryTimerRef.current = setTimeout(() => {
+          lockScreenRetryTimerRef.current = null;
+          if (
+            playerRef.current === player &&
+            lockScreenAttachedPlayerRef.current === player &&
+            stateRef.current.unlocked &&
+            stateRef.current.backgroundPlaybackEnabled
+          ) {
+            try {
+              player.updateLockScreenMetadata(metadata);
+            } catch {
+              // Ignore if service detached
+            }
+          }
+        }, 380);
       } catch {
         if (validArtworkUrl) {
           try {
@@ -367,6 +393,10 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
 
   const disposePlayer = useCallback(() => {
     clearLoadTimeout();
+    if (lockScreenRetryTimerRef.current !== null) {
+      clearTimeout(lockScreenRetryTimerRef.current);
+      lockScreenRetryTimerRef.current = null;
+    }
     intentToPlayRef.current = false;
     pendingSeekSecRef.current = null;
     loadedSourceUriRef.current = null;
@@ -399,6 +429,19 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     PlaybackProgressStore.reset();
     commitPlaybackStatus('idle');
   }, [clearLoadTimeout, commitPlaybackStatus]);
+
+  // Hold Android PARTIAL_WAKE_LOCK only while playing/loading in background so Doze never stalls audio
+  useEffect(() => {
+    const active =
+      unlocked &&
+      backgroundPlaybackEnabled &&
+      (playbackStatus === 'playing' || playbackStatus === 'loading');
+    void AaruAudioSystem.setPlaybackWakeLock(active);
+    return () => {
+      if (!active) return;
+      void AaruAudioSystem.setPlaybackWakeLock(false);
+    };
+  }, [backgroundPlaybackEnabled, currentTrackId, playbackStatus, unlocked]);
 
   // Configure Expo audio mode whenever background setting or lock changes
   useEffect(() => {
@@ -839,9 +882,17 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         finishedGuardRef.current = finishToken;
         intentToPlayRef.current = false;
 
+        const playableTrackIds = new Set<TrackId>(
+          TRACK_ORDER.filter((id) => {
+            const src = stateRef.current.trackSources[id];
+            return !src || Boolean(src.uri);
+          }),
+        );
+
         const { nextTrackId, shouldPlay } = resolveAdjacentTrackId({
           currentTrackId: trackId,
           queueIds: TRACK_ORDER,
+          playableTrackIds,
           shuffle: stateRef.current.shuffle,
           repeatMode: stateRef.current.repeatMode,
           direction: 'next',
@@ -1155,9 +1206,16 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   }, [pause, resume]);
 
   const next = useCallback(async () => {
+    const playableTrackIds = new Set<TrackId>(
+      TRACK_ORDER.filter((id) => {
+        const src = stateRef.current.trackSources[id];
+        return !src || Boolean(src.uri);
+      }),
+    );
     const { nextTrackId } = resolveAdjacentTrackId({
       currentTrackId: stateRef.current.currentTrackId,
       queueIds: TRACK_ORDER,
+      playableTrackIds,
       shuffle: stateRef.current.shuffle,
       repeatMode: stateRef.current.repeatMode,
       direction: 'next',
@@ -1180,9 +1238,16 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       return;
     }
 
+    const playableTrackIds = new Set<TrackId>(
+      TRACK_ORDER.filter((id) => {
+        const src = stateRef.current.trackSources[id];
+        return !src || Boolean(src.uri);
+      }),
+    );
     const { nextTrackId } = resolveAdjacentTrackId({
       currentTrackId: stateRef.current.currentTrackId,
       queueIds: TRACK_ORDER,
+      playableTrackIds,
       shuffle: stateRef.current.shuffle,
       repeatMode: stateRef.current.repeatMode,
       direction: 'previous',
@@ -1276,6 +1341,9 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       stateRef.current.backgroundPlaybackEnabled = enabled;
       setBackgroundPlaybackEnabledState(enabled);
       pausedByBackgroundPolicyRef.current = false;
+      if (!enabled) {
+        pausedByCallRef.current = false;
+      }
       persistCurrentState({ backgroundPlaybackEnabled: enabled });
 
       if (enabled) {
@@ -1331,6 +1399,16 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     }
   }, [commitTrackId]);
 
+  const openFullPlayer = useCallback((options?: { showQueue?: boolean }) => {
+    setFullPlayerShowQueue(Boolean(options?.showQueue));
+    setIsFullPlayerOpen(true);
+  }, []);
+
+  const closeFullPlayer = useCallback(() => {
+    setIsFullPlayerOpen(false);
+    setFullPlayerShowQueue(false);
+  }, []);
+
   const currentTrack = useMemo(() => getTrackById(currentTrackId), [currentTrackId]);
 
   const value = useMemo<MusicPlayerContextValue>(
@@ -1365,6 +1443,10 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       toggleShuffle,
       setBackgroundPlaybackEnabled,
       setActiveSection,
+      isFullPlayerOpen,
+      fullPlayerShowQueue,
+      openFullPlayer,
+      closeFullPlayer,
     }),
     [
       currentTrack,
@@ -1394,6 +1476,10 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       toggleShuffle,
       setBackgroundPlaybackEnabled,
       setActiveSection,
+      isFullPlayerOpen,
+      fullPlayerShowQueue,
+      openFullPlayer,
+      closeFullPlayer,
     ],
   );
 

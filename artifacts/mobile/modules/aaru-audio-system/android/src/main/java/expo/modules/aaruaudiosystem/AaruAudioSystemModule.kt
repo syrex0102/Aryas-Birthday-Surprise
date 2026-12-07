@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.Promise
@@ -28,6 +29,7 @@ class AaruAudioSystemModule : Module() {
   private val ioExecutor = Executors.newSingleThreadExecutor()
 
   private var audioManager: AudioManager? = null
+  private var playbackWakeLock: PowerManager.WakeLock? = null
   private var noisyReceiverRegistered = false
   private var modeListenerRegistered = false
   private var pendingPickPromise: Promise? = null
@@ -76,6 +78,10 @@ class AaruAudioSystemModule : Module() {
 
     AsyncFunction("stopSystemAudioMonitoring") {
       unregisterReceivers()
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("setPlaybackWakeLock") { active: Boolean ->
+      updateWakeLock(active)
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("ensurePrivateAudioSandbox") {
@@ -160,6 +166,7 @@ class AaruAudioSystemModule : Module() {
     }
 
     OnDestroy {
+      updateWakeLock(false)
       unregisterReceivers()
       pendingPickPromise?.resolve(mapOf("canceled" to true, "valid" to false))
       pendingPickPromise = null
@@ -397,6 +404,39 @@ class AaruAudioSystemModule : Module() {
       }
     }
     modeListenerRegistered = false
+  }
+
+  private fun updateWakeLock(active: Boolean): Boolean {
+    val context = appContext.reactContext ?: return false
+    return try {
+      if (!active) {
+        playbackWakeLock?.let { lock ->
+          if (lock.isHeld) {
+            lock.release()
+          }
+        }
+        return true
+      }
+
+      val lock = playbackWakeLock ?: run {
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+          ?: return false
+        powerManager.newWakeLock(
+          PowerManager.PARTIAL_WAKE_LOCK,
+          "AryasBirthday::AudioPlaybackWakeLock",
+        ).apply {
+          setReferenceCounted(false)
+        }.also {
+          playbackWakeLock = it
+        }
+      }
+
+      // Bounded 20-minute lease renewed on playback transitions prevents battery leaks even if killed
+      lock.acquire(20L * 60L * 1000L)
+      true
+    } catch (_: Exception) {
+      false
+    }
   }
 
   private companion object {

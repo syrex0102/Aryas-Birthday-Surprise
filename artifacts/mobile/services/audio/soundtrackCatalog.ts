@@ -5,7 +5,10 @@ export type SoundtrackSectionId =
   | 'letters'
   | 'shayari'
   | 'slideshow'
-  | 'ending';
+  | 'ending'
+  | 'liked'
+  | 'bookmarks'
+  | 'special';
 
 export type TrackId =
   | 'sab-tere'
@@ -14,7 +17,12 @@ export type TrackId =
   | 'apna-bana-le'
   | 'o-maahi'
   | 'raatan-lambiyan'
-  | 'phir-aur-kya-chahiye';
+  | 'phir-aur-kya-chahiye'
+  | 'heeriye'
+  | 'tera_ban_jaunga'
+  | 'aakhri_saans_ho';
+
+export type TrackCollectionId = 'soundtrack' | 'special';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -28,6 +36,7 @@ export type TrackAssetAvailability =
 export interface SoundtrackTrackMetadata {
   readonly id: TrackId;
   readonly order: number;
+  readonly collection: TrackCollectionId;
   readonly section: SoundtrackSectionId;
   readonly sectionLabel: string;
   readonly title: string;
@@ -37,14 +46,17 @@ export interface SoundtrackTrackMetadata {
   readonly artworkFilename: string;
   readonly expectedDurationSec: number;
   readonly dedicatedNote: string;
+  readonly subtitleQuote?: string;
   readonly accentColor: string;
   readonly isOriginalHomeSong?: boolean;
+  readonly isFeaturedSpecial?: boolean;
 }
 
 export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
   {
     id: 'sab-tere',
     order: 1,
+    collection: 'soundtrack',
     section: 'home',
     sectionLabel: 'Birthday Home · Original',
     title: 'Sab Tere',
@@ -60,6 +72,7 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
   {
     id: 'tum-se-hi',
     order: 2,
+    collection: 'soundtrack',
     section: 'home_extra',
     sectionLabel: 'Home Extra Recommendation',
     title: 'Tum Se Hi',
@@ -74,6 +87,7 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
   {
     id: 'hawayein',
     order: 3,
+    collection: 'soundtrack',
     section: 'gallery',
     sectionLabel: 'Photo Gallery',
     title: 'Hawayein',
@@ -88,6 +102,7 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
   {
     id: 'apna-bana-le',
     order: 4,
+    collection: 'soundtrack',
     section: 'letters',
     sectionLabel: 'Love Letters',
     title: 'Apna Bana Le',
@@ -102,6 +117,7 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
   {
     id: 'o-maahi',
     order: 5,
+    collection: 'soundtrack',
     section: 'shayari',
     sectionLabel: 'Shayari Section',
     title: 'O Maahi',
@@ -116,6 +132,7 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
   {
     id: 'raatan-lambiyan',
     order: 6,
+    collection: 'soundtrack',
     section: 'slideshow',
     sectionLabel: 'Memories Slideshow',
     title: 'Raatan Lambiyan',
@@ -130,6 +147,7 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
   {
     id: 'phir-aur-kya-chahiye',
     order: 7,
+    collection: 'soundtrack',
     section: 'ending',
     sectionLabel: 'Special Birthday Ending',
     title: 'Phir Aur Kya Chahiye',
@@ -141,9 +159,64 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
     dedicatedNote: 'With you beside me, what else could I ever ask life for?',
     accentColor: '#FF70A6',
   },
+  {
+    id: 'heeriye',
+    order: 8,
+    collection: 'special',
+    section: 'liked',
+    sectionLabel: 'Liked · Special Song',
+    title: 'Heeriye',
+    artist: 'Jasleen Royal & Arijit Singh',
+    album: 'Heeriye (Single)',
+    bundledAudioFilename: 'heeriye.m4a',
+    artworkFilename: 'heeriye.png',
+    expectedDurationSec: 194,
+    dedicatedNote: 'Blush rose glow — kept beside every memory your heart loved.',
+    accentColor: '#FF85B8',
+  },
+  {
+    id: 'tera_ban_jaunga',
+    order: 9,
+    collection: 'special',
+    section: 'bookmarks',
+    sectionLabel: 'Bookmarks · Special Song',
+    title: 'Tera Ban Jaunga',
+    artist: 'Akhil Sachdeva & Tulsi Kumar',
+    album: 'Kabir Singh',
+    bundledAudioFilename: 'tera_ban_jaunga.m4a',
+    artworkFilename: 'tera-ban-jaunga.png',
+    expectedDurationSec: 236.59,
+    dedicatedNote: 'Every promise quietly kept close inside our saved moments.',
+    accentColor: '#F3B27A',
+  },
+  {
+    id: 'aakhri_saans_ho',
+    order: 10,
+    collection: 'special',
+    section: 'special',
+    sectionLabel: 'Special Featured · Aakhri Saans Ho',
+    title: 'Aakhri Saans Ho',
+    artist: 'Iqlipse Nova & Aditya A',
+    album: 'Aakhri Saans (Single)',
+    bundledAudioFilename: 'aakhri_saans_ho.m4a',
+    artworkFilename: 'aakhri-saans-ho.png',
+    expectedDurationSec: 200.71,
+    dedicatedNote: 'Even my last breath would whisper your name. ♡',
+    subtitleQuote: 'Even my last breath would whisper your name. ♡',
+    accentColor: '#E84A7F',
+    isFeaturedSpecial: true,
+  },
 ] as const;
 
 export const TRACK_ORDER: readonly TrackId[] = SOUNDTRACK_TRACKS.map((track) => track.id);
+
+export const OUR_SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = SOUNDTRACK_TRACKS.filter(
+  (track) => track.collection === 'soundtrack',
+);
+
+export const SPECIAL_SONGS_TRACKS: readonly SoundtrackTrackMetadata[] = SOUNDTRACK_TRACKS.filter(
+  (track) => track.collection === 'special',
+);
 
 const TRACK_MAP: Record<TrackId, SoundtrackTrackMetadata> = SOUNDTRACK_TRACKS.reduce(
   (acc, item) => {
@@ -161,6 +234,9 @@ const SECTION_RECOMMENDED_TRACK: Record<SoundtrackSectionId, TrackId> = {
   shayari: 'o-maahi',
   slideshow: 'raatan-lambiyan',
   ending: 'phir-aur-kya-chahiye',
+  liked: 'heeriye',
+  bookmarks: 'tera_ban_jaunga',
+  special: 'aakhri_saans_ho',
 };
 
 export function isTrackId(value: unknown): value is TrackId {
@@ -218,6 +294,7 @@ export function nextRepeatMode(current: RepeatMode): RepeatMode {
 export interface NextTrackResolutionInput {
   currentTrackId: TrackId;
   queueIds?: readonly TrackId[];
+  playableTrackIds?: ReadonlySet<TrackId>;
   shuffle: boolean;
   repeatMode: RepeatMode;
   direction: 'next' | 'previous';
@@ -228,35 +305,63 @@ export interface NextTrackResolutionInput {
 export function resolveAdjacentTrackId({
   currentTrackId,
   queueIds = TRACK_ORDER,
+  playableTrackIds,
   shuffle,
   repeatMode,
   direction,
   autoAdvance = false,
   randomFn = Math.random,
 }: NextTrackResolutionInput): { nextTrackId: TrackId; shouldPlay: boolean } {
-  const safeQueue = queueIds.length > 0 ? queueIds : TRACK_ORDER;
+  const baseQueue = queueIds.length > 0 ? queueIds : TRACK_ORDER;
+  // Filter to currently playable tracks while preserving currentTrackId as anchor if missing
+  const safeQueue =
+    playableTrackIds && playableTrackIds.size > 0
+      ? baseQueue.filter((id) => playableTrackIds.has(id) || id === currentTrackId)
+      : baseQueue;
   const currentIdx = Math.max(0, safeQueue.indexOf(currentTrackId));
 
   if (autoAdvance && repeatMode === 'one') {
-    return { nextTrackId: currentTrackId, shouldPlay: true };
+    const canReplayCurrent = !playableTrackIds || playableTrackIds.size === 0 || playableTrackIds.has(currentTrackId);
+    return { nextTrackId: currentTrackId, shouldPlay: canReplayCurrent };
   }
 
   if (shuffle && safeQueue.length > 1) {
-    const candidates = safeQueue.filter((id) => id !== currentTrackId);
-    const rawRoll = randomFn();
-    const boundedRoll = Number.isFinite(rawRoll) ? Math.min(0.999999, Math.max(0, rawRoll)) : 0;
-    const picked = candidates[Math.floor(boundedRoll * candidates.length)] ?? safeQueue[0];
-    return { nextTrackId: picked, shouldPlay: true };
+    const candidates = safeQueue.filter(
+      (id) => id !== currentTrackId && (!playableTrackIds || playableTrackIds.size === 0 || playableTrackIds.has(id)),
+    );
+    if (candidates.length > 0) {
+      const rawRoll = randomFn();
+      const boundedRoll = Number.isFinite(rawRoll) ? Math.min(0.999999, Math.max(0, rawRoll)) : 0;
+      const picked = candidates[Math.floor(boundedRoll * candidates.length)] ?? safeQueue[0];
+      return { nextTrackId: picked, shouldPlay: true };
+    }
   }
 
   if (direction === 'previous') {
-    const prevIdx = currentIdx === 0 ? safeQueue.length - 1 : currentIdx - 1;
-    return { nextTrackId: safeQueue[prevIdx], shouldPlay: true };
+    const playableOnly = playableTrackIds && playableTrackIds.size > 0
+      ? safeQueue.filter((id) => id !== currentTrackId ? playableTrackIds.has(id) : playableTrackIds.has(id))
+      : safeQueue;
+    const prevQueue = playableOnly.length > 0 ? playableOnly : safeQueue;
+    const anchor = prevQueue.indexOf(currentTrackId);
+    if (anchor === -1) {
+      const fullIdx = safeQueue.indexOf(currentTrackId);
+      const prevCandidate = safeQueue.slice(0, fullIdx).reverse().find((id) => !playableTrackIds || playableTrackIds.has(id));
+      return { nextTrackId: prevCandidate ?? prevQueue[prevQueue.length - 1] ?? currentTrackId, shouldPlay: true };
+    }
+    const prevIdx = anchor === 0 ? prevQueue.length - 1 : anchor - 1;
+    return { nextTrackId: prevQueue[prevIdx], shouldPlay: true };
   }
 
   const isAtEnd = currentIdx >= safeQueue.length - 1;
   if (autoAdvance && repeatMode === 'off' && isAtEnd) {
     return { nextTrackId: safeQueue[currentIdx], shouldPlay: false };
+  }
+
+  for (let offset = 1; offset <= safeQueue.length; offset += 1) {
+    const candidate = safeQueue[(currentIdx + offset) % safeQueue.length];
+    if (!playableTrackIds || playableTrackIds.size === 0 || playableTrackIds.has(candidate)) {
+      return { nextTrackId: candidate, shouldPlay: true };
+    }
   }
 
   const nextIdx = (currentIdx + 1) % safeQueue.length;

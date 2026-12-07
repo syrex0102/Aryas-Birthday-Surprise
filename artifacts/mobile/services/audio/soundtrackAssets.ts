@@ -2,7 +2,7 @@ import type { ImageSourcePropType } from 'react-native';
 import type { TrackId } from './soundtrackCatalog';
 
 export interface BundledTrackAssets {
-  audioAsset: number;
+  audioAsset: number | null;
   artworkAsset: ImageSourcePropType;
 }
 
@@ -35,6 +35,19 @@ export const BUNDLED_SOUNDTRACK_ASSETS: Record<TrackId, BundledTrackAssets> = {
   'phir-aur-kya-chahiye': {
     audioAsset: require('../../assets/audio/phir-aur-kya-chahiye.m4a'),
     artworkAsset: require('../../assets/artwork/phir-aur-kya-chahiye.png'),
+  },
+  heeriye: {
+    // Authentic Heeriye audio file is not yet supplied on disk; keep null rather than substituting another track.
+    audioAsset: null,
+    artworkAsset: require('../../assets/artwork/heeriye.png'),
+  },
+  tera_ban_jaunga: {
+    audioAsset: require('../../assets/audio/tera_ban_jaunga.m4a'),
+    artworkAsset: require('../../assets/artwork/tera-ban-jaunga.png'),
+  },
+  aakhri_saans_ho: {
+    audioAsset: require('../../assets/audio/aakhri_saans_ho.m4a'),
+    artworkAsset: require('../../assets/artwork/aakhri-saans-ho.png'),
   },
 };
 

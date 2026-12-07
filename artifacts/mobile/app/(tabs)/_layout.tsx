@@ -8,6 +8,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AppIcon from '@/components/AppIcon';
 import AmbientBackdrop from '@/components/AmbientBackdrop';
 import BottomNavigation from '@/components/BottomNavigation';
+import FullScreenPlayerModal from '@/components/audio/FullScreenPlayerModal';
+import PersistentMiniPlayer from '@/components/audio/PersistentMiniPlayer';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 
@@ -187,13 +189,22 @@ function LockedLandingScreen() {
 
 export default function TabLayout() {
   const { unlocked } = usePrivateAccess();
-  const renderTabBar = useCallback((props: TabBarProps) => <BottomNavigation {...props} />, []);
+  const renderTabBar = useCallback((props: TabBarProps) => {
+    const activeRoute = props.state.routes[props.state.index];
+    return (
+      <View pointerEvents="box-none" style={styles.tabDockColumn}>
+        <PersistentMiniPlayer activeRouteName={activeRoute?.name} />
+        <BottomNavigation {...props} />
+      </View>
+    );
+  }, []);
 
   if (!unlocked) return <LockedLandingScreen />;
 
   return (
     <View style={styles.root}>
       <AmbientBackdrop />
+      <FullScreenPlayerModal />
       <Tabs
         detachInactiveScreens
         tabBar={renderTabBar}
@@ -269,6 +280,9 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#0D0018',
+  },
+  tabDockColumn: {
+    backgroundColor: 'transparent',
   },
   lockedRoot: {
     flex: 1,

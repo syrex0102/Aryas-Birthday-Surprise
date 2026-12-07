@@ -6,7 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  OUR_SOUNDTRACK_TRACKS,
   SOUNDTRACK_TRACKS,
+  SPECIAL_SONGS_TRACKS,
   TRACK_ORDER,
   clampSeekPosition,
   clampVolume,
@@ -61,8 +63,13 @@ test('Sab Tere home audio asset is preserved intact alongside original attached 
   });
 });
 
-test('all seven soundtrack tracks have valid local audio headers and lightweight PNG artwork', () => {
-  assert.equal(SOUNDTRACK_TRACKS.length, 7);
+test('all ten canonical tracks have valid artwork, verified bundled audio where supplied, and honest missing-asset handling for Heeriye', () => {
+  assert.equal(SOUNDTRACK_TRACKS.length, 10);
+  assert.equal(OUR_SOUNDTRACK_TRACKS.length, 7);
+  assert.deepEqual(
+    SPECIAL_SONGS_TRACKS.map((t) => t.id),
+    ['heeriye', 'tera_ban_jaunga', 'aakhri_saans_ho'],
+  );
   assert.deepEqual(TRACK_ORDER, [
     'sab-tere',
     'tum-se-hi',
@@ -71,6 +78,9 @@ test('all seven soundtrack tracks have valid local audio headers and lightweight
     'o-maahi',
     'raatan-lambiyan',
     'phir-aur-kya-chahiye',
+    'heeriye',
+    'tera_ban_jaunga',
+    'aakhri_saans_ho',
   ]);
 
   const pngMagic = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -80,22 +90,28 @@ test('all seven soundtrack tracks have valid local audio headers and lightweight
     assert.ok(track.artist.length > 0);
     assert.ok(track.expectedDurationSec > 30);
 
-    const audioPath = path.join(mobileRoot, 'assets', 'audio', track.bundledAudioFilename);
-    assert.equal(fs.existsSync(audioPath), true, `Missing audio file ${track.bundledAudioFilename}`);
-    const audioBytes = fs.readFileSync(audioPath);
-    const headerCheck = validateAudioFileHeader(audioBytes.subarray(0, 64), track.bundledAudioFilename);
-    assert.equal(headerCheck.valid, true, `Invalid header for ${track.bundledAudioFilename}`);
-    assert.equal(headerCheck.detectedFormat, 'm4a');
-
     const artworkPath = path.join(mobileRoot, 'assets', 'artwork', track.artworkFilename);
     assert.equal(fs.existsSync(artworkPath), true, `Missing artwork ${track.artworkFilename}`);
     const artBytes = fs.readFileSync(artworkPath);
     assert.equal(artBytes.subarray(0, 8).equals(pngMagic), true);
     assert.ok(artBytes.length < 80_000, `Artwork ${track.artworkFilename} should stay compact for 3GB RAM`);
+
+    const audioPath = path.join(mobileRoot, 'assets', 'audio', track.bundledAudioFilename);
+    if (track.id === 'heeriye') {
+      // Heeriye audio asset is intentionally unbundled rather than substituted
+      assert.equal(fs.existsSync(audioPath), false);
+      continue;
+    }
+
+    assert.equal(fs.existsSync(audioPath), true, `Missing audio file ${track.bundledAudioFilename}`);
+    const audioBytes = fs.readFileSync(audioPath);
+    const headerCheck = validateAudioFileHeader(audioBytes.subarray(0, 64), track.bundledAudioFilename);
+    assert.equal(headerCheck.valid, true, `Invalid header for ${track.bundledAudioFilename}`);
+    assert.equal(headerCheck.detectedFormat, 'm4a');
   }
 });
 
-test('section mappings preserve Sab Tere on Home while mapping all other six tracks accurately', () => {
+test('section mappings preserve all 7 existing songs while wiring Liked, Bookmarks, and Special showcase', () => {
   const { existing, additional } = getHomeRecommendationTracks();
   assert.equal(existing.id, 'sab-tere');
   assert.equal(existing.title, 'Sab Tere');
@@ -110,6 +126,14 @@ test('section mappings preserve Sab Tere on Home while mapping all other six tra
   assert.equal(getRecommendedTrackForSection('shayari').title, 'O Maahi');
   assert.equal(getRecommendedTrackForSection('slideshow').title, 'Raatan Lambiyan');
   assert.equal(getRecommendedTrackForSection('ending').title, 'Phir Aur Kya Chahiye');
+  assert.equal(getRecommendedTrackIdForSection('liked'), 'heeriye');
+  assert.equal(getRecommendedTrackForSection('liked').artist, 'Jasleen Royal & Arijit Singh');
+  assert.equal(getRecommendedTrackIdForSection('bookmarks'), 'tera_ban_jaunga');
+  assert.equal(getRecommendedTrackForSection('bookmarks').artist, 'Akhil Sachdeva & Tulsi Kumar');
+  assert.equal(getRecommendedTrackForSection('bookmarks').album, 'Kabir Singh');
+  assert.equal(getRecommendedTrackIdForSection('special'), 'aakhri_saans_ho');
+  assert.equal(getRecommendedTrackForSection('special').title, 'Aakhri Saans Ho');
+  assert.equal(getRecommendedTrackForSection('special').artist, 'Iqlipse Nova & Aditya A');
   assert.equal(getTrackById('sab-tere').bundledAudioFilename, 'music.m4a');
 });
 
@@ -144,18 +168,43 @@ test('switching sections updates recommendation without interrupting active or u
 test('previous, next, shuffle, and repeat modes resolve accurately', () => {
   assert.deepEqual(
     resolveAdjacentTrackId({
-      currentTrackId: 'phir-aur-kya-chahiye',
+      currentTrackId: 'aakhri_saans_ho',
       shuffle: false,
       repeatMode: 'off',
       direction: 'next',
       autoAdvance: true,
     }),
-    { nextTrackId: 'phir-aur-kya-chahiye', shouldPlay: false },
+    { nextTrackId: 'aakhri_saans_ho', shouldPlay: false },
+  );
+
+  // When a track (e.g. unbundled Heeriye) is absent from playableTrackIds, queue resolution skips directly over it
+  const playableWithoutHeeriye = new Set(TRACK_ORDER.filter((id) => id !== 'heeriye'));
+  assert.deepEqual(
+    resolveAdjacentTrackId({
+      currentTrackId: 'phir-aur-kya-chahiye',
+      playableTrackIds: playableWithoutHeeriye,
+      shuffle: false,
+      repeatMode: 'all',
+      direction: 'next',
+      autoAdvance: true,
+    }),
+    { nextTrackId: 'tera_ban_jaunga', shouldPlay: true },
+  );
+  assert.deepEqual(
+    resolveAdjacentTrackId({
+      currentTrackId: 'tera_ban_jaunga',
+      playableTrackIds: playableWithoutHeeriye,
+      shuffle: false,
+      repeatMode: 'all',
+      direction: 'previous',
+      autoAdvance: false,
+    }),
+    { nextTrackId: 'phir-aur-kya-chahiye', shouldPlay: true },
   );
 
   assert.deepEqual(
     resolveAdjacentTrackId({
-      currentTrackId: 'phir-aur-kya-chahiye',
+      currentTrackId: 'aakhri_saans_ho',
       shuffle: false,
       repeatMode: 'all',
       direction: 'next',
@@ -182,7 +231,7 @@ test('previous, next, shuffle, and repeat modes resolve accurately', () => {
       repeatMode: 'off',
       direction: 'previous',
     }),
-    { nextTrackId: 'phir-aur-kya-chahiye', shouldPlay: true },
+    { nextTrackId: 'aakhri_saans_ho', shouldPlay: true },
   );
 
   const shuffled = resolveAdjacentTrackId({

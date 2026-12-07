@@ -12,6 +12,9 @@ const VALID_TRACK_IDS = new Set<TrackId>([
   'o-maahi',
   'raatan-lambiyan',
   'phir-aur-kya-chahiye',
+  'heeriye',
+  'tera_ban_jaunga',
+  'aakhri_saans_ho',
 ]);
 
 function isValidTrackId(value: unknown): value is TrackId {
@@ -98,7 +101,7 @@ export function validateAudioFileHeader(
 }
 
 export function buildMissingAudioGuidance(track: SoundtrackTrackMetadata): string {
-  return `"${track.title}" needs its authorized offline audio file (${track.bundledAudioFilename}). Tap "Supply Authorized File" to import a licensed copy into private app storage.`;
+  return `"${track.title}" offline audio asset (${track.bundledAudioFilename}) is not bundled in this build yet.`;
 }
 
 export interface ImportedTrackRecord {

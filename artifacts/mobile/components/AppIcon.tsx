@@ -10,6 +10,7 @@ export type AppIconName =
   | 'bookmark'
   | 'bookmark-filled'
   | 'check-circle'
+  | 'chevron-down'
   | 'chevron-left'
   | 'chevron-right'
   | 'disc'
@@ -20,6 +21,7 @@ export type AppIconName =
   | 'heart-filled'
   | 'home'
   | 'image'
+  | 'list'
   | 'mail'
   | 'lock'
   | 'music'
@@ -72,8 +74,10 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
         </>
       )}
       {iconName === 'arrow-right' && <Path d="M5 12h14m-7-7 7 7-7 7" />}
+      {iconName === 'chevron-down' && <Path d="m6 9 6 6 6-6" />}
       {iconName === 'chevron-left' && <Path d="m15 18-6-6 6-6" />}
       {iconName === 'chevron-right' && <Path d="m9 18 6-6-6-6" />}
+      {iconName === 'list' && <Path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />}
       {iconName === 'maximize' && <Path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />}
       {iconName === 'arrow-up-right' && <Path d="M7 17 17 7M7 7h10v10" />}
       {iconName === 'book-open' && (

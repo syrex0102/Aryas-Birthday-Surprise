@@ -41,6 +41,7 @@ export default function SectionSoundtrackBar({
     playTrack,
     next,
     togglePlayPause,
+    openFullPlayer,
   } = useMusicPlayer();
 
   const recommendedId = getRecommendedTrackIdForSection(section);
@@ -155,7 +156,11 @@ export default function SectionSoundtrackBar({
       <View pointerEvents="none" style={styles.topSpecularSheen} />
 
       <View style={styles.stripInner}>
-        <View
+        <TouchableOpacity
+          onPress={() => openFullPlayer({ showQueue: false })}
+          activeOpacity={0.84}
+          accessibilityRole="button"
+          accessibilityLabel={`Open full player for ${recommendedTrack.title}`}
           style={[
             styles.artworkHalo,
             {
@@ -175,7 +180,7 @@ export default function SectionSoundtrackBar({
               </View>
             )}
           </View>
-        </View>
+        </TouchableOpacity>
 
         <View style={styles.infoCol}>
           <View style={styles.eyebrowRow}>

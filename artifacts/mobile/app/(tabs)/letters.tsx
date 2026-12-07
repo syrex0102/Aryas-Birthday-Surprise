@@ -169,8 +169,11 @@ function LettersScreenContent() {
   }, [letterId, loveLetters, surprise]);
 
   const handlePress = useCallback((letter: LoveLetter, isSurprise = false) => {
-    if (Platform.OS !== 'web') Haptics.selectionAsync();
-    setSelected({ letter, isSurprise });
+    if (Platform.OS !== 'web') {
+      void Haptics.selectionAsync().catch(() => undefined);
+    }
+    // Guard against rapid double-taps resetting an in-progress envelope opening sequence
+    setSelected((current) => (current ? current : { letter, isSurprise }));
   }, []);
 
   const handleCardPress = useCallback((letter: LoveLetter) => {

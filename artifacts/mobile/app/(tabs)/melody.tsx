@@ -8,16 +8,9 @@ import {
   Text,
   TouchableOpacity,
   View,
-  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, {
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon from '@/components/AppIcon';
@@ -26,6 +19,7 @@ import { GlassView } from '@/components/Glass';
 import TabScene, { useScreenFocused } from '@/components/TabScene';
 import AudioSeekBar from '@/components/audio/AudioSeekBar';
 import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
+import VolumeControlBar from '@/components/audio/VolumeControlBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
@@ -34,201 +28,159 @@ import {
   describeBackgroundPlaybackMode,
 } from '@/services/audio/AudioValidation';
 import {
+  OUR_SOUNDTRACK_TRACKS,
+  SPECIAL_SONGS_TRACKS,
   formatAudioTime,
+  getTrackById,
   type SoundtrackTrackMetadata,
   type TrackId,
 } from '@/services/audio/soundtrackCatalog';
 
-const VOLUME_KNOB_SIZE = 16;
+const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
-function VolumeControlRow({
-  volume,
-  muted,
-  onSetVolume,
-  onToggleMute,
+type CollectionFilter = 'all' | 'soundtrack' | 'special';
+
+const SpecialSongCard = React.memo(function SpecialSongCard({
+  track,
+  isCurrent,
+  isPlayingThis,
+  isLoadingThis,
+  isMissing,
+  onSelectPlay,
+  onOpenExpanded,
 }: {
-  volume: number;
-  muted: boolean;
-  onSetVolume: (next: number, persist?: boolean) => void;
-  onToggleMute: () => void;
+  track: SoundtrackTrackMetadata;
+  isCurrent: boolean;
+  isPlayingThis: boolean;
+  isLoadingThis: boolean;
+  isMissing: boolean;
+  onSelectPlay: (trackId: TrackId) => void;
+  onOpenExpanded: (trackId: TrackId) => void;
 }) {
-  const [barWidth, setBarWidth] = useState(0);
-  const [dragVolume, setDragVolume] = useState<number | null>(null);
-  const trackWidthSV = useSharedValue(0);
-  const ratioSV = useSharedValue(muted ? 0 : volume);
-  const isDraggingSV = useSharedValue(false);
-  const lastLivePushAtRef = useRef(0);
-
-  const externalRatio = muted ? 0 : Math.min(1, Math.max(0, volume));
-
-  useEffect(() => {
-    if (!isDraggingSV.value && dragVolume === null) {
-      ratioSV.value = externalRatio;
-    }
-  }, [dragVolume, externalRatio, isDraggingSV, ratioSV]);
-
-  const previewVolume = useCallback(
-    (ratio: number) => {
-      const now = Date.now();
-      if (now - lastLivePushAtRef.current < 42) return;
-      lastLivePushAtRef.current = now;
-      setDragVolume(ratio);
-      onSetVolume(ratio, false);
-    },
-    [onSetVolume],
-  );
-
-  const clearDrag = useCallback(() => {
-    setDragVolume(null);
-  }, []);
-
-  const commitVolume = useCallback(
-    (ratio: number) => {
-      setDragVolume(null);
-      onSetVolume(ratio, true);
-    },
-    [onSetVolume],
-  );
-
-  const gesture = useMemo(() => {
-    const pan = Gesture.Pan()
-      .activeOffsetX([-3, 3])
-      .failOffsetY([-28, 28])
-      .onBegin((event) => {
-        const w = trackWidthSV.value;
-        if (w <= 0) return;
-        isDraggingSV.value = true;
-        const r = Math.min(1, Math.max(0, event.x / w));
-        ratioSV.value = r;
-        runOnJS(previewVolume)(r);
-      })
-      .onUpdate((event) => {
-        const w = trackWidthSV.value;
-        if (w <= 0) return;
-        const r = Math.min(1, Math.max(0, event.x / w));
-        ratioSV.value = r;
-        runOnJS(previewVolume)(r);
-      })
-      .onEnd((event) => {
-        const w = trackWidthSV.value;
-        const r = w > 0 ? Math.min(1, Math.max(0, event.x / w)) : ratioSV.value;
-        ratioSV.value = r;
-        isDraggingSV.value = false;
-        runOnJS(commitVolume)(r);
-      })
-      .onFinalize(() => {
-        if (isDraggingSV.value) {
-          isDraggingSV.value = false;
-          runOnJS(clearDrag)();
-        }
-      });
-
-    const tap = Gesture.Tap().onEnd((event, success) => {
-      if (!success) return;
-      const w = trackWidthSV.value;
-      if (w <= 0) return;
-      const r = Math.min(1, Math.max(0, event.x / w));
-      ratioSV.value = r;
-      runOnJS(commitVolume)(r);
-    });
-
-    return Gesture.Race(pan, tap);
-  }, [clearDrag, commitVolume, isDraggingSV, previewVolume, ratioSV, trackWidthSV]);
-
-  const fillAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scaleX: Math.max(0, Math.min(1, ratioSV.value)) }],
-  }));
-
-  const knobAnimatedStyle = useAnimatedStyle(() => {
-    const maxTravel = Math.max(0, trackWidthSV.value - VOLUME_KNOB_SIZE);
-    const x = Math.max(0, Math.min(maxTravel, ratioSV.value * trackWidthSV.value - VOLUME_KNOB_SIZE / 2));
-    return {
-      transform: [
-        { translateX: x },
-        { scale: isDraggingSV.value ? 1.24 : 1 },
-      ],
-    };
-  });
-
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const w = event.nativeEvent.layout.width;
-      trackWidthSV.value = w;
-      setBarWidth((prev) => (Math.abs(prev - w) < 0.5 ? prev : w));
-    },
-    [trackWidthSV],
-  );
-
-  const displayedRatio = dragVolume ?? externalRatio;
-  const effectivePercent = Math.round(displayedRatio * 100);
+  const artwork = BUNDLED_SOUNDTRACK_ASSETS[track.id].artworkAsset;
+  const isAakhri = track.id === 'aakhri_saans_ho';
 
   return (
-    <View style={styles.volumePanel}>
-      <View style={styles.volumeRow}>
-        <TouchableOpacity
-          onPress={onToggleMute}
-          style={styles.iconPillBtn}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel={muted ? 'Unmute audio' : 'Mute audio'}
-        >
-          <AppIcon name={muted || displayedRatio === 0 ? 'volume-x' : 'volume-2'} size={15} color="#FFD0E8" />
-        </TouchableOpacity>
+    <TouchableOpacity
+      onPress={() => onSelectPlay(track.id)}
+      activeOpacity={0.84}
+      accessibilityRole="button"
+      accessibilityLabel={`${track.title} by ${track.artist}, ${track.sectionLabel}`}
+      style={styles.specialCardOuter}
+    >
+      <GlassView
+        radius={22}
+        tintColor={isAakhri ? 'rgba(92, 12, 46, 0.42)' : 'rgba(56, 12, 62, 0.34)'}
+        style={[
+          styles.specialCard,
+          isAakhri && styles.specialCardAakhri,
+          isCurrent && styles.specialCardCurrent,
+        ]}
+      >
+        <LinearGradient
+          colors={
+            isAakhri
+              ? ['rgba(104, 16, 52, 0.78)', 'rgba(42, 6, 26, 0.92)', 'rgba(18, 2, 12, 0.96)']
+              : ['rgba(80, 16, 70, 0.65)', 'rgba(34, 8, 46, 0.88)', 'rgba(16, 3, 24, 0.95)']
+          }
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <View pointerEvents="none" style={styles.subtleTopRim} />
 
-        <TouchableOpacity
-          onPress={() => onSetVolume(Math.max(0, volume - 0.1), true)}
-          style={styles.stepVolBtn}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel="Decrease volume"
-        >
-          <Text style={styles.stepVolText}>-</Text>
-        </TouchableOpacity>
-
-        <GestureDetector gesture={gesture}>
-          <Animated.View
-            collapsable={false}
-            style={styles.volumeSliderWrap}
-            onLayout={handleLayout}
-            accessible
-            accessibilityRole="adjustable"
-            accessibilityLabel="Music volume"
-            accessibilityValue={{ min: 0, max: 100, now: effectivePercent }}
+        <View style={styles.specialCardRow}>
+          <View
+            style={[
+              styles.specialArtHalo,
+              {
+                borderColor: isCurrent
+                  ? '#F5D28A'
+                  : isAakhri
+                    ? 'rgba(245, 210, 138, 0.5)'
+                    : `${track.accentColor}66`,
+              },
+            ]}
           >
-            <View pointerEvents="none" style={styles.volumeRail}>
-              <Animated.View pointerEvents="none" style={[styles.volumeFillWrap, fillAnimatedStyle]}>
-                <LinearGradient
-                  colors={['#FF70BD', '#FF1493']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={StyleSheet.absoluteFill}
-                />
-              </Animated.View>
-            </View>
-            {barWidth > 0 && (
-              <Animated.View pointerEvents="none" style={[styles.volumeKnob, knobAnimatedStyle]} />
+            <Image source={artwork} style={styles.specialArt} />
+            {isPlayingThis && (
+              <View style={styles.thumbEqOverlay}>
+                <MusicEqualizer active size="sm" color="#F5D28A" />
+              </View>
             )}
-          </Animated.View>
-        </GestureDetector>
+          </View>
 
-        <TouchableOpacity
-          onPress={() => onSetVolume(Math.min(1, volume + 0.1), true)}
-          style={styles.stepVolBtn}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel="Increase volume"
-        >
-          <Text style={styles.stepVolText}>+</Text>
-        </TouchableOpacity>
+          <View style={styles.specialMetaCol}>
+            <View style={styles.specialChipLine}>
+              <View style={styles.specialSectionChip}>
+                <View style={[styles.dotSmall, { backgroundColor: track.accentColor }]} />
+                <Text numberOfLines={1} style={styles.specialChipText}>
+                  {track.sectionLabel.toUpperCase()}
+                </Text>
+              </View>
+              {isMissing && (
+                <View style={styles.pendingPill}>
+                  <Text style={styles.pendingPillText}>AUDIO PENDING</Text>
+                </View>
+              )}
+            </View>
 
-        <Text style={styles.volumePct}>{effectivePercent}%</Text>
-      </View>
-    </View>
+            <Text numberOfLines={1} style={styles.specialTitle}>
+              {track.title}
+            </Text>
+            <Text numberOfLines={1} style={styles.specialArtist}>
+              {track.artist} · {track.album}
+            </Text>
+            <Text numberOfLines={2} style={styles.specialQuote}>
+              {track.subtitleQuote ?? track.dedicatedNote}
+            </Text>
+          </View>
+
+          <View style={styles.specialActions}>
+            <LinearGradient
+              colors={
+                isMissing
+                  ? ['#4D2B3E', '#351D2B']
+                  : isAakhri
+                    ? ['#E13676', '#941443']
+                    : ['#FF2D95', '#B920C8']
+              }
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.specialPlayCircle}
+            >
+              {isLoadingThis ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <AppIcon
+                  name={isMissing ? 'alert-circle' : isPlayingThis ? 'pause' : 'play'}
+                  size={15}
+                  color="#FFFFFF"
+                />
+              )}
+            </LinearGradient>
+
+            {isCurrent && !isMissing && (
+              <TouchableOpacity
+                onPress={() => onOpenExpanded(track.id)}
+                style={styles.miniExpandBtn}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`Open full player for ${track.title}`}
+              >
+                <AppIcon name="maximize" size={12} color="#F5D28A" />
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </GlassView>
+    </TouchableOpacity>
   );
-}
+});
 
 const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
   track,
+  displayOrder,
   isCurrent,
   isPlayingThis,
   isLoadingThis,
@@ -237,6 +189,7 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
   onSelectPlay,
 }: {
   track: SoundtrackTrackMetadata;
+  displayOrder: number;
   isCurrent: boolean;
   isPlayingThis: boolean;
   isLoadingThis: boolean;
@@ -250,14 +203,14 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
   return (
     <TouchableOpacity
       onPress={() => onSelectPlay(track.id)}
-      activeOpacity={0.8}
+      activeOpacity={0.82}
       accessibilityRole="button"
       accessibilityLabel={`${track.title} by ${track.artist}, ${track.sectionLabel}`}
       style={styles.trackTouchable}
     >
       <GlassView
         radius={20}
-        tintColor={isCurrent ? 'rgba(255, 20, 147, 0.22)' : 'rgba(255, 20, 147, 0.08)'}
+        tintColor={isCurrent ? 'rgba(232, 74, 127, 0.24)' : 'rgba(48, 10, 56, 0.22)'}
         style={[
           styles.trackCard,
           isCurrent && styles.trackCardActive,
@@ -267,8 +220,8 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
         <LinearGradient
           colors={
             isCurrent
-              ? ['rgba(120, 24, 96, 0.68)', 'rgba(54, 10, 62, 0.84)']
-              : ['rgba(68, 16, 68, 0.50)', 'rgba(28, 6, 38, 0.72)']
+              ? ['rgba(108, 20, 82, 0.72)', 'rgba(44, 8, 48, 0.88)']
+              : ['rgba(52, 12, 54, 0.56)', 'rgba(20, 4, 28, 0.80)']
           }
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
@@ -279,18 +232,18 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
           style={[
             styles.trackLeft,
             {
-              borderColor: isCurrent ? track.accentColor : 'rgba(255, 196, 232, 0.34)',
+              borderColor: isCurrent ? '#F5D28A' : `${track.accentColor}55`,
             },
           ]}
         >
           <Image source={artwork} style={styles.trackThumb} />
           {isPlayingThis && (
             <View style={styles.trackThumbOverlay}>
-              <MusicEqualizer active size="sm" color="#FFFFFF" />
+              <MusicEqualizer active size="sm" color="#F5D28A" />
             </View>
           )}
           <View style={styles.trackBadgeNum}>
-            <Text style={styles.trackBadgeNumText}>{track.order}</Text>
+            <Text style={styles.trackBadgeNumText}>{displayOrder}</Text>
           </View>
         </View>
 
@@ -304,19 +257,24 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
                 <Text style={styles.homeOrigTagText}>HOME</Text>
               </View>
             )}
-            {isCurrent && !track.isOriginalHomeSong && (
+            {track.isFeaturedSpecial && (
+              <View style={styles.homeOrigTag}>
+                <Text style={styles.homeOrigTagText}>FEATURED</Text>
+              </View>
+            )}
+            {isCurrent && !track.isOriginalHomeSong && !track.isFeaturedSpecial && (
               <View style={styles.activeNowTag}>
                 <Text style={styles.activeNowTagText}>SELECTED</Text>
               </View>
             )}
           </View>
 
-          <Text numberOfLines={2} style={styles.trackArtist}>
+          <Text numberOfLines={1} style={styles.trackArtist}>
             {track.artist}
           </Text>
 
           <View style={styles.trackMetaRow}>
-            <View style={[styles.sectionChip, { borderColor: `${track.accentColor}55` }]}>
+            <View style={[styles.sectionChip, { borderColor: `${track.accentColor}50` }]}>
               <View style={[styles.sectionMiniDot, { backgroundColor: track.accentColor }]} />
               <Text numberOfLines={1} style={styles.sectionChipText}>
                 {track.sectionLabel}
@@ -325,8 +283,8 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
             <Text style={styles.trackDurationText}>
               {unavailable
                 ? isMissing
-                  ? 'Missing file'
-                  : 'Corrupted file'
+                  ? 'Pending audio'
+                  : 'File issue'
                 : formatAudioTime(track.expectedDurationSec)}
             </Text>
           </View>
@@ -342,12 +300,12 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
           <LinearGradient
             colors={
               unavailable
-                ? ['rgba(120, 48, 86, 0.7)', 'rgba(84, 30, 62, 0.7)']
+                ? ['#4D2B3E', '#351D2B']
                 : isPlayingThis
                   ? ['#FF1493', '#C026D3']
                   : isCurrent
-                    ? ['rgba(255, 20, 147, 0.65)', 'rgba(192, 38, 211, 0.65)']
-                    : ['rgba(255, 105, 180, 0.28)', 'rgba(168, 85, 247, 0.20)']
+                    ? ['rgba(255, 20, 147, 0.7)', 'rgba(192, 38, 211, 0.7)']
+                    : ['rgba(245, 210, 138, 0.24)', 'rgba(232, 74, 127, 0.22)']
             }
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
@@ -401,8 +359,10 @@ export default function AarusMelodyScreen() {
     cycleRepeatMode,
     toggleShuffle,
     setBackgroundPlaybackEnabled,
+    openFullPlayer,
   } = useMusicPlayer();
 
+  const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>('all');
   const [showVolumeDrawer, setShowVolumeDrawer] = useState(false);
   const [showDockedPlayer, setShowDockedPlayer] = useState(false);
   const [bgFeedbackHighlighted, setBgFeedbackHighlighted] = useState(false);
@@ -418,6 +378,12 @@ export default function AarusMelodyScreen() {
 
   const currentSource = trackSources[currentTrackId];
   const currentArtwork = BUNDLED_SOUNDTRACK_ASSETS[currentTrackId].artworkAsset;
+  const aakhriSaansTrack = getTrackById('aakhri_saans_ho');
+  const aakhriSaansArtwork = BUNDLED_SOUNDTRACK_ASSETS.aakhri_saans_ho.artworkAsset;
+  const isAakhriSelected = currentTrackId === 'aakhri_saans_ho';
+  const isAakhriPlaying = isAakhriSelected && isPlaying;
+  const isAakhriLoading = isAakhriSelected && isLoading;
+
   const isCurrentUnavailable =
     playbackStatus === 'missing' ||
     playbackStatus === 'error' ||
@@ -434,18 +400,26 @@ export default function AarusMelodyScreen() {
     [currentTrackId, playTrack, togglePlayPause],
   );
 
-  // Use clean hysteresis so revealing the flex-docked mini bar below ScrollView never oscillates
+  const handleOpenExpandedForTrack = useCallback(
+    async (trackId: TrackId) => {
+      if (trackId !== currentTrackId) {
+        await playTrack(trackId);
+      } else if (!isPlaying) {
+        await togglePlayPause();
+      }
+      openFullPlayer({ showQueue: false });
+    },
+    [currentTrackId, isPlaying, openFullPlayer, playTrack, togglePlayPause],
+  );
+
+  // Clean hysteresis so revealing the flex-docked mini bar below ScrollView never oscillates
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = event.nativeEvent.contentOffset.y;
-    const nextVisible = dockedShownRef.current ? y > 240 : y > 320;
+    const nextVisible = dockedShownRef.current ? y > 260 : y > 340;
     if (nextVisible !== dockedShownRef.current) {
       dockedShownRef.current = nextVisible;
       setShowDockedPlayer(nextVisible);
     }
-  }, []);
-
-  const scrollToPlayerHero = useCallback(() => {
-    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
   }, []);
 
   const repeatLabel = useMemo(() => {
@@ -455,7 +429,7 @@ export default function AarusMelodyScreen() {
   }, [repeatMode]);
 
   const statusPillText = useMemo(() => {
-    if (playbackStatus === 'missing') return 'Missing Audio';
+    if (playbackStatus === 'missing') return 'Audio Pending';
     if (playbackStatus === 'error') return 'File Unplayable';
     if (playbackStatus === 'loading') return 'Preparing…';
     if (playbackStatus === 'playing') return 'Playing Offline';
@@ -481,7 +455,13 @@ export default function AarusMelodyScreen() {
     }, 3200);
   }, [backgroundPlaybackEnabled, setBackgroundPlaybackEnabled]);
 
-  // Subtle particles only when actively playing, screen focused, and device allows headroom
+  const filteredCompleteTracks = useMemo(() => {
+    if (collectionFilter === 'soundtrack') return OUR_SOUNDTRACK_TRACKS;
+    if (collectionFilter === 'special') return SPECIAL_SONGS_TRACKS;
+    return tracks;
+  }, [collectionFilter, tracks]);
+
+  // Subtle atmospheric embers/hearts only when actively playing, focused, and above low-RAM threshold
   const heartCount =
     isFocused && appForeground && isPlaying && tier !== 'low'
       ? Math.max(2, Math.round(3 * effectMultiplier))
@@ -507,29 +487,40 @@ export default function AarusMelodyScreen() {
             },
           ]}
         >
-          {/* Header */}
-          <View style={styles.headerBlock}>
-            <View style={styles.privacyRow}>
-              <View style={styles.privacyPill}>
-                <AppIcon name="shield" size={11} color="#FFE58F" />
-                <Text style={styles.privacyPillText}>
-                  {sandboxProtected ? 'OFFLINE PRIVATE SANDBOX' : 'OFFLINE ROMANTIC SOUNDTRACK'}
-                </Text>
-              </View>
+          {/* 1. Introductory Hero */}
+          <View style={styles.heroIntro}>
+            <View style={styles.sanctuaryBadge}>
+              <AppIcon name="shield" size={11} color="#F5D28A" />
+              <Text style={styles.sanctuaryBadgeText}>
+                {sandboxProtected ? 'OFFLINE PRIVATE SANCTUARY' : 'OFFLINE ROMANTIC SOUNDTRACK'}
+              </Text>
             </View>
-            <Text style={styles.screenTitle}>Aaru&apos;s Melody ❤️</Text>
-            <Text style={styles.screenSubtitle}>&quot;Every song reminds me of you ♡&quot;</Text>
+            <Text style={styles.screenTitle}>AARU&apos;S MELODY ♡</Text>
+            <View style={styles.heroDividerRow}>
+              <View style={styles.heroDividerLine} />
+              <Text style={styles.heroDividerStar}>✦</Text>
+              <View style={styles.heroDividerLine} />
+            </View>
+            <Text style={styles.screenSubtitle}>Every Song Reminds Me of You.</Text>
           </View>
 
-          {/* Now Playing Hero Showcase */}
+          {/* 2. Currently Playing Chamber */}
           <GlassView
             radius={28}
             floating
-            tintColor="rgba(255, 20, 147, 0.14)"
-            style={[styles.heroCard, isPlaying && styles.heroCardPlaying]}
+            tintColor={isAakhriSelected ? 'rgba(92, 12, 46, 0.34)' : 'rgba(56, 12, 62, 0.28)'}
+            style={[
+              styles.heroCard,
+              isAakhriSelected && styles.heroCardAakhri,
+              isPlaying && styles.heroCardPlaying,
+            ]}
           >
             <LinearGradient
-              colors={['rgba(116, 24, 96, 0.72)', 'rgba(46, 9, 60, 0.88)', 'rgba(18, 3, 28, 0.96)']}
+              colors={
+                isAakhriSelected
+                  ? ['rgba(94, 14, 48, 0.85)', 'rgba(38, 6, 26, 0.94)', 'rgba(14, 2, 10, 0.98)']
+                  : ['rgba(92, 18, 82, 0.78)', 'rgba(36, 7, 50, 0.90)', 'rgba(15, 2, 24, 0.97)']
+              }
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={StyleSheet.absoluteFill}
@@ -537,27 +528,51 @@ export default function AarusMelodyScreen() {
             <View pointerEvents="none" style={styles.heroCrystalHighlight} />
 
             <View style={styles.statusRow}>
-              <View style={[styles.sectionPill, { borderColor: `${currentTrack.accentColor}88` }]}>
+              <View style={[styles.sectionPill, { borderColor: `${currentTrack.accentColor}80` }]}>
                 <View style={[styles.sectionDot, { backgroundColor: currentTrack.accentColor }]} />
-                <Text style={styles.sectionPillText}>{currentTrack.sectionLabel}</Text>
+                <Text numberOfLines={1} style={styles.sectionPillText}>
+                  {currentTrack.sectionLabel}
+                </Text>
               </View>
 
-              <View style={[styles.statusBadge, isCurrentUnavailable && styles.statusBadgeError]}>
-                {isPlaying && (
-                  <MusicEqualizer active={isFocused && appForeground} size="sm" color="#FFA8DA" />
-                )}
-                <Text style={styles.statusBadgeText}>{statusPillText}</Text>
+              <View style={styles.statusRightRow}>
+                <View style={[styles.statusBadge, isCurrentUnavailable && styles.statusBadgeError]}>
+                  {isPlaying && (
+                    <MusicEqualizer active={isFocused && appForeground} size="sm" color="#F5D28A" />
+                  )}
+                  <Text style={styles.statusBadgeText}>{statusPillText}</Text>
+                </View>
+
+                <TouchableOpacity
+                  onPress={() => openFullPlayer({ showQueue: false })}
+                  style={styles.expandTopBtn}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open full screen music player"
+                >
+                  <AppIcon name="maximize" size={14} color="#F5D28A" />
+                </TouchableOpacity>
               </View>
             </View>
 
-            {/* Artwork Pedestal with per-song aura */}
-            <View style={styles.artworkStage}>
+            {/* Artwork Pedestal */}
+            <TouchableOpacity
+              onPress={() => openFullPlayer({ showQueue: false })}
+              activeOpacity={0.9}
+              style={styles.artworkStage}
+              accessibilityRole="button"
+              accessibilityLabel={`Open full player for ${currentTrack.title}`}
+            >
               <View
                 style={[
                   styles.artworkOuterGlow,
                   {
-                    borderColor: isPlaying ? currentTrack.accentColor : `${currentTrack.accentColor}66`,
-                    backgroundColor: `${currentTrack.accentColor}1E`,
+                    borderColor: isPlaying
+                      ? '#F5D28A'
+                      : isAakhriSelected
+                        ? 'rgba(245, 210, 138, 0.55)'
+                        : `${currentTrack.accentColor}66`,
+                    backgroundColor: `${currentTrack.accentColor}1C`,
                   },
                 ]}
               >
@@ -565,44 +580,45 @@ export default function AarusMelodyScreen() {
                   <Image source={currentArtwork} style={styles.heroArtwork} />
                   {isPlaying && (
                     <View style={styles.artworkLivePill}>
-                      <MusicEqualizer active={isFocused && appForeground} size="sm" color="#FFFFFF" />
+                      <MusicEqualizer active={isFocused && appForeground} size="sm" color="#F5D28A" />
                     </View>
                   )}
                 </View>
               </View>
-            </View>
+            </TouchableOpacity>
 
             <Text style={styles.heroTitle}>{currentTrack.title}</Text>
             <Text style={styles.heroArtist} numberOfLines={2}>
-              {currentTrack.artist}
+              {currentTrack.artist} · {currentTrack.album}
             </Text>
-            <Text style={styles.heroQuote}>{currentTrack.dedicatedNote}</Text>
+            <Text style={styles.heroQuote}>
+              {currentTrack.subtitleQuote ?? currentTrack.dedicatedNote}
+            </Text>
 
             {interruptionNotice && (
               <View style={styles.noticeBanner}>
-                <AppIcon name="alert-circle" size={14} color="#FFD77A" />
+                <AppIcon name="alert-circle" size={14} color="#F5D28A" />
                 <Text style={styles.noticeBannerText}>{interruptionNotice}</Text>
               </View>
             )}
 
             {isCurrentUnavailable && (
               <View style={styles.missingBanner}>
-                <Text style={styles.missingBannerTitle}>Offline Audio Unavailable</Text>
+                <Text style={styles.missingBannerTitle}>Offline Audio Pending</Text>
                 <Text style={styles.missingBannerText}>
                   {errorMessage ?? buildMissingAudioGuidance(currentTrack)}
                 </Text>
               </View>
             )}
 
-            {/* Seek Bar + Timestamps */}
             <AudioSeekBar
               durationFallbackSec={currentSource?.durationSec ?? currentTrack.expectedDurationSec}
               disabled={isCurrentUnavailable}
               onSeek={seekTo}
-              accentColor={currentTrack.accentColor}
+              accentColor={isAakhriSelected ? '#F5D28A' : currentTrack.accentColor}
             />
 
-            {/* Main 5-Button Transport Deck — Skip buttons always remain responsive */}
+            {/* Main Transport Deck */}
             <View style={styles.transportRow}>
               <TouchableOpacity
                 onPress={toggleShuffle}
@@ -612,7 +628,7 @@ export default function AarusMelodyScreen() {
                 accessibilityState={{ selected: shuffle }}
                 accessibilityLabel={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
               >
-                <AppIcon name="shuffle" size={17} color={shuffle ? '#FF8FD0' : '#DFB2CE'} />
+                <AppIcon name="shuffle" size={17} color={shuffle ? '#F5D28A' : '#DAB8CF'} />
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -635,7 +651,11 @@ export default function AarusMelodyScreen() {
               >
                 <LinearGradient
                   colors={
-                    isCurrentUnavailable ? ['#4B324A', '#362138'] : ['#FF2D95', '#C026D3']
+                    isCurrentUnavailable
+                      ? ['#4B324A', '#362138']
+                      : isAakhriSelected
+                        ? ['#E13676', '#941443']
+                        : ['#FF2D95', '#C026D3']
                   }
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
@@ -672,7 +692,7 @@ export default function AarusMelodyScreen() {
                 <AppIcon
                   name="repeat"
                   size={17}
-                  color={repeatMode !== 'off' ? '#FF8FD0' : '#DFB2CE'}
+                  color={repeatMode !== 'off' ? '#F5D28A' : '#DAB8CF'}
                 />
                 <Text
                   style={[
@@ -685,7 +705,7 @@ export default function AarusMelodyScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Compact Utility Strip */}
+            {/* Utility Controls */}
             <View style={styles.optionsRow}>
               <TouchableOpacity
                 onPress={() => setShowVolumeDrawer((prev) => !prev)}
@@ -697,7 +717,7 @@ export default function AarusMelodyScreen() {
                 <AppIcon
                   name={muted || volume === 0 ? 'volume-x' : 'volume-2'}
                   size={13}
-                  color="#FFD0EA"
+                  color="#F5D28A"
                 />
                 <Text style={styles.optionChipText}>{effectivePercent}%</Text>
               </TouchableOpacity>
@@ -716,15 +736,19 @@ export default function AarusMelodyScreen() {
                 <AppIcon
                   name="disc"
                   size={13}
-                  color={backgroundPlaybackEnabled ? '#FFF0F8' : '#CFA1BE'}
+                  color={backgroundPlaybackEnabled ? '#5EEAD4' : '#CFA1BE'}
                 />
                 <Text style={styles.optionChipText}>{bgDescription.pillLabel}</Text>
               </TouchableOpacity>
 
-              <View style={styles.optionChip}>
-                <AppIcon name="shield" size={13} color="#FFE58F" />
-                <Text style={styles.optionChipText}>Offline Ready</Text>
-              </View>
+              <TouchableOpacity
+                onPress={() => openFullPlayer({ showQueue: false })}
+                style={styles.optionChip}
+                activeOpacity={0.82}
+              >
+                <AppIcon name="maximize" size={12} color="#F5D28A" />
+                <Text style={styles.optionChipText}>Full Player</Text>
+              </TouchableOpacity>
             </View>
 
             <View
@@ -747,38 +771,164 @@ export default function AarusMelodyScreen() {
             </View>
 
             {showVolumeDrawer && (
-              <VolumeControlRow
+              <VolumeControlBar
                 volume={volume}
                 muted={muted}
+                accentColor={isAakhriSelected ? '#E84A7F' : currentTrack.accentColor}
                 onSetVolume={setVolume}
                 onToggleMute={toggleMute}
               />
             )}
           </GlassView>
 
-          {/* Full Soundtrack Playlist */}
-          <View style={styles.playlistHeader}>
-            <View>
-              <Text style={styles.playlistHeading}>Your Birthday Soundtrack</Text>
-              <Text style={styles.playlistSubheading}>
-                {tracks.length} unique songs · Tap any card to play instantly
+          {/* 3. Dedicated Featured Special Song Showcase: AAKHRI SAANS HO */}
+          <View style={styles.sectionHeaderBlock}>
+            <Text style={styles.sectionEyebrow}>DEDICATED FEATURED SONG</Text>
+            <Text style={styles.sectionHeading}>Aakhri Saans Ho</Text>
+          </View>
+
+          <GlassView
+            radius={26}
+            floating
+            tintColor="rgba(96, 10, 44, 0.44)"
+            style={[styles.featuredCard, isAakhriSelected && styles.featuredCardActive]}
+          >
+            <LinearGradient
+              colors={['#430724', '#260416', '#12020B']}
+              start={{ x: 0.05, y: 0 }}
+              end={{ x: 0.95, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
+            <View pointerEvents="none" style={styles.champagneTopFiligree} />
+
+            <View style={styles.featuredTopBadgeRow}>
+              <View style={styles.featuredFoilBadge}>
+                <Text style={styles.featuredFoilBadgeText}>✦ SPECIAL SONG · MIDNIGHT ROSE ✦</Text>
+              </View>
+              <Text style={styles.featuredDuration}>
+                {formatAudioTime(aakhriSaansTrack.expectedDurationSec)}
               </Text>
             </View>
-            <View style={styles.queueCountPill}>
-              <Text style={styles.queueCountText}>
-                {currentTrack.order} / {tracks.length}
-              </Text>
+
+            <View style={styles.featuredBodyRow}>
+              <View style={styles.featuredArtFrame}>
+                <Image source={aakhriSaansArtwork} style={styles.featuredArt} />
+                {isAakhriPlaying && (
+                  <View style={styles.thumbEqOverlay}>
+                    <MusicEqualizer active={isFocused && appForeground} size="sm" color="#F5D28A" />
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.featuredTextCol}>
+                <Text style={styles.featuredTitle}>AAKHRI SAANS HO</Text>
+                <Text style={styles.featuredQuote}>
+                  &quot;Even my last breath would whisper your name. ♡&quot;
+                </Text>
+                <Text style={styles.featuredArtist}>
+                  {aakhriSaansTrack.artist} · {aakhriSaansTrack.album}
+                </Text>
+              </View>
             </View>
+
+            <View style={styles.featuredActionsRow}>
+              <TouchableOpacity
+                onPress={() => handleSelectOrToggleTrack('aakhri_saans_ho')}
+                activeOpacity={0.85}
+                style={styles.featuredPrimaryBtnWrap}
+                accessibilityRole="button"
+                accessibilityLabel={isAakhriPlaying ? 'Pause Aakhri Saans Ho' : 'Play Aakhri Saans Ho'}
+              >
+                <LinearGradient
+                  colors={['#E13676', '#9B1445']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.featuredPrimaryBtn}
+                >
+                  {isAakhriLoading ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <AppIcon name={isAakhriPlaying ? 'pause' : 'play'} size={15} color="#FFFFFF" />
+                  )}
+                  <Text style={styles.featuredPrimaryText}>
+                    {isAakhriPlaying ? 'Pause Melody' : 'Play Aakhri Saans Ho'}
+                  </Text>
+                </LinearGradient>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => void handleOpenExpandedForTrack('aakhri_saans_ho')}
+                activeOpacity={0.82}
+                style={styles.featuredSecondaryBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Open immersive full-screen player for Aakhri Saans Ho"
+              >
+                <AppIcon name="maximize" size={14} color="#F5D28A" />
+                <Text style={styles.featuredSecondaryText}>Immerse</Text>
+              </TouchableOpacity>
+            </View>
+          </GlassView>
+
+          {/* 4. Special Songs Collection */}
+          <View style={styles.sectionHeaderBlock}>
+            <View style={styles.sectionTitleSplit}>
+              <View>
+                <Text style={styles.sectionEyebrow}>CURATED COLLECTION</Text>
+                <Text style={styles.sectionHeading}>Special Songs</Text>
+              </View>
+              <View style={styles.countPill}>
+                <Text style={styles.countPillText}>{SPECIAL_SONGS_TRACKS.length} songs</Text>
+              </View>
+            </View>
+            <Text style={styles.sectionSubnote}>
+              Heeriye, Tera Ban Jaunga &amp; Aakhri Saans Ho — three melodies kept close to our hearts.
+            </Text>
+          </View>
+
+          <View style={styles.collectionStack}>
+            {SPECIAL_SONGS_TRACKS.map((track) => {
+              const src = trackSources[track.id];
+              const isCurrent = track.id === currentTrackId;
+              return (
+                <SpecialSongCard
+                  key={track.id}
+                  track={track}
+                  isCurrent={isCurrent}
+                  isPlayingThis={isCurrent && isPlaying}
+                  isLoadingThis={isCurrent && isLoading}
+                  isMissing={src ? !src.uri : track.id === 'heeriye'}
+                  onSelectPlay={handleSelectOrToggleTrack}
+                  onOpenExpanded={(id) => void handleOpenExpandedForTrack(id)}
+                />
+              );
+            })}
+          </View>
+
+          {/* 5. Our Soundtrack Collection */}
+          <View style={styles.sectionHeaderBlock}>
+            <View style={styles.sectionTitleSplit}>
+              <View>
+                <Text style={styles.sectionEyebrow}>ORIGINAL CHAPTERS</Text>
+                <Text style={styles.sectionHeading}>Our Soundtrack</Text>
+              </View>
+              <View style={styles.countPill}>
+                <Text style={styles.countPillText}>{OUR_SOUNDTRACK_TRACKS.length} songs</Text>
+              </View>
+            </View>
+            <Text style={styles.sectionSubnote}>
+              Every original chapter across Home, Gallery, Love Letters, Shayari, Slideshow, and Finale preserved.
+            </Text>
           </View>
 
           <View style={styles.playlistStack}>
-            {tracks.map((track) => {
+            {OUR_SOUNDTRACK_TRACKS.map((track, idx) => {
               const src = trackSources[track.id];
               const isCurrent = track.id === currentTrackId;
               return (
                 <PlaylistTrackCard
                   key={track.id}
                   track={track}
+                  displayOrder={idx + 1}
                   isCurrent={isCurrent}
                   isPlayingThis={isCurrent && isPlaying}
                   isLoadingThis={isCurrent && isLoading}
@@ -790,35 +940,96 @@ export default function AarusMelodyScreen() {
             })}
           </View>
 
-          {/* Emotional Footer */}
-          <GlassView radius={22} tintColor="rgba(255, 20, 147, 0.12)" style={styles.footerCard}>
-            <Text style={styles.footerQuote}>&quot;Our love, our memories, our forever.&quot;</Text>
-            <Text style={styles.footerSignature}>Made with endless love by Anup ❤️</Text>
+          {/* 6. Complete Music Collection */}
+          <View style={styles.sectionHeaderBlock}>
+            <View style={styles.sectionTitleSplit}>
+              <View>
+                <Text style={styles.sectionEyebrow}>UNIFIED QUEUE</Text>
+                <Text style={styles.sectionHeading}>Complete Music Collection</Text>
+              </View>
+              <View style={styles.countPill}>
+                <Text style={styles.countPillText}>
+                  {currentTrack.order} / {tracks.length}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.filterPillsRow}>
+              {([
+                ['all', `All (${tracks.length})`],
+                ['soundtrack', `Our Soundtrack (${OUR_SOUNDTRACK_TRACKS.length})`],
+                ['special', `Special Songs (${SPECIAL_SONGS_TRACKS.length})`],
+              ] as const).map(([key, label]) => {
+                const active = collectionFilter === key;
+                return (
+                  <TouchableOpacity
+                    key={key}
+                    onPress={() => setCollectionFilter(key)}
+                    style={[styles.filterPill, active && styles.filterPillActive]}
+                    activeOpacity={0.82}
+                  >
+                    <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.playlistStack}>
+            {filteredCompleteTracks.map((track) => {
+              const src = trackSources[track.id];
+              const isCurrent = track.id === currentTrackId;
+              return (
+                <PlaylistTrackCard
+                  key={`complete-${track.id}`}
+                  track={track}
+                  displayOrder={track.order}
+                  isCurrent={isCurrent}
+                  isPlayingThis={isCurrent && isPlaying}
+                  isLoadingThis={isCurrent && isLoading}
+                  isMissing={src ? src.availability === 'missing' : track.id === 'heeriye'}
+                  isCorrupt={src ? src.availability === 'corrupt' || src.availability === 'unsupported' : false}
+                  onSelectPlay={handleSelectOrToggleTrack}
+                />
+              );
+            })}
+          </View>
+
+          {/* Footer Signature */}
+          <GlassView radius={22} tintColor="rgba(92, 12, 46, 0.24)" style={styles.footerCard}>
+            <Text style={styles.footerQuote}>&quot;Every note, every memory, every lifetime — yours.&quot;</Text>
+            <Text style={styles.footerSignature}>Crafted with endless love by Anup ❤️</Text>
           </GlassView>
         </ScrollView>
 
-        {/* Grounded Non-Overlapping Now Playing Mini-Bar BELOW ScrollView (never overlaps song cards!) */}
+        {/* Grounded Non-Overlapping Now Playing Mini-Bar BELOW ScrollView when scrolled down */}
         {showDockedPlayer && (
           <View style={styles.dockBarRegion}>
             <GlassView
               radius={20}
               floating
-              tintColor="rgba(46, 10, 62, 0.94)"
+              tintColor={isAakhriSelected ? 'rgba(62, 8, 30, 0.96)' : 'rgba(38, 8, 52, 0.95)'}
               style={styles.dockCard}
             >
               <LinearGradient
-                colors={['rgba(104, 22, 92, 0.88)', 'rgba(38, 8, 52, 0.96)']}
+                colors={
+                  isAakhriSelected
+                    ? ['rgba(88, 12, 44, 0.92)', 'rgba(34, 4, 20, 0.97)']
+                    : ['rgba(94, 18, 82, 0.88)', 'rgba(32, 6, 44, 0.96)']
+                }
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={StyleSheet.absoluteFill}
               />
 
               <TouchableOpacity
-                onPress={scrollToPlayerHero}
+                onPress={() => openFullPlayer({ showQueue: false })}
                 activeOpacity={0.85}
                 style={styles.dockInfoPressable}
                 accessibilityRole="button"
-                accessibilityLabel={`Scroll to ${currentTrack.title} player`}
+                accessibilityLabel={`Expand player for ${currentTrack.title}`}
               >
                 <Image source={currentArtwork} style={styles.dockArtwork} />
                 <View style={styles.dockTextCol}>
@@ -826,14 +1037,14 @@ export default function AarusMelodyScreen() {
                     <MusicEqualizer
                       active={isFocused && appForeground && isPlaying}
                       size="sm"
-                      color="#FFB6DE"
+                      color="#F5D28A"
                     />
                     <Text numberOfLines={1} style={styles.dockTitle}>
                       {currentTrack.title}
                     </Text>
                   </View>
                   <Text numberOfLines={1} style={styles.dockSubtitle}>
-                    {isCurrentUnavailable ? 'Audio file missing' : currentTrack.artist}
+                    {isCurrentUnavailable ? 'Offline audio pending' : currentTrack.artist}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -846,7 +1057,7 @@ export default function AarusMelodyScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Previous song"
                 >
-                  <AppIcon name="skip-back" size={16} color="#FFF0F8" />
+                  <AppIcon name="skip-back" size={15} color="#FFF0F8" />
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -857,7 +1068,7 @@ export default function AarusMelodyScreen() {
                   accessibilityLabel={isPlaying ? 'Pause song' : 'Play song'}
                 >
                   <LinearGradient
-                    colors={['#FF2D95', '#C026D3']}
+                    colors={isAakhriSelected ? ['#E13676', '#941443'] : ['#FF2D95', '#C026D3']}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 1 }}
                     style={styles.dockPlayBtn}
@@ -865,7 +1076,7 @@ export default function AarusMelodyScreen() {
                     {isLoading ? (
                       <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
-                      <AppIcon name={isPlaying ? 'pause' : 'play'} size={16} color="#FFFFFF" />
+                      <AppIcon name={isPlaying ? 'pause' : 'play'} size={15} color="#FFFFFF" />
                     )}
                   </LinearGradient>
                 </TouchableOpacity>
@@ -877,7 +1088,7 @@ export default function AarusMelodyScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Next song"
                 >
-                  <AppIcon name="skip-forward" size={16} color="#FFF0F8" />
+                  <AppIcon name="skip-forward" size={15} color="#FFF0F8" />
                 </TouchableOpacity>
               </View>
 
@@ -885,7 +1096,7 @@ export default function AarusMelodyScreen() {
                 <MiniProgressHairline
                   durationFallbackSec={currentSource?.durationSec ?? currentTrack.expectedDurationSec}
                   visible={!isCurrentUnavailable}
-                  accentColor={currentTrack.accentColor}
+                  accentColor={isAakhriSelected ? '#F5D28A' : currentTrack.accentColor}
                 />
               </View>
             </GlassView>
@@ -906,52 +1117,72 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 18,
   },
-  headerBlock: {
+  heroIntro: {
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 16,
   },
-  privacyRow: {
-    marginBottom: 7,
-  },
-  privacyPill: {
+  sanctuaryBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 4.5,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 215, 0, 0.13)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 215, 0, 0.34)',
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(245, 210, 138, 0.10)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.38)',
+    marginBottom: 8,
   },
-  privacyPillText: {
-    color: '#FFE88F',
+  sanctuaryBadgeText: {
+    color: '#F5D28A',
     fontSize: 9.5,
     fontWeight: '800',
-    letterSpacing: 1.35,
+    letterSpacing: 1.5,
   },
   screenTitle: {
-    color: '#FFF2F8',
-    fontSize: 26,
+    color: '#FFF6FA',
+    fontSize: 27,
     fontWeight: '800',
-    letterSpacing: 0.4,
+    fontFamily: SERIF,
+    letterSpacing: 1.2,
     textAlign: 'center',
   },
+  heroDividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    width: 132,
+    marginTop: 7,
+    marginBottom: 6,
+  },
+  heroDividerLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(245, 210, 138, 0.42)',
+  },
+  heroDividerStar: {
+    color: '#F5D28A',
+    fontSize: 10,
+  },
   screenSubtitle: {
-    color: '#EAB4D4',
+    color: '#E7BCD6',
     fontSize: 13.5,
     fontStyle: 'italic',
-    marginTop: 3,
+    fontFamily: SERIF,
     textAlign: 'center',
   },
   heroCard: {
-    padding: 18,
-    overflow: 'hidden',
+    paddingHorizontal: 18,
+    paddingVertical: 18,
     borderWidth: 1,
-    borderColor: 'rgba(255, 180, 224, 0.34)',
+    borderColor: 'rgba(245, 210, 138, 0.28)',
+    overflow: 'hidden',
+  },
+  heroCardAakhri: {
+    borderColor: 'rgba(245, 210, 138, 0.52)',
   },
   heroCardPlaying: {
-    borderColor: 'rgba(255, 128, 200, 0.72)',
+    borderColor: 'rgba(255, 165, 218, 0.62)',
   },
   heroCrystalHighlight: {
     position: 'absolute',
@@ -959,24 +1190,24 @@ const styles = StyleSheet.create({
     left: 28,
     right: 28,
     height: 1,
-    backgroundColor: 'rgba(255, 234, 248, 0.45)',
+    backgroundColor: 'rgba(255, 232, 210, 0.38)',
   },
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    marginBottom: 14,
   },
   sectionPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 10,
-    paddingVertical: 4.5,
-    borderRadius: 12,
-    borderWidth: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(18, 4, 24, 0.65)',
+    flexShrink: 1,
   },
   sectionDot: {
     width: 6,
@@ -984,49 +1215,61 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   sectionPillText: {
-    color: '#FFF0F8',
+    color: '#FCE7F3',
     fontSize: 10.5,
     fontWeight: '700',
-    letterSpacing: 0.4,
+  },
+  statusRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4.5,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 20, 147, 0.22)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 165, 215, 0.42)',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.42)',
   },
   statusBadgeError: {
-    backgroundColor: 'rgba(255, 70, 95, 0.24)',
-    borderColor: 'rgba(255, 120, 140, 0.48)',
+    backgroundColor: 'rgba(220, 38, 120, 0.28)',
+    borderColor: 'rgba(255, 160, 198, 0.55)',
   },
   statusBadgeText: {
-    color: '#FFF0F8',
-    fontSize: 10.5,
+    color: '#FCE7F3',
+    fontSize: 10,
     fontWeight: '700',
+  },
+  expandTopBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(245, 210, 138, 0.12)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   artworkStage: {
     alignItems: 'center',
+    marginTop: 14,
     marginBottom: 12,
   },
   artworkOuterGlow: {
     padding: 5,
     borderRadius: 30,
-    borderWidth: 1.5,
+    borderWidth: 1.4,
   },
   artworkFrame: {
-    position: 'relative',
-    width: 162,
-    height: 162,
+    width: 148,
+    height: 148,
     borderRadius: 24,
     overflow: 'hidden',
-    backgroundColor: '#1B0726',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 215, 238, 0.35)',
+    position: 'relative',
   },
   heroArtwork: {
     width: '100%',
@@ -1034,174 +1277,169 @@ const styles = StyleSheet.create({
   },
   artworkLivePill: {
     position: 'absolute',
-    right: 10,
-    bottom: 10,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 14,
-    backgroundColor: 'rgba(22, 4, 28, 0.78)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 175, 222, 0.60)',
+    right: 8,
+    bottom: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 10,
+    backgroundColor: 'rgba(14, 2, 18, 0.8)',
   },
   heroTitle: {
-    color: '#FFF5FA',
-    fontSize: 22.5,
+    color: '#FFF6FA',
+    fontSize: 22,
     fontWeight: '800',
+    fontFamily: SERIF,
     textAlign: 'center',
-    letterSpacing: 0.3,
   },
   heroArtist: {
-    color: '#F7C2E0',
-    fontSize: 13.5,
+    color: '#EAC0D8',
+    fontSize: 12.5,
     fontWeight: '600',
     textAlign: 'center',
     marginTop: 3,
-    lineHeight: 18,
   },
   heroQuote: {
-    color: '#DCA8C8',
-    fontSize: 12.5,
+    color: '#F3D1BD',
+    fontSize: 12,
     fontStyle: 'italic',
+    fontFamily: SERIF,
     textAlign: 'center',
     marginTop: 5,
-    marginBottom: 14,
+    marginBottom: 10,
   },
   noticeBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    gap: 6,
+    backgroundColor: 'rgba(245, 210, 138, 0.12)',
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 195, 75, 0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 215, 122, 0.36)',
-    marginBottom: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginBottom: 8,
   },
   noticeBannerText: {
+    color: '#FCE7B2',
+    fontSize: 11.5,
     flex: 1,
-    color: '#FFE9A8',
-    fontSize: 12,
-    fontWeight: '600',
   },
   missingBanner: {
-    padding: 13,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 72, 118, 0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 126, 162, 0.42)',
-    marginBottom: 14,
-    gap: 8,
+    borderRadius: 14,
+    padding: 10,
+    backgroundColor: 'rgba(120, 18, 56, 0.4)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 160, 198, 0.45)',
+    marginBottom: 8,
   },
   missingBannerTitle: {
-    color: '#FFE0EA',
-    fontSize: 13.5,
+    color: '#FFE5F1',
+    fontSize: 12,
     fontWeight: '800',
   },
   missingBannerText: {
-    color: '#FFBBD0',
-    fontSize: 12,
-    lineHeight: 17,
+    color: '#EAC0D8',
+    fontSize: 11.5,
+    marginTop: 2,
+    lineHeight: 16,
   },
   transportRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 14,
+    marginTop: 10,
     paddingHorizontal: 6,
   },
   secondaryCtrlBtn: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.09)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 196, 232, 0.24)',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.24)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   ctrlBtnHighlighted: {
-    backgroundColor: 'rgba(255, 20, 147, 0.28)',
-    borderColor: 'rgba(255, 165, 215, 0.56)',
+    backgroundColor: 'rgba(245, 210, 138, 0.16)',
+    borderColor: 'rgba(245, 210, 138, 0.56)',
   },
   repeatTag: {
     position: 'absolute',
     bottom: 2,
-    right: 3,
-    color: '#CCA0BB',
-    fontSize: 8.5,
+    right: 4,
+    color: '#CFA1BE',
+    fontSize: 8,
     fontWeight: '800',
   },
   repeatTagActive: {
-    color: '#FFB0DC',
+    color: '#F5D28A',
   },
   skipBtn: {
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 200, 232, 0.30)',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.30)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   heroPlayBtn: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 224, 244, 0.45)',
+    width: 62,
+    height: 62,
+    borderRadius: 31,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1.2,
+    borderColor: 'rgba(255, 224, 210, 0.5)',
   },
   optionsRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
     justifyContent: 'center',
+    flexWrap: 'wrap',
     gap: 8,
-    marginTop: 16,
+    marginTop: 14,
   },
   optionChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 196, 230, 0.24)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.26)',
   },
   optionChipActive: {
-    backgroundColor: 'rgba(255, 20, 147, 0.25)',
-    borderColor: 'rgba(255, 165, 215, 0.52)',
+    backgroundColor: 'rgba(245, 210, 138, 0.15)',
+    borderColor: 'rgba(245, 210, 138, 0.58)',
   },
   optionChipText: {
-    color: '#FFF0F8',
+    color: '#FCE8F3',
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   bgPolicyStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     marginTop: 10,
-    paddingVertical: 7,
     paddingHorizontal: 11,
+    paddingVertical: 8,
     borderRadius: 13,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   bgPolicyStripOn: {
-    backgroundColor: 'rgba(20, 184, 166, 0.12)',
+    backgroundColor: 'rgba(94, 234, 212, 0.07)',
     borderColor: 'rgba(94, 234, 212, 0.28)',
   },
   bgPolicyStripOff: {
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderColor: 'rgba(255, 182, 224, 0.2)',
+    backgroundColor: 'rgba(255, 160, 204, 0.08)',
+    borderColor: 'rgba(255, 160, 204, 0.26)',
   },
   bgPolicyStripPulse: {
-    borderColor: 'rgba(255, 175, 226, 0.72)',
-    backgroundColor: 'rgba(255, 20, 147, 0.2)',
+    borderColor: 'rgba(245, 210, 138, 0.72)',
   },
   bgPolicyDot: {
     width: 7,
@@ -1210,121 +1448,337 @@ const styles = StyleSheet.create({
   },
   bgPolicyText: {
     flex: 1,
-    color: '#E7C5DB',
+    color: '#E4BBD2',
     fontSize: 11,
     lineHeight: 15,
   },
   bgPolicyTitle: {
-    color: '#FFF2FA',
-    fontWeight: '700',
+    color: '#FFF3FA',
+    fontWeight: '800',
   },
-  volumePanel: {
-    marginTop: 12,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.07)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 196, 232, 0.22)',
-  },
-  volumeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  iconPillBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255, 255, 255, 0.10)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepVolBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: 'rgba(255, 105, 180, 0.22)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepVolText: {
-    color: '#FFF0F8',
-    fontSize: 15,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  volumeSliderWrap: {
-    flex: 1,
-    height: 32,
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  volumeRail: {
-    height: 5,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
-    overflow: 'hidden',
-  },
-  volumeFillWrap: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 999,
-    overflow: 'hidden',
-    transformOrigin: 'left',
-  },
-  volumeKnob: {
-    position: 'absolute',
-    left: 0,
-    top: (32 - VOLUME_KNOB_SIZE) / 2,
-    width: VOLUME_KNOB_SIZE,
-    height: VOLUME_KNOB_SIZE,
-    borderRadius: VOLUME_KNOB_SIZE / 2,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 2,
-    borderColor: '#FF69B4',
-  },
-  volumePct: {
-    color: '#F2C0DC',
-    fontSize: 11,
-    fontWeight: '700',
-    minWidth: 34,
-    textAlign: 'right',
-    fontVariant: ['tabular-nums'],
-  },
-  playlistHeader: {
+  sectionHeaderBlock: {
     marginTop: 22,
-    marginBottom: 12,
-    paddingHorizontal: 2,
+    marginBottom: 10,
+  },
+  sectionTitleSplit: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
   },
-  playlistHeading: {
-    color: '#FFF2F8',
-    fontSize: 19.5,
+  sectionEyebrow: {
+    color: '#F5D28A',
+    fontSize: 9.5,
     fontWeight: '800',
+    letterSpacing: 1.5,
   },
-  playlistSubheading: {
-    color: '#DCA8C8',
-    fontSize: 12,
+  sectionHeading: {
+    color: '#FFF6FA',
+    fontSize: 20,
+    fontWeight: '800',
+    fontFamily: SERIF,
     marginTop: 2,
   },
-  queueCountPill: {
+  sectionSubnote: {
+    color: '#CFA4BE',
+    fontSize: 12,
+    marginTop: 4,
+    lineHeight: 17,
+  },
+  countPill: {
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 20, 147, 0.22)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 165, 215, 0.40)',
+    borderRadius: 999,
+    backgroundColor: 'rgba(245, 210, 138, 0.12)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.38)',
   },
-  queueCountText: {
-    color: '#FFB0DC',
+  countPillText: {
+    color: '#F5D28A',
     fontSize: 11,
+    fontWeight: '700',
+  },
+  featuredCard: {
+    padding: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.42)',
+    overflow: 'hidden',
+  },
+  featuredCardActive: {
+    borderColor: '#F5D28A',
+  },
+  champagneTopFiligree: {
+    position: 'absolute',
+    top: 0,
+    left: 24,
+    right: 24,
+    height: 1,
+    backgroundColor: 'rgba(245, 210, 138, 0.58)',
+  },
+  featuredTopBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  featuredFoilBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.45)',
+  },
+  featuredFoilBadgeText: {
+    color: '#F5D28A',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 1.1,
+  },
+  featuredDuration: {
+    color: '#E9C6D9',
+    fontSize: 11.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  featuredBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  featuredArtFrame: {
+    width: 86,
+    height: 86,
+    borderRadius: 20,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: 'rgba(245, 210, 138, 0.65)',
+  },
+  featuredArt: {
+    width: '100%',
+    height: '100%',
+  },
+  featuredTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  featuredTitle: {
+    color: '#FFF6FA',
+    fontSize: 18,
+    fontWeight: '800',
+    fontFamily: SERIF,
+    letterSpacing: 0.7,
+  },
+  featuredQuote: {
+    color: '#F7D7C4',
+    fontSize: 12.5,
+    fontStyle: 'italic',
+    fontFamily: SERIF,
+    marginTop: 4,
+    lineHeight: 18,
+  },
+  featuredArtist: {
+    color: '#DFAAC6',
+    fontSize: 11.5,
+    fontWeight: '600',
+    marginTop: 5,
+  },
+  featuredActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 14,
+  },
+  featuredPrimaryBtnWrap: {
+    flex: 1,
+  },
+  featuredPrimaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.52)',
+  },
+  featuredPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 13,
     fontWeight: '800',
   },
+  featuredSecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 16,
+    backgroundColor: 'rgba(245, 210, 138, 0.12)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.45)',
+  },
+  featuredSecondaryText: {
+    color: '#F5D28A',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  collectionStack: {
+    gap: 10,
+  },
+  specialCardOuter: {
+    width: '100%',
+  },
+  specialCard: {
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.25)',
+    overflow: 'hidden',
+  },
+  specialCardAakhri: {
+    borderColor: 'rgba(245, 210, 138, 0.44)',
+  },
+  specialCardCurrent: {
+    borderColor: '#F5D28A',
+  },
+  subtleTopRim: {
+    position: 'absolute',
+    top: 0,
+    left: 20,
+    right: 20,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(255, 232, 220, 0.34)',
+  },
+  specialCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  specialArtHalo: {
+    padding: 2,
+    borderRadius: 16,
+    borderWidth: 1.3,
+    position: 'relative',
+  },
+  specialArt: {
+    width: 56,
+    height: 56,
+    borderRadius: 13,
+  },
+  thumbEqOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(18, 2, 18, 0.46)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  specialMetaCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  specialChipLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  specialSectionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 1,
+  },
+  dotSmall: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  specialChipText: {
+    color: '#F5D28A',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+    flexShrink: 1,
+  },
+  pendingPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+    backgroundColor: 'rgba(255, 130, 175, 0.2)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 160, 198, 0.45)',
+  },
+  pendingPillText: {
+    color: '#FFD0E4',
+    fontSize: 8,
+    fontWeight: '800',
+  },
+  specialTitle: {
+    color: '#FFF6FA',
+    fontSize: 15.5,
+    fontWeight: '800',
+    fontFamily: SERIF,
+  },
+  specialArtist: {
+    color: '#E2B4CE',
+    fontSize: 11.5,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  specialQuote: {
+    color: '#C79AB5',
+    fontSize: 11,
+    fontStyle: 'italic',
+    marginTop: 2,
+    lineHeight: 15,
+  },
+  specialActions: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  specialPlayCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 224, 232, 0.4)',
+  },
+  miniExpandBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  filterPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.24)',
+  },
+  filterPillActive: {
+    backgroundColor: 'rgba(245, 210, 138, 0.18)',
+    borderColor: 'rgba(245, 210, 138, 0.6)',
+  },
+  filterPillText: {
+    color: '#D5ABC4',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  filterPillTextActive: {
+    color: '#F5D28A',
+  },
   playlistStack: {
-    gap: 11,
+    gap: 10,
   },
   trackTouchable: {
     width: '100%',
@@ -1332,25 +1786,25 @@ const styles = StyleSheet.create({
   trackCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
     gap: 12,
+    padding: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255, 178, 224, 0.26)',
+    borderColor: 'rgba(245, 210, 138, 0.2)',
     overflow: 'hidden',
   },
   trackCardActive: {
-    borderColor: 'rgba(255, 130, 198, 0.82)',
+    borderColor: 'rgba(245, 210, 138, 0.62)',
   },
   trackCardUnavailable: {
-    borderColor: 'rgba(255, 110, 140, 0.45)',
+    opacity: 0.9,
   },
   trackLeft: {
-    position: 'relative',
-    width: 54,
-    height: 54,
-    borderRadius: 15,
+    width: 52,
+    height: 52,
+    borderRadius: 14,
     overflow: 'hidden',
-    borderWidth: 1.5,
+    borderWidth: 1.2,
+    position: 'relative',
   },
   trackThumb: {
     width: '100%',
@@ -1358,26 +1812,25 @@ const styles = StyleSheet.create({
   },
   trackThumbOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(18, 2, 24, 0.42)',
+    backgroundColor: 'rgba(18, 2, 18, 0.45)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   trackBadgeNum: {
     position: 'absolute',
-    left: 4,
-    top: 4,
-    width: 17,
-    height: 17,
-    borderRadius: 8.5,
-    backgroundColor: 'rgba(13, 0, 24, 0.80)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 196, 232, 0.48)',
+    left: 3,
+    top: 3,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+    backgroundColor: 'rgba(12, 2, 18, 0.82)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   trackBadgeNumText: {
-    color: '#FFF0F8',
-    fontSize: 9.5,
+    color: '#F5D28A',
+    fontSize: 9,
     fontWeight: '800',
   },
   trackCenter: {
@@ -1390,50 +1843,49 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   trackTitle: {
-    color: '#FFF2F8',
-    fontSize: 15.5,
+    color: '#FFF5FA',
+    fontSize: 15,
     fontWeight: '700',
     flexShrink: 1,
   },
   trackTitleActive: {
-    color: '#FFB6DE',
+    color: '#F5D28A',
   },
   homeOrigTag: {
     paddingHorizontal: 6,
     paddingVertical: 1.5,
-    borderRadius: 7,
-    backgroundColor: 'rgba(255, 215, 0, 0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 215, 0, 0.42)',
+    borderRadius: 6,
+    backgroundColor: 'rgba(245, 210, 138, 0.16)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.45)',
   },
   homeOrigTagText: {
-    color: '#FFE88F',
+    color: '#F5D28A',
     fontSize: 8.5,
     fontWeight: '800',
-    letterSpacing: 0.6,
   },
   activeNowTag: {
     paddingHorizontal: 6,
     paddingVertical: 1.5,
-    borderRadius: 7,
-    backgroundColor: 'rgba(255, 20, 147, 0.30)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 165, 215, 0.56)',
+    borderRadius: 6,
+    backgroundColor: 'rgba(255, 20, 147, 0.24)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 165, 218, 0.5)',
   },
   activeNowTagText: {
-    color: '#FFF0F8',
-    fontSize: 8,
+    color: '#FFE5F4',
+    fontSize: 8.5,
     fontWeight: '800',
-    letterSpacing: 0.5,
   },
   trackArtist: {
-    color: '#ECC0DB',
-    fontSize: 12,
-    marginTop: 1.5,
+    color: '#DFB6CE',
+    fontSize: 11.5,
+    marginTop: 2,
   },
   trackMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
     marginTop: 5,
   },
@@ -1441,11 +1893,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 2.5,
-    borderRadius: 9,
-    backgroundColor: 'rgba(255, 105, 180, 0.16)',
-    borderWidth: 1,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     flexShrink: 1,
   },
   sectionMiniDot: {
@@ -1454,86 +1906,81 @@ const styles = StyleSheet.create({
     borderRadius: 2.5,
   },
   sectionChipText: {
-    color: '#FFD0E9',
+    color: '#E9C6DA',
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: '600',
+    flexShrink: 1,
   },
   trackDurationText: {
-    color: '#C794B4',
-    fontSize: 10.5,
-    fontWeight: '600',
+    color: '#F5D28A',
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   missingRowNote: {
-    color: '#FF9FB8',
+    color: '#FFACC7',
     fontSize: 10.5,
     marginTop: 4,
     lineHeight: 14,
   },
   trackRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  rowPlayCircle: {
-    width: 37,
-    height: 37,
-    borderRadius: 18.5,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 200, 232, 0.34)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  rowPlayCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 224, 240, 0.35)',
+  },
   footerCard: {
     marginTop: 22,
-    paddingVertical: 20,
+    paddingVertical: 18,
     paddingHorizontal: 18,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 178, 224, 0.28)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.28)',
   },
   footerQuote: {
-    color: '#FFF0F8',
-    fontSize: 14.5,
+    color: '#F6E0CC',
+    fontSize: 13.5,
     fontStyle: 'italic',
-    fontWeight: '600',
+    fontFamily: SERIF,
     textAlign: 'center',
   },
   footerSignature: {
-    color: '#FFC0E2',
-    fontSize: 13.5,
-    fontWeight: '800',
+    color: '#F5D28A',
+    fontSize: 12,
+    fontWeight: '700',
     marginTop: 6,
-    textAlign: 'center',
   },
   dockBarRegion: {
     paddingHorizontal: 14,
     paddingTop: 6,
     paddingBottom: 6,
-    backgroundColor: 'transparent',
   },
   dockCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 11,
-    gap: 10,
     borderWidth: 1,
-    borderColor: 'rgba(255, 150, 212, 0.54)',
+    borderColor: 'rgba(245, 210, 138, 0.36)',
     overflow: 'hidden',
   },
   dockInfoPressable: {
-    flex: 1,
-    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
     gap: 10,
+    paddingRight: 116,
   },
   dockArtwork: {
-    width: 40,
-    height: 40,
-    borderRadius: 11,
+    width: 38,
+    height: 38,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(255, 200, 232, 0.42)',
+    borderColor: 'rgba(245, 210, 138, 0.45)',
   },
   dockTextCol: {
     flex: 1,
@@ -1545,17 +1992,20 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   dockTitle: {
-    color: '#FFF2F8',
+    color: '#FFF6FA',
     fontSize: 13.5,
-    fontWeight: '700',
+    fontWeight: '800',
     flexShrink: 1,
   },
   dockSubtitle: {
-    color: '#DFB0CB',
+    color: '#DFB6CE',
     fontSize: 11,
     marginTop: 1,
   },
   dockControls: {
+    position: 'absolute',
+    right: 10,
+    top: 10,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -1564,21 +2014,18 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   dockPlayBtn: {
-    width: 35,
-    height: 35,
-    borderRadius: 17.5,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
   dockHairlineWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
+    width: '100%',
   },
 });

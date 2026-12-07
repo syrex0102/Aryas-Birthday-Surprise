@@ -28,6 +28,7 @@ interface NativeAaruAudioSystem {
   addListener?: (eventName: string, listener: (event: Record<string, unknown>) => void) => { remove: () => void };
   startSystemAudioMonitoring(): Promise<SystemAudioCapabilities>;
   stopSystemAudioMonitoring(): Promise<void>;
+  setPlaybackWakeLock(active: boolean): Promise<boolean>;
   ensurePrivateAudioSandbox(): Promise<{ directoryUri: string; noMediaExists: boolean }>;
   probeAudioFile(fileUri: string): Promise<AudioFileProbeResult>;
   pickAndImportAuthorizedAudio(trackId: string): Promise<PickAuthorizedAudioResult>;
@@ -113,6 +114,16 @@ export const AaruAudioSystem = {
       return await mod.pickAndImportAuthorizedAudio(trackId);
     } catch {
       return null;
+    }
+  },
+
+  async setPlaybackWakeLock(active: boolean): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.setPlaybackWakeLock !== 'function') return false;
+    try {
+      return await mod.setPlaybackWakeLock(active);
+    } catch {
+      return false;
     }
   },
 };

@@ -1,5 +1,7 @@
-import TabScene from '@/components/TabScene';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import TabScene, { useScreenFocused } from '@/components/TabScene';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
   LayoutChangeEvent,
@@ -107,11 +109,19 @@ type LikedFilter = 'all' | 'letters' | 'shayaris' | 'photos';
 
 function LikedScreenContent() {
   const insets = useSafeAreaInsets();
+  const isFocused = useScreenFocused();
+  const { setActiveSection } = useMusicPlayer();
   const { likedIds, toggleLike } = useLikes();
   const { loveLetters, shayariList, galleryItems } = usePrivateContent();
   const [active, setActive] = useState<ActiveModal>(null);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [filter, setFilter] = useState<LikedFilter>('all');
+
+  useEffect(() => {
+    if (isFocused) {
+      setActiveSection('liked');
+    }
+  }, [isFocused, setActiveSection]);
   const [scrollContentHeight, setScrollContentHeight] = useState(0);
   const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
   const scrollRef = useRef<ScrollView | null>(null);
@@ -151,8 +161,10 @@ function LikedScreenContent() {
     (showPhotos ? likedPhotos.length : 0);
 
   const open = (m: ActiveModal) => {
-    if (Platform.OS !== 'web') Haptics.selectionAsync();
-    setActive(m);
+    if (Platform.OS !== 'web') {
+      void Haptics.selectionAsync().catch(() => undefined);
+    }
+    setActive((prev) => (prev ? prev : m));
   };
 
   return (
@@ -188,6 +200,10 @@ function LikedScreenContent() {
           <Text style={styles.headerSub}>
             {totalCount === 0 ? 'Keep your favorite letters, shayari, and photos close.' : `${totalCount} favorite${totalCount !== 1 ? 's' : ''} liked`}
           </Text>
+        </View>
+
+        <View style={styles.soundtrackWrap}>
+          <SectionSoundtrackBar section="liked" />
         </View>
 
         <View style={styles.filterRow}>
@@ -410,6 +426,7 @@ const styles = StyleSheet.create({
   },
   countBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   headerSub: { color: '#CC88AA', fontSize: 13, marginTop: 4, textAlign: 'center' },
+  soundtrackWrap: { marginBottom: 16 },
   filterRow: {
     flexDirection: 'row',
     gap: 8,

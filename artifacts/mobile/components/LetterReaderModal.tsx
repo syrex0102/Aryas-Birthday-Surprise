@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   Animated,
   Easing,
   Modal,
@@ -22,6 +23,7 @@ import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import type { LoveLetter } from '@/modules/private-vault/types';
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
+const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
 interface LetterReaderModalProps {
   letter: LoveLetter;
@@ -32,6 +34,7 @@ interface LetterReaderModalProps {
 /**
  * Shared silky letter reader modal using one persistent scrim backdrop across both
  * envelope opening and reading phases so Android never flickers dark/bright between phases.
+ * Preserves every character of letter content verbatim.
  */
 export default function LetterReaderModal({
   letter,
@@ -40,52 +43,65 @@ export default function LetterReaderModal({
 }: LetterReaderModalProps) {
   const insets = useSafeAreaInsets();
   const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
+  const [reduceMotion, setReduceMotion] = useState(false);
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const sheetOpacity = useRef(new Animated.Value(0)).current;
-  const sheetTranslateY = useRef(new Animated.Value(28)).current;
-  const sheetScale = useRef(new Animated.Value(0.96)).current;
+  const sheetTranslateY = useRef(new Animated.Value(30)).current;
+  const sheetScale = useRef(new Animated.Value(0.95)).current;
   const closingRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (active) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     Animated.timing(backdropOpacity, {
       toValue: 1,
-      duration: 160,
+      duration: reduceMotion ? 120 : 170,
       easing: Easing.out(Easing.quad),
       useNativeDriver: USE_NATIVE_DRIVER,
     }).start();
-  }, [backdropOpacity]);
+  }, [backdropOpacity, reduceMotion]);
 
   useEffect(() => {
     if (phase !== 'reading') return;
     sheetOpacity.setValue(0);
-    sheetTranslateY.setValue(28);
-    sheetScale.setValue(0.96);
+    sheetTranslateY.setValue(reduceMotion ? 0 : 28);
+    sheetScale.setValue(reduceMotion ? 1 : 0.96);
 
     Animated.parallel([
       Animated.timing(sheetOpacity, {
         toValue: 1,
-        duration: 280,
+        duration: reduceMotion ? 160 : 290,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: USE_NATIVE_DRIVER,
       }),
       Animated.timing(sheetTranslateY, {
         toValue: 0,
-        duration: 300,
+        duration: reduceMotion ? 160 : 310,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: USE_NATIVE_DRIVER,
       }),
       Animated.timing(sheetScale, {
         toValue: 1,
-        duration: 300,
+        duration: reduceMotion ? 160 : 310,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: USE_NATIVE_DRIVER,
       }),
     ]).start();
-  }, [phase, sheetOpacity, sheetScale, sheetTranslateY]);
+  }, [phase, reduceMotion, sheetOpacity, sheetScale, sheetTranslateY]);
 
   const handleEnvelopeDone = useCallback(() => {
     if (Platform.OS !== 'web') {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     }
     setPhase('reading');
   }, []);
@@ -96,26 +112,32 @@ export default function LetterReaderModal({
     Animated.parallel([
       Animated.timing(sheetOpacity, {
         toValue: 0,
-        duration: 170,
-        easing: Easing.in(Easing.quad),
+        duration: reduceMotion ? 120 : 190,
+        easing: Easing.in(Easing.cubic),
         useNativeDriver: USE_NATIVE_DRIVER,
       }),
       Animated.timing(sheetTranslateY, {
-        toValue: 22,
-        duration: 170,
-        easing: Easing.in(Easing.quad),
+        toValue: reduceMotion ? 0 : 34,
+        duration: reduceMotion ? 120 : 190,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.timing(sheetScale, {
+        toValue: reduceMotion ? 1 : 0.94,
+        duration: reduceMotion ? 120 : 190,
+        easing: Easing.in(Easing.cubic),
         useNativeDriver: USE_NATIVE_DRIVER,
       }),
       Animated.timing(backdropOpacity, {
         toValue: 0,
-        duration: 180,
+        duration: reduceMotion ? 120 : 200,
         easing: Easing.in(Easing.quad),
         useNativeDriver: USE_NATIVE_DRIVER,
       }),
     ]).start(() => {
       onClose();
     });
-  }, [backdropOpacity, onClose, sheetOpacity, sheetTranslateY]);
+  }, [backdropOpacity, onClose, reduceMotion, sheetOpacity, sheetScale, sheetTranslateY]);
 
   return (
     <Modal
@@ -151,13 +173,16 @@ export default function LetterReaderModal({
             ]}
           >
             <LinearGradient
-              colors={['#1E0436', '#0D0018']}
+              colors={['#250734', '#14031F', '#0B0112']}
+              locations={[0, 0.55, 1]}
               style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
             >
+              <View pointerEvents="none" style={styles.topGoldSheen} />
+
               <View style={styles.modalHeader}>
                 <View style={styles.modalHeaderTopRow}>
                   <View style={styles.modalHeaderLeft}>
-                    <Text style={styles.modalNum}>Letter #{letter.id}</Text>
+                    <Text style={styles.modalNum}>✦ LETTER #{letter.id} ✦</Text>
                     <Text style={styles.modalTitle} numberOfLines={2}>
                       {letter.title}
                     </Text>
@@ -168,14 +193,14 @@ export default function LetterReaderModal({
                       id={letter.id}
                       title={letter.title}
                       iconSize={17}
-                      buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
+                      buttonStyle={[styles.closeBtn, styles.readerActionButton]}
                     />
                     <BookmarkButton
                       kind="letter"
                       id={letter.id}
                       title={letter.title}
                       iconSize={17}
-                      buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
+                      buttonStyle={[styles.closeBtn, styles.readerActionButton]}
                     />
                     <TouchableOpacity
                       onPress={handleRequestClose}
@@ -183,7 +208,7 @@ export default function LetterReaderModal({
                       accessibilityRole="button"
                       accessibilityLabel="Close letter"
                     >
-                      <AppIcon name="x" size={22} color="#FF1493" />
+                      <AppIcon name="x" size={20} color="#F5D28A" />
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -198,9 +223,14 @@ export default function LetterReaderModal({
                 indicatorStyle="white"
                 persistentScrollbar
               >
-                <View style={styles.modalIllustration}>
-                  <AppIcon name="mail" size={28} color="#F4A8C3" />
+                <View style={styles.stationeryCrestWrap}>
+                  <View style={styles.stationeryLine} />
+                  <View style={styles.modalIllustration}>
+                    <AppIcon name="mail" size={24} color="#F5D28A" />
+                  </View>
+                  <View style={styles.stationeryLine} />
                 </View>
+
                 {letter.content.split('\n').map((line, index) => (
                   <Text
                     key={index}
@@ -209,7 +239,13 @@ export default function LetterReaderModal({
                     {line}
                   </Text>
                 ))}
+
                 <View style={styles.modalFooter}>
+                  <View style={styles.footerOrnamentRow}>
+                    <View style={styles.footerLine} />
+                    <AppIcon name="heart-filled" size={14} color="#E84A7F" />
+                    <View style={styles.footerLine} />
+                  </View>
                   <Text style={styles.modalFooterText}>With all my love</Text>
                 </View>
               </ScrollView>
@@ -224,7 +260,7 @@ export default function LetterReaderModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(6, 0, 18, 0.9)',
+    backgroundColor: 'rgba(6, 0, 14, 0.92)',
     justifyContent: 'flex-end',
   },
   openingStage: {
@@ -241,16 +277,25 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 28,
     maxHeight: '100%',
     minHeight: '65%',
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderColor: 'rgba(255, 165, 215, 0.24)',
+    paddingTop: 10,
+    borderTopWidth: 1.2,
+    borderColor: 'rgba(245, 210, 138, 0.36)',
+    overflow: 'hidden',
+  },
+  topGoldSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 36,
+    right: 36,
+    height: 1.5,
+    backgroundColor: 'rgba(245, 210, 138, 0.65)',
   },
   modalHeader: {
     gap: 10,
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,20,147,0.15)',
+    paddingHorizontal: 22,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(245, 210, 138, 0.24)',
   },
   modalHeaderTopRow: {
     flexDirection: 'row',
@@ -272,58 +317,90 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   modalNum: {
-    color: '#FF1493',
-    fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 2,
+    color: '#F5D28A',
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    marginBottom: 4,
   },
   modalTitle: {
-    color: '#FFD700',
+    color: '#FFF6FA',
     fontSize: 20,
     fontWeight: '800',
+    fontFamily: SERIF,
+    lineHeight: 26,
   },
   closeBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(255,20,147,0.15)',
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.38)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  readerBookmarkButton: {
-    backgroundColor: 'rgba(255,20,147,0.12)',
+  readerActionButton: {
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: 'rgba(245, 210, 138, 0.28)',
   },
   modalScroll: {
     flex: 1,
     minHeight: 0,
-    paddingHorizontal: 24,
+    paddingHorizontal: 22,
   },
-  modalIllustration: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignSelf: 'center',
+  stationeryCrestWrap: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,20,147,0.12)',
-    marginTop: 20,
+    gap: 12,
+    marginTop: 18,
     marginBottom: 16,
   },
+  stationeryLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(245, 210, 138, 0.34)',
+  },
+  modalIllustration: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(245, 210, 138, 0.10)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.44)',
+  },
   modalContent: {
-    color: '#FFE0EE',
-    fontSize: 15,
-    lineHeight: 26,
+    color: '#FCEEF5',
+    fontSize: 15.5,
+    lineHeight: 27,
+    letterSpacing: 0.15,
   },
   modalSpacer: {
-    height: 10,
+    height: 11,
   },
   modalFooter: {
     alignItems: 'center',
     paddingVertical: 24,
   },
+  footerOrnamentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    width: 150,
+    marginBottom: 10,
+  },
+  footerLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(245, 210, 138, 0.32)',
+  },
   modalFooterText: {
-    color: '#FF69B4',
-    fontSize: 16,
+    color: '#F5D28A',
+    fontSize: 15.5,
+    fontStyle: 'italic',
+    fontFamily: SERIF,
     fontWeight: '600',
   },
 });
