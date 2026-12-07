@@ -305,7 +305,7 @@ export default function FullScreenPlayerModal() {
                     ]}
                   >
                     <Text style={styles.albumPillText}>
-                      {isAakhriSaans ? 'AAKHRI SAANS · FEATURED' : currentTrack.album.toUpperCase()}
+                      {isAakhriSaans ? 'AAKHRI SAANS · SPECIAL MELODY' : currentTrack.album.toUpperCase()}
                     </Text>
                   </View>
                 </View>

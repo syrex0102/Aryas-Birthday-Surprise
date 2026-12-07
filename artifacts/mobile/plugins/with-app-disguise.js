@@ -29,6 +29,17 @@ const DISGUISE_MANIFEST_PRESETS = [
     defaultEnabled: false,
   },
   {
+    id: 'weather',
+    aliasSuffix: '.MainActivityWeather',
+    stringKey: 'app_disguise_weather',
+    stringValue: 'Weather',
+    labelRef: '@string/app_disguise_weather',
+    mipmapName: 'ic_disguise_weather',
+    iconRef: '@mipmap/ic_disguise_weather',
+    roundIconRef: '@mipmap/ic_disguise_weather',
+    defaultEnabled: false,
+  },
+  {
     id: 'calculator',
     aliasSuffix: '.MainActivityCalculator',
     stringKey: 'app_disguise_calculator',
@@ -62,17 +73,6 @@ const DISGUISE_MANIFEST_PRESETS = [
     defaultEnabled: false,
   },
   {
-    id: 'weather',
-    aliasSuffix: '.MainActivityWeather',
-    stringKey: 'app_disguise_weather',
-    stringValue: 'Weather',
-    labelRef: '@string/app_disguise_weather',
-    mipmapName: 'ic_disguise_weather',
-    iconRef: '@mipmap/ic_disguise_weather',
-    roundIconRef: '@mipmap/ic_disguise_weather',
-    defaultEnabled: false,
-  },
-  {
     id: 'clock',
     aliasSuffix: '.MainActivityClock',
     stringKey: 'app_disguise_clock',
@@ -81,6 +81,72 @@ const DISGUISE_MANIFEST_PRESETS = [
     mipmapName: 'ic_disguise_clock',
     iconRef: '@mipmap/ic_disguise_clock',
     roundIconRef: '@mipmap/ic_disguise_clock',
+    defaultEnabled: false,
+  },
+  {
+    id: 'files',
+    aliasSuffix: '.MainActivityFiles',
+    stringKey: 'app_disguise_files',
+    stringValue: 'Files',
+    labelRef: '@string/app_disguise_files',
+    mipmapName: 'ic_disguise_files',
+    iconRef: '@mipmap/ic_disguise_files',
+    roundIconRef: '@mipmap/ic_disguise_files',
+    defaultEnabled: false,
+  },
+  {
+    id: 'settings',
+    aliasSuffix: '.MainActivitySettings',
+    stringKey: 'app_disguise_settings',
+    stringValue: 'Settings',
+    labelRef: '@string/app_disguise_settings',
+    mipmapName: 'ic_disguise_settings',
+    iconRef: '@mipmap/ic_disguise_settings',
+    roundIconRef: '@mipmap/ic_disguise_settings',
+    defaultEnabled: false,
+  },
+  {
+    id: 'compass',
+    aliasSuffix: '.MainActivityCompass',
+    stringKey: 'app_disguise_compass',
+    stringValue: 'Compass',
+    labelRef: '@string/app_disguise_compass',
+    mipmapName: 'ic_disguise_compass',
+    iconRef: '@mipmap/ic_disguise_compass',
+    roundIconRef: '@mipmap/ic_disguise_compass',
+    defaultEnabled: false,
+  },
+  {
+    id: 'recorder',
+    aliasSuffix: '.MainActivityRecorder',
+    stringKey: 'app_disguise_recorder',
+    stringValue: 'Recorder',
+    labelRef: '@string/app_disguise_recorder',
+    mipmapName: 'ic_disguise_recorder',
+    iconRef: '@mipmap/ic_disguise_recorder',
+    roundIconRef: '@mipmap/ic_disguise_recorder',
+    defaultEnabled: false,
+  },
+  {
+    id: 'scanner',
+    aliasSuffix: '.MainActivityScanner',
+    stringKey: 'app_disguise_scanner',
+    stringValue: 'Scanner',
+    labelRef: '@string/app_disguise_scanner',
+    mipmapName: 'ic_disguise_scanner',
+    iconRef: '@mipmap/ic_disguise_scanner',
+    roundIconRef: '@mipmap/ic_disguise_scanner',
+    defaultEnabled: false,
+  },
+  {
+    id: 'updater',
+    aliasSuffix: '.MainActivityUpdater',
+    stringKey: 'app_disguise_updater',
+    stringValue: 'System Update',
+    labelRef: '@string/app_disguise_updater',
+    mipmapName: 'ic_disguise_updater',
+    iconRef: '@mipmap/ic_disguise_updater',
+    roundIconRef: '@mipmap/ic_disguise_updater',
     defaultEnabled: false,
   },
 ];
@@ -219,83 +285,142 @@ ${body}
 `;
 }
 
+// All foreground paths stay comfortably within 32..76 on the 108dp adaptive icon grid
+// so circular, squircle, and rounded-square OEM launchers never clip edges.
 const DISGUISE_ICON_SPECS = {
   ic_disguise_simtool: {
-    bgColor: '#0F766E',
+    bgColor: '#0D9488',
     paths: [
-      // Notched Android SIM Toolkit card silhouette centered in safe zone
       {
         fillColor: '#F8FAFC',
-        d: 'M 35 28 L 59 28 L 73 42 L 73 79 Q 73 82 70 82 L 38 82 Q 35 82 35 79 Z',
+        d: 'M 38 31 L 58 31 L 70 43 L 70 75 Q 70 77 68 77 L 40 77 Q 38 77 38 75 Z',
       },
-      // Golden SIM microchip plate
-      { fillColor: '#F59E0B', d: roundedRectPath(41, 47, 26, 23, 3.5) },
-      // Microchip etched contact grooves
-      { strokeColor: '#78350F', strokeWidth: '1.8', strokeLineCap: 'round', d: 'M 41 54.5 L 67 54.5' },
-      { strokeColor: '#78350F', strokeWidth: '1.8', strokeLineCap: 'round', d: 'M 41 62.5 L 67 62.5' },
-      { strokeColor: '#78350F', strokeWidth: '1.8', strokeLineCap: 'round', d: 'M 49.5 47 L 49.5 70' },
-      { strokeColor: '#78350F', strokeWidth: '1.8', strokeLineCap: 'round', d: 'M 58.5 47 L 58.5 70' },
-      { fillColor: '#FEF3C7', d: roundedRectPath(50.5, 55.5, 7, 6, 1.2) },
+      { fillColor: '#F59E0B', d: roundedRectPath(43, 47, 22, 20, 3) },
+      { strokeColor: '#78350F', strokeWidth: '1.6', strokeLineCap: 'round', d: 'M 43 53.5 L 65 53.5' },
+      { strokeColor: '#78350F', strokeWidth: '1.6', strokeLineCap: 'round', d: 'M 43 60.5 L 65 60.5' },
+      { strokeColor: '#78350F', strokeWidth: '1.6', strokeLineCap: 'round', d: 'M 50.2 47 L 50.2 67' },
+      { strokeColor: '#78350F', strokeWidth: '1.6', strokeLineCap: 'round', d: 'M 57.8 47 L 57.8 67' },
+      { fillColor: '#FEF3C7', d: roundedRectPath(51.2, 54.5, 5.6, 5, 1) },
     ],
   },
   ic_disguise_calculator: {
     bgColor: '#1E2430',
     paths: [
-      { fillColor: '#2B3344', d: roundedRectPath(31, 28, 46, 52, 8) },
-      { fillColor: '#94A3B8', d: roundedRectPath(36, 33, 36, 10, 3) },
-      { fillColor: '#E2E8F0', d: roundedRectPath(36, 48, 8, 7, 2.5) },
-      { fillColor: '#E2E8F0', d: roundedRectPath(47, 48, 8, 7, 2.5) },
-      { fillColor: '#FF9F0A', d: roundedRectPath(59, 48, 13, 7, 2.5) },
-      { fillColor: '#E2E8F0', d: roundedRectPath(36, 58, 8, 7, 2.5) },
-      { fillColor: '#E2E8F0', d: roundedRectPath(47, 58, 8, 7, 2.5) },
-      { fillColor: '#E2E8F0', d: roundedRectPath(36, 68, 19, 7, 2.5) },
-      { fillColor: '#FF9F0A', d: roundedRectPath(59, 58, 13, 17, 3) },
+      { fillColor: '#2B3344', d: roundedRectPath(34, 31, 40, 46, 7) },
+      { fillColor: '#94A3B8', d: roundedRectPath(38, 35, 32, 9, 2.5) },
+      { fillColor: '#E2E8F0', d: roundedRectPath(38, 48, 7, 6, 2) },
+      { fillColor: '#E2E8F0', d: roundedRectPath(48, 48, 7, 6, 2) },
+      { fillColor: '#FF9F0A', d: roundedRectPath(58, 48, 12, 6, 2) },
+      { fillColor: '#E2E8F0', d: roundedRectPath(38, 57, 7, 6, 2) },
+      { fillColor: '#E2E8F0', d: roundedRectPath(48, 57, 7, 6, 2) },
+      { fillColor: '#E2E8F0', d: roundedRectPath(38, 66, 17, 6, 2) },
+      { fillColor: '#FF9F0A', d: roundedRectPath(58, 57, 12, 15, 2.5) },
     ],
   },
   ic_disguise_notes: {
     bgColor: '#FFF8E7',
     paths: [
-      { fillColor: '#FFFFFF', d: roundedRectPath(31, 28, 46, 52, 7) },
-      { fillColor: '#F59E0B', d: roundedRectPath(31, 28, 46, 13, 6) },
-      { fillColor: '#CBD5E1', d: roundedRectPath(37, 47, 34, 3.5, 1.7) },
-      { fillColor: '#CBD5E1', d: roundedRectPath(37, 55, 28, 3.5, 1.7) },
-      { fillColor: '#CBD5E1', d: roundedRectPath(37, 63, 31, 3.5, 1.7) },
-      { fillColor: '#F59E0B', d: roundedRectPath(37, 71, 20, 3.5, 1.7) },
+      { fillColor: '#FFFFFF', d: roundedRectPath(34, 31, 40, 46, 6) },
+      { fillColor: '#F59E0B', d: roundedRectPath(34, 31, 40, 11, 5) },
+      { fillColor: '#CBD5E1', d: roundedRectPath(39, 48, 30, 3, 1.5) },
+      { fillColor: '#CBD5E1', d: roundedRectPath(39, 55, 25, 3, 1.5) },
+      { fillColor: '#CBD5E1', d: roundedRectPath(39, 62, 27, 3, 1.5) },
+      { fillColor: '#F59E0B', d: roundedRectPath(39, 69, 18, 3, 1.5) },
     ],
   },
   ic_disguise_calendar: {
     bgColor: '#EEF2F6',
     paths: [
-      { fillColor: '#FFFFFF', d: roundedRectPath(30, 30, 48, 48, 8) },
-      { fillColor: '#DC2626', d: roundedRectPath(30, 30, 48, 14, 7) },
-      { fillColor: '#F8FAFC', d: circlePath(41, 37, 2.2) },
-      { fillColor: '#F8FAFC', d: circlePath(67, 37, 2.2) },
-      { fillColor: '#334155', d: roundedRectPath(37, 50, 9, 8, 2.5) },
-      { fillColor: '#334155', d: roundedRectPath(49.5, 50, 9, 8, 2.5) },
-      { fillColor: '#DC2626', d: roundedRectPath(62, 50, 9, 8, 2.5) },
-      { fillColor: '#334155', d: roundedRectPath(37, 62, 9, 8, 2.5) },
-      { fillColor: '#334155', d: roundedRectPath(49.5, 62, 9, 8, 2.5) },
-      { fillColor: '#94A3B8', d: roundedRectPath(62, 62, 9, 8, 2.5) },
+      { fillColor: '#FFFFFF', d: roundedRectPath(33, 33, 42, 42, 7) },
+      { fillColor: '#DC2626', d: roundedRectPath(33, 33, 42, 12, 6) },
+      { fillColor: '#F8FAFC', d: circlePath(42, 39, 2.0) },
+      { fillColor: '#F8FAFC', d: circlePath(66, 39, 2.0) },
+      { fillColor: '#334155', d: roundedRectPath(39, 50, 8, 7, 2) },
+      { fillColor: '#334155', d: roundedRectPath(50, 50, 8, 7, 2) },
+      { fillColor: '#DC2626', d: roundedRectPath(61, 50, 8, 7, 2) },
+      { fillColor: '#334155', d: roundedRectPath(39, 61, 8, 7, 2) },
+      { fillColor: '#334155', d: roundedRectPath(50, 61, 8, 7, 2) },
+      { fillColor: '#94A3B8', d: roundedRectPath(61, 61, 8, 7, 2) },
     ],
   },
   ic_disguise_weather: {
     bgColor: '#2563EB',
     paths: [
-      { fillColor: '#FACC15', d: circlePath(62, 43, 11.5) },
-      { fillColor: '#FFFFFF', d: circlePath(45, 53, 12) },
-      { fillColor: '#FFFFFF', d: circlePath(59, 55, 10) },
-      { fillColor: '#FFFFFF', d: circlePath(36, 58, 8.5) },
-      { fillColor: '#FFFFFF', d: roundedRectPath(35, 54, 34, 13, 6.5) },
+      { fillColor: '#FACC15', d: circlePath(61, 44, 10) },
+      { fillColor: '#FFFFFF', d: circlePath(46, 53, 10.5) },
+      { fillColor: '#FFFFFF', d: circlePath(58, 55, 8.8) },
+      { fillColor: '#FFFFFF', d: circlePath(38, 57, 7.5) },
+      { fillColor: '#FFFFFF', d: roundedRectPath(37, 54, 30, 11.5, 5.7) },
     ],
   },
   ic_disguise_clock: {
     bgColor: '#1E1B4B',
     paths: [
-      { fillColor: '#F8FAFC', d: circlePath(54, 54, 24) },
-      { strokeColor: '#1E293B', strokeWidth: '3.6', strokeLineCap: 'round', d: 'M 54 54 L 44 45' },
-      { strokeColor: '#1E293B', strokeWidth: '3.0', strokeLineCap: 'round', d: 'M 54 54 L 66 43' },
-      { strokeColor: '#F43F5E', strokeWidth: '1.8', strokeLineCap: 'round', d: 'M 54 54 L 62 67' },
-      { fillColor: '#F43F5E', d: circlePath(54, 54, 2.8) },
+      { fillColor: '#F8FAFC', d: circlePath(54, 54, 21) },
+      { strokeColor: '#1E293B', strokeWidth: '3.2', strokeLineCap: 'round', d: 'M 54 54 L 45 46' },
+      { strokeColor: '#1E293B', strokeWidth: '2.6', strokeLineCap: 'round', d: 'M 54 54 L 64 44' },
+      { strokeColor: '#F43F5E', strokeWidth: '1.6', strokeLineCap: 'round', d: 'M 54 54 L 61 65' },
+      { fillColor: '#F43F5E', d: circlePath(54, 54, 2.5) },
+    ],
+  },
+  ic_disguise_files: {
+    bgColor: '#1E293B',
+    paths: [
+      {
+        fillColor: '#D97706',
+        d: 'M 33 37 Q 33 34 36 34 L 48 34 L 52 39 L 72 39 Q 75 39 75 42 L 75 68 Q 75 72 71 72 L 37 72 Q 33 72 33 68 Z',
+      },
+      { fillColor: '#FBBF24', d: roundedRectPath(33, 42, 42, 30, 5) },
+      { fillColor: '#FEF3C7', d: roundedRectPath(40, 49, 28, 3, 1.5) },
+    ],
+  },
+  ic_disguise_settings: {
+    bgColor: '#334155',
+    paths: [
+      { fillColor: '#E2E8F0', d: circlePath(54, 54, 18) },
+      { fillColor: '#E2E8F0', d: roundedRectPath(50, 31, 8, 46, 2.5) },
+      { fillColor: '#E2E8F0', d: roundedRectPath(31, 50, 46, 8, 2.5) },
+      { fillColor: '#334155', d: circlePath(54, 54, 8.5) },
+    ],
+  },
+  ic_disguise_compass: {
+    bgColor: '#18181B',
+    paths: [
+      { fillColor: '#27272A', d: circlePath(54, 54, 22) },
+      { fillColor: '#F4F4F5', d: circlePath(54, 54, 19) },
+      { fillColor: '#EF4444', d: 'M 54 38 L 59 54 L 49 54 Z' },
+      { fillColor: '#3F3F46', d: 'M 54 70 L 59 54 L 49 54 Z' },
+      { fillColor: '#FFFFFF', d: circlePath(54, 54, 2.5) },
+    ],
+  },
+  ic_disguise_recorder: {
+    bgColor: '#0F172A',
+    paths: [
+      { fillColor: '#FFFFFF', d: circlePath(54, 54, 21) },
+      { fillColor: '#EF4444', d: roundedRectPath(48.5, 41, 11, 17, 5.5) },
+      { strokeColor: '#1E293B', strokeWidth: '2.6', strokeLineCap: 'round', d: 'M 43 54 A 11 11 0 0 0 65 54' },
+      { strokeColor: '#1E293B', strokeWidth: '2.6', strokeLineCap: 'round', d: 'M 54 65 L 54 70' },
+      { strokeColor: '#1E293B', strokeWidth: '2.6', strokeLineCap: 'round', d: 'M 48 70 L 60 70' },
+    ],
+  },
+  ic_disguise_scanner: {
+    bgColor: '#1E3A8A',
+    paths: [
+      { fillColor: '#F8FAFC', d: roundedRectPath(36, 36, 36, 36, 6) },
+      { fillColor: '#1E3A8A', d: roundedRectPath(40, 40, 28, 28, 3) },
+      { fillColor: '#38BDF8', d: roundedRectPath(36, 52.5, 36, 3, 1.5) },
+      { fillColor: '#F8FAFC', d: roundedRectPath(44, 44, 8, 7, 1.5) },
+      { fillColor: '#F8FAFC', d: roundedRectPath(56, 44, 8, 7, 1.5) },
+      { fillColor: '#F8FAFC', d: roundedRectPath(44, 57, 8, 7, 1.5) },
+    ],
+  },
+  ic_disguise_updater: {
+    bgColor: '#0369A1',
+    paths: [
+      { fillColor: '#FFFFFF', d: circlePath(54, 54, 20) },
+      { fillColor: '#0284C7', d: circlePath(54, 54, 15) },
+      { fillColor: '#FFFFFF', d: roundedRectPath(51.5, 43, 5, 16, 2) },
+      { fillColor: '#FFFFFF', d: 'M 54 67 L 45 56 L 63 56 Z' },
     ],
   },
 };
@@ -392,11 +517,17 @@ function writeDisguiseIconResources(androidRoot) {
   const resDir = path.join(androidRoot, 'app', 'src', 'main', 'res');
   const drawableDir = path.join(resDir, 'drawable');
   const anydpiDir = path.join(resDir, 'mipmap-anydpi-v26');
-  const xxxhdpiDir = path.join(resDir, 'mipmap-xxxhdpi');
+  const densityDirs = [
+    { dir: path.join(resDir, 'mipmap-xhdpi'), size: 96 },
+    { dir: path.join(resDir, 'mipmap-xxhdpi'), size: 144 },
+    { dir: path.join(resDir, 'mipmap-xxxhdpi'), size: 192 },
+  ];
 
   fs.mkdirSync(drawableDir, { recursive: true });
   fs.mkdirSync(anydpiDir, { recursive: true });
-  fs.mkdirSync(xxxhdpiDir, { recursive: true });
+  for (const d of densityDirs) {
+    fs.mkdirSync(d.dir, { recursive: true });
+  }
 
   for (const [mipmapName, spec] of Object.entries(DISGUISE_ICON_SPECS)) {
     const bgName = `${mipmapName}_bg`;
@@ -408,10 +539,12 @@ function writeDisguiseIconResources(androidRoot) {
       buildVectorXml([{ fillColor: spec.bgColor, d: 'M 0 0 L 108 0 L 108 108 L 0 108 Z' }]),
     );
     fs.writeFileSync(path.join(drawableDir, `${fgName}.xml`), buildVectorXml(spec.paths));
-    fs.writeFileSync(
-      path.join(xxxhdpiDir, `${mipmapName}.png`),
-      drawRoundedIconPngBuffer(mipmapName, 192),
-    );
+    for (const d of densityDirs) {
+      fs.writeFileSync(
+        path.join(d.dir, `${mipmapName}.png`),
+        drawRoundedIconPngBuffer(mipmapName, d.size),
+      );
+    }
   }
 }
 

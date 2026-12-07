@@ -345,13 +345,13 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
 
         <View style={styles.divider} />
 
-        {/* Integrated Additional Home Recommendation — Tum Se Hi */}
+        {/* Integrated Additional Home Song - Tum Se Hi */}
         <TouchableOpacity
           onPress={() => void handleExtraPress()}
           activeOpacity={0.82}
           style={[styles.extraRow, isExtraSelected && styles.extraRowActive]}
           accessibilityRole="button"
-          accessibilityLabel={`Home recommendation ${HOME_EXTRA_SONG.title}`}
+          accessibilityLabel={`Home song ${HOME_EXTRA_SONG.title}`}
         >
           <View style={styles.extraArtworkWrap}>
             <Image
@@ -367,7 +367,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
 
           <View style={styles.extraInfo}>
             <View style={styles.extraTopLine}>
-              <Text style={styles.extraEyebrow}>ALSO FOR HOME</Text>
+              <Text style={styles.extraEyebrow}>BIRTHDAY HOME</Text>
               {isExtraPlaying && <Text style={styles.extraNowTag}>· Playing</Text>}
             </View>
             <Text style={styles.extraTitle} numberOfLines={1}>

@@ -63,7 +63,7 @@ test('Sab Tere home audio asset is preserved intact alongside original attached 
   });
 });
 
-test('all ten canonical tracks have valid artwork, verified bundled audio where supplied, and honest missing-asset handling for Heeriye', () => {
+test('all ten canonical tracks have valid artwork and verified bundled m4a audio assets', () => {
   assert.equal(SOUNDTRACK_TRACKS.length, 10);
   assert.equal(OUR_SOUNDTRACK_TRACKS.length, 7);
   assert.deepEqual(
@@ -97,12 +97,6 @@ test('all ten canonical tracks have valid artwork, verified bundled audio where 
     assert.ok(artBytes.length < 80_000, `Artwork ${track.artworkFilename} should stay compact for 3GB RAM`);
 
     const audioPath = path.join(mobileRoot, 'assets', 'audio', track.bundledAudioFilename);
-    if (track.id === 'heeriye') {
-      // Heeriye audio asset is intentionally unbundled rather than substituted
-      assert.equal(fs.existsSync(audioPath), false);
-      continue;
-    }
-
     assert.equal(fs.existsSync(audioPath), true, `Missing audio file ${track.bundledAudioFilename}`);
     const audioBytes = fs.readFileSync(audioPath);
     const headerCheck = validateAudioFileHeader(audioBytes.subarray(0, 64), track.bundledAudioFilename);
@@ -118,6 +112,8 @@ test('section mappings preserve all 7 existing songs while wiring Liked, Bookmar
   assert.equal(existing.isOriginalHomeSong, true);
   assert.equal(additional.id, 'tum-se-hi');
   assert.equal(additional.title, 'Tum Se Hi');
+  assert.equal(additional.sectionLabel, 'Birthday Home');
+  assert.equal(existing.sectionLabel, 'Birthday Home');
 
   assert.equal(getRecommendedTrackIdForSection('home'), 'sab-tere');
   assert.equal(getRecommendedTrackIdForSection('home_extra'), 'tum-se-hi');

@@ -37,8 +37,7 @@ export const BUNDLED_SOUNDTRACK_ASSETS: Record<TrackId, BundledTrackAssets> = {
     artworkAsset: require('../../assets/artwork/phir-aur-kya-chahiye.png'),
   },
   heeriye: {
-    // Authentic Heeriye audio file is not yet supplied on disk; keep null rather than substituting another track.
-    audioAsset: null,
+    audioAsset: require('../../assets/audio/heeriye.m4a'),
     artworkAsset: require('../../assets/artwork/heeriye.png'),
   },
   tera_ban_jaunga: {

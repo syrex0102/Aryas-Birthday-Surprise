@@ -70,7 +70,7 @@ const SpecialSongCard = React.memo(function SpecialSongCard({
     >
       <GlassView
         radius={22}
-        tintColor={isAakhri ? 'rgba(92, 12, 46, 0.42)' : 'rgba(56, 12, 62, 0.34)'}
+        tintColor={isAakhri ? 'rgba(92, 12, 46, 0.44)' : 'rgba(64, 14, 70, 0.36)'}
         style={[
           styles.specialCard,
           isAakhri && styles.specialCardAakhri,
@@ -80,12 +80,16 @@ const SpecialSongCard = React.memo(function SpecialSongCard({
         <LinearGradient
           colors={
             isAakhri
-              ? ['rgba(104, 16, 52, 0.78)', 'rgba(42, 6, 26, 0.92)', 'rgba(18, 2, 12, 0.96)']
-              : ['rgba(80, 16, 70, 0.65)', 'rgba(34, 8, 46, 0.88)', 'rgba(16, 3, 24, 0.95)']
+              ? ['rgba(104, 16, 52, 0.80)', 'rgba(42, 6, 26, 0.93)', 'rgba(18, 2, 12, 0.96)']
+              : ['rgba(86, 18, 76, 0.68)', 'rgba(34, 8, 46, 0.88)', 'rgba(16, 3, 24, 0.95)']
           }
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
+        />
+        <View
+          pointerEvents="none"
+          style={[styles.specialAccentBar, { backgroundColor: track.accentColor }]}
         />
         <View pointerEvents="none" style={styles.subtleTopRim} />
 
@@ -118,18 +122,16 @@ const SpecialSongCard = React.memo(function SpecialSongCard({
                   {track.sectionLabel.toUpperCase()}
                 </Text>
               </View>
-              {isMissing && (
-                <View style={styles.pendingPill}>
-                  <Text style={styles.pendingPillText}>AUDIO PENDING</Text>
-                </View>
-              )}
+              <Text style={styles.specialDurTag}>
+                {isMissing ? 'Pending' : formatAudioTime(track.expectedDurationSec)}
+              </Text>
             </View>
 
             <Text numberOfLines={1} style={styles.specialTitle}>
               {track.title}
             </Text>
             <Text numberOfLines={1} style={styles.specialArtist}>
-              {track.artist} · {track.album}
+              {track.artist}
             </Text>
             <Text numberOfLines={2} style={styles.specialQuote}>
               {track.subtitleQuote ?? track.dedicatedNote}
@@ -429,12 +431,12 @@ export default function AarusMelodyScreen() {
   }, [repeatMode]);
 
   const statusPillText = useMemo(() => {
-    if (playbackStatus === 'missing') return 'Audio Pending';
-    if (playbackStatus === 'error') return 'File Unplayable';
+    if (playbackStatus === 'missing') return 'Audio Needed';
+    if (playbackStatus === 'error') return 'File Issue';
     if (playbackStatus === 'loading') return 'Preparing…';
-    if (playbackStatus === 'playing') return 'Playing Offline';
+    if (playbackStatus === 'playing') return 'Listening Now';
     if (playbackStatus === 'paused') return 'Paused';
-    return 'Offline Ready';
+    return 'Ready to Play';
   }, [playbackStatus]);
 
   const effectivePercent = muted ? 0 : Math.round(volume * 100);
@@ -472,6 +474,12 @@ export default function AarusMelodyScreen() {
       <View style={styles.root}>
         {heartCount > 0 && <FloatingHearts active count={heartCount} />}
 
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(13, 0, 24, 0.96)', 'rgba(13, 0, 24, 0.72)', 'rgba(13, 0, 24, 0)']}
+          style={[styles.topStatusScrim, { height: insets.top + 22 }]}
+        />
+
         <ScrollView
           ref={scrollViewRef}
           style={styles.scrollView}
@@ -482,7 +490,7 @@ export default function AarusMelodyScreen() {
           contentContainerStyle={[
             styles.scrollContent,
             {
-              paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 12,
+              paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 16,
               paddingBottom: showDockedPlayer ? 16 : 28,
             },
           ]}
@@ -490,18 +498,21 @@ export default function AarusMelodyScreen() {
           {/* 1. Introductory Hero */}
           <View style={styles.heroIntro}>
             <View style={styles.sanctuaryBadge}>
-              <AppIcon name="shield" size={11} color="#F5D28A" />
+              <AppIcon name="heart" size={11} color="#F5D28A" />
               <Text style={styles.sanctuaryBadgeText}>
-                {sandboxProtected ? 'OFFLINE PRIVATE SANCTUARY' : 'OFFLINE ROMANTIC SOUNDTRACK'}
+                {sandboxProtected ? 'FOR YOU, ALWAYS' : 'FOR YOU, ARYA'}
               </Text>
             </View>
-            <Text style={styles.screenTitle}>AARU&apos;S MELODY ♡</Text>
+            <Text style={styles.screenTitle}>Aaru&apos;s Melody ♡</Text>
             <View style={styles.heroDividerRow}>
               <View style={styles.heroDividerLine} />
-              <Text style={styles.heroDividerStar}>✦</Text>
+              <Text style={styles.heroDividerStar}>♡</Text>
               <View style={styles.heroDividerLine} />
             </View>
             <Text style={styles.screenSubtitle}>Every Song Reminds Me of You.</Text>
+            <Text style={styles.screenPoeticCaption}>
+              Every song I kept here brings my heart straight back to you
+            </Text>
           </View>
 
           {/* 2. Currently Playing Chamber */}
@@ -589,7 +600,10 @@ export default function AarusMelodyScreen() {
 
             <Text style={styles.heroTitle}>{currentTrack.title}</Text>
             <Text style={styles.heroArtist} numberOfLines={2}>
-              {currentTrack.artist} · {currentTrack.album}
+              {currentTrack.artist}
+            </Text>
+            <Text style={styles.heroAlbumSub} numberOfLines={1}>
+              {currentTrack.album}
             </Text>
             <Text style={styles.heroQuote}>
               {currentTrack.subtitleQuote ?? currentTrack.dedicatedNote}
@@ -783,7 +797,7 @@ export default function AarusMelodyScreen() {
 
           {/* 3. Dedicated Featured Special Song Showcase: AAKHRI SAANS HO */}
           <View style={styles.sectionHeaderBlock}>
-            <Text style={styles.sectionEyebrow}>DEDICATED FEATURED SONG</Text>
+            <Text style={styles.sectionEyebrow}>SPECIAL SONG</Text>
             <Text style={styles.sectionHeading}>Aakhri Saans Ho</Text>
           </View>
 
@@ -803,7 +817,7 @@ export default function AarusMelodyScreen() {
 
             <View style={styles.featuredTopBadgeRow}>
               <View style={styles.featuredFoilBadge}>
-                <Text style={styles.featuredFoilBadgeText}>✦ SPECIAL SONG · MIDNIGHT ROSE ✦</Text>
+                <Text style={styles.featuredFoilBadgeText}>FOR MY FOREVER</Text>
               </View>
               <Text style={styles.featuredDuration}>
                 {formatAudioTime(aakhriSaansTrack.expectedDurationSec)}
@@ -826,7 +840,7 @@ export default function AarusMelodyScreen() {
                   &quot;Even my last breath would whisper your name. ♡&quot;
                 </Text>
                 <Text style={styles.featuredArtist}>
-                  {aakhriSaansTrack.artist} · {aakhriSaansTrack.album}
+                  {aakhriSaansTrack.artist}
                 </Text>
               </View>
             </View>
@@ -873,7 +887,7 @@ export default function AarusMelodyScreen() {
           <View style={styles.sectionHeaderBlock}>
             <View style={styles.sectionTitleSplit}>
               <View>
-                <Text style={styles.sectionEyebrow}>CURATED COLLECTION</Text>
+                <Text style={styles.sectionEyebrow}>SAVED FOR YOU</Text>
                 <Text style={styles.sectionHeading}>Special Songs</Text>
               </View>
               <View style={styles.countPill}>
@@ -881,7 +895,7 @@ export default function AarusMelodyScreen() {
               </View>
             </View>
             <Text style={styles.sectionSubnote}>
-              Heeriye, Tera Ban Jaunga &amp; Aakhri Saans Ho — three melodies kept close to our hearts.
+              Heeriye, Tera Ban Jaunga, and Aakhri Saans Ho, kept here specially for you.
             </Text>
           </View>
 
@@ -896,7 +910,7 @@ export default function AarusMelodyScreen() {
                   isCurrent={isCurrent}
                   isPlayingThis={isCurrent && isPlaying}
                   isLoadingThis={isCurrent && isLoading}
-                  isMissing={src ? !src.uri : track.id === 'heeriye'}
+                  isMissing={src ? !src.uri : false}
                   onSelectPlay={handleSelectOrToggleTrack}
                   onOpenExpanded={(id) => void handleOpenExpandedForTrack(id)}
                 />
@@ -908,7 +922,7 @@ export default function AarusMelodyScreen() {
           <View style={styles.sectionHeaderBlock}>
             <View style={styles.sectionTitleSplit}>
               <View>
-                <Text style={styles.sectionEyebrow}>ORIGINAL CHAPTERS</Text>
+                <Text style={styles.sectionEyebrow}>OUR SONGS</Text>
                 <Text style={styles.sectionHeading}>Our Soundtrack</Text>
               </View>
               <View style={styles.countPill}>
@@ -916,7 +930,7 @@ export default function AarusMelodyScreen() {
               </View>
             </View>
             <Text style={styles.sectionSubnote}>
-              Every original chapter across Home, Gallery, Love Letters, Shayari, Slideshow, and Finale preserved.
+              Every song from Home, Gallery, Letters, Shayari, Slideshow, and Birthday Ending.
             </Text>
           </View>
 
@@ -944,7 +958,7 @@ export default function AarusMelodyScreen() {
           <View style={styles.sectionHeaderBlock}>
             <View style={styles.sectionTitleSplit}>
               <View>
-                <Text style={styles.sectionEyebrow}>UNIFIED QUEUE</Text>
+                <Text style={styles.sectionEyebrow}>ALL SONGS</Text>
                 <Text style={styles.sectionHeading}>Complete Music Collection</Text>
               </View>
               <View style={styles.countPill}>
@@ -989,7 +1003,7 @@ export default function AarusMelodyScreen() {
                   isCurrent={isCurrent}
                   isPlayingThis={isCurrent && isPlaying}
                   isLoadingThis={isCurrent && isLoading}
-                  isMissing={src ? src.availability === 'missing' : track.id === 'heeriye'}
+                  isMissing={src ? src.availability === 'missing' : false}
                   isCorrupt={src ? src.availability === 'corrupt' || src.availability === 'unsupported' : false}
                   onSelectPlay={handleSelectOrToggleTrack}
                 />
@@ -999,8 +1013,8 @@ export default function AarusMelodyScreen() {
 
           {/* Footer Signature */}
           <GlassView radius={22} tintColor="rgba(92, 12, 46, 0.24)" style={styles.footerCard}>
-            <Text style={styles.footerQuote}>&quot;Every note, every memory, every lifetime — yours.&quot;</Text>
-            <Text style={styles.footerSignature}>Crafted with endless love by Anup ❤️</Text>
+            <Text style={styles.footerQuote}>&quot;Every song here brings my heart straight back to you.&quot;</Text>
+            <Text style={styles.footerSignature}>Made with love by Anup ❤️</Text>
           </GlassView>
         </ScrollView>
 
@@ -1111,6 +1125,13 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
+  topStatusScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
+  },
   scrollView: {
     flex: 1,
   },
@@ -1151,7 +1172,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    width: 132,
+    width: 164,
     marginTop: 7,
     marginBottom: 6,
   },
@@ -1165,11 +1186,19 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   screenSubtitle: {
-    color: '#E7BCD6',
-    fontSize: 13.5,
+    color: '#F2C9DF',
+    fontSize: 14,
     fontStyle: 'italic',
     fontFamily: SERIF,
     textAlign: 'center',
+  },
+  screenPoeticCaption: {
+    color: '#CE9EBD',
+    fontSize: 11.5,
+    textAlign: 'center',
+    marginTop: 4,
+    paddingHorizontal: 16,
+    lineHeight: 16,
   },
   heroCard: {
     paddingHorizontal: 18,
@@ -1297,6 +1326,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'center',
     marginTop: 3,
+  },
+  heroAlbumSub: {
+    color: '#C796B5',
+    fontSize: 11,
+    fontWeight: '500',
+    textAlign: 'center',
+    marginTop: 2,
   },
   heroQuote: {
     color: '#F3D1BD',
@@ -1648,6 +1684,16 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     backgroundColor: 'rgba(255, 232, 220, 0.34)',
   },
+  specialAccentBar: {
+    position: 'absolute',
+    left: 0,
+    top: 14,
+    bottom: 14,
+    width: 3,
+    borderTopRightRadius: 3,
+    borderBottomRightRadius: 3,
+    opacity: 0.78,
+  },
   specialCardRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1677,8 +1723,15 @@ const styles = StyleSheet.create({
   specialChipLine: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 6,
     marginBottom: 2,
+  },
+  specialDurTag: {
+    color: '#F5D28A',
+    fontSize: 10.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   specialSectionChip: {
     flexDirection: 'row',

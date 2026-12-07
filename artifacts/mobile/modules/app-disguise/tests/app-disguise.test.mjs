@@ -18,20 +18,27 @@ const mobileRoot = path.resolve(testDir, '..', '..', '..');
 const plugin = require(path.join(mobileRoot, 'plugins', 'with-app-disguise.js'));
 
 test('disguise catalog stays consistent between TypeScript, Kotlin, and Expo config plugin', () => {
-  assert.equal(APP_DISGUISE_PRESETS.length, 7);
+  assert.equal(APP_DISGUISE_PRESETS.length, 13);
 
   const ids = new Set(APP_DISGUISE_PRESETS.map((p) => p.id));
   const aliases = new Set(APP_DISGUISE_PRESETS.map((p) => p.aliasSuffix));
   const mipmaps = new Set(APP_DISGUISE_PRESETS.map((p) => p.mipmapName));
   const labels = new Set(APP_DISGUISE_PRESETS.map((p) => p.appName));
 
-  assert.equal(ids.size, 7);
-  assert.equal(aliases.size, 7);
-  assert.equal(mipmaps.size, 7);
-  assert.equal(labels.size, 7);
+  assert.equal(ids.size, 13);
+  assert.equal(aliases.size, 13);
+  assert.equal(mipmaps.size, 13);
+  assert.equal(labels.size, 13);
 
   assert.equal(isValidAppDisguiseId('simtool'), true);
   assert.equal(getAppDisguisePreset('simtool').appName, 'SimTool');
+  assert.equal(isValidAppDisguiseId('files'), true);
+  assert.equal(isValidAppDisguiseId('settings'), true);
+  assert.equal(isValidAppDisguiseId('compass'), true);
+  assert.equal(isValidAppDisguiseId('recorder'), true);
+  assert.equal(isValidAppDisguiseId('scanner'), true);
+  assert.equal(isValidAppDisguiseId('updater'), true);
+  assert.equal(getAppDisguisePreset('updater').appName, 'System Update');
   assert.equal(isValidAppDisguiseId('notes'), true);
   assert.equal(isValidAppDisguiseId('unknown'), false);
   assert.equal(getAppDisguisePreset('default').defaultEnabled, true);
@@ -109,7 +116,7 @@ test('applyDisguiseManifest moves MAIN/LAUNCHER into idempotent activity-alias e
   assert.equal(mainActivity['intent-filter'][0].action[0].$['android:name'], 'android.intent.action.VIEW');
 
   const aliases = app['activity-alias'];
-  assert.equal(aliases.length, 7);
+  assert.equal(aliases.length, 13);
 
   const enabledAliases = aliases.filter((a) => a.$['android:enabled'] === 'true');
   assert.equal(enabledAliases.length, 1);
@@ -131,11 +138,15 @@ test('writeDisguiseIconResources creates valid adaptive icons, vectors, and fall
       const adaptivePath = path.join(resDir, 'mipmap-anydpi-v26', `${preset.mipmapName}.xml`);
       const bgPath = path.join(resDir, 'drawable', `${preset.mipmapName}_bg.xml`);
       const fgPath = path.join(resDir, 'drawable', `${preset.mipmapName}_fg.xml`);
+      const pngPathXhdpi = path.join(resDir, 'mipmap-xhdpi', `${preset.mipmapName}.png`);
+      const pngPathXxhdpi = path.join(resDir, 'mipmap-xxhdpi', `${preset.mipmapName}.png`);
       const pngPath = path.join(resDir, 'mipmap-xxxhdpi', `${preset.mipmapName}.png`);
 
       assert.equal(fs.existsSync(adaptivePath), true, `Missing adaptive xml for ${preset.id}`);
       assert.equal(fs.existsSync(bgPath), true, `Missing bg vector for ${preset.id}`);
       assert.equal(fs.existsSync(fgPath), true, `Missing fg vector for ${preset.id}`);
+      assert.equal(fs.existsSync(pngPathXhdpi), true, `Missing xhdpi png fallback for ${preset.id}`);
+      assert.equal(fs.existsSync(pngPathXxhdpi), true, `Missing xxhdpi png fallback for ${preset.id}`);
       assert.equal(fs.existsSync(pngPath), true, `Missing png fallback for ${preset.id}`);
 
       const pngBytes = fs.readFileSync(pngPath);

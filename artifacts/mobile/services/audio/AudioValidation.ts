@@ -232,15 +232,15 @@ export function describeBackgroundPlaybackMode(enabled: boolean): BackgroundPlay
       title: 'Keep Playing in Background',
       summary: 'Keeps playing when minimized or screen locked, with notification controls.',
       toggleFeedback:
-        'Background Play On — music stays playing when you switch apps or lock screen.',
+        'Background Play On. Music stays playing when you switch apps or lock screen.',
     };
   }
   return {
     pillLabel: 'Background: Off',
-    title: 'Auto-Pause on Leave',
+    title: 'Auto Pause on Leave',
     summary: 'Pauses automatically whenever you leave the app or turn off the screen.',
     toggleFeedback:
-      'Background Play Off — music pauses automatically if you leave the app or lock screen.',
+      'Background Play Off. Music pauses automatically when you leave the app or lock screen.',
   };
 }
 

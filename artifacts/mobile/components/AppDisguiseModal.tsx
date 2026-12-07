@@ -135,15 +135,75 @@ export function DisguiseIconPreview({ presetId, size = 48 }: DisguiseBadgeProps)
         {presetId === 'simtool' && (
           <>
             <Path
-              d="M 27 18 L 62 18 L 81 37 L 81 86 Q 81 90 77 90 L 31 90 Q 27 90 27 86 Z"
+              d="M 32 22 L 60 22 L 76 38 L 76 82 Q 76 86 72 86 L 36 86 Q 32 86 32 82 Z"
               fill="#F8FAFC"
             />
-            <Rect x={36} y={44} width={36} height={32} rx={5} fill="#F59E0B" />
-            <Line x1={36} y1={54.5} x2={72} y2={54.5} stroke="#78350F" strokeWidth={2.5} strokeLinecap="round" />
-            <Line x1={36} y1={65.5} x2={72} y2={65.5} stroke="#78350F" strokeWidth={2.5} strokeLinecap="round" />
-            <Line x1={48} y1={44} x2={48} y2={76} stroke="#78350F" strokeWidth={2.5} strokeLinecap="round" />
-            <Line x1={60} y1={44} x2={60} y2={76} stroke="#78350F" strokeWidth={2.5} strokeLinecap="round" />
-            <Rect x={49} y={55.5} width={10} height={9} rx={1.5} fill="#FEF3C7" />
+            <Rect x={39} y={44} width={30} height={27} rx={4.5} fill="#F59E0B" />
+            <Line x1={39} y1={53} x2={69} y2={53} stroke="#78350F" strokeWidth={2.2} strokeLinecap="round" />
+            <Line x1={39} y1={62} x2={69} y2={62} stroke="#78350F" strokeWidth={2.2} strokeLinecap="round" />
+            <Line x1={49} y1={44} x2={49} y2={71} stroke="#78350F" strokeWidth={2.2} strokeLinecap="round" />
+            <Line x1={59} y1={44} x2={59} y2={71} stroke="#78350F" strokeWidth={2.2} strokeLinecap="round" />
+            <Rect x={50} y={54} width={8} height={7} rx={1.5} fill="#FEF3C7" />
+          </>
+        )}
+        {presetId === 'files' && (
+          <>
+            <Path
+              d="M 22 30 Q 22 25 27 25 L 44 25 L 50 32 L 81 32 Q 86 32 86 37 L 86 76 Q 86 82 80 82 L 28 82 Q 22 82 22 76 Z"
+              fill="#D97706"
+            />
+            <Rect x={22} y={37} width={64} height={45} rx={8} fill="#FBBF24" />
+            <Rect x={32} y={48} width={44} height={4.5} rx={2.25} fill="#FEF3C7" />
+          </>
+        )}
+        {presetId === 'settings' && (
+          <>
+            <Circle cx={54} cy={54} r={24} fill="#E2E8F0" />
+            <Rect x={48} y={20} width={12} height={68} rx={4} fill="#E2E8F0" />
+            <Rect x={20} y={48} width={68} height={12} rx={4} fill="#E2E8F0" />
+            <Circle cx={54} cy={54} r={11.5} fill="#334155" />
+          </>
+        )}
+        {presetId === 'compass' && (
+          <>
+            <Circle cx={54} cy={54} r={30} fill="#27272A" />
+            <Circle cx={54} cy={54} r={26} fill="#F4F4F5" />
+            <Path d="M 54 32 L 62 54 L 46 54 Z" fill="#EF4444" />
+            <Path d="M 54 76 L 62 54 L 46 54 Z" fill="#3F3F46" />
+            <Circle cx={54} cy={54} r={3.5} fill="#FFFFFF" />
+          </>
+        )}
+        {presetId === 'recorder' && (
+          <>
+            <Circle cx={54} cy={54} r={29} fill="#FFFFFF" />
+            <Rect x={46.5} y={34} width={15} height={24} rx={7.5} fill="#EF4444" />
+            <Path
+              d="M 38 52 A 16 16 0 0 0 70 52"
+              fill="none"
+              stroke="#1E293B"
+              strokeWidth={4}
+              strokeLinecap="round"
+            />
+            <Line x1={54} y1={68} x2={54} y2={76} stroke="#1E293B" strokeWidth={4} strokeLinecap="round" />
+            <Line x1={45} y1={76} x2={63} y2={76} stroke="#1E293B" strokeWidth={4} strokeLinecap="round" />
+          </>
+        )}
+        {presetId === 'scanner' && (
+          <>
+            <Rect x={26} y={26} width={56} height={56} rx={10} fill="#F8FAFC" />
+            <Rect x={32} y={32} width={44} height={44} rx={5} fill="#1E3A8A" />
+            <Rect x={26} y={51.5} width={56} height={5} rx={2.5} fill="#38BDF8" />
+            <Rect x={38} y={38} width={11} height={10} rx={2.5} fill="#F8FAFC" />
+            <Rect x={59} y={38} width={11} height={10} rx={2.5} fill="#F8FAFC" />
+            <Rect x={38} y={60} width={11} height={10} rx={2.5} fill="#F8FAFC" />
+          </>
+        )}
+        {presetId === 'updater' && (
+          <>
+            <Circle cx={54} cy={54} r={28} fill="#FFFFFF" />
+            <Circle cx={54} cy={54} r={21} fill="#0284C7" />
+            <Rect x={50.5} y={38} width={7} height={22} rx={3} fill="#FFFFFF" />
+            <Path d="M 54 72 L 41 56 L 67 56 Z" fill="#FFFFFF" />
           </>
         )}
       </Svg>
@@ -236,9 +296,9 @@ export default function AppDisguiseModal({
               <AppIcon name="shield" size={17} color="#FFD77A" />
             </View>
             <View style={styles.headerTextWrap}>
-              <Text style={styles.title}>App Logo & Name</Text>
+              <Text style={styles.title}>App Logo &amp; Name</Text>
               <Text style={styles.subtitle}>
-                Disguise how this app looks on your phone&apos;s home screen
+                Pick how this app looks on your phone
               </Text>
             </View>
             <TouchableOpacity
@@ -260,13 +320,20 @@ export default function AppDisguiseModal({
               <Text style={styles.previewEyebrow}>HOME SCREEN PREVIEW</Text>
               <View style={styles.previewRow}>
                 <View style={styles.ghostAppTile}>
-                  <View style={[styles.ghostIcon, { backgroundColor: '#334155' }]} />
-                  <Text style={styles.ghostLabel}>Settings</Text>
+                  <View style={styles.ghostIconFrame}>
+                    <DisguiseIconPreview
+                      presetId={selectedId === 'settings' ? 'clock' : 'settings'}
+                      size={42}
+                    />
+                  </View>
+                  <Text style={styles.ghostLabel}>
+                    {selectedId === 'settings' ? 'Clock' : 'Settings'}
+                  </Text>
                 </View>
 
                 <View style={styles.featuredAppTile}>
                   <View style={styles.featuredRing}>
-                    <DisguiseIconPreview presetId={selectedId} size={56} />
+                    <DisguiseIconPreview presetId={selectedId} size={58} />
                   </View>
                   <Text style={styles.featuredAppLabel} numberOfLines={1}>
                     {selectedPreset.appName}
@@ -274,15 +341,22 @@ export default function AppDisguiseModal({
                 </View>
 
                 <View style={styles.ghostAppTile}>
-                  <View style={[styles.ghostIcon, { backgroundColor: '#1E293B' }]} />
-                  <Text style={styles.ghostLabel}>Files</Text>
+                  <View style={styles.ghostIconFrame}>
+                    <DisguiseIconPreview
+                      presetId={selectedId === 'files' ? 'notes' : 'files'}
+                      size={42}
+                    />
+                  </View>
+                  <Text style={styles.ghostLabel}>
+                    {selectedId === 'files' ? 'Notes' : 'Files'}
+                  </Text>
                 </View>
               </View>
               <Text style={styles.previewSubtitle}>{selectedPreset.subtitle}</Text>
             </View>
 
-            {/* Preset Grid — tapping any logo option updates both icon & app name immediately */}
-            <Text style={styles.sectionLabel}>Tap Any Logo Option (Updates Both Icon & Name)</Text>
+            {/* Preset Grid - tapping any logo option updates both icon & app name cleanly */}
+            <Text style={styles.sectionLabel}>Choose Icon &amp; Name</Text>
             <View style={styles.grid}>
               {APP_DISGUISE_PRESETS.map((preset) => {
                 const isSelected = preset.id === selectedId;
@@ -303,7 +377,7 @@ export default function AppDisguiseModal({
                     accessibilityLabel={`Switch app logo and name to ${preset.appName}. ${preset.subtitle}`}
                   >
                     <DisguiseIconPreview presetId={preset.id} size={44} />
-                    <Text style={styles.presetName} numberOfLines={1}>
+                    <Text style={styles.presetName} numberOfLines={2}>
                       {preset.appName}
                     </Text>
                     {isThisApplying ? (
@@ -312,11 +386,9 @@ export default function AppDisguiseModal({
                       <View style={styles.currentBadge}>
                         <Text style={styles.currentBadgeText}>Active</Text>
                       </View>
-                    ) : (
-                      <Text style={styles.presetHint} numberOfLines={1}>
-                        {preset.id === 'default' ? 'Original' : `→ ${preset.appName}`}
-                      </Text>
-                    )}
+                    ) : preset.id === 'default' ? (
+                      <Text style={styles.presetHint}>Original</Text>
+                    ) : null}
                   </TouchableOpacity>
                 );
               })}
@@ -348,8 +420,8 @@ export default function AppDisguiseModal({
             )}
 
             <Text style={styles.androidNote}>
-              Updates your home screen icon, app drawer label, and Recent Apps title. Android may
-              take 1-2 seconds to refresh the launcher shortcut.
+              Changes both your app icon and app name. The app will close for a moment so your
+              phone launcher updates right away.
             </Text>
           </ScrollView>
 
@@ -366,17 +438,19 @@ export default function AppDisguiseModal({
             activeOpacity={0.86}
             accessibilityRole="button"
             accessibilityState={{ busy: applying }}
+            accessibilityLabel={isAlreadyActive ? 'Done' : `Use ${selectedPreset.appName}`}
           >
             <LinearGradient
               colors={
                 isAlreadyActive
-                  ? ['rgba(94, 234, 212, 0.22)', 'rgba(16, 185, 129, 0.14)']
+                  ? ['#D92682', '#7E22CE']
                   : ['#FF2D95', '#C026D3']
               }
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
-              style={[styles.applyBtn, isAlreadyActive && styles.applyBtnMuted]}
+              style={styles.applyBtn}
             >
+              <View pointerEvents="none" style={styles.applyBtnTopSheen} />
               {applying ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
@@ -384,12 +458,10 @@ export default function AppDisguiseModal({
                   <AppIcon
                     name={isAlreadyActive ? 'check-circle' : 'shield'}
                     size={16}
-                    color={isAlreadyActive ? '#5EEAD4' : '#FFFFFF'}
+                    color="#FFFFFF"
                   />
                   <Text style={styles.applyBtnText}>
-                    {isAlreadyActive
-                      ? `Done · Active: "${selectedPreset.appName}"`
-                      : `Use "${selectedPreset.appName}" Logo & Name`}
+                    {isAlreadyActive ? 'Done' : `Use ${selectedPreset.appName}`}
                   </Text>
                 </>
               )}
@@ -488,13 +560,12 @@ const styles = StyleSheet.create({
   },
   ghostAppTile: {
     alignItems: 'center',
-    opacity: 0.42,
+    opacity: 0.72,
     gap: 6,
   },
-  ghostIcon: {
-    width: 40,
-    height: 40,
+  ghostIconFrame: {
     borderRadius: 11,
+    overflow: 'hidden',
   },
   ghostLabel: {
     color: '#CBD5E1',
@@ -553,7 +624,8 @@ const styles = StyleSheet.create({
   },
   presetName: {
     color: '#FFF4FA',
-    fontSize: 11.5,
+    fontSize: 10.5,
+    lineHeight: 13.5,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -623,17 +695,25 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   applyBtn: {
-    marginTop: 6,
-    height: 46,
-    borderRadius: 16,
+    marginTop: 8,
+    height: 50,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 224, 240, 0.36)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+    overflow: 'hidden',
+    position: 'relative',
   },
-  applyBtnMuted: {
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
+  applyBtnTopSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 22,
+    right: 22,
+    height: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.45)',
   },
   applyBtnText: {
     color: '#FFFFFF',

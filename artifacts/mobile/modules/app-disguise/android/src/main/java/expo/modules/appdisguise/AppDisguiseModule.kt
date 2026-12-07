@@ -38,6 +38,13 @@ private val DISGUISE_SPECS = listOf(
     defaultEnabled = false,
   ),
   DisguiseAliasSpec(
+    id = "weather",
+    aliasSuffix = ".MainActivityWeather",
+    fallbackLabel = "Weather",
+    mipmapName = "ic_disguise_weather",
+    defaultEnabled = false,
+  ),
+  DisguiseAliasSpec(
     id = "calculator",
     aliasSuffix = ".MainActivityCalculator",
     fallbackLabel = "Calculator",
@@ -59,23 +66,59 @@ private val DISGUISE_SPECS = listOf(
     defaultEnabled = false,
   ),
   DisguiseAliasSpec(
-    id = "weather",
-    aliasSuffix = ".MainActivityWeather",
-    fallbackLabel = "Weather",
-    mipmapName = "ic_disguise_weather",
-    defaultEnabled = false,
-  ),
-  DisguiseAliasSpec(
     id = "clock",
     aliasSuffix = ".MainActivityClock",
     fallbackLabel = "Clock",
     mipmapName = "ic_disguise_clock",
     defaultEnabled = false,
   ),
+  DisguiseAliasSpec(
+    id = "files",
+    aliasSuffix = ".MainActivityFiles",
+    fallbackLabel = "Files",
+    mipmapName = "ic_disguise_files",
+    defaultEnabled = false,
+  ),
+  DisguiseAliasSpec(
+    id = "settings",
+    aliasSuffix = ".MainActivitySettings",
+    fallbackLabel = "Settings",
+    mipmapName = "ic_disguise_settings",
+    defaultEnabled = false,
+  ),
+  DisguiseAliasSpec(
+    id = "compass",
+    aliasSuffix = ".MainActivityCompass",
+    fallbackLabel = "Compass",
+    mipmapName = "ic_disguise_compass",
+    defaultEnabled = false,
+  ),
+  DisguiseAliasSpec(
+    id = "recorder",
+    aliasSuffix = ".MainActivityRecorder",
+    fallbackLabel = "Recorder",
+    mipmapName = "ic_disguise_recorder",
+    defaultEnabled = false,
+  ),
+  DisguiseAliasSpec(
+    id = "scanner",
+    aliasSuffix = ".MainActivityScanner",
+    fallbackLabel = "Scanner",
+    mipmapName = "ic_disguise_scanner",
+    defaultEnabled = false,
+  ),
+  DisguiseAliasSpec(
+    id = "updater",
+    aliasSuffix = ".MainActivityUpdater",
+    fallbackLabel = "System Update",
+    mipmapName = "ic_disguise_updater",
+    defaultEnabled = false,
+  ),
 )
 
 class AppDisguiseModule : Module() {
   private val mainHandler = Handler(Looper.getMainLooper())
+  private var pendingLauncherCommit: Runnable? = null
 
   override fun definition() = ModuleDefinition {
     Name("AppDisguise")
@@ -119,33 +162,74 @@ class AppDisguiseModule : Module() {
       val pm = context.packageManager
       val pkg = context.packageName
 
+      // Synchronously commit preference before Android terminates/restarts launcher component bindings
       context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         .edit()
         .putString(PREF_ACTIVE_ID, target.id)
-        .apply()
+        .commit()
 
-      if (changed) {
-        // Enable the newly chosen launcher alias FIRST so the launcher never sees zero entrypoints.
-        val targetComponent = ComponentName(pkg, "$pkg${target.aliasSuffix}")
+      pendingLauncherCommit?.let { mainHandler.removeCallbacks(it) }
+      pendingLauncherCommit = null
+
+      val targetComponent = ComponentName(pkg, "$pkg${target.aliasSuffix}")
+      if (pm.getComponentEnabledSetting(targetComponent) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
         pm.setComponentEnabledSetting(
           targetComponent,
           PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
           PackageManager.DONT_KILL_APP,
         )
+      }
 
-        for (spec in DISGUISE_SPECS) {
-          if (spec.id == target.id) continue
-          val otherComponent = ComponentName(pkg, "$pkg${spec.aliasSuffix}")
-          pm.setComponentEnabledSetting(
-            otherComponent,
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-            PackageManager.DONT_KILL_APP,
-          )
+      // Only disable aliases that are actually active (explicitly ENABLED or default-enabled).
+      // Disable the previously active launcher alias LAST with flags = 0 (no DONT_KILL_APP)
+      // so OxygenOS / ColorOS / MIUI / OneUI receive a full ACTION_PACKAGE_CHANGED broadcast
+      // and update both Home Screen & App Drawer icons cleanly.
+      val componentsToDisable = DISGUISE_SPECS.filter { it.id != target.id }.mapNotNull { spec ->
+        val component = ComponentName(pkg, "$pkg${spec.aliasSuffix}")
+        val state = runCatching { pm.getComponentEnabledSetting(component) }.getOrNull()
+        val currentlyActiveInPm =
+          state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+            (spec.defaultEnabled && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+        if (currentlyActiveInPm) {
+          component to (spec.id == previousId || spec.defaultEnabled)
+        } else {
+          null
         }
+      }
+
+      val deferredFinalDisable = componentsToDisable.firstOrNull { it.second }?.first
+        ?: componentsToDisable.lastOrNull()?.first
+
+      for ((component, _) in componentsToDisable) {
+        if (component == deferredFinalDisable) continue
+        pm.setComponentEnabledSetting(
+          component,
+          PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+          PackageManager.DONT_KILL_APP,
+        )
       }
 
       appContext.currentActivity?.let { activity ->
         syncTaskDescription(activity, context, target.id)
+      }
+
+      if (deferredFinalDisable != null) {
+        val commitRunnable = Runnable {
+          pendingLauncherCommit = null
+          runCatching {
+            appContext.currentActivity?.finishAndRemoveTask()
+          }
+          runCatching {
+            // flags = 0 (no DONT_KILL_APP) triggers immediate PackageManager + Launcher refresh
+            pm.setComponentEnabledSetting(
+              deferredFinalDisable,
+              PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+              0,
+            )
+          }
+        }
+        pendingLauncherCommit = commitRunnable
+        mainHandler.postDelayed(commitRunnable, 350L)
       }
 
       val displayLabel = resolvePresetLabel(context, target)
@@ -153,8 +237,8 @@ class AppDisguiseModule : Module() {
         "success" to true,
         "activeId" to target.id,
         "changed" to changed,
-        "message" to if (changed) {
-          "App logo & name switched to \"$displayLabel\". Your launcher may take 1-2 seconds to refresh."
+        "message" to if (deferredFinalDisable != null) {
+          "Applying \"$displayLabel\" to your Home Screen. The app will close briefly so your launcher updates cleanly."
         } else {
           "\"$displayLabel\" is already active."
         },
