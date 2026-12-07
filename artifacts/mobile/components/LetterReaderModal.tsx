@@ -4,6 +4,8 @@ import {
   Animated,
   Easing,
   Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -20,6 +22,12 @@ import BookmarkButton from '@/components/BookmarkButton';
 import EnvelopeOpening from '@/components/EnvelopeOpening';
 import LikeButton from '@/components/LikeButton';
 import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import { useLettersExperience } from '@/context/LettersExperienceContext';
+import {
+  getLetterThemePalette,
+  LETTER_THEMES,
+  type LetterThemeId,
+} from '@/services/letters/letterThemes';
 import type { LoveLetter } from '@/modules/private-vault/types';
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
@@ -42,6 +50,14 @@ export default function LetterReaderModal({
   onClose,
 }: LetterReaderModalProps) {
   const insets = useSafeAreaInsets();
+  const {
+    getLetterTheme,
+    getLetterProgress,
+    setLetterTheme,
+    recordLetterOpened,
+    saveReadingProgress,
+    resetReadingProgress,
+  } = useLettersExperience();
   const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
   const [reduceMotion, setReduceMotion] = useState(false);
   const backdropOpacity = useRef(new Animated.Value(0)).current;
@@ -49,6 +65,99 @@ export default function LetterReaderModal({
   const sheetTranslateY = useRef(new Animated.Value(30)).current;
   const sheetScale = useRef(new Animated.Value(0.95)).current;
   const closingRef = useRef(false);
+  const scrollRef = useRef<ScrollView | null>(null);
+  const contentHeightRef = useRef(0);
+  const viewportHeightRef = useRef(0);
+  const restoredForLetterRef = useRef<number | null>(null);
+  const latestScrollRef = useRef<{ offset: number; ratio: number }>({ offset: 0, ratio: 0 });
+  const [liveRatio, setLiveRatio] = useState(0);
+
+  const activeThemeId = getLetterTheme(letter.id);
+  const palette = getLetterThemePalette(activeThemeId);
+  const savedProgress = getLetterProgress(letter.id);
+
+  useEffect(() => {
+    recordLetterOpened(letter.id);
+    restoredForLetterRef.current = null;
+    contentHeightRef.current = 0;
+    viewportHeightRef.current = 0;
+    const initialRatio = savedProgress?.completed ? 1 : savedProgress?.ratio ?? 0;
+    latestScrollRef.current = {
+      offset: savedProgress?.offset ?? 0,
+      ratio: initialRatio,
+    };
+    setLiveRatio(initialRatio);
+  }, [letter.id, recordLetterOpened]);
+
+  const tryRestoreSavedScroll = useCallback(() => {
+    if (phase !== 'reading') return;
+    if (restoredForLetterRef.current === letter.id) return;
+    const contentH = contentHeightRef.current;
+    const viewH = viewportHeightRef.current;
+    if (contentH <= 0 || viewH <= 0) return;
+
+    restoredForLetterRef.current = letter.id;
+    const maxOffset = Math.max(0, contentH - viewH);
+    const savedOffset = savedProgress?.offset ?? 0;
+    if (maxOffset > 12 && savedOffset > 8) {
+      const targetOffset = Math.min(savedOffset, maxOffset);
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollTo({ y: targetOffset, animated: false });
+      });
+    }
+  }, [letter.id, phase, savedProgress?.offset]);
+
+  const handleReaderLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number } } }) => {
+      viewportHeightRef.current = event.nativeEvent.layout.height;
+      tryRestoreSavedScroll();
+    },
+    [tryRestoreSavedScroll],
+  );
+
+  const handleReaderContentSize = useCallback(
+    (_w: number, height: number) => {
+      contentHeightRef.current = height;
+      tryRestoreSavedScroll();
+    },
+    [tryRestoreSavedScroll],
+  );
+
+  const handleReaderScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = Math.max(0, event.nativeEvent.contentOffset.y);
+      const maxOffset = Math.max(
+        0,
+        event.nativeEvent.contentSize.height - event.nativeEvent.layoutMeasurement.height,
+      );
+      const ratio = maxOffset > 8 ? Math.min(1, Math.max(0, y / maxOffset)) : 1;
+      latestScrollRef.current = { offset: y, ratio };
+      const displayRatio = savedProgress?.completed ? Math.max(ratio, 1) : ratio;
+      setLiveRatio((prev) => (Math.abs(prev - displayRatio) >= 0.02 || displayRatio === 1 ? displayRatio : prev));
+      saveReadingProgress(letter.id, y, ratio, false);
+    },
+    [letter.id, saveReadingProgress, savedProgress?.completed],
+  );
+
+  const handleSelectTheme = useCallback(
+    (themeId: LetterThemeId) => {
+      if (Platform.OS !== 'web') {
+        void Haptics.selectionAsync().catch(() => undefined);
+      }
+      setLetterTheme(letter.id, themeId);
+    },
+    [letter.id, setLetterTheme],
+  );
+
+  const handleResetProgress = useCallback(() => {
+    if (Platform.OS !== 'web') {
+      void Haptics.selectionAsync().catch(() => undefined);
+    }
+    latestScrollRef.current = { offset: 0, ratio: 0 };
+    setLiveRatio(0);
+    resetReadingProgress(letter.id);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }, [letter.id, resetReadingProgress]);
 
   useEffect(() => {
     let active = true;
@@ -109,6 +218,12 @@ export default function LetterReaderModal({
   const handleRequestClose = useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
+    saveReadingProgress(
+      letter.id,
+      latestScrollRef.current.offset,
+      latestScrollRef.current.ratio,
+      true,
+    );
     Animated.parallel([
       Animated.timing(sheetOpacity, {
         toValue: 0,
@@ -173,17 +288,25 @@ export default function LetterReaderModal({
             ]}
           >
             <LinearGradient
-              colors={['#250734', '#14031F', '#0B0112']}
+              colors={palette.gradientColors}
               locations={[0, 0.55, 1]}
-              style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
+              style={[
+                styles.modalContainer,
+                {
+                  paddingBottom: insets.bottom + 20,
+                  borderColor: palette.borderColor,
+                },
+              ]}
             >
-              <View pointerEvents="none" style={styles.topGoldSheen} />
+              <View pointerEvents="none" style={[styles.topGoldSheen, { backgroundColor: palette.sheenColor }]} />
 
-              <View style={styles.modalHeader}>
+              <View style={[styles.modalHeader, { borderBottomColor: palette.hairlineColor }]}>
                 <View style={styles.modalHeaderTopRow}>
                   <View style={styles.modalHeaderLeft}>
-                    <Text style={styles.modalNum}>✦ LETTER #{letter.id} ✦</Text>
-                    <Text style={styles.modalTitle} numberOfLines={2}>
+                    <Text style={[styles.modalNum, { color: palette.accentColor }]}>
+                      ✦ LETTER #{letter.id} ✦
+                    </Text>
+                    <Text style={[styles.modalTitle, { color: palette.titleColor }]} numberOfLines={2}>
                       {letter.title}
                     </Text>
                   </View>
@@ -193,48 +316,149 @@ export default function LetterReaderModal({
                       id={letter.id}
                       title={letter.title}
                       iconSize={17}
-                      buttonStyle={[styles.closeBtn, styles.readerActionButton]}
+                      inactiveColor={palette.accentColor}
+                      buttonStyle={[
+                        styles.closeBtn,
+                        styles.readerActionButton,
+                        { backgroundColor: palette.actionBg, borderColor: palette.actionBorder },
+                      ]}
                     />
                     <BookmarkButton
                       kind="letter"
                       id={letter.id}
                       title={letter.title}
                       iconSize={17}
-                      buttonStyle={[styles.closeBtn, styles.readerActionButton]}
+                      inactiveColor={palette.accentColor}
+                      buttonStyle={[
+                        styles.closeBtn,
+                        styles.readerActionButton,
+                        { backgroundColor: palette.actionBg, borderColor: palette.actionBorder },
+                      ]}
                     />
                     <TouchableOpacity
                       onPress={handleRequestClose}
-                      style={styles.closeBtn}
+                      style={[
+                        styles.closeBtn,
+                        { backgroundColor: palette.actionBg, borderColor: palette.actionBorder },
+                      ]}
                       accessibilityRole="button"
                       accessibilityLabel="Close letter"
                     >
-                      <AppIcon name="x" size={20} color="#F5D28A" />
+                      <AppIcon name="x" size={20} color={palette.accentColor} />
                     </TouchableOpacity>
                   </View>
                 </View>
+
+                <View style={styles.readerControlsRow}>
+                  <View style={styles.themeSwatchRow}>
+                    {LETTER_THEMES.map((themeOption) => {
+                      const active = themeOption.id === activeThemeId;
+                      return (
+                        <TouchableOpacity
+                          key={themeOption.id}
+                          onPress={() => handleSelectTheme(themeOption.id)}
+                          activeOpacity={0.8}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          accessibilityLabel={`Set letter theme to ${themeOption.label}`}
+                          style={[
+                            styles.themeSwatchOuter,
+                            active && {
+                              borderColor: palette.accentColor,
+                              transform: [{ scale: 1.08 }],
+                            },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.themeSwatchInner,
+                              { backgroundColor: themeOption.swatchColor },
+                            ]}
+                          />
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <View style={styles.progressStatusRow}>
+                    <Text style={[styles.progressBadgeText, { color: palette.mutedColor }]}>
+                      {savedProgress?.completed || liveRatio >= 0.96
+                        ? 'Finished'
+                        : `${Math.round(liveRatio * 100)}% read`}
+                    </Text>
+                    {(liveRatio > 0.03 || savedProgress?.completed) && (
+                      <TouchableOpacity
+                        onPress={handleResetProgress}
+                        style={[
+                          styles.resetProgressBtn,
+                          {
+                            backgroundColor: palette.actionBg,
+                            borderColor: palette.actionBorder,
+                          },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Reset reading position to top"
+                      >
+                        <Text style={[styles.resetProgressText, { color: palette.accentColor }]}>
+                          Reset
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+
+                <View style={[styles.progressTrack, { backgroundColor: palette.progressTrackColor }]}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.round((savedProgress?.completed ? 1 : liveRatio) * 100)}%`,
+                        backgroundColor: palette.progressFillColor,
+                      },
+                    ]}
+                  />
+                </View>
+
                 <View style={styles.modalSoundtrackRow}>
                   <SectionSoundtrackBar section="letters" variant="pill" />
                 </View>
               </View>
 
               <ScrollView
+                ref={scrollRef}
                 style={styles.modalScroll}
+                onLayout={handleReaderLayout}
+                onContentSizeChange={handleReaderContentSize}
+                onScroll={handleReaderScroll}
+                scrollEventThrottle={32}
                 showsVerticalScrollIndicator
-                indicatorStyle="white"
+                indicatorStyle={palette.scrollIndicatorStyle}
                 persistentScrollbar
               >
                 <View style={styles.stationeryCrestWrap}>
-                  <View style={styles.stationeryLine} />
-                  <View style={styles.modalIllustration}>
-                    <AppIcon name="mail" size={24} color="#F5D28A" />
+                  <View style={[styles.stationeryLine, { backgroundColor: palette.hairlineColor }]} />
+                  <View
+                    style={[
+                      styles.modalIllustration,
+                      {
+                        backgroundColor: palette.actionBg,
+                        borderColor: palette.actionBorder,
+                      },
+                    ]}
+                  >
+                    <AppIcon name="mail" size={24} color={palette.accentColor} />
                   </View>
-                  <View style={styles.stationeryLine} />
+                  <View style={[styles.stationeryLine, { backgroundColor: palette.hairlineColor }]} />
                 </View>
 
                 {letter.content.split('\n').map((line, index) => (
                   <Text
                     key={index}
-                    style={line.trim() === '' ? styles.modalSpacer : styles.modalContent}
+                    style={
+                      line.trim() === ''
+                        ? styles.modalSpacer
+                        : [styles.modalContent, { color: palette.bodyColor }]
+                    }
                   >
                     {line}
                   </Text>
@@ -242,11 +466,13 @@ export default function LetterReaderModal({
 
                 <View style={styles.modalFooter}>
                   <View style={styles.footerOrnamentRow}>
-                    <View style={styles.footerLine} />
+                    <View style={[styles.footerLine, { backgroundColor: palette.hairlineColor }]} />
                     <AppIcon name="heart-filled" size={14} color="#E84A7F" />
-                    <View style={styles.footerLine} />
+                    <View style={[styles.footerLine, { backgroundColor: palette.hairlineColor }]} />
                   </View>
-                  <Text style={styles.modalFooterText}>With all my love</Text>
+                  <Text style={[styles.modalFooterText, { color: palette.accentColor }]}>
+                    With all my love
+                  </Text>
                 </View>
               </ScrollView>
             </LinearGradient>
@@ -315,6 +541,61 @@ const styles = StyleSheet.create({
   modalSoundtrackRow: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  readerControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  themeSwatchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  themeSwatchOuter: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    padding: 2,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  themeSwatchInner: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 10,
+  },
+  progressStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  progressBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  resetProgressBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  resetProgressText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  progressTrack: {
+    height: 3,
+    borderRadius: 2,
+    width: '100%',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 2,
   },
   modalNum: {
     color: '#F5D28A',

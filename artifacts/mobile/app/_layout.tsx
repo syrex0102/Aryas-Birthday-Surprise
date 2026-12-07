@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { LikesProvider } from '@/context/LikesContext';
 import { BookmarksProvider } from '@/context/BookmarksContext';
+import { LettersExperienceProvider } from '@/context/LettersExperienceContext';
 import { GalleryViewProvider } from '@/components/gallery/GalleryViewContext';
 import { AdaptivePerformanceProvider } from '@/modules/adaptive-performance';
 import { Stack } from 'expo-router';
@@ -52,13 +53,15 @@ export default function RootLayout() {
               <MusicPlayerProvider>
                 <LikesProvider>
                   <BookmarksProvider>
-                    <VaultSyncProvider>
-                      <KeyboardProvider>
-                        <GalleryViewProvider>
-                          <RootLayoutNav />
-                        </GalleryViewProvider>
-                      </KeyboardProvider>
-                    </VaultSyncProvider>
+                    <LettersExperienceProvider>
+                      <VaultSyncProvider>
+                        <KeyboardProvider>
+                          <GalleryViewProvider>
+                            <RootLayoutNav />
+                          </GalleryViewProvider>
+                        </KeyboardProvider>
+                      </VaultSyncProvider>
+                    </LettersExperienceProvider>
                   </BookmarksProvider>
                 </LikesProvider>
               </MusicPlayerProvider>

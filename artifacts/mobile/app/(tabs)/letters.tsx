@@ -10,6 +10,7 @@ import {
   NativeSyntheticEvent,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -30,6 +31,13 @@ import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
 import LetterReaderModal from '@/components/LetterReaderModal';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
+import { useBookmarks } from '@/context/BookmarksContext';
+import { useLikes } from '@/context/LikesContext';
+import { useLettersExperience } from '@/context/LettersExperienceContext';
+import { getLetterThemePalette, type LetterThemeId } from '@/services/letters/letterThemes';
+import type { LetterReadingProgress } from '@/services/letters/letterExperienceModel';
+
+type LettersFilterMode = 'all' | 'recent' | 'saved' | 'liked';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
@@ -47,15 +55,26 @@ function extractLetterPreview(content: string): string {
 const LetterCard = React.memo(function LetterCard({
   letter,
   preview,
+  themeId,
+  progress,
   onPress,
 }: {
   letter: LoveLetter;
   preview: string;
+  themeId?: LetterThemeId;
+  progress?: LetterReadingProgress;
   onPress: (letter: LoveLetter) => void;
 }) {
   const handlePress = useCallback(() => {
     onPress(letter);
   }, [letter, onPress]);
+
+  const progressPct = progress?.completed
+    ? 100
+    : progress && progress.ratio >= 0.03
+      ? Math.round(progress.ratio * 100)
+      : 0;
+  const customTheme = themeId && themeId !== 'plum' ? getLetterThemePalette(themeId) : null;
 
   return (
     <Pressable
@@ -67,7 +86,21 @@ const LetterCard = React.memo(function LetterCard({
         style={styles.cardGradient}
       >
         <View style={styles.cardTopRow}>
-          <Text style={styles.cardNum}>#{letter.id}</Text>
+          <View style={styles.cardMetaLeft}>
+            <Text style={styles.cardNum}>#{letter.id}</Text>
+            {customTheme && (
+              <View
+                style={[styles.cardThemeDot, { backgroundColor: customTheme.swatchColor }]}
+              />
+            )}
+            {progressPct > 0 && (
+              <View style={styles.cardProgressBadge}>
+                <Text style={styles.cardProgressText}>
+                  {progressPct === 100 ? 'Read' : `${progressPct}%`}
+                </Text>
+              </View>
+            )}
+          </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={14} buttonStyle={styles.cardBookmark} />
             <BookmarkButton
@@ -94,6 +127,13 @@ const LetterCard = React.memo(function LetterCard({
 const LettersListHeader = React.memo(function LettersListHeader({
   totalCount,
   filteredCount,
+  recentLetters,
+  savedCount,
+  likedCount,
+  filterMode,
+  onSelectFilter,
+  onOpenLetter,
+  readingProgress,
   search,
   onChangeSearch,
   onClearSearch,
@@ -101,11 +141,25 @@ const LettersListHeader = React.memo(function LettersListHeader({
 }: {
   totalCount: number;
   filteredCount: number;
+  recentLetters: LoveLetter[];
+  savedCount: number;
+  likedCount: number;
+  filterMode: LettersFilterMode;
+  onSelectFilter: (mode: LettersFilterMode) => void;
+  onOpenLetter: (letter: LoveLetter) => void;
+  readingProgress: Record<string, LetterReadingProgress>;
   search: string;
   onChangeSearch: (value: string) => void;
   onClearSearch: () => void;
   onSurprise: () => void;
 }) {
+  const filters: { id: LettersFilterMode; label: string; count: number }[] = [
+    { id: 'all', label: 'All', count: totalCount },
+    { id: 'recent', label: 'Recent', count: recentLetters.length },
+    { id: 'saved', label: 'Saved', count: savedCount },
+    { id: 'liked', label: 'Favorites', count: likedCount },
+  ];
+
   return (
     <View style={styles.header}>
       <View style={styles.headerIcon}>
@@ -129,6 +183,32 @@ const LettersListHeader = React.memo(function LettersListHeader({
           </TouchableOpacity>
         )}
       </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.filterScroller}
+        contentContainerStyle={styles.filterScrollContent}
+      >
+        {filters.map((chip) => {
+          const active = chip.id === filterMode;
+          return (
+            <TouchableOpacity
+              key={chip.id}
+              onPress={() => onSelectFilter(chip.id)}
+              activeOpacity={0.82}
+              style={[styles.filterChip, active && styles.filterChipActive]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+            >
+              <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                {chip.label} ({chip.count})
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
       <TouchableOpacity
         style={styles.surpriseButton}
         onPress={onSurprise}
@@ -139,6 +219,48 @@ const LettersListHeader = React.memo(function LettersListHeader({
         <AppIcon name="star" size={15} color="#FFFFFF" />
         <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
       </TouchableOpacity>
+
+      {filterMode === 'all' && search.trim().length === 0 && recentLetters.length > 0 && (
+        <View style={styles.recentSection}>
+          <View style={styles.recentHeaderRow}>
+            <Text style={styles.recentHeading}>Recently Opened</Text>
+            <TouchableOpacity onPress={() => onSelectFilter('recent')}>
+              <Text style={styles.recentSeeAll}>View trail →</Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.recentRailContent}
+          >
+            {recentLetters.slice(0, 8).map((item) => {
+              const prog = readingProgress[String(item.id)];
+              const pct = prog?.completed ? 100 : prog ? Math.round(prog.ratio * 100) : 0;
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  onPress={() => onOpenLetter(item)}
+                  activeOpacity={0.85}
+                  style={styles.recentMiniCard}
+                >
+                  <View style={styles.recentMiniTop}>
+                    <Text style={styles.recentMiniNum}>#{item.id}</Text>
+                    {pct > 0 && (
+                      <Text style={styles.recentMiniPct}>
+                        {pct === 100 ? 'Done' : `${pct}%`}
+                      </Text>
+                    )}
+                  </View>
+                  <Text style={styles.recentMiniTitle} numberOfLines={2}>
+                    {item.title}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+
       <View style={{ width: '100%', marginTop: 14 }}>
         <SectionSoundtrackBar section="letters" />
       </View>
@@ -154,6 +276,9 @@ function LettersScreenContent() {
   const { loveLetters } = usePrivateContent();
   const { setActiveSection } = useMusicPlayer();
   const { tier } = useAdaptivePerformance();
+  const { bookmarkedIds } = useBookmarks();
+  const { likedIds } = useLikes();
+  const { recentlyOpened, themesByLetterId, readingProgress } = useLettersExperience();
   const isFocused = useScreenFocused();
 
   useEffect(() => {
@@ -167,6 +292,7 @@ function LettersScreenContent() {
     surprise?: string | string[];
   }>();
   const [search, setSearch] = useState('');
+  const [filterMode, setFilterMode] = useState<LettersFilterMode>('all');
   const deferredSearch = useDeferredValue(search);
   const [selected, setSelected] = useState<{ letter: LoveLetter; isSurprise: boolean } | null>(null);
   const [listContentHeight, setListContentHeight] = useState(0);
@@ -206,15 +332,50 @@ function LettersScreenContent() {
     return map;
   }, [indexedLetters]);
 
+  const letterById = useMemo(() => {
+    const map = new Map<number, LoveLetter>();
+    for (const letter of loveLetters) {
+      map.set(letter.id, letter);
+    }
+    return map;
+  }, [loveLetters]);
+
+  const recentLetters = useMemo(() => {
+    const resolved: LoveLetter[] = [];
+    for (const entry of recentlyOpened) {
+      const found = letterById.get(entry.id);
+      if (found) resolved.push(found);
+    }
+    return resolved;
+  }, [letterById, recentlyOpened]);
+
+  const savedSet = useMemo(() => new Set(bookmarkedIds.letter), [bookmarkedIds.letter]);
+  const likedSet = useMemo(() => new Set(likedIds.letter), [likedIds.letter]);
+
   const filteredLetters = useMemo(() => {
     const query = deferredSearch.trim().toLowerCase();
-    if (!query) return loveLetters;
+    let pool: LoveLetter[] = loveLetters;
+    if (filterMode === 'recent') {
+      pool = recentLetters;
+    } else if (filterMode === 'saved') {
+      pool = loveLetters.filter((letter) => savedSet.has(letter.id));
+    } else if (filterMode === 'liked') {
+      pool = loveLetters.filter((letter) => likedSet.has(letter.id));
+    }
+
+    if (!query) return pool;
+    const allowedIds = filterMode === 'all' ? null : new Set(pool.map((letter) => letter.id));
     const matches: LoveLetter[] = [];
     for (const entry of indexedLetters) {
+      if (allowedIds && !allowedIds.has(entry.letter.id)) continue;
       if (entry.searchText.includes(query)) matches.push(entry.letter);
     }
+    if (filterMode === 'recent') {
+      const matchSet = new Set(matches.map((item) => item.id));
+      return recentLetters.filter((item) => matchSet.has(item.id));
+    }
     return matches;
-  }, [deferredSearch, indexedLetters, loveLetters]);
+  }, [deferredSearch, filterMode, indexedLetters, likedSet, loveLetters, recentLetters, savedSet]);
 
   useEffect(() => {
     const rawId = Array.isArray(letterId) ? letterId[0] : letterId;
@@ -240,9 +401,11 @@ function LettersScreenContent() {
     <LetterCard
       letter={letter}
       preview={previewById.get(letter.id) ?? extractLetterPreview(letter.content)}
+      themeId={themesByLetterId[String(letter.id)]}
+      progress={readingProgress[String(letter.id)]}
       onPress={handleCardPress}
     />
-  ), [handleCardPress, previewById]);
+  ), [handleCardPress, previewById, readingProgress, themesByLetterId]);
 
   const openRandomLetter = useCallback(() => {
     const pool = filteredLetters.length > 0 ? filteredLetters : loveLetters;
@@ -269,14 +432,64 @@ function LettersScreenContent() {
       <LettersListHeader
         totalCount={loveLetters.length}
         filteredCount={filteredLetters.length}
+        recentLetters={recentLetters}
+        savedCount={bookmarkedIds.letter.length}
+        likedCount={likedIds.letter.length}
+        filterMode={filterMode}
+        onSelectFilter={setFilterMode}
+        onOpenLetter={handleCardPress}
+        readingProgress={readingProgress}
         search={search}
         onChangeSearch={setSearch}
         onClearSearch={handleClearSearch}
         onSurprise={openRandomLetter}
       />
     ),
-    [filteredLetters.length, handleClearSearch, loveLetters.length, openRandomLetter, search],
+    [
+      bookmarkedIds.letter.length,
+      filterMode,
+      filteredLetters.length,
+      handleCardPress,
+      handleClearSearch,
+      likedIds.letter.length,
+      loveLetters.length,
+      openRandomLetter,
+      readingProgress,
+      recentLetters,
+      search,
+    ],
   );
+
+  const emptyMessage = useMemo(() => {
+    if (deferredSearch.trim().length > 0) {
+      return {
+        title: 'No matching letter',
+        text: 'Try another keyword or clear your search filter.',
+      };
+    }
+    if (filterMode === 'recent') {
+      return {
+        title: 'No recently opened letters yet',
+        text: 'Open any letter to keep your recent reading trail here.',
+      };
+    }
+    if (filterMode === 'saved') {
+      return {
+        title: 'No bookmarked letters yet',
+        text: 'Tap the bookmark icon on any letter to save it here.',
+      };
+    }
+    if (filterMode === 'liked') {
+      return {
+        title: 'No favorite letters yet',
+        text: 'Tap the heart icon on any letter to keep it among favorites.',
+      };
+    }
+    return {
+      title: 'No letter found',
+      text: 'Try another word or let the app surprise you.',
+    };
+  }, [deferredSearch, filterMode]);
 
   const isLowEndAndroid = Platform.OS === 'android' && tier === 'low';
 
@@ -308,8 +521,19 @@ function LettersScreenContent() {
             <View style={styles.emptyIcon}>
               <AppIcon name="mail" size={26} color="#F4A8C3" />
             </View>
-            <Text style={styles.emptyTitle}>No letter found</Text>
-            <Text style={styles.emptyText}>Try another word or let the app surprise you.</Text>
+            <Text style={styles.emptyTitle}>{emptyMessage.title}</Text>
+            <Text style={styles.emptyText}>{emptyMessage.text}</Text>
+            {(filterMode !== 'all' || search.length > 0) && (
+              <TouchableOpacity
+                onPress={() => {
+                  setFilterMode('all');
+                  setSearch('');
+                }}
+                style={styles.emptyResetBtn}
+              >
+                <Text style={styles.emptyResetText}>Show All Letters</Text>
+              </TouchableOpacity>
+            )}
           </View>
         }
       />
@@ -409,6 +633,126 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
+  },
+  filterScroller: {
+    width: '100%',
+    marginTop: 12,
+  },
+  filterScrollContent: {
+    gap: 8,
+    paddingHorizontal: 2,
+  },
+  filterChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,20,147,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.22)',
+  },
+  filterChipActive: {
+    backgroundColor: '#FF1493',
+    borderColor: '#FF1493',
+  },
+  filterChipText: {
+    color: '#CC88AA',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF',
+  },
+  recentSection: {
+    width: '100%',
+    marginTop: 14,
+  },
+  recentHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  recentHeading: {
+    color: '#FFD700',
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  recentSeeAll: {
+    color: '#FF8CCB',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  recentRailContent: {
+    gap: 10,
+  },
+  recentMiniCard: {
+    width: 148,
+    padding: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,20,147,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,215,0,0.24)',
+  },
+  recentMiniTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  recentMiniNum: {
+    color: '#FF8CCB',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  recentMiniPct: {
+    color: '#FFD700',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  recentMiniTitle: {
+    color: '#FFE8F0',
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  cardMetaLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  cardThemeDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.45)',
+  },
+  cardProgressBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,215,0,0.16)',
+  },
+  cardProgressText: {
+    color: '#FFD700',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  emptyResetBtn: {
+    marginTop: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,20,147,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.4)',
+  },
+  emptyResetText: {
+    color: '#FFE8F0',
+    fontSize: 12,
+    fontWeight: '700',
   },
   resultCount: {
     color: '#A86491',
