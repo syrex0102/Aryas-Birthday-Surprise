@@ -18,7 +18,9 @@ import FloatingHearts from '@/components/FloatingHearts';
 import { GlassView } from '@/components/Glass';
 import TabScene, { useScreenFocused } from '@/components/TabScene';
 import AudioSeekBar from '@/components/audio/AudioSeekBar';
+import { LiveAudioWaveform } from '@/components/audio/LiveAudioWaveform';
 import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
+import SleepTimerDrawer, { useSleepTimerLabel } from '@/components/audio/SleepTimerDrawer';
 import VolumeControlBar from '@/components/audio/VolumeControlBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
@@ -38,7 +40,7 @@ import {
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
-type CollectionFilter = 'all' | 'soundtrack' | 'special';
+type CollectionFilter = 'all' | 'soundtrack' | 'special' | 'favorites' | 'recent';
 
 const SpecialSongCard = React.memo(function SpecialSongCard({
   track,
@@ -188,6 +190,8 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
   isLoadingThis,
   isMissing,
   isCorrupt,
+  isFavorite,
+  onToggleFavorite,
   onSelectPlay,
 }: {
   track: SoundtrackTrackMetadata;
@@ -197,6 +201,8 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
   isLoadingThis: boolean;
   isMissing: boolean;
   isCorrupt: boolean;
+  isFavorite?: boolean;
+  onToggleFavorite?: (trackId: TrackId) => void;
   onSelectPlay: (trackId: TrackId) => void;
 }) {
   const artwork = BUNDLED_SOUNDTRACK_ASSETS[track.id].artworkAsset;
@@ -299,6 +305,29 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
         </View>
 
         <View style={styles.trackRight}>
+          {onToggleFavorite && (
+            <TouchableOpacity
+              onPress={(event) => {
+                event.stopPropagation();
+                onToggleFavorite(track.id);
+              }}
+              hitSlop={8}
+              style={[styles.rowFavBtn, isFavorite && styles.rowFavBtnActive]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: Boolean(isFavorite) }}
+              accessibilityLabel={
+                isFavorite
+                  ? `Remove ${track.title} from favorites`
+                  : `Favorite ${track.title}`
+              }
+            >
+              <AppIcon
+                name={isFavorite ? 'heart-filled' : 'heart'}
+                size={14}
+                color={isFavorite ? '#FF5FA5' : '#D9A7C7'}
+              />
+            </TouchableOpacity>
+          )}
           <LinearGradient
             colors={
               unavailable
@@ -351,6 +380,16 @@ export default function AarusMelodyScreen() {
     interruptionNotice,
     sandboxProtected,
     trackSources,
+    favoriteTrackIds,
+    recentlyPlayed,
+    crossfadeDurationSec,
+    sleepTimer,
+    currentTrackWaveform,
+    waveformLoading,
+    isFavoriteTrack,
+    toggleFavoriteTrack,
+    cycleCrossfadeDuration,
+    setSleepTimer,
     playTrack,
     togglePlayPause,
     next,
@@ -366,9 +405,12 @@ export default function AarusMelodyScreen() {
 
   const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>('all');
   const [showVolumeDrawer, setShowVolumeDrawer] = useState(false);
+  const [showSleepDrawer, setShowSleepDrawer] = useState(false);
   const [showDockedPlayer, setShowDockedPlayer] = useState(false);
   const [bgFeedbackHighlighted, setBgFeedbackHighlighted] = useState(false);
   const bgFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sleepTimerLabel = useSleepTimerLabel(sleepTimer);
+  const isCurrentFavorite = isFavoriteTrack(currentTrackId);
 
   useEffect(() => {
     return () => {
@@ -460,8 +502,21 @@ export default function AarusMelodyScreen() {
   const filteredCompleteTracks = useMemo(() => {
     if (collectionFilter === 'soundtrack') return OUR_SOUNDTRACK_TRACKS;
     if (collectionFilter === 'special') return SPECIAL_SONGS_TRACKS;
+    if (collectionFilter === 'favorites') {
+      const favSet = new Set(favoriteTrackIds);
+      return tracks.filter((t) => favSet.has(t.id));
+    }
+    if (collectionFilter === 'recent') {
+      const byId = new Map(tracks.map((t) => [t.id, t] as const));
+      const resolved: SoundtrackTrackMetadata[] = [];
+      for (const entry of recentlyPlayed) {
+        const match = byId.get(entry.trackId);
+        if (match) resolved.push(match);
+      }
+      return resolved;
+    }
     return tracks;
-  }, [collectionFilter, tracks]);
+  }, [collectionFilter, favoriteTrackIds, recentlyPlayed, tracks]);
 
   // Subtle atmospheric embers/hearts only when actively playing, focused, and above low-RAM threshold
   const heartCount =
@@ -625,6 +680,18 @@ export default function AarusMelodyScreen() {
               </View>
             )}
 
+            <View style={styles.heroWaveformWrap}>
+              <LiveAudioWaveform
+                bins={currentTrackWaveform}
+                loading={waveformLoading}
+                isPlaying={isPlaying}
+                appForeground={appForeground && isFocused}
+                accentColor={isAakhriSelected ? '#F5D28A' : currentTrack.accentColor}
+                height={30}
+                barCount={40}
+              />
+            </View>
+
             <AudioSeekBar
               durationFallbackSec={currentSource?.durationSec ?? currentTrack.expectedDurationSec}
               disabled={isCurrentUnavailable}
@@ -722,7 +789,28 @@ export default function AarusMelodyScreen() {
             {/* Utility Controls */}
             <View style={styles.optionsRow}>
               <TouchableOpacity
-                onPress={() => setShowVolumeDrawer((prev) => !prev)}
+                onPress={() => toggleFavoriteTrack(currentTrackId)}
+                style={[styles.optionChip, isCurrentFavorite && styles.optionChipActive]}
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isCurrentFavorite }}
+                accessibilityLabel={isCurrentFavorite ? 'Remove favorite song' : 'Favorite song'}
+              >
+                <AppIcon
+                  name={isCurrentFavorite ? 'heart-filled' : 'heart'}
+                  size={13}
+                  color={isCurrentFavorite ? '#FF5FA5' : '#DAB8CF'}
+                />
+                <Text style={styles.optionChipText}>
+                  {isCurrentFavorite ? 'Favorited' : 'Favorite'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  setShowVolumeDrawer((prev) => !prev);
+                  setShowSleepDrawer(false);
+                }}
                 style={[styles.optionChip, showVolumeDrawer && styles.optionChipActive]}
                 activeOpacity={0.82}
                 accessibilityRole="button"
@@ -734,6 +822,46 @@ export default function AarusMelodyScreen() {
                   color="#F5D28A"
                 />
                 <Text style={styles.optionChipText}>{effectivePercent}%</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  setShowSleepDrawer((prev) => !prev);
+                  setShowVolumeDrawer(false);
+                }}
+                style={[
+                  styles.optionChip,
+                  (showSleepDrawer || sleepTimer.mode !== 'off') && styles.optionChipActive,
+                ]}
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                accessibilityLabel="Sleep timer"
+              >
+                <AppIcon
+                  name="moon"
+                  size={12}
+                  color={sleepTimer.mode !== 'off' ? '#F5D28A' : '#DAB8CF'}
+                />
+                <Text style={styles.optionChipText}>
+                  {sleepTimer.mode === 'off' ? 'Sleep' : sleepTimerLabel}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={cycleCrossfadeDuration}
+                style={[styles.optionChip, crossfadeDurationSec > 0 && styles.optionChipActive]}
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                accessibilityLabel={`Crossfade ${crossfadeDurationSec === 0 ? 'Off' : `${crossfadeDurationSec} seconds`}`}
+              >
+                <AppIcon
+                  name="sliders"
+                  size={12}
+                  color={crossfadeDurationSec > 0 ? '#F5D28A' : '#DAB8CF'}
+                />
+                <Text style={styles.optionChipText}>
+                  Fade: {crossfadeDurationSec === 0 ? 'Off' : `${crossfadeDurationSec}s`}
+                </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -764,6 +892,13 @@ export default function AarusMelodyScreen() {
                 <Text style={styles.optionChipText}>Full Player</Text>
               </TouchableOpacity>
             </View>
+
+            {showSleepDrawer && (
+              <SleepTimerDrawer
+                timer={sleepTimer}
+                onSelectPreset={(preset) => setSleepTimer(preset)}
+              />
+            )}
 
             <View
               style={[
@@ -948,6 +1083,8 @@ export default function AarusMelodyScreen() {
                   isLoadingThis={isCurrent && isLoading}
                   isMissing={src ? src.availability === 'missing' : false}
                   isCorrupt={src ? src.availability === 'corrupt' || src.availability === 'unsupported' : false}
+                  isFavorite={isFavoriteTrack(track.id)}
+                  onToggleFavorite={toggleFavoriteTrack}
                   onSelectPlay={handleSelectOrToggleTrack}
                 />
               );
@@ -968,9 +1105,15 @@ export default function AarusMelodyScreen() {
               </View>
             </View>
 
-            <View style={styles.filterPillsRow}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterPillsRow}
+            >
               {([
                 ['all', `All (${tracks.length})`],
+                ['favorites', `Favorites (${favoriteTrackIds.length})`],
+                ['recent', `Recent (${recentlyPlayed.length})`],
                 ['soundtrack', `Our Soundtrack (${OUR_SOUNDTRACK_TRACKS.length})`],
                 ['special', `Special Songs (${SPECIAL_SONGS_TRACKS.length})`],
               ] as const).map(([key, label]) => {
@@ -988,27 +1131,56 @@ export default function AarusMelodyScreen() {
                   </TouchableOpacity>
                 );
               })}
-            </View>
+            </ScrollView>
           </View>
 
           <View style={styles.playlistStack}>
-            {filteredCompleteTracks.map((track) => {
-              const src = trackSources[track.id];
-              const isCurrent = track.id === currentTrackId;
-              return (
-                <PlaylistTrackCard
-                  key={`complete-${track.id}`}
-                  track={track}
-                  displayOrder={track.order}
-                  isCurrent={isCurrent}
-                  isPlayingThis={isCurrent && isPlaying}
-                  isLoadingThis={isCurrent && isLoading}
-                  isMissing={src ? src.availability === 'missing' : false}
-                  isCorrupt={src ? src.availability === 'corrupt' || src.availability === 'unsupported' : false}
-                  onSelectPlay={handleSelectOrToggleTrack}
+            {filteredCompleteTracks.length === 0 ? (
+              <GlassView radius={18} tintColor="rgba(48, 10, 56, 0.24)" style={styles.emptyCollectionCard}>
+                <AppIcon
+                  name={collectionFilter === 'favorites' ? 'heart' : 'clock'}
+                  size={24}
+                  color="#F5D28A"
                 />
-              );
-            })}
+                <Text style={styles.emptyCollectionTitle}>
+                  {collectionFilter === 'favorites'
+                    ? 'No favorite songs yet'
+                    : 'No recently played songs yet'}
+                </Text>
+                <Text style={styles.emptyCollectionSub}>
+                  {collectionFilter === 'favorites'
+                    ? 'Tap the heart on any song to keep it close in Favorites.'
+                    : 'Play any melody above and your recent listening trail will appear here.'}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => setCollectionFilter('all')}
+                  style={styles.emptyCollectionBtn}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.emptyCollectionBtnText}>Show All Songs</Text>
+                </TouchableOpacity>
+              </GlassView>
+            ) : (
+              filteredCompleteTracks.map((track) => {
+                const src = trackSources[track.id];
+                const isCurrent = track.id === currentTrackId;
+                return (
+                  <PlaylistTrackCard
+                    key={`complete-${track.id}`}
+                    track={track}
+                    displayOrder={track.order}
+                    isCurrent={isCurrent}
+                    isPlayingThis={isCurrent && isPlaying}
+                    isLoadingThis={isCurrent && isLoading}
+                    isMissing={src ? src.availability === 'missing' : false}
+                    isCorrupt={src ? src.availability === 'corrupt' || src.availability === 'unsupported' : false}
+                    isFavorite={isFavoriteTrack(track.id)}
+                    onToggleFavorite={toggleFavoriteTrack}
+                    onSelectPlay={handleSelectOrToggleTrack}
+                  />
+                );
+              })
+            )}
           </View>
 
           {/* Footer Signature */}
@@ -1977,8 +2149,63 @@ const styles = StyleSheet.create({
     lineHeight: 14,
   },
   trackRight: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
+  },
+  rowFavBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  rowFavBtnActive: {
+    backgroundColor: 'rgba(255, 95, 165, 0.16)',
+    borderColor: 'rgba(255, 95, 165, 0.48)',
+  },
+  heroWaveformWrap: {
+    width: '100%',
+    paddingHorizontal: 4,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  emptyCollectionCard: {
+    paddingVertical: 28,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.26)',
+  },
+  emptyCollectionTitle: {
+    color: '#F5D28A',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  emptyCollectionSub: {
+    color: '#D8B4CB',
+    fontSize: 12.5,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  emptyCollectionBtn: {
+    marginTop: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 20, 147, 0.24)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 140, 203, 0.48)',
+  },
+  emptyCollectionBtnText: {
+    color: '#FFF2F8',
+    fontSize: 12,
+    fontWeight: '700',
   },
   rowPlayCircle: {
     width: 36,

@@ -18,7 +18,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import AudioSeekBar from '@/components/audio/AudioSeekBar';
+import { LiveAudioWaveform } from '@/components/audio/LiveAudioWaveform';
 import { MusicEqualizer } from '@/components/audio/MusicEqualizer';
+import SleepTimerDrawer, { useSleepTimerLabel } from '@/components/audio/SleepTimerDrawer';
 import VolumeControlBar from '@/components/audio/VolumeControlBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
@@ -55,6 +57,15 @@ export default function FullScreenPlayerModal() {
     errorMessage,
     interruptionNotice,
     trackSources,
+    favoriteTrackIds,
+    crossfadeDurationSec,
+    sleepTimer,
+    currentTrackWaveform,
+    waveformLoading,
+    isFavoriteTrack,
+    toggleFavoriteTrack,
+    cycleCrossfadeDuration,
+    setSleepTimer,
     isFullPlayerOpen,
     fullPlayerShowQueue,
     playTrack,
@@ -72,6 +83,9 @@ export default function FullScreenPlayerModal() {
 
   const [showQueue, setShowQueue] = useState(false);
   const [showVolume, setShowVolume] = useState(false);
+  const [showSleepTimer, setShowSleepTimer] = useState(false);
+  const sleepTimerLabel = useSleepTimerLabel(sleepTimer);
+  const isCurrentFavorite = isFavoriteTrack(currentTrackId);
   const haloAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -188,15 +202,31 @@ export default function FullScreenPlayerModal() {
               </Text>
             </View>
 
-            <TouchableOpacity
-              onPress={() => setShowQueue((prev) => !prev)}
-              style={[styles.topBtn, showQueue && styles.topBtnActive]}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel={showQueue ? 'Show player artwork' : 'Open song queue'}
-            >
-              <AppIcon name="list" size={18} color={showQueue ? '#F5D28A' : '#F7D8EC'} />
-            </TouchableOpacity>
+            <View style={styles.topHeaderActions}>
+              <TouchableOpacity
+                onPress={() => toggleFavoriteTrack(currentTrackId)}
+                style={[styles.topBtn, isCurrentFavorite && styles.topBtnFav]}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isCurrentFavorite }}
+                accessibilityLabel={isCurrentFavorite ? 'Remove song from favorites' : 'Favorite song'}
+              >
+                <AppIcon
+                  name={isCurrentFavorite ? 'heart-filled' : 'heart'}
+                  size={17}
+                  color={isCurrentFavorite ? '#FF5FA5' : '#F7D8EC'}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setShowQueue((prev) => !prev)}
+                style={[styles.topBtn, showQueue && styles.topBtnActive]}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={showQueue ? 'Show player artwork' : 'Open song queue'}
+              >
+                <AppIcon name="list" size={18} color={showQueue ? '#F5D28A' : '#F7D8EC'} />
+              </TouchableOpacity>
+            </View>
           </View>
 
           {showQueue ? (
@@ -338,7 +368,19 @@ export default function FullScreenPlayerModal() {
                 </GlassView>
               )}
 
-              {/* Seek Bar */}
+              {/* Real PCM Audio Waveform + Seek Bar */}
+              <View style={styles.waveformWrap}>
+                <LiveAudioWaveform
+                  bins={currentTrackWaveform}
+                  loading={waveformLoading}
+                  isPlaying={isPlaying}
+                  appForeground={appForeground}
+                  accentColor={isAakhriSaans ? '#F5D28A' : currentTrack.accentColor}
+                  height={32}
+                  barCount={44}
+                />
+              </View>
+
               <View style={styles.seekWrap}>
                 <AudioSeekBar
                   durationFallbackSec={currentSource?.durationSec ?? currentTrack.expectedDurationSec}
@@ -428,10 +470,13 @@ export default function FullScreenPlayerModal() {
                 </TouchableOpacity>
               </View>
 
-              {/* Utility Strip + Expandable Volume */}
+              {/* Utility Strip + Expandable Sleep Timer & Volume */}
               <View style={styles.bottomActions}>
                 <TouchableOpacity
-                  onPress={() => setShowVolume((prev) => !prev)}
+                  onPress={() => {
+                    setShowVolume((prev) => !prev);
+                    setShowSleepTimer(false);
+                  }}
                   style={[styles.utilChip, showVolume && styles.utilChipActive]}
                   activeOpacity={0.8}
                 >
@@ -442,6 +487,49 @@ export default function FullScreenPlayerModal() {
                   />
                   <Text style={styles.utilChipText}>
                     {muted ? 'Muted' : `${Math.round(volume * 100)}%`}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => {
+                    setShowSleepTimer((prev) => !prev);
+                    setShowVolume(false);
+                  }}
+                  style={[
+                    styles.utilChip,
+                    (showSleepTimer || sleepTimer.mode !== 'off') && styles.utilChipActive,
+                  ]}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Configure sleep timer"
+                >
+                  <AppIcon
+                    name="moon"
+                    size={13}
+                    color={sleepTimer.mode !== 'off' ? '#F5D28A' : '#DAB8CF'}
+                  />
+                  <Text style={styles.utilChipText}>
+                    {sleepTimer.mode === 'off' ? 'Sleep' : sleepTimerLabel}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={cycleCrossfadeDuration}
+                  style={[
+                    styles.utilChip,
+                    crossfadeDurationSec > 0 && styles.utilChipActive,
+                  ]}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Crossfade ${crossfadeDurationSec === 0 ? 'Off' : `${crossfadeDurationSec} seconds`}`}
+                >
+                  <AppIcon
+                    name="sliders"
+                    size={13}
+                    color={crossfadeDurationSec > 0 ? '#F5D28A' : '#DAB8CF'}
+                  />
+                  <Text style={styles.utilChipText}>
+                    Fade: {crossfadeDurationSec === 0 ? 'Off' : `${crossfadeDurationSec}s`}
                   </Text>
                 </TouchableOpacity>
 
@@ -469,6 +557,13 @@ export default function FullScreenPlayerModal() {
                   </Text>
                 </TouchableOpacity>
               </View>
+
+              {showSleepTimer && (
+                <SleepTimerDrawer
+                  timer={sleepTimer}
+                  onSelectPreset={(preset) => setSleepTimer(preset)}
+                />
+              )}
 
               {showVolume && (
                 <VolumeControlBar
@@ -515,6 +610,20 @@ const styles = StyleSheet.create({
   topBtnActive: {
     backgroundColor: 'rgba(245, 210, 138, 0.16)',
     borderColor: 'rgba(245, 210, 138, 0.65)',
+  },
+  topBtnFav: {
+    backgroundColor: 'rgba(255, 95, 165, 0.16)',
+    borderColor: 'rgba(255, 95, 165, 0.55)',
+  },
+  topHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  waveformWrap: {
+    width: '100%',
+    paddingHorizontal: 6,
+    marginBottom: 4,
   },
   topCenter: {
     flex: 1,

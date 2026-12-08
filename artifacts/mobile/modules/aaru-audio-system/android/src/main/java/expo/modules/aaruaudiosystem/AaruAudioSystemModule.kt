@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -20,8 +23,12 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteOrder
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
 
 class AaruAudioSystemModule : Module() {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -94,6 +101,12 @@ class AaruAudioSystemModule : Module() {
 
     AsyncFunction("probeAudioFile") { fileUri: String ->
       probeUri(fileUri)
+    }
+
+    AsyncFunction("extractAudioWaveform") { fileUri: String, bins: Int, promise: Promise ->
+      ioExecutor.execute {
+        promise.resolve(extractWaveformBins(fileUri, bins))
+      }
     }
 
     AsyncFunction("pickAndImportAuthorizedAudio") { trackId: String, promise: Promise ->
@@ -349,6 +362,168 @@ class AaruAudioSystemModule : Module() {
         retriever.release()
       } catch (_: Exception) {
         // Best-effort cleanup
+      }
+    }
+  }
+
+  private fun extractWaveformBins(fileUri: String, requestedBins: Int): Map<String, Any?> {
+    val targetBins = requestedBins.coerceIn(16, 96)
+    val context = appContext.reactContext
+      ?: return mapOf("supported" to false, "bins" to emptyList<Double>())
+
+    val extractor = MediaExtractor()
+    var codec: MediaCodec? = null
+    return try {
+      val parsed = Uri.parse(fileUri)
+      when {
+        fileUri.startsWith("file:///android_asset/") -> {
+          val assetPath = fileUri.removePrefix("file:///android_asset/")
+          context.assets.openFd(assetPath).use { afd ->
+            extractor.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+          }
+        }
+        parsed.scheme == "file" && parsed.path != null -> {
+          val file = File(parsed.path!!)
+          if (!file.exists() || file.length() <= 0L) {
+            return mapOf("supported" to false, "bins" to emptyList<Double>())
+          }
+          extractor.setDataSource(file.absolutePath)
+        }
+        parsed.scheme == "http" || parsed.scheme == "https" -> {
+          extractor.setDataSource(fileUri)
+        }
+        else -> {
+          extractor.setDataSource(context, parsed, null)
+        }
+      }
+
+      var audioTrackIndex = -1
+      var audioFormat: MediaFormat? = null
+      for (i in 0 until extractor.trackCount) {
+        val fmt = extractor.getTrackFormat(i)
+        val mime = fmt.getString(MediaFormat.KEY_MIME)
+        if (mime != null && mime.startsWith("audio/")) {
+          audioTrackIndex = i
+          audioFormat = fmt
+          break
+        }
+      }
+
+      if (audioTrackIndex < 0 || audioFormat == null) {
+        return mapOf("supported" to false, "bins" to emptyList<Double>())
+      }
+
+      val mime = audioFormat.getString(MediaFormat.KEY_MIME)
+        ?: return mapOf("supported" to false, "bins" to emptyList<Double>())
+      val durationUs = if (audioFormat.containsKey(MediaFormat.KEY_DURATION)) {
+        audioFormat.getLong(MediaFormat.KEY_DURATION)
+      } else {
+        0L
+      }
+      if (durationUs <= 0L) {
+        return mapOf("supported" to false, "bins" to emptyList<Double>())
+      }
+
+      extractor.selectTrack(audioTrackIndex)
+      codec = MediaCodec.createDecoderByType(mime).apply {
+        configure(audioFormat, null, null, 0)
+        start()
+      }
+
+      val bufferInfo = MediaCodec.BufferInfo()
+      val rawLevels = DoubleArray(targetBins)
+      val windowStartUs = (durationUs * 0.02).toLong()
+      val windowSpanUs = max(1L, (durationUs * 0.96).toLong())
+
+      for (bin in 0 until targetBins) {
+        val targetUs = windowStartUs + ((bin.toDouble() + 0.5) / targetBins.toDouble() * windowSpanUs).toLong()
+        extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        try {
+          codec.flush()
+        } catch (_: Exception) {
+          // Ignore flush edge cases on some devices
+        }
+
+        var sumSquares = 0.0
+        var sampleCount = 0L
+        var packetsFed = 0
+        var iterations = 0
+
+        while (iterations < 16 && sampleCount < 4096L) {
+          iterations += 1
+          if (packetsFed < 4) {
+            val inIdx = codec.dequeueInputBuffer(8000L)
+            if (inIdx >= 0) {
+              val inputBuffer = codec.getInputBuffer(inIdx)
+              if (inputBuffer != null) {
+                val sampleSize = extractor.readSampleData(inputBuffer, 0)
+                if (sampleSize < 0) {
+                  codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                  packetsFed = 4
+                } else {
+                  val sampleTime = extractor.sampleTime
+                  codec.queueInputBuffer(inIdx, 0, sampleSize, sampleTime, 0)
+                  extractor.advance()
+                  packetsFed += 1
+                }
+              }
+            }
+          }
+
+          val outIdx = codec.dequeueOutputBuffer(bufferInfo, 8000L)
+          if (outIdx >= 0) {
+            val outBuf = codec.getOutputBuffer(outIdx)
+            if (outBuf != null && bufferInfo.size > 0) {
+              outBuf.position(bufferInfo.offset)
+              outBuf.limit(bufferInfo.offset + bufferInfo.size)
+              val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+              while (shortBuf.hasRemaining()) {
+                val sample = shortBuf.get().toDouble() / 32768.0
+                sumSquares += sample * sample
+                sampleCount += 1L
+              }
+            }
+            codec.releaseOutputBuffer(outIdx, false)
+            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+              break
+            }
+          }
+        }
+
+        rawLevels[bin] = if (sampleCount > 0L) sqrt(sumSquares / sampleCount.toDouble()) else 0.0
+      }
+
+      var minVal = Double.MAX_VALUE
+      var maxVal = 0.0
+      for (v in rawLevels) {
+        if (v < minVal) minVal = v
+        if (v > maxVal) maxVal = v
+      }
+      val span = max(0.0001, maxVal - minVal)
+      val normalized = rawLevels.map { v ->
+        val norm = if (maxVal <= 0.0001) 0.2 else ((v - minVal) / span)
+        ((0.14 + norm * 0.86) * 1000.0).toInt() / 1000.0
+      }
+
+      mapOf(
+        "supported" to true,
+        "bins" to normalized,
+        "durationSec" to (durationUs / 1_000_000.0),
+      )
+    } catch (_: Exception) {
+      mapOf("supported" to false, "bins" to emptyList<Double>())
+    } finally {
+      try {
+        codec?.stop()
+      } catch (_: Exception) {
+      }
+      try {
+        codec?.release()
+      } catch (_: Exception) {
+      }
+      try {
+        extractor.release()
+      } catch (_: Exception) {
       }
     }
   }

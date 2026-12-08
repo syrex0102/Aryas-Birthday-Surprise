@@ -24,6 +24,12 @@ export interface PickAuthorizedAudioResult {
   reason?: string;
 }
 
+export interface AudioWaveformResult {
+  supported: boolean;
+  bins: number[];
+  durationSec?: number;
+}
+
 interface NativeAaruAudioSystem {
   addListener?: (eventName: string, listener: (event: Record<string, unknown>) => void) => { remove: () => void };
   startSystemAudioMonitoring(): Promise<SystemAudioCapabilities>;
@@ -31,6 +37,7 @@ interface NativeAaruAudioSystem {
   setPlaybackWakeLock(active: boolean): Promise<boolean>;
   ensurePrivateAudioSandbox(): Promise<{ directoryUri: string; noMediaExists: boolean }>;
   probeAudioFile(fileUri: string): Promise<AudioFileProbeResult>;
+  extractAudioWaveform?: (fileUri: string, bins: number) => Promise<AudioWaveformResult>;
   pickAndImportAuthorizedAudio(trackId: string): Promise<PickAuthorizedAudioResult>;
 }
 
@@ -124,6 +131,16 @@ export const AaruAudioSystem = {
       return await mod.setPlaybackWakeLock(active);
     } catch {
       return false;
+    }
+  },
+
+  async extractAudioWaveform(fileUri: string, bins = 48): Promise<AudioWaveformResult | null> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.extractAudioWaveform !== 'function') return null;
+    try {
+      return await mod.extractAudioWaveform(fileUri, bins);
+    } catch {
+      return null;
     }
   },
 };

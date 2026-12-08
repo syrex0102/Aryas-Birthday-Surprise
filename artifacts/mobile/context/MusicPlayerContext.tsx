@@ -29,6 +29,7 @@ import { AaruAudioSystem } from '@/modules/aaru-audio-system';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import {
   ensurePrivateAudioSandbox,
+  loadOrExtractTrackWaveform,
   loadPersistedPlaybackState,
   removeCustomImportedTrack,
   resolveTrackArtworkUri,
@@ -43,6 +44,20 @@ import {
   type ImportedTrackRecord,
   type PersistedPlaybackState,
 } from '@/services/audio/AudioValidation';
+import {
+  DEFAULT_SLEEP_TIMER_STATE,
+  computeEqualPowerCrossfadeGains,
+  createSleepTimerState,
+  evaluateSleepTimerTick,
+  nextCrossfadeDuration,
+  normalizeCrossfadeDuration,
+  recordRecentlyPlayedTrack,
+  toggleFavoriteTrackInList,
+  type CrossfadeDurationSec,
+  type RecentlyPlayedTrackEntry,
+  type SleepTimerPresetId,
+  type SleepTimerState,
+} from '@/services/audio/AudioPlaybackFeatures';
 import {
   SOUNDTRACK_TRACKS,
   TRACK_ORDER,
@@ -105,6 +120,18 @@ export interface MusicPlayerContextValue {
   sandboxProtected: boolean;
   trackSources: Partial<Record<TrackId, ResolvedTrackSource>>;
   importedTracks: Partial<Record<TrackId, ImportedTrackRecord>>;
+  favoriteTrackIds: TrackId[];
+  recentlyPlayed: RecentlyPlayedTrackEntry[];
+  crossfadeDurationSec: CrossfadeDurationSec;
+  sleepTimer: SleepTimerState;
+  currentTrackWaveform: number[] | null;
+  waveformLoading: boolean;
+  isFavoriteTrack: (trackId: TrackId) => boolean;
+  toggleFavoriteTrack: (trackId: TrackId) => void;
+  setCrossfadeDuration: (sec: CrossfadeDurationSec) => void;
+  cycleCrossfadeDuration: () => void;
+  setSleepTimer: (preset: SleepTimerPresetId) => void;
+  cancelSleepTimer: () => void;
   selectTrack: (trackId: TrackId, options?: TrackLoadOptions) => Promise<void>;
   playTrack: (trackId?: TrackId) => Promise<void>;
   togglePlayPause: () => Promise<void>;
@@ -149,12 +176,23 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const [sandboxProtected, setSandboxProtected] = useState<boolean>(false);
   const [trackSources, setTrackSources] = useState<Partial<Record<TrackId, ResolvedTrackSource>>>({});
   const [importedTracks, setImportedTracks] = useState<Partial<Record<TrackId, ImportedTrackRecord>>>({});
+  const [favoriteTrackIds, setFavoriteTrackIds] = useState<TrackId[]>([]);
+  const [recentlyPlayed, setRecentlyPlayed] = useState<RecentlyPlayedTrackEntry[]>([]);
+  const [crossfadeDurationSec, setCrossfadeDurationState] = useState<CrossfadeDurationSec>(3);
+  const [sleepTimer, setSleepTimerState] = useState<SleepTimerState>(DEFAULT_SLEEP_TIMER_STATE);
+  const [currentTrackWaveform, setCurrentTrackWaveform] = useState<number[] | null>(null);
+  const [waveformLoading, setWaveformLoading] = useState<boolean>(false);
   const [isFullPlayerOpen, setIsFullPlayerOpen] = useState<boolean>(false);
   const [fullPlayerShowQueue, setFullPlayerShowQueue] = useState<boolean>(false);
 
   const activeSectionRef = useRef<SoundtrackSectionId>('home');
 
   const playerRef = useRef<AudioPlayer | null>(null);
+  const fadingOutPlayerRef = useRef<AudioPlayer | null>(null);
+  const crossfadeIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const autoCrossfadeTriggeredRef = useRef<string | null>(null);
+  const waveformCacheRef = useRef<Partial<Record<TrackId, { uri: string; bins: number[] }>>>({});
+  const lastRecordedPlayedRef = useRef<string | null>(null);
   const lockScreenAttachedPlayerRef = useRef<AudioPlayer | null>(null);
   const lockScreenRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerStatusSubRef = useRef<{ remove: () => void } | null>(null);
@@ -188,6 +226,10 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     backgroundPlaybackEnabled,
     importedTracks,
     trackSources,
+    favoriteTrackIds,
+    recentlyPlayed,
+    crossfadeDurationSec,
+    sleepTimer,
   });
   stateRef.current = {
     unlocked,
@@ -200,6 +242,10 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     backgroundPlaybackEnabled,
     importedTracks,
     trackSources,
+    favoriteTrackIds,
+    recentlyPlayed,
+    crossfadeDurationSec,
+    sleepTimer,
   };
 
   const persistCurrentState = useCallback(
@@ -218,6 +264,15 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         userExplicitlySelectedTrack:
           overrides?.userExplicitlySelectedTrack ?? userExplicitTrackRef.current,
         importedTracks: overrides?.importedTracks ?? stateRef.current.importedTracks,
+        favoriteTrackIds: overrides?.favoriteTrackIds ?? stateRef.current.favoriteTrackIds,
+        recentlyPlayed: overrides?.recentlyPlayed ?? stateRef.current.recentlyPlayed,
+        crossfadeDurationSec:
+          overrides?.crossfadeDurationSec ?? stateRef.current.crossfadeDurationSec,
+        sleepTimerMode: overrides?.sleepTimerMode ?? stateRef.current.sleepTimer.mode,
+        sleepTimerEndsAtMs:
+          overrides?.sleepTimerEndsAtMs !== undefined
+            ? overrides.sleepTimerEndsAtMs
+            : stateRef.current.sleepTimer.endsAtMs,
       };
       lastPersistedAtRef.current = Date.now();
       void savePersistedPlaybackState(snap);
@@ -391,8 +446,38 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     return player;
   }, []);
 
+  const clearCrossfadeTransition = useCallback(() => {
+    if (crossfadeIntervalRef.current !== null) {
+      clearInterval(crossfadeIntervalRef.current);
+      crossfadeIntervalRef.current = null;
+    }
+    const fading = fadingOutPlayerRef.current;
+    fadingOutPlayerRef.current = null;
+    if (fading) {
+      try {
+        fading.pause();
+      } catch {
+        // Ignore fade cleanup error
+      }
+      try {
+        fading.remove();
+      } catch {
+        // Ignore release error
+      }
+    }
+    if (playerRef.current && !stateRef.current.muted) {
+      try {
+        playerRef.current.volume = clampVolume(stateRef.current.volume);
+      } catch {
+        // Ignore volume reset error
+      }
+    }
+  }, []);
+
   const disposePlayer = useCallback(() => {
     clearLoadTimeout();
+    clearCrossfadeTransition();
+    autoCrossfadeTriggeredRef.current = null;
     if (lockScreenRetryTimerRef.current !== null) {
       clearTimeout(lockScreenRetryTimerRef.current);
       lockScreenRetryTimerRef.current = null;
@@ -488,6 +573,30 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       setShuffle(persisted.shuffle);
       stateRef.current.backgroundPlaybackEnabled = persisted.backgroundPlaybackEnabled;
       setBackgroundPlaybackEnabledState(persisted.backgroundPlaybackEnabled);
+      stateRef.current.favoriteTrackIds = persisted.favoriteTrackIds;
+      setFavoriteTrackIds(persisted.favoriteTrackIds);
+      stateRef.current.recentlyPlayed = persisted.recentlyPlayed;
+      setRecentlyPlayed(persisted.recentlyPlayed);
+      stateRef.current.crossfadeDurationSec = persisted.crossfadeDurationSec;
+      setCrossfadeDurationState(persisted.crossfadeDurationSec);
+
+      let hydratedTimer: SleepTimerState = DEFAULT_SLEEP_TIMER_STATE;
+      if (persisted.sleepTimerMode === 'end-of-track') {
+        hydratedTimer = { mode: 'end-of-track', durationMinutes: null, endsAtMs: null };
+      } else if (
+        persisted.sleepTimerMode === 'minutes' &&
+        persisted.sleepTimerEndsAtMs &&
+        persisted.sleepTimerEndsAtMs > Date.now()
+      ) {
+        hydratedTimer = {
+          mode: 'minutes',
+          durationMinutes: Math.max(1, Math.round((persisted.sleepTimerEndsAtMs - Date.now()) / 60000)),
+          endsAtMs: persisted.sleepTimerEndsAtMs,
+        };
+      }
+      stateRef.current.sleepTimer = hydratedTimer;
+      setSleepTimerState(hydratedTimer);
+
       userExplicitTrackRef.current = persisted.userExplicitlySelectedTrack;
 
       const initialTrackId = persisted.currentTrackId;
@@ -622,11 +731,66 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
 
       const targetDuration = resolved.durationSec ?? track.expectedDurationSec;
       lastDurationRef.current = targetDuration;
+      autoCrossfadeTriggeredRef.current = null;
+
+      const masterVolume = stateRef.current.muted ? 0 : clampVolume(stateRef.current.volume);
+      const shouldCrossfade =
+        autoplay &&
+        Platform.OS !== 'web' &&
+        !stateRef.current.muted &&
+        masterVolume > 0.05 &&
+        stateRef.current.crossfadeDurationSec > 0 &&
+        loadedTrackIdRef.current !== null &&
+        loadedTrackIdRef.current !== trackId &&
+        Boolean(playerRef.current?.playing) &&
+        stateRef.current.playbackStatus === 'playing';
+
+      let outgoingFadeStarted = false;
+      if (shouldCrossfade && playerRef.current) {
+        clearCrossfadeTransition();
+        const outgoingPlayer = playerRef.current;
+        playerStatusSubRef.current?.remove();
+        playerStatusSubRef.current = null;
+        playerRef.current = null;
+        lockScreenAttachedPlayerRef.current = null;
+        fadingOutPlayerRef.current = outgoingPlayer;
+        outgoingFadeStarted = true;
+      } else {
+        clearCrossfadeTransition();
+      }
 
       const player = ensurePlayer();
-      player.volume = stateRef.current.muted ? 0 : clampVolume(stateRef.current.volume);
+      player.volume = outgoingFadeStarted ? Math.max(0.02, masterVolume * 0.08) : masterVolume;
       player.muted = stateRef.current.muted;
       player.loop = stateRef.current.repeatMode === 'one';
+
+      if (outgoingFadeStarted && fadingOutPlayerRef.current) {
+        const crossfadeMs = stateRef.current.crossfadeDurationSec * 1000;
+        const outgoingPlayer = fadingOutPlayerRef.current;
+        const startedAt = Date.now();
+        crossfadeIntervalRef.current = setInterval(() => {
+          const elapsed = Date.now() - startedAt;
+          const progress = Math.min(1, elapsed / crossfadeMs);
+          const gains = computeEqualPowerCrossfadeGains(progress, masterVolume);
+          try {
+            if (fadingOutPlayerRef.current === outgoingPlayer) {
+              outgoingPlayer.volume = gains.outgoing;
+            }
+          } catch {
+            // Outgoing player may already be torn down
+          }
+          try {
+            if (playerRef.current === player && !stateRef.current.muted) {
+              player.volume = Math.max(0.02, gains.incoming);
+            }
+          } catch {
+            // Incoming player may have been replaced
+          }
+          if (progress >= 1) {
+            clearCrossfadeTransition();
+          }
+        }, 45);
+      }
 
       const alreadyLoadedSameSource =
         loadedTrackIdRef.current === trackId &&
@@ -791,6 +955,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       persistCurrentState({ currentTrackId: trackId, positionSec: initialSeek });
     },
     [
+      clearCrossfadeTransition,
       clearLoadTimeout,
       commitPlaybackStatus,
       commitTrackId,
@@ -861,6 +1026,56 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         ignoringEndedUntilResetRef.current = false;
         commitPlaybackStatus('playing');
         setErrorMessage(null);
+
+        // Record actual playback in Recently Played once per active track start
+        if (lastRecordedPlayedRef.current !== `${trackId}:${loadGenerationRef.current}`) {
+          lastRecordedPlayedRef.current = `${trackId}:${loadGenerationRef.current}`;
+          const nextRecent = recordRecentlyPlayedTrack(stateRef.current.recentlyPlayed, trackId);
+          if (nextRecent !== stateRef.current.recentlyPlayed) {
+            stateRef.current.recentlyPlayed = nextRecent;
+            setRecentlyPlayed(nextRecent);
+            persistCurrentState({ recentlyPlayed: nextRecent, positionSec: currentTime });
+          }
+        }
+
+        // Trigger seamless crossfade before track end when crossfade is active and multiple tracks repeat
+        const xfSec = stateRef.current.crossfadeDurationSec;
+        if (
+          Platform.OS !== 'web' &&
+          xfSec > 0 &&
+          !stateRef.current.muted &&
+          duration > xfSec + 5 &&
+          currentTime >= duration - xfSec &&
+          stateRef.current.repeatMode !== 'one' &&
+          stateRef.current.sleepTimer.mode !== 'end-of-track' &&
+          autoCrossfadeTriggeredRef.current !== `${trackId}:${loadGenerationRef.current}`
+        ) {
+          const playableTrackIds = new Set<TrackId>(
+            TRACK_ORDER.filter((id) => {
+              const src = stateRef.current.trackSources[id];
+              return !src || Boolean(src.uri);
+            }),
+          );
+          const { nextTrackId, shouldPlay } = resolveAdjacentTrackId({
+            currentTrackId: trackId,
+            queueIds: TRACK_ORDER,
+            playableTrackIds,
+            shuffle: stateRef.current.shuffle,
+            repeatMode: stateRef.current.repeatMode,
+            direction: 'next',
+            autoAdvance: true,
+          });
+          if (shouldPlay && nextTrackId !== trackId) {
+            autoCrossfadeTriggeredRef.current = `${trackId}:${loadGenerationRef.current}`;
+            void loadAndOptionallyPlayRef.current?.(nextTrackId, {
+              autoplay: true,
+              startPositionSec: 0,
+              explicitUserChoice: false,
+            });
+            return;
+          }
+        }
+
         if (
           stateRef.current.backgroundPlaybackEnabled &&
           lockScreenAttachedPlayerRef.current !== player &&
@@ -872,6 +1087,27 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         if (now - lastPersistedAtRef.current >= PERSIST_POSITION_INTERVAL_MS) {
           persistCurrentState({ positionSec: currentTime });
         }
+        return;
+      }
+
+      if (status.didJustFinish && stateRef.current.sleepTimer.mode === 'end-of-track') {
+        if (ignoringEndedUntilResetRef.current) return;
+        const finishToken = `${trackId}:${Math.round(duration)}`;
+        if (finishedGuardRef.current === finishToken) return;
+        finishedGuardRef.current = finishToken;
+        intentToPlayRef.current = false;
+        lastPositionRef.current = 0;
+        PlaybackProgressStore.update(0, duration, true);
+        void player.seekTo(0).catch(() => undefined);
+        stateRef.current.sleepTimer = DEFAULT_SLEEP_TIMER_STATE;
+        setSleepTimerState(DEFAULT_SLEEP_TIMER_STATE);
+        commitPlaybackStatus('paused');
+        setInterruptionNotice('Sleep timer paused music after completing this song.');
+        persistCurrentState({
+          positionSec: 0,
+          sleepTimerMode: 'off',
+          sleepTimerEndsAtMs: null,
+        });
         return;
       }
 
@@ -1173,6 +1409,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const pause = useCallback(
     (notice?: string) => {
       clearPendingBackgroundResume();
+      clearCrossfadeTransition();
       intentToPlayRef.current = false;
       pausedByCallRef.current = false;
       pausedByBackgroundPolicyRef.current = false;
@@ -1187,7 +1424,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       }
       persistCurrentState();
     },
-    [commitPlaybackStatus, persistCurrentState],
+    [clearCrossfadeTransition, commitPlaybackStatus, persistCurrentState],
   );
 
   const resume = useCallback(async () => {
@@ -1298,6 +1535,146 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     },
     [persistCurrentState],
   );
+
+  // Extract genuine track waveform bins on Android via MediaExtractor + MediaCodec and cache by URI
+  const activeTrackUri = trackSources[currentTrackId]?.uri ?? null;
+  useEffect(() => {
+    if (!unlocked || !activeTrackUri) {
+      setCurrentTrackWaveform(null);
+      setWaveformLoading(false);
+      return;
+    }
+
+    const cached = waveformCacheRef.current[currentTrackId];
+    if (cached && cached.uri === activeTrackUri) {
+      setCurrentTrackWaveform(cached.bins);
+      setWaveformLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setWaveformLoading(true);
+    void loadOrExtractTrackWaveform(currentTrackId, activeTrackUri, 48)
+      .then((bins) => {
+        if (cancelled) return;
+        if (bins && bins.length > 0) {
+          waveformCacheRef.current[currentTrackId] = { uri: activeTrackUri, bins };
+          setCurrentTrackWaveform(bins);
+        } else {
+          setCurrentTrackWaveform(null);
+        }
+        setWaveformLoading(false);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCurrentTrackWaveform(null);
+          setWaveformLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTrackUri, currentTrackId, unlocked]);
+
+  // Background-safe sleep timer tick with smooth volume fade before pause
+  useEffect(() => {
+    if (!unlocked || sleepTimer.mode !== 'minutes' || !sleepTimer.endsAtMs) {
+      return;
+    }
+    const interval = setInterval(() => {
+      const tick = evaluateSleepTimerTick(stateRef.current.sleepTimer, Date.now());
+      const player = playerRef.current;
+      const baseVol = stateRef.current.muted ? 0 : clampVolume(stateRef.current.volume);
+
+      if (tick.expired) {
+        clearInterval(interval);
+        stateRef.current.sleepTimer = DEFAULT_SLEEP_TIMER_STATE;
+        setSleepTimerState(DEFAULT_SLEEP_TIMER_STATE);
+        clearCrossfadeTransition();
+        intentToPlayRef.current = false;
+        try {
+          player?.pause();
+          if (player && !stateRef.current.muted) {
+            player.volume = baseVol;
+          }
+        } catch {
+          // Ignore pause error
+        }
+        commitPlaybackStatus('paused');
+        setInterruptionNotice('Sleep timer paused music gently.');
+        persistCurrentState({
+          sleepTimerMode: 'off',
+          sleepTimerEndsAtMs: null,
+        });
+        return;
+      }
+
+      if (tick.fadeActive && player && player.playing && !stateRef.current.muted && !crossfadeIntervalRef.current) {
+        try {
+          player.volume = clampVolume(baseVol * tick.volumeMultiplier);
+        } catch {
+          // Ignore fade error
+        }
+      }
+    }, 450);
+
+    return () => clearInterval(interval);
+  }, [clearCrossfadeTransition, commitPlaybackStatus, persistCurrentState, sleepTimer.endsAtMs, sleepTimer.mode, unlocked]);
+
+  const isFavoriteTrack = useCallback(
+    (trackId: TrackId) => favoriteTrackIds.includes(trackId),
+    [favoriteTrackIds],
+  );
+
+  const toggleFavoriteTrack = useCallback(
+    (trackId: TrackId) => {
+      const nextFavs = toggleFavoriteTrackInList(stateRef.current.favoriteTrackIds, trackId);
+      stateRef.current.favoriteTrackIds = nextFavs;
+      setFavoriteTrackIds(nextFavs);
+      persistCurrentState({ favoriteTrackIds: nextFavs });
+    },
+    [persistCurrentState],
+  );
+
+  const setCrossfadeDuration = useCallback(
+    (sec: CrossfadeDurationSec) => {
+      const normalized = normalizeCrossfadeDuration(sec);
+      stateRef.current.crossfadeDurationSec = normalized;
+      setCrossfadeDurationState(normalized);
+      persistCurrentState({ crossfadeDurationSec: normalized });
+    },
+    [persistCurrentState],
+  );
+
+  const cycleCrossfadeDuration = useCallback(() => {
+    const nextSec = nextCrossfadeDuration(stateRef.current.crossfadeDurationSec);
+    setCrossfadeDuration(nextSec);
+  }, [setCrossfadeDuration]);
+
+  const setSleepTimer = useCallback(
+    (preset: SleepTimerPresetId) => {
+      const nextTimer = createSleepTimerState(preset, Date.now());
+      stateRef.current.sleepTimer = nextTimer;
+      setSleepTimerState(nextTimer);
+      if (playerRef.current && !stateRef.current.muted) {
+        try {
+          playerRef.current.volume = clampVolume(stateRef.current.volume);
+        } catch {
+          // Ignore reset error
+        }
+      }
+      persistCurrentState({
+        sleepTimerMode: nextTimer.mode,
+        sleepTimerEndsAtMs: nextTimer.endsAtMs,
+      });
+    },
+    [persistCurrentState],
+  );
+
+  const cancelSleepTimer = useCallback(() => {
+    setSleepTimer('off');
+  }, [setSleepTimer]);
 
   const toggleMute = useCallback(() => {
     const nextMuted = !stateRef.current.muted;
@@ -1429,6 +1806,18 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       sandboxProtected,
       trackSources,
       importedTracks,
+      favoriteTrackIds,
+      recentlyPlayed,
+      crossfadeDurationSec,
+      sleepTimer,
+      currentTrackWaveform,
+      waveformLoading,
+      isFavoriteTrack,
+      toggleFavoriteTrack,
+      setCrossfadeDuration,
+      cycleCrossfadeDuration,
+      setSleepTimer,
+      cancelSleepTimer,
       selectTrack,
       playTrack,
       togglePlayPause,
@@ -1462,6 +1851,18 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       sandboxProtected,
       trackSources,
       importedTracks,
+      favoriteTrackIds,
+      recentlyPlayed,
+      crossfadeDurationSec,
+      sleepTimer,
+      currentTrackWaveform,
+      waveformLoading,
+      isFavoriteTrack,
+      toggleFavoriteTrack,
+      setCrossfadeDuration,
+      cycleCrossfadeDuration,
+      setSleepTimer,
+      cancelSleepTimer,
       selectTrack,
       playTrack,
       togglePlayPause,

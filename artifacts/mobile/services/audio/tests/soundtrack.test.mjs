@@ -38,6 +38,17 @@ import {
   registerForegroundAudioStopper,
   stopForegroundAudio,
 } from '../../../context/AudioCoordinator.ts';
+import {
+  computeEqualPowerCrossfadeGains,
+  createSleepTimerState,
+  evaluateSleepTimerTick,
+  formatSleepTimerRemaining,
+  MAX_RECENTLY_PLAYED_TRACKS,
+  nextCrossfadeDuration,
+  recordRecentlyPlayedTrack,
+  sampleWaveformEnergyAtProgress,
+  toggleFavoriteTrackInList,
+} from '../AudioPlaybackFeatures.ts';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const mobileRoot = path.resolve(testDir, '..', '..', '..');
@@ -409,4 +420,84 @@ test('background playback policy helper resolves clear UI copy and deterministic
     }),
     'persist-only',
   );
+});
+
+test('equal-power crossfade gains smoothly transition outgoing and incoming players', () => {
+  const start = computeEqualPowerCrossfadeGains(0, 0.8);
+  const mid = computeEqualPowerCrossfadeGains(0.5, 0.8);
+  const end = computeEqualPowerCrossfadeGains(1, 0.8);
+
+  assert.equal(start.outgoing, 0.8);
+  assert.equal(start.incoming, 0);
+  assert.ok(mid.outgoing > 0.5 && mid.outgoing < 0.65);
+  assert.ok(mid.incoming > 0.5 && mid.incoming < 0.65);
+  assert.equal(end.outgoing, 0);
+  assert.equal(end.incoming, 0.8);
+
+  assert.equal(nextCrossfadeDuration(0), 3);
+  assert.equal(nextCrossfadeDuration(3), 5);
+  assert.equal(nextCrossfadeDuration(5), 8);
+  assert.equal(nextCrossfadeDuration(8), 0);
+});
+
+test('sleep timer supports countdown, fade window, expiration, and end-of-track mode', () => {
+  const now = 1_000_000;
+  const timer = createSleepTimerState('15m', now);
+  assert.equal(timer.mode, 'minutes');
+  assert.equal(timer.endsAtMs, now + 15 * 60 * 1000);
+  assert.equal(formatSleepTimerRemaining(timer, now), '15:00');
+
+  const midTick = evaluateSleepTimerTick(timer, now + 5 * 60 * 1000);
+  assert.equal(midTick.active, true);
+  assert.equal(midTick.expired, false);
+  assert.equal(midTick.fadeActive, false);
+  assert.equal(midTick.volumeMultiplier, 1);
+
+  const fadeTick = evaluateSleepTimerTick(timer, timer.endsAtMs - 2000);
+  assert.equal(fadeTick.active, true);
+  assert.equal(fadeTick.fadeActive, true);
+  assert.ok(fadeTick.volumeMultiplier > 0 && fadeTick.volumeMultiplier < 1);
+
+  const expiredTick = evaluateSleepTimerTick(timer, timer.endsAtMs + 50);
+  assert.equal(expiredTick.active, false);
+  assert.equal(expiredTick.expired, true);
+  assert.equal(expiredTick.volumeMultiplier, 0);
+
+  const endTrackTimer = createSleepTimerState('end-of-track', now);
+  assert.equal(formatSleepTimerRemaining(endTrackTimer, now), 'End of song');
+  assert.equal(evaluateSleepTimerTick(endTrackTimer, now).active, true);
+});
+
+test('music favorites, recently played history, and waveform sampling stay consistent', () => {
+  let favorites = toggleFavoriteTrackInList([], 'heeriye');
+  assert.deepEqual(favorites, ['heeriye']);
+  favorites = toggleFavoriteTrackInList(favorites, 'sab-tere');
+  assert.deepEqual(favorites, ['sab-tere', 'heeriye']);
+  favorites = toggleFavoriteTrackInList(favorites, 'heeriye');
+  assert.deepEqual(favorites, ['sab-tere']);
+
+  let recent = [];
+  for (let i = 0; i < TRACK_ORDER.length; i += 1) {
+    recent = recordRecentlyPlayedTrack(recent, TRACK_ORDER[i], 10_000 + i * 10_000);
+  }
+  assert.equal(recent.length, MAX_RECENTLY_PLAYED_TRACKS);
+  recent = recordRecentlyPlayedTrack(recent, 'heeriye', 500_000);
+  assert.equal(recent[0].trackId, 'heeriye');
+  assert.equal(recent.filter((entry) => entry.trackId === 'heeriye').length, 1);
+
+  assert.equal(sampleWaveformEnergyAtProgress([0.2, 0.9, 0.4], 15, 30), 0.9);
+
+  const raw = serializePlaybackPersistenceState({
+    ...DEFAULT_PERSISTED_PLAYBACK_STATE,
+    favoriteTrackIds: ['heeriye', 'aakhri_saans_ho'],
+    recentlyPlayed: [{ trackId: 'heeriye', playedAt: 123456 }],
+    crossfadeDurationSec: 5,
+    sleepTimerMode: 'minutes',
+    sleepTimerEndsAtMs: 9_999_999,
+  });
+  const parsed = parsePlaybackPersistenceState(raw);
+  assert.deepEqual(parsed.favoriteTrackIds, ['heeriye', 'aakhri_saans_ho']);
+  assert.equal(parsed.crossfadeDurationSec, 5);
+  assert.equal(parsed.sleepTimerMode, 'minutes');
+  assert.equal(parsed.sleepTimerEndsAtMs, 9_999_999);
 });

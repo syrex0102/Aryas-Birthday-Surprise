@@ -20,6 +20,7 @@ import {
 } from './soundtrackCatalog';
 
 const STORAGE_KEY = '@arya_aaru_melody_state_v1';
+const WAVEFORM_CACHE_KEY = '@arya_aaru_waveforms_v1';
 const SANDBOX_DIR_NAME = 'aaru-melody-audio';
 
 export interface ResolvedTrackSource {
@@ -458,4 +459,57 @@ export async function savePersistedPlaybackState(state: PersistedPlaybackState):
   } catch {
     // Non-fatal persistence failure on restricted storage
   }
+}
+
+const memoryWaveformCache = new Map<TrackId, { uri: string; bins: number[] }>();
+let persistedWaveformMapPromise: Promise<Record<string, { uri: string; bins: number[] }>> | null = null;
+
+async function getPersistedWaveforms(): Promise<Record<string, { uri: string; bins: number[] }>> {
+  if (!persistedWaveformMapPromise) {
+    persistedWaveformMapPromise = AsyncStorage.getItem(WAVEFORM_CACHE_KEY)
+      .then((raw) => {
+        if (!raw) return {};
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+        return parsed as Record<string, { uri: string; bins: number[] }>;
+      })
+      .catch(() => ({}));
+  }
+  return persistedWaveformMapPromise;
+}
+
+export async function loadOrExtractTrackWaveform(
+  trackId: TrackId,
+  uri: string | null | undefined,
+  bins = 48,
+): Promise<number[] | null> {
+  if (!uri) return null;
+  const cachedMem = memoryWaveformCache.get(trackId);
+  if (cachedMem && cachedMem.uri === uri && cachedMem.bins.length > 0) {
+    return cachedMem.bins;
+  }
+
+  const persistedMap = await getPersistedWaveforms();
+  const cachedDisk = persistedMap[trackId];
+  if (
+    cachedDisk &&
+    cachedDisk.uri === uri &&
+    Array.isArray(cachedDisk.bins) &&
+    cachedDisk.bins.length >= 16
+  ) {
+    memoryWaveformCache.set(trackId, cachedDisk);
+    return cachedDisk.bins;
+  }
+
+  const nativeResult = await AaruAudioSystem.extractAudioWaveform(uri, bins);
+  if (!nativeResult || !nativeResult.supported || !Array.isArray(nativeResult.bins) || nativeResult.bins.length === 0) {
+    return null;
+  }
+
+  const entry = { uri, bins: nativeResult.bins };
+  memoryWaveformCache.set(trackId, entry);
+  const nextMap = { ...persistedMap, [trackId]: entry };
+  persistedWaveformMapPromise = Promise.resolve(nextMap);
+  void AsyncStorage.setItem(WAVEFORM_CACHE_KEY, JSON.stringify(nextMap)).catch(() => undefined);
+  return nativeResult.bins;
 }

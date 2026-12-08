@@ -3,6 +3,11 @@ import type {
   SoundtrackTrackMetadata,
   TrackId,
 } from './soundtrackCatalog';
+import type {
+  CrossfadeDurationSec,
+  RecentlyPlayedTrackEntry,
+  SleepTimerMode,
+} from './AudioPlaybackFeatures';
 
 const VALID_TRACK_IDS = new Set<TrackId>([
   'sab-tere',
@@ -124,6 +129,11 @@ export interface PersistedPlaybackState {
   backgroundPlaybackEnabled: boolean;
   userExplicitlySelectedTrack: boolean;
   importedTracks: Partial<Record<TrackId, ImportedTrackRecord>>;
+  favoriteTrackIds: TrackId[];
+  recentlyPlayed: RecentlyPlayedTrackEntry[];
+  crossfadeDurationSec: CrossfadeDurationSec;
+  sleepTimerMode: SleepTimerMode;
+  sleepTimerEndsAtMs: number | null;
 }
 
 export const DEFAULT_PERSISTED_PLAYBACK_STATE: PersistedPlaybackState = {
@@ -137,6 +147,11 @@ export const DEFAULT_PERSISTED_PLAYBACK_STATE: PersistedPlaybackState = {
   backgroundPlaybackEnabled: true,
   userExplicitlySelectedTrack: false,
   importedTracks: {},
+  favoriteTrackIds: [],
+  recentlyPlayed: [],
+  crossfadeDurationSec: 3,
+  sleepTimerMode: 'off',
+  sleepTimerEndsAtMs: null,
 };
 
 const VALID_REPEAT_MODES = new Set<RepeatMode>(['off', 'all', 'one']);
@@ -189,6 +204,51 @@ export function parsePlaybackPersistenceState(raw: string | null | undefined): P
       }
     }
 
+    const favoriteSet = new Set<TrackId>();
+    if (Array.isArray(parsed.favoriteTrackIds)) {
+      for (const item of parsed.favoriteTrackIds) {
+        if (isValidTrackId(item)) favoriteSet.add(item);
+      }
+    }
+
+    const recentSeen = new Set<TrackId>();
+    const recentlyPlayed: RecentlyPlayedTrackEntry[] = [];
+    if (Array.isArray(parsed.recentlyPlayed)) {
+      for (const entry of parsed.recentlyPlayed) {
+        if (!entry || typeof entry !== 'object') continue;
+        const rawEntry = entry as Record<string, unknown>;
+        if (
+          isValidTrackId(rawEntry.trackId) &&
+          typeof rawEntry.playedAt === 'number' &&
+          Number.isFinite(rawEntry.playedAt) &&
+          !recentSeen.has(rawEntry.trackId)
+        ) {
+          recentSeen.add(rawEntry.trackId);
+          recentlyPlayed.push({ trackId: rawEntry.trackId, playedAt: rawEntry.playedAt });
+          if (recentlyPlayed.length >= 10) break;
+        }
+      }
+    }
+
+    const crossfadeDurationSec: CrossfadeDurationSec =
+      parsed.crossfadeDurationSec === 0 ||
+      parsed.crossfadeDurationSec === 3 ||
+      parsed.crossfadeDurationSec === 5 ||
+      parsed.crossfadeDurationSec === 8
+        ? parsed.crossfadeDurationSec
+        : 3;
+    const rawSleepMode = parsed.sleepTimerMode;
+    const sleepTimerEndsAtMs =
+      typeof parsed.sleepTimerEndsAtMs === 'number' && Number.isFinite(parsed.sleepTimerEndsAtMs)
+        ? parsed.sleepTimerEndsAtMs
+        : null;
+    const sleepTimerMode: SleepTimerMode =
+      rawSleepMode === 'end-of-track'
+        ? 'end-of-track'
+        : rawSleepMode === 'minutes' && sleepTimerEndsAtMs && sleepTimerEndsAtMs > 0
+          ? 'minutes'
+          : 'off';
+
     return {
       version: 1,
       currentTrackId,
@@ -200,9 +260,19 @@ export function parsePlaybackPersistenceState(raw: string | null | undefined): P
       backgroundPlaybackEnabled,
       userExplicitlySelectedTrack,
       importedTracks,
+      favoriteTrackIds: Array.from(favoriteSet),
+      recentlyPlayed,
+      crossfadeDurationSec,
+      sleepTimerMode,
+      sleepTimerEndsAtMs: sleepTimerMode === 'minutes' ? sleepTimerEndsAtMs : null,
     };
   } catch {
-    return { ...DEFAULT_PERSISTED_PLAYBACK_STATE, importedTracks: {} };
+    return {
+      ...DEFAULT_PERSISTED_PLAYBACK_STATE,
+      importedTracks: {},
+      favoriteTrackIds: [],
+      recentlyPlayed: [],
+    };
   }
 }
 
