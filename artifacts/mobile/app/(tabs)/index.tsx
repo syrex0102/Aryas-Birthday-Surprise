@@ -33,6 +33,7 @@ import {
   type AppDisguiseId,
 } from '@/modules/app-disguise';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import { usePrivateSpace } from '@/context/PrivateSpaceContext';
 import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 
 const { width } = Dimensions.get('window');
@@ -54,7 +55,21 @@ function HomeScreenContent() {
   const { appForeground, effectMultiplier } = useAdaptivePerformance();
   const { activateHiddenAccess, unlocked, isPrimaryDevice, openDeviceManagement } = usePrivateAccess();
   const { loveLetters, shayariList, homeMessage } = usePrivateContent();
+  const {
+    chatMessages,
+    unreadChatCount,
+    connectionLabel,
+    privacyHideHomePreview,
+    diaryEntries,
+  } = usePrivateSpace();
   const { setActiveSection } = useMusicPlayer();
+
+  const latestVisibleChat = useMemo(() => {
+    for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
+      if (!chatMessages[i].deletedAt) return chatMessages[i];
+    }
+    return null;
+  }, [chatMessages]);
   const [cakeReady, setCakeReady] = useState(false);
   const [cakeTop, setCakeTop] = useState<number | null>(null);
   const [activeDisguiseId, setActiveDisguiseId] = useState<AppDisguiseId>('default');
@@ -288,6 +303,50 @@ function HomeScreenContent() {
             <Text style={styles.hintLabel}>Our Beautiful Gallery</Text>
           </GlassGradient>
         </TouchableOpacity>
+
+        {unlocked && (
+          <TouchableOpacity
+            activeOpacity={0.84}
+            style={styles.messengerHomeCard}
+            onPress={() => router.push('/messenger')}
+            accessibilityRole="button"
+            accessibilityLabel="Open end-to-end encrypted private messenger"
+          >
+            <GlassGradient
+              colors={['rgba(255, 20, 147, 0.22)', 'rgba(56, 12, 74, 0.82)']}
+              style={styles.messengerHomeInner}
+            >
+              <View style={styles.messengerHomeTopRow}>
+                <View style={styles.messengerHomeBadge}>
+                  <AppIcon name="lock" size={11} color="#5EEAD4" />
+                  <Text style={styles.messengerHomeBadgeText}>E2E ENCRYPTED · {connectionLabel.toUpperCase()}</Text>
+                </View>
+                {unreadChatCount > 0 && (
+                  <View style={styles.messengerUnreadPill}>
+                    <Text style={styles.messengerUnreadText}>{unreadChatCount} new</Text>
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.messengerHomeBodyRow}>
+                <View style={styles.messengerHomeIconWrap}>
+                  <AppIcon name="message-circle" size={20} color="#F5D28A" />
+                </View>
+                <View style={styles.messengerHomeTextCol}>
+                  <Text style={styles.messengerHomeTitle}>Private Messages</Text>
+                  <Text numberOfLines={1} style={styles.messengerHomeSub}>
+                    {privacyHideHomePreview
+                      ? 'Message preview hidden for privacy · Tap to read'
+                      : latestVisibleChat
+                        ? latestVisibleChat.text
+                        : `Encrypted chat & ${diaryEntries.length} shared diary ${diaryEntries.length === 1 ? 'page' : 'pages'}`}
+                  </Text>
+                </View>
+                <AppIcon name="chevron-right" size={18} color="#F5D28A" />
+              </View>
+            </GlassGradient>
+          </TouchableOpacity>
+        )}
 
         {/* Divider */}
         <View style={styles.divider}>
@@ -697,6 +756,80 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.2)',
+  },
+  messengerHomeCard: {
+    marginHorizontal: 20,
+    marginTop: 12,
+    borderRadius: 18,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.36)',
+  },
+  messengerHomeInner: {
+    padding: 15,
+    gap: 10,
+  },
+  messengerHomeTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  messengerHomeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(94, 234, 212, 0.12)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(94, 234, 212, 0.34)',
+  },
+  messengerHomeBadgeText: {
+    color: '#D5F6EE',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  messengerUnreadPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: '#FF1493',
+  },
+  messengerUnreadText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  messengerHomeBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  messengerHomeIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.38)',
+  },
+  messengerHomeTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  messengerHomeTitle: {
+    color: '#FFF6FA',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  messengerHomeSub: {
+    color: '#E4BED6',
+    fontSize: 12,
   },
   hintCardInner: {
     padding: 16,

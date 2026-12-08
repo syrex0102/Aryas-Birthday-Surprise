@@ -220,28 +220,28 @@ export default function TabLayout() {
           name="index"
           options={{
             title: 'Home',
-            tabBarIcon: ({ color }) => <AppIcon name="home" size={20} color={color} />,
+            tabBarIcon: ({ color }) => <AppIcon name="home" size={18.5} color={color} />,
           }}
         />
         <Tabs.Screen
           name="letters"
           options={{
             title: 'Letters',
-            tabBarIcon: ({ color }) => <AppIcon name="mail" size={20} color={color} />,
+            tabBarIcon: ({ color }) => <AppIcon name="mail" size={18.5} color={color} />,
           }}
         />
         <Tabs.Screen
           name="shayari"
           options={{
             title: 'Shayari',
-            tabBarIcon: ({ color }) => <AppIcon name="book-open" size={20} color={color} />,
+            tabBarIcon: ({ color }) => <AppIcon name="book-open" size={18.5} color={color} />,
           }}
         />
         <Tabs.Screen
           name="gallery"
           options={{
             title: 'Gallery',
-            tabBarIcon: ({ color }) => <AppIcon name="image" size={20} color={color} />,
+            tabBarIcon: ({ color }) => <AppIcon name="image" size={18.5} color={color} />,
           }}
         />
         <Tabs.Screen
@@ -249,7 +249,15 @@ export default function TabLayout() {
           options={{
             title: "Aaru's Melody",
             tabBarLabel: 'Melody',
-            tabBarIcon: ({ color }) => <AppIcon name="music" size={20} color={color} />,
+            tabBarIcon: ({ color }) => <AppIcon name="music" size={18.5} color={color} />,
+          }}
+        />
+        <Tabs.Screen
+          name="diary"
+          options={{
+            title: 'Our Shared Diary',
+            tabBarLabel: 'Diary',
+            tabBarIcon: ({ color }) => <AppIcon name="feather" size={18.5} color={color} />,
           }}
         />
         <Tabs.Screen
@@ -258,7 +266,7 @@ export default function TabLayout() {
             title: 'Bookmarks',
             tabBarLabel: 'Saved',
             tabBarIcon: ({ color, focused }) => (
-              <AppIcon name={focused ? 'bookmark-filled' : 'bookmark'} size={20} color={color} />
+              <AppIcon name={focused ? 'bookmark-filled' : 'bookmark'} size={18.5} color={color} />
             ),
           }}
         />
@@ -267,7 +275,7 @@ export default function TabLayout() {
           options={{
             title: 'Liked',
             tabBarIcon: ({ color, focused }) => (
-              <AppIcon name={focused ? 'heart-filled' : 'heart'} size={20} color={color} />
+              <AppIcon name={focused ? 'heart-filled' : 'heart'} size={18.5} color={color} />
             ),
           }}
         />

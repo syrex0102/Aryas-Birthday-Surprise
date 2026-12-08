@@ -17,6 +17,7 @@
     "test:adaptive": "node --experimental-strip-types --test modules/adaptive-performance/tests/*.test.mjs",
     "test:app-disguise": "node --experimental-strip-types --test modules/app-disguise/tests/*.test.mjs",
     "test:letters": "node --experimental-strip-types --test services/letters/tests/*.test.mjs",
+    "test:private-space": "node --experimental-strip-types --test services/sync/tests/*.test.mjs",
     "test:private-vault": "node --experimental-strip-types --test modules/private-vault/tests/*.test.mjs",
     "test:soundtrack": "node --experimental-strip-types --test services/audio/tests/*.test.mjs",
     "build:web": "expo export --platform web --output-dir dist"

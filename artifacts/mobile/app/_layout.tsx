@@ -6,6 +6,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { LikesProvider } from '@/context/LikesContext';
 import { BookmarksProvider } from '@/context/BookmarksContext';
 import { LettersExperienceProvider } from '@/context/LettersExperienceContext';
+import { PrivateSpaceProvider } from '@/context/PrivateSpaceContext';
 import { GalleryViewProvider } from '@/components/gallery/GalleryViewContext';
 import { AdaptivePerformanceProvider } from '@/modules/adaptive-performance';
 import { Stack } from 'expo-router';
@@ -25,6 +26,10 @@ function RootLayoutNav() {
       <StatusBar style="light" backgroundColor="#0D0018" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0D0018' } }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="messenger"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
       </Stack>
     </>
   );
@@ -54,13 +59,15 @@ export default function RootLayout() {
                 <LikesProvider>
                   <BookmarksProvider>
                     <LettersExperienceProvider>
-                      <VaultSyncProvider>
-                        <KeyboardProvider>
-                          <GalleryViewProvider>
-                            <RootLayoutNav />
-                          </GalleryViewProvider>
-                        </KeyboardProvider>
-                      </VaultSyncProvider>
+                      <PrivateSpaceProvider>
+                        <VaultSyncProvider>
+                          <KeyboardProvider>
+                            <GalleryViewProvider>
+                              <RootLayoutNav />
+                            </GalleryViewProvider>
+                          </KeyboardProvider>
+                        </VaultSyncProvider>
+                      </PrivateSpaceProvider>
                     </LettersExperienceProvider>
                   </BookmarksProvider>
                 </LikesProvider>

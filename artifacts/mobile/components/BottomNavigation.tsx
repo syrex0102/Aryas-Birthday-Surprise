@@ -331,7 +331,7 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
 const styles = StyleSheet.create({
   container: {
     backgroundColor: 'transparent',
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
     paddingTop: 8,
   },
   glass: {
@@ -390,9 +390,9 @@ const styles = StyleSheet.create({
   },
   label: {
     maxWidth: '100%',
-    fontSize: 9.2,
-    lineHeight: 12,
-    letterSpacing: -0.15,
+    fontSize: 8.6,
+    lineHeight: 11,
+    letterSpacing: -0.2,
     fontWeight: '600',
   },
   labelFocused: {
