@@ -143,6 +143,50 @@ function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: corsHeaders });
 }
 
+function requireDateString(value: unknown, name: string): string {
+  const dateStr = requireString(value, name, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    throw new RequestError(`${name} is invalid.`, 400);
+  }
+  const parsed = Date.parse(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(parsed)) {
+    throw new RequestError(`${name} is invalid.`, 400);
+  }
+  return dateStr;
+}
+
+function requireIsoTimestamp(value: unknown, name: string): string {
+  const iso = requireString(value, name, 64);
+  if (Number.isNaN(Date.parse(iso))) {
+    throw new RequestError(`${name} is invalid.`, 400);
+  }
+  return new Date(Date.parse(iso)).toISOString();
+}
+
+function requireBase64Ciphertext(value: unknown, name: string, maxBytes: number): string {
+  const ciphertext = requireString(value, name, maxBytes);
+  if (
+    ciphertext.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(ciphertext) ||
+    new TextEncoder().encode(ciphertext).length > maxBytes
+  ) {
+    throw new RequestError(`${name} is invalid.`, 400);
+  }
+  return ciphertext;
+}
+
+function requireUuidArray(value: unknown, name: string, maxItems = 100): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > maxItems) {
+    throw new RequestError(`${name} is invalid.`, 400);
+  }
+  const deduped = new Set<string>();
+  for (const item of value) {
+    deduped.add(requireUuid(item, name));
+  }
+  return Array.from(deduped);
+}
+
 function requireRecord(value: unknown, name: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new RequestError(`${name} is invalid.`, 400);
@@ -602,6 +646,362 @@ async function handleAction(
       });
       throwDatabaseError(error, 'Encrypted sync state could not be saved.');
       return { saved: true };
+    }
+
+    case 'profile-list': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      await authorizeDevice(admin, user, vaultId, deviceId);
+
+      const [{ data: devices, error: devicesError }, { data: profiles, error: profilesError }] =
+        await Promise.all([
+          admin
+            .from('private_vault_devices')
+            .select('device_id,role,fingerprint,created_at,authorized_at')
+            .eq('vault_id', vaultId)
+            .not('authorized_at', 'is', null)
+            .is('revoked_at', null)
+            .order('created_at', { ascending: true }),
+          admin
+            .from('private_pair_profiles')
+            .select('device_id,role,display_name_ciphertext,updated_at')
+            .eq('vault_id', vaultId),
+        ]);
+
+      if (devicesError) throwDatabaseError(devicesError, 'Pair devices could not be loaded.');
+      if (profilesError) throwDatabaseError(profilesError, 'Pair profiles could not be loaded.');
+      return {
+        devices: devices ?? [],
+        profiles: profiles ?? [],
+      };
+    }
+
+    case 'profile-update': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const displayNameCiphertext = requireBase64Ciphertext(
+        body.displayNameCiphertext,
+        'Encrypted author profile',
+        4096,
+      );
+      const device = await authorizeDevice(admin, user, vaultId, deviceId);
+      const updatedAt = new Date().toISOString();
+      const { error } = await admin.from('private_pair_profiles').upsert({
+        vault_id: vaultId,
+        device_id: deviceId,
+        role: device.role,
+        display_name_ciphertext: displayNameCiphertext,
+        updated_at: updatedAt,
+      });
+      throwDatabaseError(error, 'Author profile could not be saved.');
+      return { saved: true, updatedAt };
+    }
+
+    case 'diary-list': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      await authorizeDevice(admin, user, vaultId, deviceId);
+
+      let query = admin
+        .from('private_diary_entries')
+        .select('id,author_device_id,author_role,entry_date,ciphertext,version,deleted_at,created_at,updated_at')
+        .eq('vault_id', vaultId)
+        .order('updated_at', { ascending: true })
+        .order('id', { ascending: true })
+        .limit(500);
+
+      if (typeof body.sinceUpdatedAt === 'string' && body.sinceUpdatedAt.trim().length > 0) {
+        query = query.gte('updated_at', requireIsoTimestamp(body.sinceUpdatedAt, 'Sync cursor'));
+      }
+
+      const { data, error } = await query;
+      if (error) throwDatabaseError(error, 'Paired diary entries could not be loaded.');
+      return {
+        entries: data ?? [],
+        serverTime: new Date().toISOString(),
+      };
+    }
+
+    case 'diary-upsert': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const entryId = requireUuid(body.entryId, 'Diary entry ID');
+      const entryDate = requireDateString(body.entryDate, 'Diary entry date');
+      const ciphertext = requireBase64Ciphertext(body.ciphertext, 'Encrypted diary entry', 131072);
+      const rawExpectedVersion = body.expectedVersion;
+      const expectedVersion =
+        typeof rawExpectedVersion === 'number' &&
+        Number.isSafeInteger(rawExpectedVersion) &&
+        rawExpectedVersion >= 0
+          ? rawExpectedVersion
+          : 0;
+
+      const device = await authorizeDevice(admin, user, vaultId, deviceId);
+      const { data: existing, error: lookupError } = await admin
+        .from('private_diary_entries')
+        .select('id,author_device_id,author_role,entry_date,ciphertext,version,deleted_at,created_at,updated_at')
+        .eq('vault_id', vaultId)
+        .eq('id', entryId)
+        .maybeSingle();
+
+      if (lookupError) throwDatabaseError(lookupError, 'Diary entry lookup failed.');
+
+      if (!existing) {
+        const nowIso = new Date().toISOString();
+        const { data: inserted, error: insertError } = await admin
+          .from('private_diary_entries')
+          .insert({
+            id: entryId,
+            vault_id: vaultId,
+            author_device_id: deviceId,
+            author_role: device.role,
+            entry_date: entryDate,
+            ciphertext,
+            version: 1,
+            created_at: nowIso,
+            updated_at: nowIso,
+          })
+          .select('id,author_device_id,author_role,entry_date,ciphertext,version,deleted_at,created_at,updated_at')
+          .single();
+
+        if (insertError) throwDatabaseError(insertError, 'Diary entry could not be created.');
+        return { conflict: false, entry: inserted };
+      }
+
+      if (expectedVersion !== Number(existing.version)) {
+        return { conflict: true, serverEntry: existing };
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: updated, error: updateError } = await admin
+        .from('private_diary_entries')
+        .update({
+          entry_date: entryDate,
+          ciphertext,
+          deleted_at: null,
+          version: Number(existing.version) + 1,
+          updated_at: nowIso,
+        })
+        .eq('vault_id', vaultId)
+        .eq('id', entryId)
+        .eq('version', existing.version)
+        .select('id,author_device_id,author_role,entry_date,ciphertext,version,deleted_at,created_at,updated_at')
+        .maybeSingle();
+
+      if (updateError) throwDatabaseError(updateError, 'Diary entry could not be updated.');
+      if (!updated) {
+        const { data: latest } = await admin
+          .from('private_diary_entries')
+          .select('id,author_device_id,author_role,entry_date,ciphertext,version,deleted_at,created_at,updated_at')
+          .eq('vault_id', vaultId)
+          .eq('id', entryId)
+          .maybeSingle();
+        return { conflict: true, serverEntry: latest ?? existing };
+      }
+      return { conflict: false, entry: updated };
+    }
+
+    case 'diary-delete': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const entryId = requireUuid(body.entryId, 'Diary entry ID');
+      const rawExpectedVersion = body.expectedVersion;
+      const expectedVersion =
+        typeof rawExpectedVersion === 'number' &&
+        Number.isSafeInteger(rawExpectedVersion) &&
+        rawExpectedVersion >= 1
+          ? rawExpectedVersion
+          : null;
+
+      await authorizeDevice(admin, user, vaultId, deviceId);
+      const { data: existing, error: lookupError } = await admin
+        .from('private_diary_entries')
+        .select('id,author_device_id,author_role,entry_date,ciphertext,version,deleted_at,created_at,updated_at')
+        .eq('vault_id', vaultId)
+        .eq('id', entryId)
+        .maybeSingle();
+
+      if (lookupError) throwDatabaseError(lookupError, 'Diary entry lookup failed.');
+      if (!existing) return { deleted: true, missing: true };
+      if (expectedVersion !== null && Number(existing.version) !== expectedVersion) {
+        return { deleted: false, conflict: true, serverEntry: existing };
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: tombstoned, error: deleteError } = await admin
+        .from('private_diary_entries')
+        .update({
+          deleted_at: nowIso,
+          version: Number(existing.version) + 1,
+          updated_at: nowIso,
+        })
+        .eq('vault_id', vaultId)
+        .eq('id', entryId)
+        .eq('version', existing.version)
+        .select('id,author_device_id,author_role,entry_date,ciphertext,version,deleted_at,created_at,updated_at')
+        .maybeSingle();
+
+      if (deleteError) throwDatabaseError(deleteError, 'Diary entry could not be deleted.');
+      if (!tombstoned) {
+        return { deleted: false, conflict: true, serverEntry: existing };
+      }
+      return { deleted: true, entry: tombstoned };
+    }
+
+    case 'chat-list': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      await authorizeDevice(admin, user, vaultId, deviceId);
+
+      const rawLimit = body.limit;
+      const limit =
+        typeof rawLimit === 'number' && Number.isSafeInteger(rawLimit)
+          ? Math.min(100, Math.max(1, rawLimit))
+          : 50;
+
+      if (typeof body.updatedSince === 'string' && body.updatedSince.trim().length > 0) {
+        const sinceIso = requireIsoTimestamp(body.updatedSince, 'Chat sync cursor');
+        const { data, error } = await admin
+          .from('private_chat_messages')
+          .select('id,seq,sender_device_id,sender_role,client_created_at,ciphertext,delivered_to,read_by,deleted_at,created_at,updated_at')
+          .eq('vault_id', vaultId)
+          .gte('updated_at', sinceIso)
+          .order('seq', { ascending: true })
+          .limit(limit);
+        if (error) throwDatabaseError(error, 'Messages could not be synchronized.');
+        return { messages: data ?? [], hasMoreOlder: false, serverTime: new Date().toISOString() };
+      }
+
+      if (typeof body.afterSeq === 'number' && Number.isSafeInteger(body.afterSeq) && body.afterSeq >= 0) {
+        const { data, error } = await admin
+          .from('private_chat_messages')
+          .select('id,seq,sender_device_id,sender_role,client_created_at,ciphertext,delivered_to,read_by,deleted_at,created_at,updated_at')
+          .eq('vault_id', vaultId)
+          .gt('seq', body.afterSeq)
+          .order('seq', { ascending: true })
+          .limit(limit);
+        if (error) throwDatabaseError(error, 'New messages could not be loaded.');
+        return { messages: data ?? [], hasMoreOlder: false, serverTime: new Date().toISOString() };
+      }
+
+      let query = admin
+        .from('private_chat_messages')
+        .select('id,seq,sender_device_id,sender_role,client_created_at,ciphertext,delivered_to,read_by,deleted_at,created_at,updated_at')
+        .eq('vault_id', vaultId)
+        .order('seq', { ascending: false })
+        .limit(limit + 1);
+
+      if (typeof body.beforeSeq === 'number' && Number.isSafeInteger(body.beforeSeq) && body.beforeSeq > 0) {
+        query = query.lt('seq', body.beforeSeq);
+      }
+
+      const { data, error } = await query;
+      if (error) throwDatabaseError(error, 'Messages could not be loaded.');
+      const rows = data ?? [];
+      const hasMoreOlder = rows.length > limit;
+      const trimmed = hasMoreOlder ? rows.slice(0, limit) : rows;
+      trimmed.reverse();
+      return {
+        messages: trimmed,
+        hasMoreOlder,
+        serverTime: new Date().toISOString(),
+      };
+    }
+
+    case 'chat-send': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const messageId = requireUuid(body.messageId, 'Message ID');
+      const clientCreatedAt = requireIsoTimestamp(body.clientCreatedAt, 'Message timestamp');
+      const ciphertext = requireBase64Ciphertext(body.ciphertext, 'Encrypted message', 65536);
+
+      const device = await authorizeDevice(admin, user, vaultId, deviceId);
+
+      // Idempotent duplicate check prevents duplicate bubbles on retries or spotty mobile networks
+      const { data: existing, error: existingError } = await admin
+        .from('private_chat_messages')
+        .select('id,seq,sender_device_id,sender_role,client_created_at,ciphertext,delivered_to,read_by,deleted_at,created_at,updated_at')
+        .eq('vault_id', vaultId)
+        .eq('id', messageId)
+        .maybeSingle();
+
+      if (existingError) throwDatabaseError(existingError, 'Message delivery check failed.');
+      if (existing) {
+        return { duplicate: true, message: existing };
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: inserted, error: insertError } = await admin
+        .from('private_chat_messages')
+        .insert({
+          id: messageId,
+          vault_id: vaultId,
+          sender_device_id: deviceId,
+          sender_role: device.role,
+          client_created_at: clientCreatedAt,
+          ciphertext,
+          created_at: nowIso,
+          updated_at: nowIso,
+        })
+        .select('id,seq,sender_device_id,sender_role,client_created_at,ciphertext,delivered_to,read_by,deleted_at,created_at,updated_at')
+        .single();
+
+      if (insertError) throwDatabaseError(insertError, 'Encrypted message could not be sent.');
+      return { duplicate: false, message: inserted };
+    }
+
+    case 'chat-ack': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const deliveredIds = requireUuidArray(body.deliveredIds, 'Delivered message IDs', 100);
+      const readIds = requireUuidArray(body.readIds, 'Read message IDs', 100);
+
+      await authorizeDevice(admin, user, vaultId, deviceId);
+      if (deliveredIds.length === 0 && readIds.length === 0) {
+        return { updated: 0 };
+      }
+      const { data: updatedCount, error } = await admin.rpc('private_vault_ack_chat_messages', {
+        p_vault_id: vaultId,
+        p_device_id: deviceId,
+        p_delivered_ids: deliveredIds,
+        p_read_ids: readIds,
+      });
+      throwDatabaseError(error, 'Message receipts could not be updated.');
+      return { updated: Number(updatedCount ?? 0) };
+    }
+
+    case 'chat-delete': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const messageId = requireUuid(body.messageId, 'Message ID');
+
+      await authorizeDevice(admin, user, vaultId, deviceId);
+      const { data: existing, error: lookupError } = await admin
+        .from('private_chat_messages')
+        .select('id,sender_device_id')
+        .eq('vault_id', vaultId)
+        .eq('id', messageId)
+        .maybeSingle();
+
+      if (lookupError) throwDatabaseError(lookupError, 'Message lookup failed.');
+      if (!existing) return { deleted: true };
+      if (existing.sender_device_id !== deviceId) {
+        throw new RequestError('Only the sender device can unsend this message.', 403);
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: updated, error: updateError } = await admin
+        .from('private_chat_messages')
+        .update({
+          deleted_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('vault_id', vaultId)
+        .eq('id', messageId)
+        .select('id,seq,sender_device_id,sender_role,client_created_at,ciphertext,delivered_to,read_by,deleted_at,created_at,updated_at')
+        .single();
+      if (updateError) throwDatabaseError(updateError, 'Message could not be removed.');
+      return { deleted: true, message: updated };
     }
 
     default:
