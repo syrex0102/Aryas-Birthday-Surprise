@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { GlassView } from '@/components/Glass';
-import type { GalleryItem } from '@/data/gallery';
+import type { GalleryItem } from '@/modules/private-vault/types';
 import { HeartButton, Photo, SERIF, selectionFeedback } from './shared';
 
 type PhotoTileProps = {
@@ -13,6 +13,8 @@ type PhotoTileProps = {
   radius?: number;
   compact?: boolean;
   containPortraits?: boolean;
+  priority?: 'low' | 'normal' | 'high';
+  transition?: number;
   onOpen: () => void;
   onToggleLike: () => void;
 };
@@ -26,6 +28,8 @@ const PhotoTile = React.memo(function PhotoTile({
   radius = 24,
   compact = false,
   containPortraits = false,
+  priority = 'normal',
+  transition,
   onOpen,
   onToggleLike,
 }: PhotoTileProps) {
@@ -40,7 +44,7 @@ const PhotoTile = React.memo(function PhotoTile({
         accessibilityRole="button"
         accessibilityLabel={`Open ${item.title}`}
       >
-        <Photo item={item} containPortraits={containPortraits} />
+        <Photo item={item} containPortraits={containPortraits} priority={priority} transition={transition} />
         <LinearGradient
           pointerEvents="none"
           colors={['rgba(10,2,20,0)', 'rgba(10,2,20,0)', 'rgba(10,2,20,0.55)']}

@@ -1,5 +1,8 @@
-import TabScene from '@/components/TabScene';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import TabScene, { useScreenFocused } from '@/components/TabScene';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import LetterReaderModal from '@/components/LetterReaderModal';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, Modal, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -9,8 +12,9 @@ import { useBookmarks, BookmarkKind } from '@/context/BookmarksContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
-import { loveLetters, LoveLetter } from '@/data/loveLetters';
-import { shayariList, Shayari } from '@/data/shayari';
+import type { LoveLetter, Shayari } from '@/modules/private-vault/types';
+import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 
 const CATEGORY_COLORS: Record<string, [string, string]> = {
   Mohabbat: ['rgba(255,20,147,0.25)', 'rgba(255,20,147,0.08)'], Ishq: ['rgba(220,20,60,0.25)', 'rgba(220,20,60,0.08)'],
@@ -71,9 +75,18 @@ function ReaderModal({ saved, onClose }: { saved: SavedItem; onClose: () => void
 
 function BookmarksScreenContent() {
   const insets = useSafeAreaInsets();
+  const isFocused = useScreenFocused();
+  const { setActiveSection } = useMusicPlayer();
   const { bookmarkedIds } = useBookmarks();
+  const { loveLetters, shayariList } = usePrivateContent();
   const [filter, setFilter] = useState<'all' | BookmarkKind>('all');
   const [active, setActive] = useState<SavedItem | null>(null);
+
+  useEffect(() => {
+    if (isFocused) {
+      setActiveSection('bookmarks');
+    }
+  }, [isFocused, setActiveSection]);
   const [contentHeight, setContentHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const scrollRef = useRef<ScrollView | null>(null);
@@ -82,14 +95,14 @@ function BookmarksScreenContent() {
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y), []);
   const handleLayout = useCallback((event: LayoutChangeEvent) => setViewportHeight(event.nativeEvent.layout.height), []);
 
-  const letters = useMemo(
-    () => loveLetters.filter((letter) => bookmarkedIds.letter.includes(letter.id)),
-    [bookmarkedIds.letter],
-  );
-  const shayaris = useMemo(
-    () => shayariList.filter((item) => bookmarkedIds.shayari.includes(item.id)),
-    [bookmarkedIds.shayari],
-  );
+  const letters = useMemo(() => {
+    const idSet = new Set(bookmarkedIds.letter);
+    return loveLetters.filter((letter) => idSet.has(letter.id));
+  }, [bookmarkedIds.letter, loveLetters]);
+  const shayaris = useMemo(() => {
+    const idSet = new Set(bookmarkedIds.shayari);
+    return shayariList.filter((item) => idSet.has(item.id));
+  }, [bookmarkedIds.shayari, shayariList]);
   const total = letters.length + shayaris.length;
   const showLetters = filter !== 'shayari';
   const showShayari = filter !== 'letter';
@@ -99,6 +112,7 @@ function BookmarksScreenContent() {
       <ScrollView
         ref={scrollRef}
         style={styles.scrollView}
+        removeClippedSubviews={Platform.OS === 'android'}
         onLayout={handleLayout}
         onContentSizeChange={(_, height) => setContentHeight(height)}
         onScroll={handleScroll}
@@ -113,6 +127,10 @@ function BookmarksScreenContent() {
             <View style={styles.count}><Text style={styles.countText}>{total}</Text></View>
           </View>
           <Text style={styles.subtitle}>Letters and shayari you&apos;ve saved to revisit.</Text>
+        </View>
+
+        <View style={styles.soundtrackWrap}>
+          <SectionSoundtrackBar section="bookmarks" />
         </View>
 
         <View style={styles.filters}>
@@ -170,7 +188,8 @@ function BookmarksScreenContent() {
         )}
       </ScrollView>
       {!active && <DraggableScrollBar ref={scrollbarRef} contentHeight={contentHeight} viewportHeight={viewportHeight} onScrollTo={scrollToOffset} accessibilityLabel="Scroll through bookmarks" style={styles.scrollbar} />}
-      {active && <ReaderModal saved={active} onClose={() => setActive(null)} />}
+      {active?.kind === 'letter' && <LetterReaderModal letter={active.item} onClose={() => setActive(null)} />}
+      {active?.kind === 'shayari' && <ReaderModal saved={active} onClose={() => setActive(null)} />}
     </View>
   );
 }
@@ -181,6 +200,7 @@ const styles = StyleSheet.create({
   titleIcon: { width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(255,20,147,0.16)', alignItems: 'center', justifyContent: 'center' },
   title: { color: '#FFD700', fontSize: 24, fontWeight: '800', letterSpacing: 1 }, count: { minWidth: 28, height: 24, paddingHorizontal: 7, borderRadius: 12, backgroundColor: '#FF1493', alignItems: 'center', justifyContent: 'center' },
   countText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' }, subtitle: { color: '#CC88AA', fontSize: 13, marginTop: 4, textAlign: 'center' },
+  soundtrackWrap: { marginBottom: 16 },
   filters: { flexDirection: 'row', gap: 8, marginBottom: 18 }, filter: { flex: 1, minHeight: 40, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,105,180,0.22)', backgroundColor: 'rgba(255,20,147,0.07)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   filterActive: { backgroundColor: 'rgba(255,20,147,0.2)', borderColor: '#FF1493' }, filterLabel: { color: '#CC88AA', fontSize: 12, fontWeight: '700' }, filterLabelActive: { color: '#FFE8F0' },
   filterCount: { minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' }, filterCountActive: { backgroundColor: '#FF1493' },
@@ -203,7 +223,9 @@ const styles = StyleSheet.create({
 export default function BookmarksScreen() {
   return (
     <TabScene>
-      <BookmarksScreenContent />
+      <PrivateContentGate>
+        <BookmarksScreenContent />
+      </PrivateContentGate>
     </TabScene>
   );
 }

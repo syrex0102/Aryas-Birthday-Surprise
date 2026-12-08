@@ -1,8 +1,9 @@
-import TabScene from '@/components/TabScene';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import TabScene, { useScreenFocused } from '@/components/TabScene';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
-  Image,
   LayoutChangeEvent,
   Modal,
   NativeScrollEvent,
@@ -23,11 +24,12 @@ import { useLikes } from '@/context/LikesContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
-import { loveLetters, LoveLetter } from '@/data/loveLetters';
-import { shayariList, Shayari } from '@/data/shayari';
-import { galleryItems } from '@/data/gallery';
-import EnvelopeOpening from '@/components/EnvelopeOpening';
+import type { GalleryItem, LoveLetter, Shayari } from '@/modules/private-vault/types';
+import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
+import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
+import LetterReaderModal from '@/components/LetterReaderModal';
 import Viewer from '@/components/gallery/Viewer';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
@@ -47,76 +49,13 @@ const CATEGORY_COLORS: Record<string, [string, string]> = {
   default: ['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.05)'],
 };
 
-// ── Letter modal ────────────────────────────────────────────────────────────
-function LetterModal({ letter, onClose }: { letter: LoveLetter; onClose: () => void }) {
-  const insets = useSafeAreaInsets();
-  const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
-
-  return (
-    <Modal visible animationType="fade" transparent onRequestClose={onClose}>
-      {phase === 'opening' ? (
-        <View style={styles.animOverlay}>
-          <EnvelopeOpening
-            title={letter.title}
-            letterNum={letter.id}
-            onDone={() => {
-              if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setPhase('reading');
-            }}
-          />
-        </View>
-      ) : (
-        <View style={styles.modalOverlay}>
-          <LinearGradient
-            colors={['#1A0030', '#0D0018']}
-            style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
-          >
-            <View style={styles.modalHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.modalNum}>Letter #{letter.id}</Text>
-                <Text style={styles.modalTitle}>{letter.title}</Text>
-              </View>
-              <BookmarkButton
-                kind="letter"
-                id={letter.id}
-                title={letter.title}
-                iconSize={17}
-                buttonStyle={styles.bookmarkButton}
-              />
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <AppIcon name="x" size={22} color="#FF1493" />
-              </TouchableOpacity>
-            </View>
-            <ScrollView
-              style={styles.modalScroll}
-              showsVerticalScrollIndicator
-              indicatorStyle="white"
-              persistentScrollbar
-            >
-              <View style={styles.modalIllustration}>
-                <AppIcon name="mail" size={28} color="#F4A8C3" />
-              </View>
-              {letter.content.split('\n').map((line, i) => (
-                <Text key={i} style={line.trim() === '' ? { height: 10 } : styles.modalContent}>{line}</Text>
-              ))}
-              <View style={{ alignItems: 'center', paddingVertical: 24 }}>
-                <Text style={{ color: '#FF69B4', fontSize: 16, fontWeight: '600' }}>🌹 With all my love 🌹</Text>
-              </View>
-            </ScrollView>
-          </LinearGradient>
-        </View>
-      )}
-    </Modal>
-  );
-}
-
 // ── Shayari modal ────────────────────────────────────────────────────────────
 function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
 
   return (
-    <Modal visible animationType="fade" transparent onRequestClose={onClose}>
+    <Modal visible animationType="fade" transparent statusBarTranslucent onRequestClose={onClose}>
       <View style={styles.shayariOverlay}>
         <LinearGradient
           colors={['#1A0030', '#0D0018']}
@@ -170,10 +109,19 @@ type LikedFilter = 'all' | 'letters' | 'shayaris' | 'photos';
 
 function LikedScreenContent() {
   const insets = useSafeAreaInsets();
+  const isFocused = useScreenFocused();
+  const { setActiveSection } = useMusicPlayer();
   const { likedIds, toggleLike } = useLikes();
+  const { loveLetters, shayariList, galleryItems } = usePrivateContent();
   const [active, setActive] = useState<ActiveModal>(null);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [filter, setFilter] = useState<LikedFilter>('all');
+
+  useEffect(() => {
+    if (isFocused) {
+      setActiveSection('liked');
+    }
+  }, [isFocused, setActiveSection]);
   const [scrollContentHeight, setScrollContentHeight] = useState(0);
   const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
   const scrollRef = useRef<ScrollView | null>(null);
@@ -191,18 +139,18 @@ function LikedScreenContent() {
     setScrollContentHeight(height);
   }, []);
 
-  const likedLetters = useMemo(
-    () => loveLetters.filter((l) => likedIds.letter.includes(l.id)),
-    [likedIds.letter],
-  );
-  const likedShayaris = useMemo(
-    () => shayariList.filter((s) => likedIds.shayari.includes(s.id)),
-    [likedIds.shayari],
-  );
-  const likedPhotos = useMemo(
-    () => galleryItems.filter((photo) => likedIds.photo.includes(photo.id)),
-    [likedIds.photo],
-  );
+  const likedLetters = useMemo(() => {
+    const idSet = new Set(likedIds.letter);
+    return loveLetters.filter((l) => idSet.has(l.id));
+  }, [likedIds.letter, loveLetters]);
+  const likedShayaris = useMemo(() => {
+    const idSet = new Set(likedIds.shayari);
+    return shayariList.filter((s) => idSet.has(s.id));
+  }, [likedIds.shayari, shayariList]);
+  const likedPhotos = useMemo(() => {
+    const idSet = new Set(likedIds.photo);
+    return galleryItems.filter((photo) => idSet.has(photo.id));
+  }, [galleryItems, likedIds.photo]);
   const totalCount = likedLetters.length + likedShayaris.length + likedPhotos.length;
   const showLetters = filter === 'all' || filter === 'letters';
   const showShayaris = filter === 'all' || filter === 'shayaris';
@@ -213,8 +161,10 @@ function LikedScreenContent() {
     (showPhotos ? likedPhotos.length : 0);
 
   const open = (m: ActiveModal) => {
-    if (Platform.OS !== 'web') Haptics.selectionAsync();
-    setActive(m);
+    if (Platform.OS !== 'web') {
+      void Haptics.selectionAsync().catch(() => undefined);
+    }
+    setActive((prev) => (prev ? prev : m));
   };
 
   return (
@@ -222,6 +172,7 @@ function LikedScreenContent() {
       <ScrollView
         ref={scrollRef}
         style={styles.scrollView}
+        removeClippedSubviews={Platform.OS === 'android'}
         onLayout={handleScrollLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleScroll}
@@ -249,6 +200,10 @@ function LikedScreenContent() {
           <Text style={styles.headerSub}>
             {totalCount === 0 ? 'Keep your favorite letters, shayari, and photos close.' : `${totalCount} favorite${totalCount !== 1 ? 's' : ''} liked`}
           </Text>
+        </View>
+
+        <View style={styles.soundtrackWrap}>
+          <SectionSoundtrackBar section="liked" />
         </View>
 
         <View style={styles.filterRow}>
@@ -332,14 +287,24 @@ function LikedScreenContent() {
           <>
             <Text style={[styles.sectionTitle, { marginTop: likedLetters.length + likedShayaris.length > 0 ? 20 : 0 }]}>Photos</Text>
             <View style={styles.grid}>
-              {likedPhotos.map(photo => (
+              {likedPhotos.map((photo, index) => (
                 <TouchableOpacity
                   key={photo.id}
                   style={styles.photoCard}
                   activeOpacity={0.88}
-                  onPress={() => setViewerIndex(likedPhotos.findIndex(p => p.id === photo.id))}
+                  onPress={() => setViewerIndex(index)}
                 >
-                  <Image source={photo.source} style={styles.photoImage} resizeMode="cover" accessibilityLabel={photo.title} />
+                  <PrivateVaultImage
+                    assetId={photo.assetId}
+                    style={styles.photoImage}
+                    contentFit="cover"
+                    contentPosition={photo.focus ? { top: photo.focus, left: '50%' } : 'top'}
+                    allowDownscaling
+                    decodeFormat={Platform.OS === 'android' && photo.category !== 'Keepsakes' ? 'rgb' : 'argb'}
+                    priority={index < 4 ? 'normal' : 'low'}
+                    recyclingKey={String(photo.id)}
+                    accessibilityLabel={photo.title}
+                  />
                   <View style={styles.photoFooter}>
                     <Text style={styles.photoTitle} numberOfLines={1}>{photo.title}</Text>
                     <TouchableOpacity
@@ -416,7 +381,7 @@ function LikedScreenContent() {
       )}
 
       {active?.kind === 'letter' && (
-        <LetterModal letter={active.item} onClose={() => setActive(null)} />
+        <LetterReaderModal letter={active.item} onClose={() => setActive(null)} />
       )}
       {active?.kind === 'shayari' && (
         <ShayariModal item={active.item} onClose={() => setActive(null)} />
@@ -461,6 +426,7 @@ const styles = StyleSheet.create({
   },
   countBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   headerSub: { color: '#CC88AA', fontSize: 13, marginTop: 4, textAlign: 'center' },
+  soundtrackWrap: { marginBottom: 16 },
   filterRow: {
     flexDirection: 'row',
     gap: 8,
@@ -580,21 +546,6 @@ const styles = StyleSheet.create({
   catBadge: { backgroundColor: 'rgba(255,215,0,0.15)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,215,0,0.3)' },
   catText: { color: '#FFD700', fontSize: 11, fontWeight: '600' },
   // Modals
-  animOverlay: { flex: 1, backgroundColor: 'rgba(5,0,18,0.96)', justifyContent: 'center', alignItems: 'center' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
-  modalContainer: { borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '90%', minHeight: '65%', paddingTop: 8 },
-  modalScroll: { flex: 1, minHeight: 0, paddingHorizontal: 24 },
-  modalIllustration: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignSelf: 'center',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,20,147,0.12)',
-    marginTop: 20,
-    marginBottom: 16,
-  },
   readerScroll: { flexShrink: 1, minHeight: 0 },
   readerScrollContent: { paddingBottom: 8 },
   modalHeader: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 24, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,20,147,0.15)' },
@@ -602,7 +553,6 @@ const styles = StyleSheet.create({
   closeBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,20,147,0.15)', alignItems: 'center', justifyContent: 'center' },
   modalNum: { color: '#FF1493', fontSize: 12, fontWeight: '700', marginBottom: 2 },
   modalTitle: { color: '#FFD700', fontSize: 20, fontWeight: '800' },
-  modalContent: { color: '#FFE0EE', fontSize: 15, lineHeight: 26 },
   shayariOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 },
   shayariContainer: { borderRadius: 28, padding: 24, maxHeight: '85%' },
   categoryBadge: { paddingHorizontal: 14, paddingVertical: 5, borderRadius: 20 },
@@ -617,7 +567,9 @@ const styles = StyleSheet.create({
 export default function LikedScreen() {
   return (
     <TabScene>
-      <LikedScreenContent />
+      <PrivateContentGate>
+        <LikedScreenContent />
+      </PrivateContentGate>
     </TabScene>
   );
 }

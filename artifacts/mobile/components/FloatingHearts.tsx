@@ -18,7 +18,15 @@ interface Heart {
 
 const heartEmojis = ['❤️', '💕', '💖', '💗', '💓', '💞', '🌹', '✨'];
 
-function SingleHeart({ heart, viewportHeight }: { heart: Heart; viewportHeight: number }) {
+function SingleHeart({
+  heart,
+  viewportHeight,
+  active,
+}: {
+  heart: Heart;
+  viewportHeight: number;
+  active: boolean;
+}) {
   const { animationDurationScale, heartDelayScale } = useAdaptivePerformance();
   const translateY = useRef(new Animated.Value(viewportHeight + 50)).current;
   const opacity = useRef(new Animated.Value(0)).current;
@@ -26,6 +34,11 @@ function SingleHeart({ heart, viewportHeight }: { heart: Heart; viewportHeight: 
   const rotate = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (!active) {
+      opacity.setValue(0);
+      return;
+    }
+
     let cancelled = false;
     let current: Animated.CompositeAnimation | null = null;
 
@@ -60,7 +73,7 @@ function SingleHeart({ heart, viewportHeight }: { heart: Heart; viewportHeight: 
       cancelled = true;
       current?.stop();
     };
-  }, [heart, translateY, opacity, scale, rotate, animationDurationScale, heartDelayScale]);
+  }, [active, heart, viewportHeight, translateY, opacity, scale, rotate, animationDurationScale, heartDelayScale]);
 
   const rotateInterpolate = rotate.interpolate({
     inputRange: [-1, 1],
@@ -69,6 +82,8 @@ function SingleHeart({ heart, viewportHeight }: { heart: Heart; viewportHeight: 
 
   return (
     <Animated.View
+      renderToHardwareTextureAndroid={USE_NATIVE}
+      shouldRasterizeIOS
       style={[
         styles.heart,
         {
@@ -83,11 +98,19 @@ function SingleHeart({ heart, viewportHeight }: { heart: Heart; viewportHeight: 
   );
 }
 
-export default function FloatingHearts({ count = 12 }: { count?: number }) {
+export default function FloatingHearts({
+  count = 12,
+  active = true,
+}: {
+  count?: number;
+  active?: boolean;
+}) {
   const { width, height } = useWindowDimensions();
+  const { tier } = useAdaptivePerformance();
+  const effectiveCount = tier === 'low' ? Math.min(count, 4) : count;
   const hearts = useMemo<Heart[]>(
     () =>
-      Array.from({ length: count }, (_, i) => ({
+      Array.from({ length: effectiveCount }, (_, i) => ({
         id: i,
         x: Math.random() * (Math.max(width, 320) - 40),
         size: 16 + Math.random() * 20,
@@ -98,13 +121,13 @@ export default function FloatingHearts({ count = 12 }: { count?: number }) {
         scaleTo: 1 + Math.random() * 0.5,
         spin: Math.random() > 0.5 ? 1 : -1,
       })),
-    [count, width],
+    [effectiveCount, width],
   );
 
   return (
     <View style={styles.container} pointerEvents="none">
       {hearts.map((heart) => (
-        <SingleHeart key={heart.id} heart={heart} viewportHeight={height} />
+        <SingleHeart key={heart.id} heart={heart} viewportHeight={height} active={active} />
       ))}
     </View>
   );

@@ -1,5 +1,7 @@
-import TabScene from '@/components/TabScene';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import TabScene, { useScreenFocused } from '@/components/TabScene';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
@@ -19,18 +21,19 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
+import Reanimated, { useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
-import { shayariList, Shayari } from '@/data/shayari';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import type { Shayari } from '@/modules/private-vault/types';
+import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 
 const { width } = Dimensions.get('window');
-const CATEGORIES = ['All', ...Array.from(new Set(shayariList.map((item) => item.category)))];
-
 const CATEGORY_COLORS: Record<string, [string, string]> = {
   Mohabbat: ['rgba(255,20,147,0.25)', 'rgba(255,20,147,0.08)'],
   Ishq: ['rgba(220,20,60,0.25)', 'rgba(220,20,60,0.08)'],
@@ -58,57 +61,33 @@ const ShayariCard = React.memo(function ShayariCard({
     onPress(item);
   }, [item, onPress]);
 
-  const scale = useRef(new Animated.Value(1)).current;
-
-  const onPressIn = useCallback(() => {
-    Animated.spring(scale, {
-      toValue: 0.95,
-      friction: 5,
-      tension: 250,
-      useNativeDriver: true,
-    }).start();
-  }, [scale]);
-
-  const onPressOut = useCallback(() => {
-    Animated.spring(scale, {
-      toValue: 1,
-      friction: 3.5,
-      tension: 180,
-      useNativeDriver: true,
-    }).start();
-  }, [scale]);
-
   return (
     <Pressable
       onPress={handlePress}
-      onPressIn={onPressIn}
-      onPressOut={onPressOut}
-      style={styles.card}
+      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
     >
-      <Animated.View style={[{ flex: 1 }, { transform: [{ scale }] }]}>
-        <GlassGradient colors={colors} style={styles.cardInner}>
-          <View style={styles.cardHeader}>
-            <Text style={styles.cardNum}>#{item.id}</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <View style={styles.categoryBadge}>
-                <Text style={styles.categoryText}>{item.category}</Text>
-              </View>
-              <LikeButton kind="shayari" id={item.id} title={item.title} iconSize={14} buttonStyle={styles.cardBookmark} />
-              <BookmarkButton
-                kind="shayari"
-                id={item.id}
-                title={item.title}
-                iconSize={14}
-                buttonStyle={styles.cardBookmark}
-              />
+      <GlassGradient colors={colors} style={styles.cardInner}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardNum}>#{item.id}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={styles.categoryBadge}>
+              <Text style={styles.categoryText}>{item.category}</Text>
             </View>
+            <LikeButton kind="shayari" id={item.id} title={item.title} iconSize={14} buttonStyle={styles.cardBookmark} />
+            <BookmarkButton
+              kind="shayari"
+              id={item.id}
+              title={item.title}
+              iconSize={14}
+              buttonStyle={styles.cardBookmark}
+            />
           </View>
-          <Text style={styles.cardTitle}>{item.title}</Text>
-          <Text style={styles.cardLine} numberOfLines={1}>{item.lines[0]}</Text>
-          <Text style={styles.cardLine} numberOfLines={1}>{item.lines[1]}</Text>
-          <Text style={styles.tapHint}>Tap to read full shayari →</Text>
-        </GlassGradient>
-      </Animated.View>
+        </View>
+        <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
+        <Text style={styles.cardLine} numberOfLines={1}>{item.lines[0]}</Text>
+        <Text style={styles.cardLine} numberOfLines={1}>{item.lines[1]}</Text>
+        <Text style={styles.tapHint}>Tap to read full shayari →</Text>
+      </GlassGradient>
     </Pressable>
   );
 });
@@ -150,22 +129,27 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
           style={[styles.modalContainer, { paddingBottom: insets.bottom + 30 }]}
         >
           <View style={styles.modalHeader}>
-            <View style={[styles.categoryBadgeLarge, { backgroundColor: colors[0] }]}>
-              <Text style={styles.categoryTextLarge}>{item.category}</Text>
+            <View style={styles.modalHeaderTopRow}>
+              <View style={[styles.categoryBadgeLarge, { backgroundColor: colors[0] }]}>
+                <Text numberOfLines={1} style={styles.categoryTextLarge}>{item.category}</Text>
+              </View>
+              <View style={styles.modalActionsRow}>
+                <LikeButton kind="shayari" id={item.id} title={item.title} iconSize={17} buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]} />
+                <BookmarkButton
+                  kind="shayari"
+                  id={item.id}
+                  title={item.title}
+                  iconSize={17}
+                  buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
+                />
+                <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel="Close shayari">
+                  <AppIcon name="x" size={22} color="#FF1493" />
+                </TouchableOpacity>
+              </View>
             </View>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
-              <LikeButton kind="shayari" id={item.id} title={item.title} iconSize={17} buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]} />
-              <BookmarkButton
-                kind="shayari"
-                id={item.id}
-                title={item.title}
-                iconSize={17}
-                buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
-              />
+            <View style={styles.modalSoundtrackRow}>
+              <SectionSoundtrackBar section="shayari" variant="pill" />
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <AppIcon name="x" size={22} color="#FF1493" />
-            </TouchableOpacity>
           </View>
 
           <ScrollView
@@ -192,10 +176,99 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
   );
 }
 
+const ShayariListHeader = React.memo(function ShayariListHeader({
+  totalCount,
+  filteredCount,
+  search,
+  onChangeSearch,
+  onClearSearch,
+  categories,
+  selectedCategory,
+  onSelectCategory,
+}: {
+  totalCount: number;
+  filteredCount: number;
+  search: string;
+  onChangeSearch: (value: string) => void;
+  onClearSearch: () => void;
+  categories: string[];
+  selectedCategory: string;
+  onSelectCategory: (category: string) => void;
+}) {
+  return (
+    <View style={styles.header}>
+      <View style={styles.headerIcon}>
+        <AppIcon name="book-open" size={24} color="#F4A8C3" />
+      </View>
+      <Text style={styles.headerTitle}>{totalCount} Shayaris</Text>
+      <Text style={styles.headerSub}>Words from the heart, just for you</Text>
+      <View style={styles.searchBox}>
+        <AppIcon name="search" size={17} color="#FF8CCB" />
+        <TextInput
+          value={search}
+          onChangeText={onChangeSearch}
+          placeholder="Search by title or text"
+          placeholderTextColor="#A86491"
+          style={styles.searchInput}
+          returnKeyType="search"
+        />
+        {search.length > 0 && (
+          <TouchableOpacity onPress={onClearSearch} hitSlop={10}>
+            <AppIcon name="x-circle" size={17} color="#FF8CCB" />
+          </TouchableOpacity>
+        )}
+      </View>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.categoryScroll}
+        style={styles.categoryScroller}
+      >
+        {categories.map((category) => {
+          const active = category === selectedCategory;
+          return (
+            <TouchableOpacity
+              key={category}
+              onPress={() => onSelectCategory(category)}
+              activeOpacity={0.8}
+              style={[styles.categoryFilter, active && styles.categoryFilterActive]}
+            >
+              <Text style={[styles.categoryFilterText, active && styles.categoryFilterTextActive]}>
+                {category}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+      <View style={{ width: '100%', marginTop: 12 }}>
+        <SectionSoundtrackBar section="shayari" />
+      </View>
+      <Text style={styles.resultCount}>
+        {filteredCount} {filteredCount === 1 ? 'shayari' : 'shayaris'} found
+      </Text>
+    </View>
+  );
+});
+
 function ShayariScreenContent() {
   const insets = useSafeAreaInsets();
+  const { shayariList } = usePrivateContent();
+  const { setActiveSection } = useMusicPlayer();
+  const isFocused = useScreenFocused();
+
+  useEffect(() => {
+    if (isFocused) {
+      setActiveSection('shayari');
+    }
+  }, [isFocused, setActiveSection]);
+  const categories = useMemo(
+    () => ['All', ...Array.from(new Set(shayariList.map((item) => item.category)))],
+    [shayariList],
+  );
+  const { tier } = useAdaptivePerformance();
   const [selected, setSelected] = useState<Shayari | null>(null);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [listContentHeight, setListContentHeight] = useState(0);
   const [listViewportHeight, setListViewportHeight] = useState(0);
@@ -203,29 +276,38 @@ function ShayariScreenContent() {
   const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
   const scrollToOffset = useCallback((offset: number) => {
     listRef.current?.scrollToOffset({ offset, animated: false });
-  }, []);
-  const scrollToOffsetOnUI = useCallback((offset: number) => {
-    'worklet';
-    scrollTo(listRef, 0, offset, false);
   }, [listRef]);
   const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
   }, []);
   const handleListLayout = useCallback((event: LayoutChangeEvent) => {
-    setListViewportHeight(event.nativeEvent.layout.height);
+    const nextHeight = Math.round(event.nativeEvent.layout.height);
+    setListViewportHeight((prev) => (Math.abs(prev - nextHeight) < 2 ? prev : nextHeight));
   }, []);
   const handleContentSizeChange = useCallback((_contentWidth: number, height: number) => {
-    setListContentHeight(height);
+    const nextHeight = Math.round(height);
+    setListContentHeight((prev) => (Math.abs(prev - nextHeight) < 2 ? prev : nextHeight));
   }, []);
 
+  const indexedShayari = useMemo(
+    () =>
+      shayariList.map((item) => ({
+        item,
+        searchText: `${item.title} ${item.category} ${item.lines.join(' ')}`.toLowerCase(),
+      })),
+    [shayariList],
+  );
+
   const filteredShayaris = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return shayariList.filter((item) => {
-      const matchesCategory = selectedCategory === 'All' || item.category === selectedCategory;
-      const searchableText = `${item.title} ${item.category} ${item.lines.join(' ')}`.toLowerCase();
-      return matchesCategory && (!query || searchableText.includes(query));
-    });
-  }, [search, selectedCategory]);
+    const query = deferredSearch.trim().toLowerCase();
+    const matches: Shayari[] = [];
+    for (const entry of indexedShayari) {
+      if (selectedCategory !== 'All' && entry.item.category !== selectedCategory) continue;
+      if (query && !entry.searchText.includes(query)) continue;
+      matches.push(entry.item);
+    }
+    return matches;
+  }, [deferredSearch, indexedShayari, selectedCategory]);
 
   const handlePress = useCallback((item: Shayari) => {
     if (Platform.OS !== 'web') Haptics.selectionAsync();
@@ -235,6 +317,39 @@ function ShayariScreenContent() {
   const renderItem = useCallback(({ item }: { item: Shayari }) => (
     <ShayariCard item={item} onPress={handlePress} />
   ), [handlePress]);
+
+  const handleClearSearch = useCallback(() => {
+    setSearch('');
+  }, []);
+
+  const listContentContainerStyle = useMemo(
+    () => [
+      styles.listContent,
+      {
+        paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
+        paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
+      },
+    ],
+    [insets.bottom, insets.top],
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <ShayariListHeader
+        totalCount={shayariList.length}
+        filteredCount={filteredShayaris.length}
+        search={search}
+        onChangeSearch={setSearch}
+        onClearSearch={handleClearSearch}
+        categories={categories}
+        selectedCategory={selectedCategory}
+        onSelectCategory={setSelectedCategory}
+      />
+    ),
+    [categories, filteredShayaris.length, handleClearSearch, search, selectedCategory, shayariList.length],
+  );
+
+  const isLowEndAndroid = Platform.OS === 'android' && tier === 'low';
 
   return (
     <View style={styles.root}>
@@ -246,72 +361,17 @@ function ShayariScreenContent() {
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
         scrollEventThrottle={16}
-        initialNumToRender={Platform.OS === 'android' ? 8 : 16}
-        maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 24}
-        updateCellsBatchingPeriod={Platform.OS === 'android' ? 30 : 15}
-        windowSize={Platform.OS === 'web' ? 7 : (Platform.OS === 'android' ? 5 : 7)}
-        removeClippedSubviews={Platform.OS === 'android'}
+        initialNumToRender={isLowEndAndroid ? 10 : 12}
+        maxToRenderPerBatch={isLowEndAndroid ? 10 : 12}
+        updateCellsBatchingPeriod={16}
+        windowSize={isLowEndAndroid ? 9 : 13}
+        removeClippedSubviews={false}
         keyExtractor={(item) => item.id.toString()}
         renderItem={renderItem}
-        contentContainerStyle={[
-          styles.listContent,
-          {
-            paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
-            paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
-          },
-        ]}
+        contentContainerStyle={listContentContainerStyle}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <View style={styles.headerIcon}>
-              <AppIcon name="book-open" size={24} color="#F4A8C3" />
-            </View>
-            <Text style={styles.headerTitle}>{shayariList.length} Shayaris</Text>
-            <Text style={styles.headerSub}>Words from the heart, just for you</Text>
-            <View style={styles.searchBox}>
-              <AppIcon name="search" size={17} color="#FF8CCB" />
-              <TextInput
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search by title or text"
-                placeholderTextColor="#A86491"
-                style={styles.searchInput}
-                returnKeyType="search"
-              />
-              {search.length > 0 && (
-                <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
-                  <AppIcon name="x-circle" size={17} color="#FF8CCB" />
-                </TouchableOpacity>
-              )}
-            </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.categoryScroll}
-              style={styles.categoryScroller}
-            >
-              {CATEGORIES.map((category) => {
-                const active = category === selectedCategory;
-                return (
-                  <TouchableOpacity
-                    key={category}
-                    onPress={() => setSelectedCategory(category)}
-                    activeOpacity={0.8}
-                    style={[styles.categoryFilter, active && styles.categoryFilterActive]}
-                  >
-                    <Text style={[styles.categoryFilterText, active && styles.categoryFilterTextActive]}>
-                      {category}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-            <Text style={styles.resultCount}>
-              {filteredShayaris.length} {filteredShayaris.length === 1 ? 'shayari' : 'shayaris'} found
-            </Text>
-          </View>
-        }
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <View style={styles.emptyIcon}>
@@ -328,7 +388,6 @@ function ShayariScreenContent() {
           contentHeight={listContentHeight}
           viewportHeight={listViewportHeight}
           onScrollTo={scrollToOffset}
-          scrollToOnUI={scrollToOffsetOnUI}
           accessibilityLabel="Scroll through shayari"
         />
       )}
@@ -434,6 +493,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.2)',
   },
+  cardPressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.975 }],
+  },
   cardInner: {
     padding: 16,
   },
@@ -531,15 +594,30 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   modalHeader: {
+    gap: 10,
+    marginBottom: 16,
+  },
+  modalHeaderTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    gap: 10,
+  },
+  modalActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
+  modalSoundtrackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   categoryBadgeLarge: {
     paddingHorizontal: 14,
     paddingVertical: 5,
     borderRadius: 20,
+    flexShrink: 1,
   },
   categoryTextLarge: {
     color: '#FFD700',
@@ -555,7 +633,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   readerBookmarkButton: {
-    marginRight: 8,
+    backgroundColor: 'rgba(255,20,147,0.12)',
   },
   modalNum: {
     color: '#FF1493',
@@ -611,7 +689,9 @@ const styles = StyleSheet.create({
 export default function ShayariScreen() {
   return (
     <TabScene>
-      <ShayariScreenContent />
+      <PrivateContentGate>
+        <ShayariScreenContent />
+      </PrivateContentGate>
     </TabScene>
   );
 }

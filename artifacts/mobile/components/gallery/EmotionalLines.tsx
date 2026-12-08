@@ -64,7 +64,7 @@ const EMOTIONAL_COPY: Record<GalleryViewMode, EmotionalCopy> = {
     note: 'A few favorite keepsakes for the days you want to feel close to me.',
     lines: [
       { label: 'KEEP THIS CLOSE', text: 'When I cannot be right beside you, let this little picture remind you that my heart is.' },
-      { label: 'A NOTE FROM ME', text: 'You are loved on ordinary days, hard days, and every day in between—more than any photo can say.' },
+      { label: 'A NOTE FROM ME', text: 'You are loved on ordinary days, hard days, and every day in between, more than any photo can say.' },
       { label: 'FOR THE YEARS AHEAD', text: 'I hope we look back at this one day, hand in hand, still grateful we found each other.' },
       { label: 'A LITTLE PIECE OF FOREVER', text: 'Paper may fade with time, but nothing could wear away the love I have for you.' },
     ],

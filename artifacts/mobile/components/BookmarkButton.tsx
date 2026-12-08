@@ -10,6 +10,7 @@ interface BookmarkButtonProps {
   title: string;
   iconSize?: number;
   buttonStyle?: StyleProp<ViewStyle>;
+  inactiveColor?: string;
 }
 
 export default React.memo(function BookmarkButton({
@@ -18,6 +19,7 @@ export default React.memo(function BookmarkButton({
   title,
   iconSize = 16,
   buttonStyle,
+  inactiveColor = '#FFE5F1',
 }: BookmarkButtonProps) {
   const { isBookmarked, toggleBookmark } = useBookmarks();
   const bookmarked = isBookmarked(kind, id);
@@ -49,7 +51,7 @@ export default React.memo(function BookmarkButton({
         <AppIcon
           name={bookmarked ? 'bookmark-filled' : 'bookmark'}
           size={Math.max(iconSize, 16)}
-          color={bookmarked ? '#FF5FA5' : '#FFE5F1'}
+          color={bookmarked ? '#FF5FA5' : inactiveColor}
         />
       </Animated.View>
     </TouchableOpacity>

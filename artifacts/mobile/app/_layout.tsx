@@ -5,12 +5,18 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { LikesProvider } from '@/context/LikesContext';
 import { BookmarksProvider } from '@/context/BookmarksContext';
+import { LettersExperienceProvider } from '@/context/LettersExperienceContext';
+import { PrivateSpaceProvider } from '@/context/PrivateSpaceContext';
 import { GalleryViewProvider } from '@/components/gallery/GalleryViewContext';
 import { AdaptivePerformanceProvider } from '@/modules/adaptive-performance';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { setAudioModeAsync } from 'expo-audio';
+import { PrivateAccessProvider } from '@/modules/private-vault/PrivateAccessContext';
+import { VaultSyncProvider } from '@/modules/private-vault/VaultSyncContext';
+import { AppDisguise } from '@/modules/app-disguise';
+import { MusicPlayerProvider } from '@/context/MusicPlayerContext';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -20,6 +26,10 @@ function RootLayoutNav() {
       <StatusBar style="light" backgroundColor="#0D0018" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0D0018' } }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="messenger"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
       </Stack>
     </>
   );
@@ -29,13 +39,14 @@ export default function RootLayout() {
   useEffect(() => {
     void setAudioModeAsync({
       playsInSilentMode: true,
-      shouldPlayInBackground: false,
+      shouldPlayInBackground: true,
       interruptionMode: 'doNotMix',
     }).catch((error) => console.warn('Audio session could not be configured:', error));
   }, []);
 
   useEffect(() => {
     void SplashScreen.hideAsync();
+    void AppDisguise.syncTaskDescription();
   }, []);
 
   return (
@@ -43,15 +54,25 @@ export default function RootLayout() {
       <ErrorBoundary>
         <AdaptivePerformanceProvider>
           <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0D0018' }}>
-            <LikesProvider>
-              <BookmarksProvider>
-                <KeyboardProvider>
-                  <GalleryViewProvider>
-                    <RootLayoutNav />
-                  </GalleryViewProvider>
-                </KeyboardProvider>
-              </BookmarksProvider>
-            </LikesProvider>
+            <PrivateAccessProvider>
+              <MusicPlayerProvider>
+                <LikesProvider>
+                  <BookmarksProvider>
+                    <LettersExperienceProvider>
+                      <PrivateSpaceProvider>
+                        <VaultSyncProvider>
+                          <KeyboardProvider>
+                            <GalleryViewProvider>
+                              <RootLayoutNav />
+                            </GalleryViewProvider>
+                          </KeyboardProvider>
+                        </VaultSyncProvider>
+                      </PrivateSpaceProvider>
+                    </LettersExperienceProvider>
+                  </BookmarksProvider>
+                </LikesProvider>
+              </MusicPlayerProvider>
+            </PrivateAccessProvider>
           </GestureHandlerRootView>
         </AdaptivePerformanceProvider>
       </ErrorBoundary>

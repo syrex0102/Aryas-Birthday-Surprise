@@ -1,223 +1,415 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Platform, StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import React, { useCallback, useEffect, useRef } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Image,
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  type ViewStyle,
+} from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
 import ReanimatedAnimated, {
-  cancelAnimation,
+  Easing as ReanimatedEasing,
   interpolateColor,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 import AppIcon from '@/components/AppIcon';
-import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { GlassView } from '@/components/Glass';
+import AudioSeekBar from '@/components/audio/AudioSeekBar';
+import { MusicEqualizer } from '@/components/audio/MusicEqualizer';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
+import { getHomeRecommendationTracks } from '@/services/audio/soundtrackCatalog';
 
-const USE_NATIVE_DRIVER = Platform.OS !== 'web';
-const MUSIC_FILE = require('../assets/audio/music.m4a');
+const USE_NATIVE = Platform.OS !== 'web';
+const { existing: HOME_SONG, additional: HOME_EXTRA_SONG } = getHomeRecommendationTracks();
 
 export default function MusicPlayer({ active = true }: { active?: boolean }) {
-  const { animationDurationScale, appForeground } = useAdaptivePerformance();
-  const player = useAudioPlayer(MUSIC_FILE, { updateInterval: 300 });
-  const status = useAudioPlayerStatus(player);
-  const [hasStarted, setHasStarted] = useState(false);
-  const [pendingPlayback, setPendingPlayback] = useState<boolean | null>(null);
-  const [errorMessage, setErrorMessage] = useState('');
-  const pendingTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isPlaying = status.playing;
-  const playbackState = errorMessage
-    ? 'error'
-    : !status.isLoaded || pendingPlayback !== null
-      ? 'loading'
-      : status.playing
-        ? 'playing'
-        : hasStarted
-          ? 'paused'
-          : 'idle';
-  const edgeColorProgress = useSharedValue(0);
-  const edgePulse = useSharedValue(0);
-  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const router = useRouter();
+  const { appForeground, tier } = useAdaptivePerformance();
+  const {
+    currentTrack,
+    currentTrackId,
+    playbackStatus,
+    isPlaying,
+    isLoading,
+    errorMessage,
+    trackSources,
+    playTrack,
+    next,
+    previous,
+    togglePlayPause,
+    seekTo,
+  } = useMusicPlayer();
+
   const rotateAnim = useRef(new Animated.Value(0)).current;
-  const pulseLoop = useRef<Animated.CompositeAnimation | null>(null);
-  const rotateLoop = useRef<Animated.CompositeAnimation | null>(null);
+  const edgeGlow = useSharedValue(0);
+
+  const isSabTereSelected = currentTrackId === HOME_SONG.id;
+  const isSabTerePlaying = isSabTereSelected && isPlaying;
+  const isSabTereLoading = isSabTereSelected && isLoading;
+  const isExtraSelected = currentTrackId === HOME_EXTRA_SONG.id;
+  const isExtraPlaying = isExtraSelected && isPlaying;
+  const isOtherTrackActive = !isSabTereSelected && !isExtraSelected;
+
+  const sabTereSource = trackSources[HOME_SONG.id];
+  const sabTereMissingOrError =
+    (sabTereSource ? !sabTereSource.uri : false) ||
+    (isSabTereSelected && (playbackStatus === 'missing' || playbackStatus === 'error'));
+  const extraSource = trackSources[HOME_EXTRA_SONG.id];
+  const extraUnavailable = extraSource ? !extraSource.uri : false;
+
+  const shouldAnimate = active && appForeground && isSabTerePlaying;
 
   useEffect(() => {
-    player.loop = true;
-    player.volume = 1;
-    try {
-      player.clearLockScreenControls?.();
-      player.setActiveForLockScreen?.(false);
-    } catch {}
-    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-      try {
-        navigator.mediaSession.metadata = null;
-        navigator.mediaSession.playbackState = 'none';
-      } catch {}
-    }
-    return () => {
-      if (pendingTimeout.current) clearTimeout(pendingTimeout.current);
-    };
-  }, [player]);
-
-  useEffect(() => {
-    if (pendingPlayback === null || status.playing !== pendingPlayback) return;
-    if (pendingTimeout.current) clearTimeout(pendingTimeout.current);
-    pendingTimeout.current = null;
-    setPendingPlayback(null);
-  }, [pendingPlayback, status.playing]);
-
-  useEffect(() => {
-    if (pendingPlayback === null) return;
-    pendingTimeout.current = setTimeout(() => {
-      pendingTimeout.current = null;
-      setPendingPlayback(null);
-      setErrorMessage('Music could not start. Tap to try again.');
-    }, 8000);
-    return () => {
-      if (pendingTimeout.current) clearTimeout(pendingTimeout.current);
-    };
-  }, [pendingPlayback]);
-
-  useEffect(() => {
-    if (!isPlaying || !active || !appForeground) {
-      pulseLoop.current?.stop();
-      rotateLoop.current?.stop();
-      pulseLoop.current = null;
-      rotateLoop.current = null;
-      const pulseReset = Animated.timing(pulseAnim, { toValue: 1, duration: 200, useNativeDriver: USE_NATIVE_DRIVER });
-      pulseReset.start();
-      return () => pulseReset.stop();
-    }
-
-    const pulse = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.15, duration: 600 * animationDurationScale, useNativeDriver: USE_NATIVE_DRIVER }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 600 * animationDurationScale, useNativeDriver: USE_NATIVE_DRIVER }),
-      ])
-    );
-    const rotate = Animated.loop(
-      Animated.timing(rotateAnim, { toValue: 1, duration: 3000 * animationDurationScale, useNativeDriver: USE_NATIVE_DRIVER })
-    );
-    pulseLoop.current = pulse;
-    rotateLoop.current = rotate;
-    pulse.start();
-    rotate.start();
-
-    return () => {
-      pulse.stop();
-      rotate.stop();
-      if (pulseLoop.current === pulse) pulseLoop.current = null;
-      if (rotateLoop.current === rotate) rotateLoop.current = null;
-    };
-  }, [active, animationDurationScale, appForeground, isPlaying, pulseAnim, rotateAnim]);
-
-  useEffect(() => {
-    if (!isPlaying || !active || !appForeground) {
-      cancelAnimation(edgeColorProgress);
-      cancelAnimation(edgePulse);
-      edgeColorProgress.value = 0;
-      edgePulse.value = 0;
+    if (!shouldAnimate) {
+      rotateAnim.stopAnimation();
       return;
     }
 
-    edgeColorProgress.value = withRepeat(withTiming(1, { duration: 5600 * animationDurationScale }), -1, false);
-    edgePulse.value = withRepeat(withTiming(1, { duration: 850 * animationDurationScale }), -1, true);
-    return () => {
-      cancelAnimation(edgeColorProgress);
-      cancelAnimation(edgePulse);
-    };
-  }, [active, animationDurationScale, appForeground, edgeColorProgress, edgePulse, isPlaying]);
+    const spin = Animated.loop(
+      Animated.timing(rotateAnim, {
+        toValue: 1,
+        duration: 9500,
+        easing: Easing.linear,
+        useNativeDriver: USE_NATIVE,
+      }),
+    );
+    spin.start();
+    return () => spin.stop();
+  }, [rotateAnim, shouldAnimate]);
 
-  const edgeAnimatedStyle = useAnimatedStyle(() => ({
-    borderColor: interpolateColor(
-      edgeColorProgress.value,
-      [0, 0.25, 0.5, 0.75, 1],
-      ['#FF3FA4', '#FFD166', '#9B6BFF', '#44E5FF', '#FF3FA4'],
-    ),
-    opacity: 0.72 + edgePulse.value * 0.28,
-  }));
-
-  const toggleMusic = useCallback(() => {
-    if (!status.isLoaded || pendingPlayback !== null) return;
-
-    try {
-      setErrorMessage('');
-      setHasStarted(true);
-      const nextPlayingState = !status.playing;
-      setPendingPlayback(nextPlayingState);
-      if (nextPlayingState) {
-        try {
-          player.clearLockScreenControls?.();
-          player.setActiveForLockScreen?.(false);
-        } catch {}
-        if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-          try {
-            navigator.mediaSession.metadata = null;
-            navigator.mediaSession.playbackState = 'none';
-          } catch {}
-        }
-        player.play();
-      } else {
-        player.pause();
-      }
-    } catch {
-      setPendingPlayback(null);
-      setErrorMessage('Music could not start. Tap to try again.');
+  useEffect(() => {
+    if (!(active && appForeground && isPlaying)) {
+      edgeGlow.value = 0;
+      return;
     }
-  }, [pendingPlayback, player, status.isLoaded, status.playing]);
+
+    if (tier === 'low') {
+      edgeGlow.value = 0.45;
+      return;
+    }
+
+    edgeGlow.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 1600, easing: ReanimatedEasing.inOut(ReanimatedEasing.ease) }),
+        withTiming(0, { duration: 1600, easing: ReanimatedEasing.inOut(ReanimatedEasing.ease) }),
+      ),
+      -1,
+      false,
+    );
+  }, [active, appForeground, edgeGlow, isPlaying, tier]);
+
+  const edgeAnimatedStyle = useAnimatedStyle(() => {
+    const borderColor = interpolateColor(
+      edgeGlow.value,
+      [0, 0.5, 1],
+      ['rgba(255, 120, 190, 0.78)', 'rgba(255, 215, 140, 0.85)', 'rgba(255, 120, 190, 0.78)'],
+    );
+    return {
+      borderColor,
+      opacity: 0.78 + edgeGlow.value * 0.22,
+    };
+  });
+
+  const handleSabTerePress = useCallback(async () => {
+    if (sabTereMissingOrError) return;
+
+    if (isSabTereSelected) {
+      await togglePlayPause();
+    } else {
+      await playTrack(HOME_SONG.id);
+    }
+  }, [
+    isSabTereSelected,
+    playTrack,
+    sabTereMissingOrError,
+    togglePlayPause,
+  ]);
+
+  const handleExtraPress = useCallback(async () => {
+    if (extraUnavailable) return;
+
+    if (isExtraSelected) {
+      await togglePlayPause();
+    } else {
+      await playTrack(HOME_EXTRA_SONG.id);
+    }
+  }, [
+    extraUnavailable,
+    isExtraSelected,
+    playTrack,
+    togglePlayPause,
+  ]);
 
   const rotate = rotateAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ['0deg', '360deg'],
   });
 
+  const sabTereStatusText = sabTereMissingOrError
+    ? sabTereSource?.errorMessage ?? errorMessage ?? `Offline asset unavailable (${HOME_SONG.bundledAudioFilename})`
+    : isSabTereLoading
+      ? 'Preparing Sab Tere…'
+      : isSabTerePlaying
+        ? 'Now Playing · Your Home Song'
+        : playbackStatus === 'paused' && isSabTereSelected
+          ? 'Paused · Tap play to resume'
+          : !isSabTereSelected && isPlaying
+            ? `Playing "${currentTrack.title}" · Tap play for Sab Tere`
+            : 'Our signature birthday melody';
+
+  const activeHomeTrack = isExtraSelected ? HOME_EXTRA_SONG : HOME_SONG;
+  const activeHomeSource = trackSources[activeHomeTrack.id];
+  const activeHomeUnavailable = activeHomeTrack.id === HOME_SONG.id ? sabTereMissingOrError : extraUnavailable;
+
   return (
     <View style={[styles.playerShell, isPlaying && styles.playerShellActive]}>
-      <GlassView radius={22} floating tintColor="rgba(255, 20, 147, 0.14)" style={[styles.container, { margin: 1 }]}>
-      <Animated.View style={[styles.disc, { transform: [{ rotate }] }]}>
-        <AppIcon name="music" size={21} color="#FFE8F0" />
-      </Animated.View>
-
-      <View style={styles.info}>
-        <Text style={styles.title}>Sab Tere</Text>
-        <Text style={[styles.subtitle, playbackState === 'error' && styles.errorText]}>
-          {playbackState === 'loading'
-            ? 'Preparing your song…'
-            : playbackState === 'playing'
-              ? 'Now playing for you'
-              : playbackState === 'paused'
-                ? 'Paused — tap play to continue'
-                : playbackState === 'error'
-                  ? errorMessage
-                  : 'Tap play to start the music'}
-        </Text>
-      </View>
-
-      <TouchableOpacity
-        onPress={toggleMusic}
-        style={styles.playBtn}
-        disabled={playbackState === 'loading'}
-        activeOpacity={0.8}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: playbackState === 'loading', selected: isPlaying }}
-        accessibilityLabel={playbackState === 'playing' ? 'Pause Sab Tere' : 'Play Sab Tere'}
+      <GlassView
+        radius={26}
+        floating
+        tintColor="rgba(255, 20, 147, 0.14)"
+        style={styles.sanctuaryCard}
       >
-        <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
-          {playbackState === 'loading' ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <AppIcon name={isPlaying ? 'pause' : 'play'} size={19} color="#FFFFFF" />
-          )}
-        </Animated.View>
-      </TouchableOpacity>
+        <LinearGradient
+          colors={['rgba(116, 24, 96, 0.72)', 'rgba(48, 10, 62, 0.88)', 'rgba(20, 4, 32, 0.95)']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <View pointerEvents="none" style={styles.topCrystalHighlight} />
+
+        {/* Card Header Bar */}
+        <View style={styles.headerBar}>
+          <View style={styles.eyebrowGroup}>
+            <MusicEqualizer active={active && appForeground && isPlaying} size="sm" color="#FFB6DE" />
+            <Text style={styles.headerEyebrow}>HOME SOUNDTRACK</Text>
+          </View>
+
+          <TouchableOpacity
+            onPress={() => router.push('/(tabs)/melody')}
+            activeOpacity={0.82}
+            style={styles.melodyChip}
+            accessibilityRole="button"
+            accessibilityLabel="Open Aaru's Melody full music player"
+          >
+            <AppIcon name="music" size={12} color="#FFE58F" />
+            <Text style={styles.melodyChipText}>Aaru&apos;s Melody</Text>
+            <AppIcon name="chevron-right" size={13} color="#FFD0E9" />
+          </TouchableOpacity>
+        </View>
+
+        {/* Preserved Original Home Song — Sab Tere ❤️ */}
+        <View style={styles.featuredRow}>
+          <View style={[styles.discOuterAura, isSabTerePlaying && styles.discOuterAuraActive]}>
+            <View style={[styles.discHalo, isSabTerePlaying && styles.discHaloActive]}>
+              <Animated.View style={[styles.disc, { transform: [{ rotate }] }]}>
+                <Image
+                  source={BUNDLED_SOUNDTRACK_ASSETS[HOME_SONG.id].artworkAsset}
+                  style={styles.artworkThumb}
+                />
+                <View style={styles.discCenterPin} />
+              </Animated.View>
+            </View>
+          </View>
+
+          <View style={styles.info}>
+            <View style={styles.titleLine}>
+              <Text style={styles.title} numberOfLines={1}>
+                {HOME_SONG.title}
+              </Text>
+              <View style={styles.homeTag}>
+                <Text style={styles.homeTagText}>HOME SONG</Text>
+              </View>
+            </View>
+
+            <Text style={styles.artistLine} numberOfLines={2}>
+              {HOME_SONG.artist}
+            </Text>
+
+            <Text
+              numberOfLines={sabTereMissingOrError ? 2 : 1}
+              style={[
+                styles.statusLine,
+                isSabTerePlaying && styles.statusLineActive,
+                sabTereMissingOrError && styles.errorText,
+              ]}
+            >
+              {sabTereStatusText}
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            onPress={() => void handleSabTerePress()}
+            disabled={sabTereMissingOrError}
+            activeOpacity={0.84}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: isSabTereLoading || sabTereMissingOrError, selected: isSabTerePlaying }}
+            accessibilityLabel={
+              sabTereMissingOrError
+                ? 'Sab Tere audio unavailable'
+                : isSabTerePlaying
+                  ? 'Pause Sab Tere'
+                  : 'Play Sab Tere'
+            }
+          >
+            <LinearGradient
+              colors={
+                sabTereMissingOrError
+                  ? ['rgba(120, 48, 86, 0.72)', 'rgba(84, 30, 62, 0.72)']
+                  : ['#FF2D95', '#C026D3']
+              }
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.playBtn}
+            >
+              {isSabTereLoading ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <AppIcon
+                  name={sabTereMissingOrError ? 'alert-circle' : isSabTerePlaying ? 'pause' : 'play'}
+                  size={20}
+                  color="#FFFFFF"
+                />
+              )}
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
+
+        {/* Live Seek Bar when Home's song (Sab Tere or Tum Se Hi) is active */}
+        {(isSabTereSelected || isExtraSelected) && !activeHomeUnavailable && (
+          <View style={styles.seekWrap}>
+            <AudioSeekBar
+              compact
+              durationFallbackSec={activeHomeSource?.durationSec ?? activeHomeTrack.expectedDurationSec}
+              onSeek={seekTo}
+              accentColor={activeHomeTrack.accentColor}
+            />
+          </View>
+        )}
+
+        {/* Quick Global Deck if user is currently listening to another section's song */}
+        {isOtherTrackActive && (isPlaying || playbackStatus === 'paused') && (
+          <View style={styles.nowPlayingStrip}>
+            <Image
+              source={BUNDLED_SOUNDTRACK_ASSETS[currentTrackId].artworkAsset}
+              style={styles.nowPlayingThumb}
+            />
+            <View style={styles.nowPlayingInfo}>
+              <Text style={styles.nowPlayingLabel}>CURRENTLY PLAYING</Text>
+              <Text numberOfLines={1} style={styles.nowPlayingTitle}>
+                {currentTrack.title} · {currentTrack.sectionLabel}
+              </Text>
+            </View>
+            <View style={styles.miniTransport}>
+              <TouchableOpacity
+                onPress={() => void previous()}
+                style={styles.miniDeckBtn}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Previous song"
+              >
+                <AppIcon name="skip-back" size={13} color="#FFE5F1" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => void togglePlayPause()}
+                style={[styles.miniDeckBtn, styles.miniDeckPlay]}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={isPlaying ? 'Pause current song' : 'Play current song'}
+              >
+                <AppIcon name={isPlaying ? 'pause' : 'play'} size={13} color="#FFFFFF" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => void next()}
+                style={styles.miniDeckBtn}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Next song"
+              >
+                <AppIcon name="skip-forward" size={13} color="#FFE5F1" />
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        <View style={styles.divider} />
+
+        {/* Integrated Additional Home Song - Tum Se Hi */}
+        <TouchableOpacity
+          onPress={() => void handleExtraPress()}
+          activeOpacity={0.82}
+          style={[styles.extraRow, isExtraSelected && styles.extraRowActive]}
+          accessibilityRole="button"
+          accessibilityLabel={`Home song ${HOME_EXTRA_SONG.title}`}
+        >
+          <View style={styles.extraArtworkWrap}>
+            <Image
+              source={BUNDLED_SOUNDTRACK_ASSETS[HOME_EXTRA_SONG.id].artworkAsset}
+              style={styles.extraArtwork}
+            />
+            {isExtraPlaying && (
+              <View style={styles.extraEqOverlay}>
+                <MusicEqualizer active size="sm" color="#FFFFFF" />
+              </View>
+            )}
+          </View>
+
+          <View style={styles.extraInfo}>
+            <View style={styles.extraTopLine}>
+              <Text style={styles.extraEyebrow}>BIRTHDAY HOME</Text>
+              {isExtraPlaying && <Text style={styles.extraNowTag}>· Playing</Text>}
+            </View>
+            <Text style={styles.extraTitle} numberOfLines={1}>
+              {HOME_EXTRA_SONG.title}
+            </Text>
+            <Text style={styles.extraArtist} numberOfLines={1}>
+              {extraUnavailable
+                ? `Unavailable (${HOME_EXTRA_SONG.bundledAudioFilename})`
+                : HOME_EXTRA_SONG.artist}
+            </Text>
+          </View>
+
+          <LinearGradient
+            colors={
+              isExtraPlaying
+                ? ['#C026D3', '#7E22CE']
+                : ['rgba(255, 20, 147, 0.36)', 'rgba(192, 38, 211, 0.28)']
+            }
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[styles.extraActionPill, isExtraPlaying && styles.extraActionPillActive]}
+          >
+            {(isExtraSelected && isLoading) ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <>
+                <AppIcon
+                  name={extraUnavailable ? 'alert-circle' : isExtraPlaying ? 'pause' : 'play'}
+                  size={12}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.extraActionText}>
+                  {extraUnavailable ? 'Offline' : isExtraPlaying ? 'Pause' : 'Play'}
+                </Text>
+              </>
+            )}
+          </LinearGradient>
+        </TouchableOpacity>
       </GlassView>
+
       {isPlaying && (
-        <>
-          <ReanimatedAnimated.View
-            pointerEvents="none"
-            style={[styles.glowFrame, edgeAnimatedStyle]}
-          />
-        </>
+        <ReanimatedAnimated.View pointerEvents="none" style={[styles.glowFrame, edgeAnimatedStyle]} />
       )}
     </View>
   );
@@ -226,85 +418,312 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
 const styles = StyleSheet.create({
   playerShell: {
     position: 'relative',
-    borderRadius: 23,
+    borderRadius: 27,
     borderWidth: 1,
-    borderColor: 'transparent',
+    borderColor: 'rgba(255, 180, 224, 0.34)',
   },
   playerShellActive: {
-    borderColor: 'rgba(193, 132, 255, 0.9)',
+    borderColor: 'rgba(255, 130, 200, 0.78)',
     ...(Platform.OS === 'web'
       ? {
-          boxShadow: '0 0 12px rgba(180, 104, 255, 0.62), 0 0 26px rgba(255, 20, 147, 0.25)',
+          boxShadow: '0 0 18px rgba(255, 63, 164, 0.45), 0 0 32px rgba(180, 104, 255, 0.28)',
         }
       : Platform.OS === 'ios'
         ? {
-            shadowColor: '#B468FF',
+            shadowColor: '#FF69B4',
             shadowOffset: { width: 0, height: 0 },
-            shadowOpacity: 0.45,
-            shadowRadius: 10,
+            shadowOpacity: 0.42,
+            shadowRadius: 12,
           }
         : {}),
   },
-  glowFrame: {
+  sanctuaryCard: {
+    paddingVertical: 15,
+    paddingHorizontal: 15,
+    overflow: 'hidden',
+  },
+  topCrystalHighlight: {
     position: 'absolute',
-    top: -2,
-    left: -2,
-    right: -2,
-    bottom: -2,
-    borderWidth: 2,
-    borderRadius: 25,
-    zIndex: 4,
-    ...(Platform.OS === 'web'
-      ? {
-          boxShadow: '0 0 12px rgba(255, 63, 164, 0.9), 0 0 26px rgba(155, 107, 255, 0.7)',
-        }
-      : {}),
-  } as ViewStyle,
-  container: {
+    top: 0,
+    left: 24,
+    right: 24,
+    height: 1,
+    backgroundColor: 'rgba(255, 232, 246, 0.45)',
+  },
+  glowFrame: {
+    ...(StyleSheet.absoluteFillObject as ViewStyle),
+    borderRadius: 27,
+    borderWidth: 1.5,
+  },
+  headerBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    gap: 12,
+    justifyContent: 'space-between',
+    marginBottom: 13,
+  },
+  eyebrowGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  headerEyebrow: {
+    color: '#FFE599',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.35,
+  },
+  melodyChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 5.5,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 20, 147, 0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 180, 222, 0.42)',
+  },
+  melodyChipText: {
+    color: '#FFF0F8',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  featuredRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+  },
+  discOuterAura: {
+    padding: 3,
+    borderRadius: 37,
+    backgroundColor: 'rgba(255, 105, 180, 0.14)',
+  },
+  discOuterAuraActive: {
+    backgroundColor: 'rgba(255, 20, 147, 0.26)',
+  },
+  discHalo: {
+    padding: 2.5,
+    borderRadius: 34,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 200, 232, 0.46)',
+    backgroundColor: 'rgba(24, 4, 34, 0.65)',
+  },
+  discHaloActive: {
+    borderColor: 'rgba(255, 215, 0, 0.85)',
   },
   disc: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255, 20, 147, 0.3)',
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  artworkThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  discCenterPin: {
+    position: 'absolute',
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(255, 238, 248, 0.92)',
+    borderWidth: 2,
+    borderColor: 'rgba(255, 20, 147, 0.72)',
   },
   info: {
     flex: 1,
+    minWidth: 0,
+  },
+  titleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
   title: {
-    color: '#FFD700',
-    fontWeight: '700',
-    fontSize: 14,
+    color: '#FFF5FA',
+    fontSize: 18.5,
+    fontWeight: '800',
+    letterSpacing: 0.2,
   },
-  subtitle: {
-    color: '#FFB3D9',
+  homeTag: {
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255, 215, 0, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 215, 0, 0.42)',
+  },
+  homeTagText: {
+    color: '#FFE885',
+    fontSize: 8.5,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+  },
+  artistLine: {
+    color: '#F7C2DF',
     fontSize: 12,
+    lineHeight: 16,
     marginTop: 2,
   },
+  statusLine: {
+    color: '#DBA6C5',
+    fontSize: 11,
+    marginTop: 3,
+  },
+  statusLineActive: {
+    color: '#FFADE0',
+    fontWeight: '700',
+  },
   errorText: {
-    color: '#FF9DBF',
+    color: '#FF99B0',
   },
   playBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#FF1493',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 220, 240, 0.45)',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#FF1493',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.6,
-    shadowRadius: 8,
-    elevation: 5,
   },
-  playIcon: {
-    fontSize: 20,
+  seekWrap: {
+    marginTop: 12,
+  },
+  nowPlayingStrip: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 20, 147, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 180, 222, 0.30)',
+  },
+  nowPlayingThumb: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+  },
+  nowPlayingInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  nowPlayingLabel: {
+    color: '#FFB8DF',
+    fontSize: 8.5,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+  },
+  nowPlayingTitle: {
+    color: '#FFF2F8',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  miniTransport: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  miniDeckBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniDeckPlay: {
+    backgroundColor: '#FF1493',
+  },
+  divider: {
+    height: 1,
+    backgroundColor: 'rgba(255, 195, 230, 0.18)',
+    marginVertical: 12,
+  },
+  extraRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 180, 222, 0.24)',
+  },
+  extraRowActive: {
+    backgroundColor: 'rgba(255, 20, 147, 0.18)',
+    borderColor: 'rgba(255, 140, 203, 0.56)',
+  },
+  extraArtworkWrap: {
+    position: 'relative',
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 200, 232, 0.42)',
+  },
+  extraArtwork: {
+    width: '100%',
+    height: '100%',
+  },
+  extraEqOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(18, 2, 24, 0.42)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  extraInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  extraTopLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  extraEyebrow: {
+    color: '#FFE599',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 1.0,
+  },
+  extraNowTag: {
+    color: '#FF9BD1',
+    fontSize: 9.5,
+    fontWeight: '700',
+  },
+  extraTitle: {
+    color: '#FFF2F8',
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  extraArtist: {
+    color: '#DFB0CB',
+    fontSize: 11,
+  },
+  extraActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7.5,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 180, 222, 0.42)',
+  },
+  extraActionPillActive: {
+    borderColor: 'rgba(245, 208, 254, 0.62)',
+  },
+  extraActionText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '700',
   },
 });

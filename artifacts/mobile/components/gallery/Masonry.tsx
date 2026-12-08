@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
-import type { GalleryItem } from '@/data/gallery';
+import { Platform, StyleSheet, View } from 'react-native';
+import type { GalleryItem } from '@/modules/private-vault/types';
 import PhotoTile from './PhotoTile';
 
 const GAP = 10;
@@ -45,6 +45,8 @@ const MasonryTile = React.memo(function MasonryTile({
       width={width}
       height={height}
       compact
+      priority={index < 4 ? 'high' : index < 8 ? 'normal' : 'low'}
+      transition={Platform.OS === 'android' ? 0 : 220}
       liked={liked}
       onOpen={handleOpen}
       onToggleLike={handleToggleLike}
@@ -60,7 +62,7 @@ export default function Masonry({ items, width, isLiked, onToggleLike, onOpen }:
     const result: { item: GalleryItem; index: number; height: number }[][] = [[], []];
     const heights = [0, 0];
     items.forEach((item, index) => {
-      const ratio = Math.min(Math.max(aspectOf(item), 1), 2.35);
+      const ratio = Math.min(Math.max(aspectOf(item), 0.78), 2.05);
       const height = Math.round(columnWidth * ratio);
       const target = heights[0] <= heights[1] ? 0 : 1;
       result[target].push({ item, index, height });

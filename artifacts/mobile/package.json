@@ -7,13 +7,19 @@
   "scripts": {
     "dev": "node scripts/dev.js",
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "web": "expo start --web",
     "build": "node scripts/build.js",
     "serve": "node server/serve.js",
+    "vault:prepare": "node scripts/prepare-private-vault.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:adaptive": "node --experimental-strip-types --test modules/adaptive-performance/tests/*.test.mjs",
+    "test:app-disguise": "node --experimental-strip-types --test modules/app-disguise/tests/*.test.mjs",
+    "test:letters": "node --experimental-strip-types --test services/letters/tests/*.test.mjs",
+    "test:private-space": "node --experimental-strip-types --test services/sync/tests/*.test.mjs",
+    "test:private-vault": "node --experimental-strip-types --test modules/private-vault/tests/*.test.mjs",
+    "test:soundtrack": "node --experimental-strip-types --test services/audio/tests/*.test.mjs",
     "build:web": "expo export --platform web --output-dir dist"
   },
   "devDependencies": {
@@ -39,6 +45,7 @@
     "expo-router": "~6.0.17",
     "expo-splash-screen": "~31.0.12",
     "expo-status-bar": "~3.0.9",
+    "qrcode": "^1.5.4",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-native": "0.81.5",
@@ -55,7 +62,16 @@
     "zod-validation-error": "^5.0.0"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
+    "expo-asset": "~12.0.14",
     "expo-audio": "~1.1.1",
-    "expo-modules-core": "~3.0.30"
+    "expo-camera": "~17.0.10",
+    "expo-crypto": "~15.0.9",
+    "expo-file-system": "~19.0.24",
+    "expo-image-picker": "~17.0.11",
+    "expo-modules-core": "~3.0.30",
+    "expo-secure-store": "~15.0.8",
+    "expo-sharing": "~14.0.8",
+    "react-native-qrcode-svg": "6.3.15"
   }
 }

@@ -1,13 +1,13 @@
-import TabScene from '@/components/TabScene';
+import TabScene, { useScreenFocused } from '@/components/TabScene';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   Animated,
   Dimensions,
-  Image,
   Platform,
+  Pressable,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -15,17 +15,26 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import GlassGradient from '@/components/GlassGradient';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import AppIcon from '@/components/AppIcon';
 import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
-import { loveLetters } from '@/data/loveLetters';
-import { shayariList } from '@/data/shayari';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import AppDisguiseModal, { DisguiseIconPreview } from '@/components/AppDisguiseModal';
+import {
+  AppDisguise,
+  getAppDisguisePreset,
+  type AppDisguiseId,
+} from '@/modules/app-disguise';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import { usePrivateSpace } from '@/context/PrivateSpaceContext';
+import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 
 const { width } = Dimensions.get('window');
 
@@ -42,18 +51,76 @@ function HomeScreenContent() {
   const router = useRouter();
   const { height: screenHeight } = useWindowDimensions();
   const scrollY = useRef(new Animated.Value(0)).current;
-  const [isFocused, setIsFocused] = useState(false);
+  const isFocused = useScreenFocused();
   const { appForeground, effectMultiplier } = useAdaptivePerformance();
+  const { activateHiddenAccess, unlocked, isPrimaryDevice, openDeviceManagement } = usePrivateAccess();
+  const { loveLetters, shayariList, homeMessage } = usePrivateContent();
+  const {
+    chatMessages,
+    unreadChatCount,
+    connectionLabel,
+    privacyHideHomePreview,
+    diaryEntries,
+  } = usePrivateSpace();
+  const { setActiveSection } = useMusicPlayer();
+
+  const latestVisibleChat = useMemo(() => {
+    for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
+      if (!chatMessages[i].deletedAt) return chatMessages[i];
+    }
+    return null;
+  }, [chatMessages]);
   const [cakeReady, setCakeReady] = useState(false);
   const [cakeTop, setCakeTop] = useState<number | null>(null);
-  const todayLetter = loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length];
+  const [activeDisguiseId, setActiveDisguiseId] = useState<AppDisguiseId>('default');
+  const [disguiseModalVisible, setDisguiseModalVisible] = useState(false);
+  const hiddenTap = useRef({ count: 0, lastAt: 0 });
+  const activeDisguisePreset = getAppDisguisePreset(activeDisguiseId);
+  const todayLetter = loveLetters.length
+    ? loveLetters[(getDayOfYear(new Date()) - 1) % loveLetters.length]
+    : null;
 
-  useFocusEffect(
-    useCallback(() => {
-      setIsFocused(true);
-      return () => setIsFocused(false);
-    }, []),
-  );
+  useEffect(() => {
+    if (isFocused) {
+      setActiveSection('home');
+    }
+  }, [isFocused, setActiveSection]);
+
+  useEffect(() => {
+    if (!unlocked || !isFocused) return;
+    let cancelled = false;
+    void AppDisguise.getState().then((state) => {
+      if (!cancelled) {
+        setActiveDisguiseId(state.activeId);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isFocused, unlocked]);
+
+  useEffect(() => {
+    if (!isFocused) {
+      hiddenTap.current = { count: 0, lastAt: 0 };
+    }
+  }, [isFocused]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') hiddenTap.current = { count: 0, lastAt: 0 };
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const handleHiddenAccessTap = useCallback(() => {
+    const now = Date.now();
+    const previous = hiddenTap.current;
+    const count = now - previous.lastAt > 1800 ? 1 : previous.count + 1;
+    hiddenTap.current = { count, lastAt: now };
+    if (count < 7) return;
+    hiddenTap.current = { count: 0, lastAt: 0 };
+    void activateHiddenAccess();
+  }, [activateHiddenAccess]);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (cakeReady || cakeTop === null) return;
@@ -93,7 +160,7 @@ function HomeScreenContent() {
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor="#0D0018" />
-      {isFocused && appForeground && <FloatingHearts count={Math.max(2, Math.round(4 * effectMultiplier))} />}
+      <FloatingHearts count={Math.max(2, Math.round(4 * effectMultiplier))} active={isFocused && appForeground} />
 
       <Animated.ScrollView
         style={styles.scroll}
@@ -105,12 +172,21 @@ function HomeScreenContent() {
           },
         ]}
         showsVerticalScrollIndicator={false}
+        removeClippedSubviews={Platform.OS === 'android'}
         onScroll={scrollHandler}
-        scrollEventThrottle={16}
+        scrollEventThrottle={Platform.OS === 'android' ? 32 : 16}
       >
         {/* Hero Banner */}
         <Animated.View style={styles.heroSection}>
-          <Image source={bannerImage} style={styles.bannerImage} resizeMode="cover" />
+          <ExpoImage
+            source={bannerImage}
+            style={styles.bannerImage}
+            contentFit="cover"
+            allowDownscaling
+            decodeFormat={Platform.OS === 'android' ? 'rgb' : 'argb'}
+            priority="high"
+            accessible={false}
+          />
           <LinearGradient
             colors={['transparent', 'rgba(13,0,24,0.85)', '#0D0018']}
             style={styles.bannerGradient}
@@ -120,7 +196,9 @@ function HomeScreenContent() {
               <AppIcon name="gift" size={14} color="#FFB3D9" />
               <Text style={styles.heroSmall}>A Special Gift for</Text>
             </View>
-            <Text style={styles.heroName}>Arya</Text>
+            <Pressable onPress={handleHiddenAccessTap} accessibilityRole="button" accessibilityLabel="Arya">
+              <Text style={styles.heroName}>Arya</Text>
+            </Pressable>
             <View style={styles.heroWishRow}>
               <Text style={styles.heroWish}>Happy Birthday, My Love</Text>
               <AppIcon name="heart" size={15} color="#FF69B4" />
@@ -134,87 +212,88 @@ function HomeScreenContent() {
         </View>
 
         {/* Birthday Message */}
-        <LinearGradient
+        {unlocked && <LinearGradient
           colors={['rgba(255,20,147,0.12)', 'rgba(255,20,147,0.04)']}
           style={styles.messageCard}
         >
           <View style={styles.messageTitleRow}>
             <AppIcon name="heart" size={16} color="#FF69B4" />
-            <Text style={styles.messageTitle}>To My Dearest Arya</Text>
+            <Text style={styles.messageTitle}>{homeMessage.title}</Text>
           </View>
-          <Text style={styles.messageBody}>
-            I made you a little world of words, memories, music, and love — everything my heart
-            wants to say to you, Arya.
-          </Text>
+          <Text style={styles.messageBody}>{homeMessage.body}</Text>
           <View style={styles.messageSignatureRow}>
-            <Text style={styles.messageSignature}>— Forever Yours Anup</Text>
+            <Text style={styles.messageSignature}>{homeMessage.signature}</Text>
             <AppIcon name="heart" size={14} color="#FF69B4" />
           </View>
-        </LinearGradient>
+        </LinearGradient>}
 
-        {/* Surprise Letter */}
-        <TouchableOpacity
-          activeOpacity={0.88}
-          style={styles.surpriseCard}
-          onPress={() => openLetter(Math.floor(Math.random() * loveLetters.length) + 1, true)}
-        >
-          <LinearGradient
-            colors={['#FF1493', '#B00068']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.surpriseCardInner}
-          >
-            <View style={styles.surpriseCopy}>
-              <Text style={styles.surpriseEyebrow}>A LITTLE SURPRISE FOR YOU</Text>
-              <Text style={styles.surpriseTitle}>Open a Surprise Letter</Text>
-              <Text style={styles.surpriseSubtitle}>Let the next love note find you.</Text>
-            </View>
-            <View style={styles.surpriseIcon}>
-              <AppIcon name="mail" size={28} color="#FFFFFF" />
-              <AppIcon name="star" size={14} color="#FFD700" style={styles.sparkleIcon} />
-            </View>
-          </LinearGradient>
-        </TouchableOpacity>
+        {unlocked && todayLetter && (
+          <>
+            {/* Surprise Letter */}
+            <TouchableOpacity
+              activeOpacity={0.88}
+              style={styles.surpriseCard}
+              onPress={() => openLetter(Math.floor(Math.random() * loveLetters.length) + 1, true)}
+            >
+              <LinearGradient
+                colors={['#FF1493', '#B00068']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.surpriseCardInner}
+              >
+                <View style={styles.surpriseCopy}>
+                  <Text style={styles.surpriseEyebrow}>A LITTLE SURPRISE FOR YOU</Text>
+                  <Text style={styles.surpriseTitle}>Open a Surprise Letter</Text>
+                  <Text style={styles.surpriseSubtitle}>Let the next love note find you.</Text>
+                </View>
+                <View style={styles.surpriseIcon}>
+                  <AppIcon name="mail" size={28} color="#FFFFFF" />
+                  <AppIcon name="star" size={14} color="#FFD700" style={styles.sparkleIcon} />
+                </View>
+              </LinearGradient>
+            </TouchableOpacity>
 
-        {/* Today's Letter */}
-        <TouchableOpacity
-          activeOpacity={0.88}
-          style={styles.todayCard}
-          onPress={() => openLetter(todayLetter.id)}
-        >
-          <View style={styles.todayTopRow}>
-            <View>
-              <Text style={styles.todayEyebrow}>TODAY'S LETTER</Text>
-              <Text style={styles.todayTitle}>{todayLetter.title}</Text>
-            </View>
-            <View style={styles.todayNumber}>
-              <Text style={styles.todayNumberText}>#{todayLetter.id}</Text>
-            </View>
-          </View>
-          <Text style={styles.todayPreview} numberOfLines={2}>
-            {todayLetter.content.split('\n')[2] || todayLetter.content.slice(0, 90)}
-          </Text>
-          <View style={styles.todayFooter}>
-              <Text style={styles.progressText}>{loveLetters.length} letters waiting for you.</Text>
-            <View style={styles.todayArrow}>
-              <Text style={styles.readTodayText}>Read it</Text>
-              <AppIcon name="arrow-right" size={16} color="#FF69B4" />
-            </View>
-          </View>
-        </TouchableOpacity>
+            {/* Today's Letter */}
+            <TouchableOpacity
+              activeOpacity={0.88}
+              style={styles.todayCard}
+              onPress={() => openLetter(todayLetter.id)}
+            >
+              <View style={styles.todayTopRow}>
+                <View>
+                  <Text style={styles.todayEyebrow}>TODAY'S LETTER</Text>
+                  <Text style={styles.todayTitle}>{todayLetter.title}</Text>
+                </View>
+                <View style={styles.todayNumber}>
+                  <Text style={styles.todayNumberText}>#{todayLetter.id}</Text>
+                </View>
+              </View>
+              <Text style={styles.todayPreview} numberOfLines={2}>
+                {todayLetter.content.split('\n')[2] || todayLetter.content.slice(0, 90)}
+              </Text>
+              <View style={styles.todayFooter}>
+                <Text style={styles.progressText}>{loveLetters.length} letters waiting for you.</Text>
+                <View style={styles.todayArrow}>
+                  <Text style={styles.readTodayText}>Read it</Text>
+                  <AppIcon name="arrow-right" size={16} color="#FF69B4" />
+                </View>
+              </View>
+            </TouchableOpacity>
+          </>
+        )}
 
         {/* Navigation Cards */}
         <View style={styles.hintRow}>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.navigate('/(tabs)/letters')}>
             <GlassGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
               <View style={styles.hintIcon}><AppIcon name="mail" size={18} color="#FF8CCB" /></View>
-              <Text style={styles.hintLabel}>{loveLetters.length} Love Letters</Text>
+              <Text style={styles.hintLabel}>{unlocked ? `${loveLetters.length} Love Letters` : 'Love Letters'}</Text>
             </GlassGradient>
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.navigate('/(tabs)/shayari')}>
             <GlassGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
               <View style={styles.hintIcon}><AppIcon name="book-open" size={18} color="#FFD700" /></View>
-              <Text style={styles.hintLabel}>{shayariList.length} Shayaris</Text>
+              <Text style={styles.hintLabel}>{unlocked ? `${shayariList.length} Shayaris` : 'Shayari'}</Text>
             </GlassGradient>
           </TouchableOpacity>
         </View>
@@ -224,6 +303,50 @@ function HomeScreenContent() {
             <Text style={styles.hintLabel}>Our Beautiful Gallery</Text>
           </GlassGradient>
         </TouchableOpacity>
+
+        {unlocked && (
+          <TouchableOpacity
+            activeOpacity={0.84}
+            style={styles.messengerHomeCard}
+            onPress={() => router.push('/messenger')}
+            accessibilityRole="button"
+            accessibilityLabel="Open end-to-end encrypted private messenger"
+          >
+            <GlassGradient
+              colors={['rgba(255, 20, 147, 0.22)', 'rgba(56, 12, 74, 0.82)']}
+              style={styles.messengerHomeInner}
+            >
+              <View style={styles.messengerHomeTopRow}>
+                <View style={styles.messengerHomeBadge}>
+                  <AppIcon name="lock" size={11} color="#5EEAD4" />
+                  <Text style={styles.messengerHomeBadgeText}>E2E ENCRYPTED · {connectionLabel.toUpperCase()}</Text>
+                </View>
+                {unreadChatCount > 0 && (
+                  <View style={styles.messengerUnreadPill}>
+                    <Text style={styles.messengerUnreadText}>{unreadChatCount} new</Text>
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.messengerHomeBodyRow}>
+                <View style={styles.messengerHomeIconWrap}>
+                  <AppIcon name="message-circle" size={20} color="#F5D28A" />
+                </View>
+                <View style={styles.messengerHomeTextCol}>
+                  <Text style={styles.messengerHomeTitle}>Private Messages</Text>
+                  <Text numberOfLines={1} style={styles.messengerHomeSub}>
+                    {privacyHideHomePreview
+                      ? 'Message preview hidden for privacy · Tap to read'
+                      : latestVisibleChat
+                        ? latestVisibleChat.text
+                        : `Encrypted chat & ${diaryEntries.length} shared diary ${diaryEntries.length === 1 ? 'page' : 'pages'}`}
+                  </Text>
+                </View>
+                <AppIcon name="chevron-right" size={18} color="#F5D28A" />
+              </View>
+            </GlassGradient>
+          </TouchableOpacity>
+        )}
 
         {/* Divider */}
         <View style={styles.divider}>
@@ -244,6 +367,78 @@ function HomeScreenContent() {
           <Text style={styles.sectionSubtitle}>Tap below to celebrate your special day</Text>
           {cakeReady && <CakeAnimation active={isFocused} />}
         </View>
+
+        {/* Special Birthday Ending Soundtrack */}
+        <View style={styles.endingSection}>
+          <Text style={styles.endingTitle}>Birthday Finale</Text>
+          <Text style={styles.endingSubtitle}>
+            &quot;Our love, our memories, our forever.&quot; — Tap play for your finale song
+          </Text>
+          <SectionSoundtrackBar
+            section="ending"
+            variant="ending"
+            subtitleOverride="For the final wish of your special day"
+          />
+        </View>
+
+        {unlocked && (
+          <TouchableOpacity
+            activeOpacity={0.82}
+            style={styles.manageDevicesCard}
+            onPress={() => setDisguiseModalVisible(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Change app logo and name"
+          >
+            <GlassGradient
+              colors={['rgba(168, 85, 247, 0.16)', 'rgba(255, 20, 147, 0.06)']}
+              style={styles.manageDevicesInner}
+            >
+              <DisguiseIconPreview presetId={activeDisguiseId} size={36} />
+              <View style={styles.manageDevicesTextWrap}>
+                <Text style={styles.manageDevicesTitle}>App Logo & Name</Text>
+                <Text style={styles.manageDevicesSub}>
+                  {activeDisguiseId === 'default'
+                    ? 'Disguise icon & name so others cannot recognize this app'
+                    : `Disguised as "${activeDisguisePreset.appName}" · Tap to switch`}
+                </Text>
+              </View>
+              <View style={styles.disguisePill}>
+                <Text style={styles.disguisePillText}>
+                  {activeDisguiseId === 'default' ? 'Original' : activeDisguisePreset.appName}
+                </Text>
+              </View>
+              <AppIcon name="chevron-right" size={17} color="#FFB3D9" />
+            </GlassGradient>
+          </TouchableOpacity>
+        )}
+
+        {isPrimaryDevice && (
+          <TouchableOpacity
+            activeOpacity={0.82}
+            style={[styles.manageDevicesCard, styles.manageDevicesCardSpaced]}
+            onPress={() => void openDeviceManagement()}
+            accessibilityRole="button"
+            accessibilityLabel="Manage shared devices"
+          >
+            <GlassGradient colors={['rgba(255, 140, 203, 0.14)', 'rgba(255, 140, 203, 0.04)']} style={styles.manageDevicesInner}>
+              <View style={styles.manageDevicesIcon}>
+                <AppIcon name="users" size={17} color="#FF8CCB" />
+              </View>
+              <View style={styles.manageDevicesTextWrap}>
+                <Text style={styles.manageDevicesTitle}>Manage Shared Devices</Text>
+                <Text style={styles.manageDevicesSub}>Share invites, approve phones, or revoke access</Text>
+              </View>
+              <AppIcon name="chevron-right" size={17} color="#FFB3D9" />
+            </GlassGradient>
+          </TouchableOpacity>
+        )}
+
+        <AppDisguiseModal
+          visible={disguiseModalVisible}
+          activeId={activeDisguiseId}
+          onClose={() => setDisguiseModalVisible(false)}
+          onApplied={(nextId) => setActiveDisguiseId(nextId)}
+        />
 
       </Animated.ScrollView>
     </View>
@@ -340,6 +535,23 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     marginBottom: 16,
+  },
+  endingSection: {
+    marginHorizontal: 20,
+    marginTop: 22,
+  },
+  endingTitle: {
+    color: '#FFE5F1',
+    fontSize: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  endingSubtitle: {
+    color: '#CE92B6',
+    fontSize: 12.5,
+    fontStyle: 'italic',
+    textAlign: 'center',
+    marginTop: 4,
   },
   messageCard: {
     marginHorizontal: 20,
@@ -545,6 +757,80 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,20,147,0.2)',
   },
+  messengerHomeCard: {
+    marginHorizontal: 20,
+    marginTop: 12,
+    borderRadius: 18,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.36)',
+  },
+  messengerHomeInner: {
+    padding: 15,
+    gap: 10,
+  },
+  messengerHomeTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  messengerHomeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(94, 234, 212, 0.12)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(94, 234, 212, 0.34)',
+  },
+  messengerHomeBadgeText: {
+    color: '#D5F6EE',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  messengerUnreadPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: '#FF1493',
+  },
+  messengerUnreadText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  messengerHomeBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  messengerHomeIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.38)',
+  },
+  messengerHomeTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  messengerHomeTitle: {
+    color: '#FFF6FA',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  messengerHomeSub: {
+    color: '#E4BED6',
+    fontSize: 12,
+  },
   hintCardInner: {
     padding: 16,
     alignItems: 'center',
@@ -565,6 +851,59 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  manageDevicesCard: {
+    marginHorizontal: 20,
+    marginTop: 22,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 140, 203, 0.24)',
+  },
+  manageDevicesCardSpaced: {
+    marginTop: 12,
+  },
+  disguisePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 232, 0.28)',
+  },
+  disguisePillText: {
+    color: '#FFE8F4',
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  manageDevicesInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    gap: 12,
+  },
+  manageDevicesIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 140, 203, 0.14)',
+  },
+  manageDevicesTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  manageDevicesTitle: {
+    color: '#FFEBF5',
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  manageDevicesSub: {
+    color: 'rgba(255, 224, 240, 0.72)',
+    fontSize: 11.5,
+    fontWeight: '500',
   },
 });
 

@@ -7,6 +7,9 @@
     "preview": {
       "node": "22.22.2",
       "pnpm": "10.26.1",
+      "environment": "preview",
+      "distribution": "internal",
+      "autoIncrement": true,
       "android": {
         "image": "latest",
         "buildType": "apk"

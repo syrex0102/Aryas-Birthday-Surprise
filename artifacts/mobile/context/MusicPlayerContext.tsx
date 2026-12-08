@@ -1,0 +1,1896 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  AppState,
+  PermissionsAndroid,
+  Platform,
+  type AppStateStatus,
+} from 'react-native';
+import {
+  createAudioPlayer,
+  setAudioModeAsync,
+  type AudioPlayer,
+  type AudioStatus,
+} from 'expo-audio';
+import {
+  clearPendingBackgroundResume,
+  registerBackgroundMusic,
+  stopForegroundAudio,
+} from '@/context/AudioCoordinator';
+import { PlaybackProgressStore } from '@/context/PlaybackProgressStore';
+import { AaruAudioSystem } from '@/modules/aaru-audio-system';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import {
+  ensurePrivateAudioSandbox,
+  loadOrExtractTrackWaveform,
+  loadPersistedPlaybackState,
+  removeCustomImportedTrack,
+  resolveTrackArtworkUri,
+  resolveTrackAudioSource,
+  savePersistedPlaybackState,
+  type ResolvedTrackSource,
+} from '@/services/audio/AudioStorageService';
+import {
+  DEFAULT_PERSISTED_PLAYBACK_STATE,
+  buildMissingAudioGuidance,
+  evaluateBackgroundAppStateTransition,
+  type ImportedTrackRecord,
+  type PersistedPlaybackState,
+} from '@/services/audio/AudioValidation';
+import {
+  DEFAULT_SLEEP_TIMER_STATE,
+  computeEqualPowerCrossfadeGains,
+  createSleepTimerState,
+  evaluateSleepTimerTick,
+  nextCrossfadeDuration,
+  normalizeCrossfadeDuration,
+  recordRecentlyPlayedTrack,
+  toggleFavoriteTrackInList,
+  type CrossfadeDurationSec,
+  type RecentlyPlayedTrackEntry,
+  type SleepTimerPresetId,
+  type SleepTimerState,
+} from '@/services/audio/AudioPlaybackFeatures';
+import {
+  SOUNDTRACK_TRACKS,
+  TRACK_ORDER,
+  clampSeekPosition,
+  clampVolume,
+  evaluateSectionChange,
+  getTrackById,
+  nextRepeatMode,
+  resolveAdjacentTrackId,
+  type RepeatMode,
+  type SoundtrackSectionId,
+  type SoundtrackTrackMetadata,
+  type TrackId,
+} from '@/services/audio/soundtrackCatalog';
+
+export type CentralizedPlaybackStatus =
+  | 'idle'
+  | 'loading'
+  | 'playing'
+  | 'paused'
+  | 'error'
+  | 'missing';
+
+interface TrackLoadOptions {
+  autoplay?: boolean;
+  startPositionSec?: number;
+  explicitUserChoice?: boolean;
+}
+
+function isPlayerReadyStatus(status: {
+  didJustFinish?: boolean;
+  isLoaded?: boolean;
+  playbackState?: string;
+}): boolean {
+  if (status.didJustFinish) return false;
+  if (
+    status.playbackState === 'buffering' ||
+    status.playbackState === 'idle' ||
+    status.playbackState === 'ended'
+  ) {
+    return false;
+  }
+  return Boolean(status.isLoaded || status.playbackState === 'ready');
+}
+
+export interface MusicPlayerContextValue {
+  tracks: readonly SoundtrackTrackMetadata[];
+  currentTrack: SoundtrackTrackMetadata;
+  currentTrackId: TrackId;
+  playbackStatus: CentralizedPlaybackStatus;
+  isPlaying: boolean;
+  isLoading: boolean;
+  volume: number;
+  muted: boolean;
+  repeatMode: RepeatMode;
+  shuffle: boolean;
+  backgroundPlaybackEnabled: boolean;
+  errorMessage: string | null;
+  interruptionNotice: string | null;
+  sandboxProtected: boolean;
+  trackSources: Partial<Record<TrackId, ResolvedTrackSource>>;
+  importedTracks: Partial<Record<TrackId, ImportedTrackRecord>>;
+  favoriteTrackIds: TrackId[];
+  recentlyPlayed: RecentlyPlayedTrackEntry[];
+  crossfadeDurationSec: CrossfadeDurationSec;
+  sleepTimer: SleepTimerState;
+  currentTrackWaveform: number[] | null;
+  waveformLoading: boolean;
+  isFavoriteTrack: (trackId: TrackId) => boolean;
+  toggleFavoriteTrack: (trackId: TrackId) => void;
+  setCrossfadeDuration: (sec: CrossfadeDurationSec) => void;
+  cycleCrossfadeDuration: () => void;
+  setSleepTimer: (preset: SleepTimerPresetId) => void;
+  cancelSleepTimer: () => void;
+  selectTrack: (trackId: TrackId, options?: TrackLoadOptions) => Promise<void>;
+  playTrack: (trackId?: TrackId) => Promise<void>;
+  togglePlayPause: () => Promise<void>;
+  pause: (notice?: string) => void;
+  resume: () => Promise<void>;
+  next: () => Promise<void>;
+  previous: () => Promise<void>;
+  seekTo: (seconds: number) => Promise<void>;
+  setVolume: (nextVolume: number, persist?: boolean) => void;
+  toggleMute: () => void;
+  cycleRepeatMode: () => void;
+  toggleShuffle: () => void;
+  setBackgroundPlaybackEnabled: (enabled: boolean) => void;
+  setActiveSection: (section: SoundtrackSectionId) => void;
+  isFullPlayerOpen: boolean;
+  fullPlayerShowQueue: boolean;
+  openFullPlayer: (options?: { showQueue?: boolean }) => void;
+  closeFullPlayer: () => void;
+}
+
+const MusicPlayerContext = createContext<MusicPlayerContextValue | undefined>(undefined);
+
+const LOAD_TIMEOUT_MS = 8500;
+const STATUS_POLL_INTERVAL_MS = 450;
+const PERSIST_POSITION_INTERVAL_MS = 4000;
+
+export function MusicPlayerProvider({ children }: { children: React.ReactNode }) {
+  const { unlocked: vaultUnlocked, audioAuthorized } = usePrivateAccess();
+  // Keep music alive across temporary background vault UI clears (screen off / app switching);
+  // only lock audio before first unlock in this launch or after explicit device revocation/destroy.
+  const unlocked = audioAuthorized || vaultUnlocked;
+
+  const [currentTrackId, setCurrentTrackId] = useState<TrackId>('sab-tere');
+  const [playbackStatus, setPlaybackStatus] = useState<CentralizedPlaybackStatus>('idle');
+  const [volume, setVolumeState] = useState<number>(1);
+  const [muted, setMuted] = useState<boolean>(false);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>('all');
+  const [shuffle, setShuffle] = useState<boolean>(false);
+  const [backgroundPlaybackEnabled, setBackgroundPlaybackEnabledState] = useState<boolean>(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [interruptionNotice, setInterruptionNotice] = useState<string | null>(null);
+  const [sandboxProtected, setSandboxProtected] = useState<boolean>(false);
+  const [trackSources, setTrackSources] = useState<Partial<Record<TrackId, ResolvedTrackSource>>>({});
+  const [importedTracks, setImportedTracks] = useState<Partial<Record<TrackId, ImportedTrackRecord>>>({});
+  const [favoriteTrackIds, setFavoriteTrackIds] = useState<TrackId[]>([]);
+  const [recentlyPlayed, setRecentlyPlayed] = useState<RecentlyPlayedTrackEntry[]>([]);
+  const [crossfadeDurationSec, setCrossfadeDurationState] = useState<CrossfadeDurationSec>(3);
+  const [sleepTimer, setSleepTimerState] = useState<SleepTimerState>(DEFAULT_SLEEP_TIMER_STATE);
+  const [currentTrackWaveform, setCurrentTrackWaveform] = useState<number[] | null>(null);
+  const [waveformLoading, setWaveformLoading] = useState<boolean>(false);
+  const [isFullPlayerOpen, setIsFullPlayerOpen] = useState<boolean>(false);
+  const [fullPlayerShowQueue, setFullPlayerShowQueue] = useState<boolean>(false);
+
+  const activeSectionRef = useRef<SoundtrackSectionId>('home');
+
+  const playerRef = useRef<AudioPlayer | null>(null);
+  const fadingOutPlayerRef = useRef<AudioPlayer | null>(null);
+  const crossfadeIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const autoCrossfadeTriggeredRef = useRef<string | null>(null);
+  const waveformCacheRef = useRef<Partial<Record<TrackId, { uri: string; bins: number[] }>>>({});
+  const lastRecordedPlayedRef = useRef<string | null>(null);
+  const lockScreenAttachedPlayerRef = useRef<AudioPlayer | null>(null);
+  const lockScreenRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playerStatusSubRef = useRef<{ remove: () => void } | null>(null);
+  const handleStatusRef = useRef<((status: AudioStatus) => void) | null>(null);
+  const loadedSourceUriRef = useRef<string | null>(null);
+  const loadedTrackIdRef = useRef<TrackId | null>(null);
+  const loadGenerationRef = useRef<number>(0);
+  const loadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const intentToPlayRef = useRef<boolean>(false);
+  const pendingSeekSecRef = useRef<number | null>(null);
+  const lastPositionRef = useRef<number>(0);
+  const lastDurationRef = useRef<number>(getTrackById('sab-tere').expectedDurationSec);
+  const lastPersistedAtRef = useRef<number>(0);
+  const finishedGuardRef = useRef<string | null>(null);
+  const ignoringEndedUntilResetRef = useRef<boolean>(false);
+  const pausedByCallRef = useRef<boolean>(false);
+  const pausedByBackgroundPolicyRef = useRef<boolean>(false);
+  const notificationPermissionAskedRef = useRef<boolean>(false);
+  const userExplicitTrackRef = useRef<boolean>(false);
+  const hydratedRef = useRef<boolean>(false);
+
+  // Refs synced to latest values for native callbacks without recreating listeners
+  const stateRef = useRef({
+    unlocked,
+    currentTrackId,
+    playbackStatus,
+    volume,
+    muted,
+    repeatMode,
+    shuffle,
+    backgroundPlaybackEnabled,
+    importedTracks,
+    trackSources,
+    favoriteTrackIds,
+    recentlyPlayed,
+    crossfadeDurationSec,
+    sleepTimer,
+  });
+  stateRef.current = {
+    unlocked,
+    currentTrackId,
+    playbackStatus,
+    volume,
+    muted,
+    repeatMode,
+    shuffle,
+    backgroundPlaybackEnabled,
+    importedTracks,
+    trackSources,
+    favoriteTrackIds,
+    recentlyPlayed,
+    crossfadeDurationSec,
+    sleepTimer,
+  };
+
+  const persistCurrentState = useCallback(
+    (overrides?: Partial<PersistedPlaybackState>) => {
+      if (!hydratedRef.current || !stateRef.current.unlocked) return;
+      const snap: PersistedPlaybackState = {
+        version: 1,
+        currentTrackId: overrides?.currentTrackId ?? stateRef.current.currentTrackId,
+        positionSec: overrides?.positionSec ?? lastPositionRef.current,
+        volume: overrides?.volume ?? stateRef.current.volume,
+        muted: overrides?.muted ?? stateRef.current.muted,
+        repeatMode: overrides?.repeatMode ?? stateRef.current.repeatMode,
+        shuffle: overrides?.shuffle ?? stateRef.current.shuffle,
+        backgroundPlaybackEnabled:
+          overrides?.backgroundPlaybackEnabled ?? stateRef.current.backgroundPlaybackEnabled,
+        userExplicitlySelectedTrack:
+          overrides?.userExplicitlySelectedTrack ?? userExplicitTrackRef.current,
+        importedTracks: overrides?.importedTracks ?? stateRef.current.importedTracks,
+        favoriteTrackIds: overrides?.favoriteTrackIds ?? stateRef.current.favoriteTrackIds,
+        recentlyPlayed: overrides?.recentlyPlayed ?? stateRef.current.recentlyPlayed,
+        crossfadeDurationSec:
+          overrides?.crossfadeDurationSec ?? stateRef.current.crossfadeDurationSec,
+        sleepTimerMode: overrides?.sleepTimerMode ?? stateRef.current.sleepTimer.mode,
+        sleepTimerEndsAtMs:
+          overrides?.sleepTimerEndsAtMs !== undefined
+            ? overrides.sleepTimerEndsAtMs
+            : stateRef.current.sleepTimer.endsAtMs,
+      };
+      lastPersistedAtRef.current = Date.now();
+      void savePersistedPlaybackState(snap);
+    },
+    [],
+  );
+
+  const commitTrackId = useCallback((trackId: TrackId) => {
+    stateRef.current.currentTrackId = trackId;
+    setCurrentTrackId(trackId);
+  }, []);
+
+  const commitPlaybackStatus = useCallback((status: CentralizedPlaybackStatus) => {
+    stateRef.current.playbackStatus = status;
+    setPlaybackStatus(status);
+  }, []);
+
+  const clearLoadTimeout = useCallback(() => {
+    if (loadTimeoutRef.current !== null) {
+      clearTimeout(loadTimeoutRef.current);
+      loadTimeoutRef.current = null;
+    }
+  }, []);
+
+  const ensureAndroidNotificationPermission = useCallback(async (backgroundEnabled: boolean) => {
+    if (!backgroundEnabled || Platform.OS !== 'android') return;
+    const androidApi =
+      typeof Platform.Version === 'number' ? Platform.Version : Number(Platform.Version);
+    if (!Number.isFinite(androidApi) || androidApi < 33) {
+      return;
+    }
+    try {
+      const perm = 'android.permission.POST_NOTIFICATIONS' as const;
+      const alreadyGranted = await PermissionsAndroid.check(perm);
+      if (alreadyGranted || notificationPermissionAskedRef.current) {
+        return;
+      }
+      notificationPermissionAskedRef.current = true;
+      await PermissionsAndroid.request(perm);
+    } catch {
+      // Non-fatal: playback still proceeds if system prompt is skipped or declined
+    }
+  }, []);
+
+  const syncLockScreen = useCallback(
+    async (player: AudioPlayer, trackId: TrackId) => {
+      if (Platform.OS === 'web') return;
+      if (!stateRef.current.backgroundPlaybackEnabled) {
+        if (lockScreenAttachedPlayerRef.current === player) {
+          try {
+            player.clearLockScreenControls();
+          } catch {
+            // Ignore cleanup errors when background playback is disabled
+          }
+          lockScreenAttachedPlayerRef.current = null;
+        }
+        return;
+      }
+
+      // Avoid starting a fresh Android foreground MediaSessionService once already backgrounded
+      // (Android 12+ throws ForegroundServiceStartNotAllowedException). Updating an active one is safe.
+      if (lockScreenAttachedPlayerRef.current !== player && AppState.currentState !== 'active') {
+        return;
+      }
+
+      const track = getTrackById(trackId);
+      const rawArtworkUrl = await resolveTrackArtworkUri(trackId);
+      if (
+        playerRef.current !== player ||
+        !stateRef.current.unlocked ||
+        !stateRef.current.backgroundPlaybackEnabled
+      ) {
+        return;
+      }
+      if (lockScreenAttachedPlayerRef.current !== player && AppState.currentState !== 'active') {
+        return;
+      }
+      // Expo Audio records coerce artworkUrl via java.net.URL on Android; reject bare drawable names
+      // so a MalformedURLException never silently blocks MediaSession foreground service startup.
+      const validArtworkUrl =
+        rawArtworkUrl && /^(file|https?):\/\//i.test(rawArtworkUrl)
+          ? rawArtworkUrl
+          : undefined;
+      const baseMetadata = {
+        title: track.title,
+        artist: track.artist,
+        albumTitle: `Aaru's Melody · ${track.album}`,
+      };
+      const metadata = validArtworkUrl
+        ? { ...baseMetadata, artworkUrl: validArtworkUrl }
+        : baseMetadata;
+
+      // Reuse the active MediaSession across track switches instead of tearing down and rebuilding
+      // the foreground service session on every song change.
+      if (lockScreenAttachedPlayerRef.current === player) {
+        try {
+          player.updateLockScreenMetadata(metadata);
+          return;
+        } catch {
+          if (validArtworkUrl) {
+            try {
+              player.updateLockScreenMetadata(baseMetadata);
+              return;
+            } catch {
+              lockScreenAttachedPlayerRef.current = null;
+            }
+          } else {
+            lockScreenAttachedPlayerRef.current = null;
+          }
+        }
+      }
+      try {
+        lockScreenAttachedPlayerRef.current = player;
+        player.setActiveForLockScreen(true, metadata, {
+          showSeekBackward: true,
+          showSeekForward: true,
+        });
+        if (lockScreenRetryTimerRef.current !== null) {
+          clearTimeout(lockScreenRetryTimerRef.current);
+        }
+        // Re-sync metadata once AudioControlsService completes async foreground binding
+        lockScreenRetryTimerRef.current = setTimeout(() => {
+          lockScreenRetryTimerRef.current = null;
+          if (
+            playerRef.current === player &&
+            lockScreenAttachedPlayerRef.current === player &&
+            stateRef.current.unlocked &&
+            stateRef.current.backgroundPlaybackEnabled
+          ) {
+            try {
+              player.updateLockScreenMetadata(metadata);
+            } catch {
+              // Ignore if service detached
+            }
+          }
+        }, 380);
+      } catch {
+        if (validArtworkUrl) {
+          try {
+            player.setActiveForLockScreen(true, baseMetadata, {
+              showSeekBackward: true,
+              showSeekForward: true,
+            });
+            return;
+          } catch {
+            lockScreenAttachedPlayerRef.current = null;
+          }
+        } else {
+          lockScreenAttachedPlayerRef.current = null;
+        }
+      }
+    },
+    [],
+  );
+
+  const ensurePlayer = useCallback((): AudioPlayer => {
+    if (playerRef.current) return playerRef.current;
+
+    const player = createAudioPlayer(null, {
+      updateInterval: STATUS_POLL_INTERVAL_MS,
+      keepAudioSessionActive: true,
+    });
+    player.volume = stateRef.current.muted ? 0 : clampVolume(stateRef.current.volume);
+    player.muted = stateRef.current.muted;
+    player.loop = stateRef.current.repeatMode === 'one';
+    playerStatusSubRef.current?.remove();
+    playerStatusSubRef.current = player.addListener('playbackStatusUpdate', (status) => {
+      handleStatusRef.current?.(status);
+    });
+    playerRef.current = player;
+    return player;
+  }, []);
+
+  const clearCrossfadeTransition = useCallback(() => {
+    if (crossfadeIntervalRef.current !== null) {
+      clearInterval(crossfadeIntervalRef.current);
+      crossfadeIntervalRef.current = null;
+    }
+    const fading = fadingOutPlayerRef.current;
+    fadingOutPlayerRef.current = null;
+    if (fading) {
+      try {
+        fading.pause();
+      } catch {
+        // Ignore fade cleanup error
+      }
+      try {
+        fading.remove();
+      } catch {
+        // Ignore release error
+      }
+    }
+    if (playerRef.current && !stateRef.current.muted) {
+      try {
+        playerRef.current.volume = clampVolume(stateRef.current.volume);
+      } catch {
+        // Ignore volume reset error
+      }
+    }
+  }, []);
+
+  const disposePlayer = useCallback(() => {
+    clearLoadTimeout();
+    clearCrossfadeTransition();
+    autoCrossfadeTriggeredRef.current = null;
+    if (lockScreenRetryTimerRef.current !== null) {
+      clearTimeout(lockScreenRetryTimerRef.current);
+      lockScreenRetryTimerRef.current = null;
+    }
+    intentToPlayRef.current = false;
+    pendingSeekSecRef.current = null;
+    loadedSourceUriRef.current = null;
+    loadedTrackIdRef.current = null;
+    lockScreenAttachedPlayerRef.current = null;
+    pausedByBackgroundPolicyRef.current = false;
+    playerStatusSubRef.current?.remove();
+    playerStatusSubRef.current = null;
+    const player = playerRef.current;
+    playerRef.current = null;
+    if (player) {
+      try {
+        player.pause();
+      } catch {
+        // Ignore teardown errors
+      }
+      if (Platform.OS !== 'web') {
+        try {
+          player.clearLockScreenControls();
+        } catch {
+          // Ignore teardown errors
+        }
+      }
+      try {
+        player.remove();
+      } catch {
+        // Ignore release errors
+      }
+    }
+    PlaybackProgressStore.reset();
+    commitPlaybackStatus('idle');
+  }, [clearLoadTimeout, commitPlaybackStatus]);
+
+  // Hold Android PARTIAL_WAKE_LOCK only while playing/loading in background so Doze never stalls audio
+  useEffect(() => {
+    const active =
+      unlocked &&
+      backgroundPlaybackEnabled &&
+      (playbackStatus === 'playing' || playbackStatus === 'loading');
+    void AaruAudioSystem.setPlaybackWakeLock(active);
+    return () => {
+      if (!active) return;
+      void AaruAudioSystem.setPlaybackWakeLock(false);
+    };
+  }, [backgroundPlaybackEnabled, currentTrackId, playbackStatus, unlocked]);
+
+  // Configure Expo audio mode whenever background setting or lock changes
+  useEffect(() => {
+    if (!unlocked) return;
+    void setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: backgroundPlaybackEnabled,
+      interruptionMode: 'doNotMix',
+    }).catch(() => undefined);
+  }, [backgroundPlaybackEnabled, unlocked]);
+
+  // Hydrate persisted state and verify offline audio sandbox on unlock; clear immediately if locked
+  useEffect(() => {
+    if (!unlocked) {
+      hydratedRef.current = false;
+      clearPendingBackgroundResume();
+      disposePlayer();
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const [sandboxInfo, persisted] = await Promise.all([
+        ensurePrivateAudioSandbox(),
+        loadPersistedPlaybackState(),
+      ]);
+      if (cancelled) return;
+
+      setSandboxProtected(sandboxInfo.noMediaProtected);
+      // Always use bundled soundtrack files cleanly (purge any legacy imported audio overrides).
+      const staleImportedIds = Object.keys(persisted.importedTracks ?? {}) as TrackId[];
+      if (staleImportedIds.length > 0) {
+        void Promise.all(staleImportedIds.map((id) => removeCustomImportedTrack(id))).catch(() => undefined);
+      }
+      stateRef.current.importedTracks = {};
+      setImportedTracks({});
+      stateRef.current.volume = persisted.volume;
+      setVolumeState(persisted.volume);
+      stateRef.current.muted = persisted.muted;
+      setMuted(persisted.muted);
+      stateRef.current.repeatMode = persisted.repeatMode;
+      setRepeatMode(persisted.repeatMode);
+      stateRef.current.shuffle = persisted.shuffle;
+      setShuffle(persisted.shuffle);
+      stateRef.current.backgroundPlaybackEnabled = persisted.backgroundPlaybackEnabled;
+      setBackgroundPlaybackEnabledState(persisted.backgroundPlaybackEnabled);
+      stateRef.current.favoriteTrackIds = persisted.favoriteTrackIds;
+      setFavoriteTrackIds(persisted.favoriteTrackIds);
+      stateRef.current.recentlyPlayed = persisted.recentlyPlayed;
+      setRecentlyPlayed(persisted.recentlyPlayed);
+      stateRef.current.crossfadeDurationSec = persisted.crossfadeDurationSec;
+      setCrossfadeDurationState(persisted.crossfadeDurationSec);
+
+      let hydratedTimer: SleepTimerState = DEFAULT_SLEEP_TIMER_STATE;
+      if (persisted.sleepTimerMode === 'end-of-track') {
+        hydratedTimer = { mode: 'end-of-track', durationMinutes: null, endsAtMs: null };
+      } else if (
+        persisted.sleepTimerMode === 'minutes' &&
+        persisted.sleepTimerEndsAtMs &&
+        persisted.sleepTimerEndsAtMs > Date.now()
+      ) {
+        hydratedTimer = {
+          mode: 'minutes',
+          durationMinutes: Math.max(1, Math.round((persisted.sleepTimerEndsAtMs - Date.now()) / 60000)),
+          endsAtMs: persisted.sleepTimerEndsAtMs,
+        };
+      }
+      stateRef.current.sleepTimer = hydratedTimer;
+      setSleepTimerState(hydratedTimer);
+
+      userExplicitTrackRef.current = persisted.userExplicitlySelectedTrack;
+
+      const initialTrackId = persisted.currentTrackId;
+      const initialResolved = await resolveTrackAudioSource(initialTrackId);
+      if (cancelled) return;
+
+      const eagerMap: Partial<Record<TrackId, ResolvedTrackSource>> = {
+        [initialTrackId]: initialResolved,
+      };
+      stateRef.current.trackSources = eagerMap;
+      setTrackSources((prev) => ({ ...prev, ...eagerMap }));
+
+      const trackMeta = getTrackById(initialTrackId);
+      const source = eagerMap[initialTrackId];
+      commitTrackId(initialTrackId);
+
+      const initialDuration = source?.durationSec ?? trackMeta.expectedDurationSec;
+      const restoredPos = clampSeekPosition(persisted.positionSec, initialDuration);
+      lastPositionRef.current = restoredPos;
+      lastDurationRef.current = initialDuration;
+      PlaybackProgressStore.update(restoredPos, initialDuration, true);
+
+      if (source && !source.uri) {
+        commitPlaybackStatus(source.availability === 'missing' ? 'missing' : 'error');
+        setErrorMessage(source.errorMessage ?? buildMissingAudioGuidance(trackMeta));
+      } else {
+        commitPlaybackStatus(restoredPos > 0 ? 'paused' : 'idle');
+        setErrorMessage(null);
+      }
+
+      hydratedRef.current = true;
+      if (staleImportedIds.length > 0) {
+        persistCurrentState({ importedTracks: {} });
+      }
+
+      // Resolve remaining bundled assets gradually after hydration so unlock never stalls low-RAM flash I/O
+      const remainingIds = TRACK_ORDER.filter((id) => !(id in eagerMap));
+      for (const id of remainingIds) {
+        if (cancelled) return;
+        const resolved = await resolveTrackAudioSource(id);
+        if (cancelled) return;
+        setTrackSources((prev) => {
+          if (prev[id]) return prev;
+          const next = { ...prev, [id]: resolved };
+          stateRef.current.trackSources = next;
+          return next;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [commitPlaybackStatus, commitTrackId, disposePlayer, unlocked]);
+
+  const loadAndOptionallyPlayRef = useRef<
+    ((trackId: TrackId, options?: TrackLoadOptions) => Promise<void>) | null
+  >(null);
+
+  const loadAndOptionallyPlay = useCallback(
+    async (trackId: TrackId, options: TrackLoadOptions = {}) => {
+      if (!stateRef.current.unlocked) return;
+
+      const generation = ++loadGenerationRef.current;
+      const {
+        autoplay = false,
+        startPositionSec,
+        explicitUserChoice = false,
+      } = options;
+
+      if (explicitUserChoice) {
+        userExplicitTrackRef.current = true;
+      }
+
+      const track = getTrackById(trackId);
+      const wasSameActiveTrack = trackId === stateRef.current.currentTrackId;
+      commitTrackId(trackId);
+      setErrorMessage(null);
+      setInterruptionNotice(null);
+      finishedGuardRef.current = null;
+      pausedByCallRef.current = false;
+
+      if (autoplay) {
+        pausedByBackgroundPolicyRef.current = false;
+        clearPendingBackgroundResume();
+        stopForegroundAudio();
+        void ensureAndroidNotificationPermission(stateRef.current.backgroundPlaybackEnabled);
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          shouldPlayInBackground: stateRef.current.backgroundPlaybackEnabled,
+          interruptionMode: 'doNotMix',
+        }).catch(() => undefined);
+        if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
+          return;
+        }
+      }
+
+      const customRecord = stateRef.current.importedTracks[trackId];
+      const existingResolved = stateRef.current.trackSources[trackId];
+      const resolved =
+        existingResolved && existingResolved.uri
+          ? existingResolved
+          : await resolveTrackAudioSource(trackId, customRecord);
+
+      if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
+        return;
+      }
+
+      setTrackSources((prev) => {
+        const next = { ...prev, [trackId]: resolved };
+        stateRef.current.trackSources = next;
+        return next;
+      });
+
+      if (!resolved.uri) {
+        clearLoadTimeout();
+        intentToPlayRef.current = false;
+        loadedSourceUriRef.current = null;
+        loadedTrackIdRef.current = trackId;
+        PlaybackProgressStore.update(0, 0, true);
+        commitPlaybackStatus(resolved.availability === 'missing' ? 'missing' : 'error');
+        setErrorMessage(resolved.errorMessage ?? buildMissingAudioGuidance(track));
+        try {
+          playerRef.current?.pause();
+        } catch {
+          // Ignore
+        }
+        persistCurrentState({ currentTrackId: trackId, positionSec: 0 });
+        return;
+      }
+
+      const targetDuration = resolved.durationSec ?? track.expectedDurationSec;
+      lastDurationRef.current = targetDuration;
+      autoCrossfadeTriggeredRef.current = null;
+
+      const masterVolume = stateRef.current.muted ? 0 : clampVolume(stateRef.current.volume);
+      const shouldCrossfade =
+        autoplay &&
+        Platform.OS !== 'web' &&
+        !stateRef.current.muted &&
+        masterVolume > 0.05 &&
+        stateRef.current.crossfadeDurationSec > 0 &&
+        loadedTrackIdRef.current !== null &&
+        loadedTrackIdRef.current !== trackId &&
+        Boolean(playerRef.current?.playing) &&
+        stateRef.current.playbackStatus === 'playing';
+
+      let outgoingFadeStarted = false;
+      if (shouldCrossfade && playerRef.current) {
+        clearCrossfadeTransition();
+        const outgoingPlayer = playerRef.current;
+        playerStatusSubRef.current?.remove();
+        playerStatusSubRef.current = null;
+        playerRef.current = null;
+        lockScreenAttachedPlayerRef.current = null;
+        fadingOutPlayerRef.current = outgoingPlayer;
+        outgoingFadeStarted = true;
+      } else {
+        clearCrossfadeTransition();
+      }
+
+      const player = ensurePlayer();
+      player.volume = outgoingFadeStarted ? Math.max(0.02, masterVolume * 0.08) : masterVolume;
+      player.muted = stateRef.current.muted;
+      player.loop = stateRef.current.repeatMode === 'one';
+
+      if (outgoingFadeStarted && fadingOutPlayerRef.current) {
+        const crossfadeMs = stateRef.current.crossfadeDurationSec * 1000;
+        const outgoingPlayer = fadingOutPlayerRef.current;
+        const startedAt = Date.now();
+        crossfadeIntervalRef.current = setInterval(() => {
+          const elapsed = Date.now() - startedAt;
+          const progress = Math.min(1, elapsed / crossfadeMs);
+          const gains = computeEqualPowerCrossfadeGains(progress, masterVolume);
+          try {
+            if (fadingOutPlayerRef.current === outgoingPlayer) {
+              outgoingPlayer.volume = gains.outgoing;
+            }
+          } catch {
+            // Outgoing player may already be torn down
+          }
+          try {
+            if (playerRef.current === player && !stateRef.current.muted) {
+              player.volume = Math.max(0.02, gains.incoming);
+            }
+          } catch {
+            // Incoming player may have been replaced
+          }
+          if (progress >= 1) {
+            clearCrossfadeTransition();
+          }
+        }, 45);
+      }
+
+      const alreadyLoadedSameSource =
+        loadedTrackIdRef.current === trackId &&
+        loadedSourceUriRef.current === resolved.uri &&
+        player.isLoaded;
+
+      if (alreadyLoadedSameSource) {
+        clearLoadTimeout();
+        if (typeof startPositionSec === 'number') {
+          const clamped = clampSeekPosition(startPositionSec, player.duration || targetDuration);
+          lastPositionRef.current = clamped;
+          PlaybackProgressStore.update(clamped, player.duration || targetDuration, true);
+          try {
+            await player.seekTo(clamped);
+          } catch {
+            // Ignore seek failure
+          }
+          if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
+            return;
+          }
+        }
+        if (autoplay) {
+          intentToPlayRef.current = true;
+          try {
+            if (typeof startPositionSec !== 'number' && player.currentStatus.playbackState === 'ended') {
+              lastPositionRef.current = 0;
+              PlaybackProgressStore.update(0, player.duration || targetDuration, true);
+              await player.seekTo(0).catch(() => undefined);
+              if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
+                return;
+              }
+            }
+            player.play();
+            commitPlaybackStatus('playing');
+            void syncLockScreen(player, trackId);
+          } catch (err) {
+            intentToPlayRef.current = false;
+            commitPlaybackStatus('error');
+            setErrorMessage(err instanceof Error ? err.message : 'Unable to start audio playback.');
+          }
+        } else {
+          if (player.playing) {
+            try {
+              player.pause();
+            } catch {
+              // Ignore pause failure
+            }
+          }
+          commitPlaybackStatus('paused');
+        }
+        persistCurrentState({ currentTrackId: trackId });
+        return;
+      }
+
+      const initialSeek =
+        typeof startPositionSec === 'number'
+          ? clampSeekPosition(startPositionSec, targetDuration)
+          : wasSameActiveTrack && loadedTrackIdRef.current === null
+            ? clampSeekPosition(lastPositionRef.current, targetDuration)
+            : 0;
+
+      lastPositionRef.current = initialSeek;
+      pendingSeekSecRef.current = initialSeek > 0 ? initialSeek : null;
+      intentToPlayRef.current = autoplay;
+      PlaybackProgressStore.update(initialSeek, targetDuration, true);
+      commitPlaybackStatus('loading');
+
+      clearLoadTimeout();
+      loadTimeoutRef.current = setTimeout(() => {
+        if (generation !== loadGenerationRef.current) return;
+        const activePlayer = playerRef.current;
+        if (activePlayer && isPlayerReadyStatus(activePlayer.currentStatus)) {
+          return;
+        }
+        intentToPlayRef.current = false;
+        commitPlaybackStatus('error');
+        setErrorMessage(
+          `Could not load "${track.title}". The audio file may be corrupted or an unsupported format.`,
+        );
+      }, LOAD_TIMEOUT_MS);
+
+      const sourceUri = resolved.uri;
+      const loadIntoPlayer = (targetPlayer: AudioPlayer) => {
+        // Avoid calling pause() before replace() when transitioning immediately to play from 0:00,
+        // so ExoPlayer keeps playWhenReady=true and audio focus across seamless track switches.
+        if (!autoplay || initialSeek > 0) {
+          try {
+            if (targetPlayer.playing) {
+              targetPlayer.pause();
+            }
+          } catch {
+            // Ignore pause errors prior to source replacement
+          }
+        }
+        loadedTrackIdRef.current = trackId;
+        loadedSourceUriRef.current = sourceUri;
+        ignoringEndedUntilResetRef.current = true;
+        targetPlayer.replace({ uri: sourceUri });
+        void syncLockScreen(targetPlayer, trackId);
+        if (autoplay && initialSeek === 0) {
+          try {
+            targetPlayer.play();
+          } catch {
+            // Will retry inside playbackStatusUpdate once native preparation finishes
+          }
+        }
+        return targetPlayer;
+      };
+
+      try {
+        let activePlayer = player;
+        try {
+          activePlayer = loadIntoPlayer(player);
+        } catch {
+          // Recover cleanly if an underlying native player instance entered a stale error state.
+          disposePlayer();
+          if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
+            return;
+          }
+          intentToPlayRef.current = autoplay;
+          pendingSeekSecRef.current = initialSeek > 0 ? initialSeek : null;
+          const freshPlayer = ensurePlayer();
+          freshPlayer.volume = stateRef.current.muted ? 0 : clampVolume(stateRef.current.volume);
+          freshPlayer.muted = stateRef.current.muted;
+          freshPlayer.loop = stateRef.current.repeatMode === 'one';
+          activePlayer = loadIntoPlayer(freshPlayer);
+        }
+
+        const immediateStatus = activePlayer.currentStatus;
+        const readySynchronously = isPlayerReadyStatus(immediateStatus);
+
+        if (readySynchronously) {
+          clearLoadTimeout();
+          if (pendingSeekSecRef.current !== null) {
+            const seekTarget = pendingSeekSecRef.current;
+            pendingSeekSecRef.current = null;
+            await activePlayer.seekTo(seekTarget).catch(() => undefined);
+            if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
+              return;
+            }
+          }
+          if (autoplay) {
+            activePlayer.play();
+            commitPlaybackStatus('playing');
+          } else {
+            commitPlaybackStatus('paused');
+          }
+        } else if (autoplay) {
+          commitPlaybackStatus('loading');
+        }
+      } catch (err) {
+        clearLoadTimeout();
+        intentToPlayRef.current = false;
+        commitPlaybackStatus('error');
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : `Playback failed for "${track.title}". Please verify or re-import the audio file.`,
+        );
+      }
+
+      persistCurrentState({ currentTrackId: trackId, positionSec: initialSeek });
+    },
+    [
+      clearCrossfadeTransition,
+      clearLoadTimeout,
+      commitPlaybackStatus,
+      commitTrackId,
+      disposePlayer,
+      ensureAndroidNotificationPermission,
+      ensurePlayer,
+      persistCurrentState,
+      syncLockScreen,
+    ],
+  );
+  loadAndOptionallyPlayRef.current = loadAndOptionallyPlay;
+
+  // Listen to native Expo AudioPlayer status updates synchronously from the single player instance
+  useEffect(() => {
+    if (!unlocked) return;
+
+    const handleStatus = (status: AudioStatus) => {
+      const player = playerRef.current;
+      if (!player || !stateRef.current.unlocked) return;
+      const trackId = stateRef.current.currentTrackId;
+      const fallbackDur =
+        stateRef.current.trackSources[trackId]?.durationSec ?? getTrackById(trackId).expectedDurationSec;
+      const duration = status.duration > 0 ? status.duration : fallbackDur;
+      const currentTime = Math.max(0, status.currentTime ?? 0);
+
+      const statusIsReady = isPlayerReadyStatus(status);
+
+      let didInitiatePendingSeek = false;
+      if (statusIsReady) {
+        clearLoadTimeout();
+        if (pendingSeekSecRef.current !== null) {
+          const seekTarget = clampSeekPosition(pendingSeekSecRef.current, duration);
+          pendingSeekSecRef.current = null;
+          didInitiatePendingSeek = true;
+          lastPositionRef.current = seekTarget;
+          PlaybackProgressStore.update(seekTarget, duration, true);
+          void player.seekTo(seekTarget).catch(() => undefined);
+        }
+        if (
+          intentToPlayRef.current &&
+          !status.playing &&
+          (stateRef.current.backgroundPlaybackEnabled || AppState.currentState === 'active')
+        ) {
+          try {
+            player.play();
+          } catch {
+            // Keep UI consistent below
+          }
+        }
+      }
+
+      lastDurationRef.current = duration;
+      if (!didInitiatePendingSeek && (statusIsReady || status.playing || status.didJustFinish)) {
+        if (!status.didJustFinish) {
+          ignoringEndedUntilResetRef.current = false;
+          lastPositionRef.current = currentTime;
+        }
+        PlaybackProgressStore.update(status.didJustFinish ? duration : currentTime, duration);
+      }
+
+      if (status.playing) {
+        // Once playback begins and any initial seek has been dispatched, clear pending-autoplay
+        // so pausing from lock-screen controls or system focus loss is respected instead of undone.
+        if (!didInitiatePendingSeek && pendingSeekSecRef.current === null) {
+          intentToPlayRef.current = false;
+        }
+        pausedByBackgroundPolicyRef.current = false;
+        ignoringEndedUntilResetRef.current = false;
+        commitPlaybackStatus('playing');
+        setErrorMessage(null);
+
+        // Record actual playback in Recently Played once per active track start
+        if (lastRecordedPlayedRef.current !== `${trackId}:${loadGenerationRef.current}`) {
+          lastRecordedPlayedRef.current = `${trackId}:${loadGenerationRef.current}`;
+          const nextRecent = recordRecentlyPlayedTrack(stateRef.current.recentlyPlayed, trackId);
+          if (nextRecent !== stateRef.current.recentlyPlayed) {
+            stateRef.current.recentlyPlayed = nextRecent;
+            setRecentlyPlayed(nextRecent);
+            persistCurrentState({ recentlyPlayed: nextRecent, positionSec: currentTime });
+          }
+        }
+
+        // Trigger seamless crossfade before track end when crossfade is active and multiple tracks repeat
+        const xfSec = stateRef.current.crossfadeDurationSec;
+        if (
+          Platform.OS !== 'web' &&
+          xfSec > 0 &&
+          !stateRef.current.muted &&
+          duration > xfSec + 5 &&
+          currentTime >= duration - xfSec &&
+          stateRef.current.repeatMode !== 'one' &&
+          stateRef.current.sleepTimer.mode !== 'end-of-track' &&
+          autoCrossfadeTriggeredRef.current !== `${trackId}:${loadGenerationRef.current}`
+        ) {
+          const playableTrackIds = new Set<TrackId>(
+            TRACK_ORDER.filter((id) => {
+              const src = stateRef.current.trackSources[id];
+              return !src || Boolean(src.uri);
+            }),
+          );
+          const { nextTrackId, shouldPlay } = resolveAdjacentTrackId({
+            currentTrackId: trackId,
+            queueIds: TRACK_ORDER,
+            playableTrackIds,
+            shuffle: stateRef.current.shuffle,
+            repeatMode: stateRef.current.repeatMode,
+            direction: 'next',
+            autoAdvance: true,
+          });
+          if (shouldPlay && nextTrackId !== trackId) {
+            autoCrossfadeTriggeredRef.current = `${trackId}:${loadGenerationRef.current}`;
+            void loadAndOptionallyPlayRef.current?.(nextTrackId, {
+              autoplay: true,
+              startPositionSec: 0,
+              explicitUserChoice: false,
+            });
+            return;
+          }
+        }
+
+        if (
+          stateRef.current.backgroundPlaybackEnabled &&
+          lockScreenAttachedPlayerRef.current !== player &&
+          AppState.currentState === 'active'
+        ) {
+          void syncLockScreen(player, trackId);
+        }
+        const now = Date.now();
+        if (now - lastPersistedAtRef.current >= PERSIST_POSITION_INTERVAL_MS) {
+          persistCurrentState({ positionSec: currentTime });
+        }
+        return;
+      }
+
+      if (status.didJustFinish && stateRef.current.sleepTimer.mode === 'end-of-track') {
+        if (ignoringEndedUntilResetRef.current) return;
+        const finishToken = `${trackId}:${Math.round(duration)}`;
+        if (finishedGuardRef.current === finishToken) return;
+        finishedGuardRef.current = finishToken;
+        intentToPlayRef.current = false;
+        lastPositionRef.current = 0;
+        PlaybackProgressStore.update(0, duration, true);
+        void player.seekTo(0).catch(() => undefined);
+        stateRef.current.sleepTimer = DEFAULT_SLEEP_TIMER_STATE;
+        setSleepTimerState(DEFAULT_SLEEP_TIMER_STATE);
+        commitPlaybackStatus('paused');
+        setInterruptionNotice('Sleep timer paused music after completing this song.');
+        persistCurrentState({
+          positionSec: 0,
+          sleepTimerMode: 'off',
+          sleepTimerEndsAtMs: null,
+        });
+        return;
+      }
+
+      if (status.didJustFinish && stateRef.current.repeatMode !== 'one') {
+        if (ignoringEndedUntilResetRef.current) return;
+        const finishToken = `${trackId}:${Math.round(duration)}`;
+        if (finishedGuardRef.current === finishToken) return;
+        finishedGuardRef.current = finishToken;
+        intentToPlayRef.current = false;
+
+        const playableTrackIds = new Set<TrackId>(
+          TRACK_ORDER.filter((id) => {
+            const src = stateRef.current.trackSources[id];
+            return !src || Boolean(src.uri);
+          }),
+        );
+
+        const { nextTrackId, shouldPlay } = resolveAdjacentTrackId({
+          currentTrackId: trackId,
+          queueIds: TRACK_ORDER,
+          playableTrackIds,
+          shuffle: stateRef.current.shuffle,
+          repeatMode: stateRef.current.repeatMode,
+          direction: 'next',
+          autoAdvance: true,
+        });
+
+        if (shouldPlay) {
+          void loadAndOptionallyPlayRef.current?.(nextTrackId, {
+            autoplay: true,
+            startPositionSec: 0,
+            explicitUserChoice: false,
+          });
+        } else {
+          lastPositionRef.current = 0;
+          PlaybackProgressStore.update(0, duration, true);
+          void player.seekTo(0).catch(() => undefined);
+          commitPlaybackStatus('paused');
+          persistCurrentState({ positionSec: 0 });
+        }
+        return;
+      }
+
+      if (statusIsReady) {
+        if (!intentToPlayRef.current) {
+          commitPlaybackStatus('paused');
+        }
+      } else if (status.isBuffering || status.playbackState === 'buffering' || intentToPlayRef.current) {
+        if (stateRef.current.playbackStatus !== 'error' && stateRef.current.playbackStatus !== 'missing') {
+          commitPlaybackStatus('loading');
+        }
+      }
+    };
+
+    handleStatusRef.current = handleStatus;
+    ensurePlayer();
+    return () => {
+      handleStatusRef.current = null;
+    };
+  }, [clearLoadTimeout, commitPlaybackStatus, ensurePlayer, persistCurrentState, syncLockScreen, unlocked]);
+
+  // Register single player with AudioCoordinator so CakeAnimation piano never collides
+  useEffect(() => {
+    if (!unlocked) return;
+    return registerBackgroundMusic({
+      isPlaying: () => Boolean(playerRef.current?.playing),
+      pause: () => {
+        intentToPlayRef.current = false;
+        try {
+          playerRef.current?.pause();
+        } catch {
+          // Ignore
+        }
+        if (stateRef.current.playbackStatus === 'playing') {
+          commitPlaybackStatus('paused');
+        }
+        persistCurrentState();
+      },
+      resume: () => {
+        if (!stateRef.current.unlocked) return;
+        stopForegroundAudio();
+        const player = playerRef.current;
+        if (player && player.isLoaded) {
+          intentToPlayRef.current = true;
+          try {
+            player.play();
+            commitPlaybackStatus('playing');
+          } catch {
+            intentToPlayRef.current = false;
+          }
+        } else {
+          void loadAndOptionallyPlayRef.current?.(stateRef.current.currentTrackId, {
+            autoplay: true,
+            startPositionSec: lastPositionRef.current,
+          });
+        }
+      },
+    });
+  }, [commitPlaybackStatus, persistCurrentState, unlocked]);
+
+  // Android headphone disconnect (AUDIO_BECOMING_NOISY) & phone-call audio-mode safety
+  useEffect(() => {
+    if (!unlocked) return;
+    let cleanup: (() => void) | null = null;
+    let mounted = true;
+
+    void AaruAudioSystem.startMonitoring({
+      onBecomingNoisy: () => {
+        clearPendingBackgroundResume();
+        if (playerRef.current?.playing) {
+          intentToPlayRef.current = false;
+          try {
+            playerRef.current.pause();
+          } catch {
+            // Ignore
+          }
+          commitPlaybackStatus('paused');
+          setInterruptionNotice('Paused automatically when headphones disconnected.');
+          persistCurrentState();
+        }
+      },
+      onCallInterruptionChange: (callActive) => {
+        if (callActive) {
+          if (playerRef.current?.playing) {
+            pausedByCallRef.current = true;
+            intentToPlayRef.current = false;
+            try {
+              playerRef.current.pause();
+            } catch {
+              // Ignore
+            }
+            commitPlaybackStatus('paused');
+            setInterruptionNotice('Paused during phone call.');
+            persistCurrentState();
+          }
+        } else if (pausedByCallRef.current) {
+          pausedByCallRef.current = false;
+          setInterruptionNotice(null);
+          if (playerRef.current?.isLoaded && stateRef.current.unlocked) {
+            intentToPlayRef.current = true;
+            try {
+              playerRef.current.play();
+              commitPlaybackStatus('playing');
+            } catch {
+              intentToPlayRef.current = false;
+            }
+          }
+        }
+      },
+    }).then((dispose) => {
+      if (!mounted) {
+        dispose();
+      } else {
+        cleanup = dispose;
+      }
+    });
+
+    return () => {
+      mounted = false;
+      cleanup?.();
+    };
+  }, [commitPlaybackStatus, persistCurrentState, unlocked]);
+
+  // Graceful AppState background enforcement/persistence and foreground resync
+  useEffect(() => {
+    if (!unlocked) return;
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      const action = evaluateBackgroundAppStateTransition({
+        nextState,
+        backgroundPlaybackEnabled: stateRef.current.backgroundPlaybackEnabled,
+        pausedDueToBackgroundPolicy: pausedByBackgroundPolicyRef.current,
+      });
+
+      if (action === 'pause-on-background') {
+        const player = playerRef.current;
+        const wasPlayingOrLoading =
+          Boolean(player && (player.playing || intentToPlayRef.current)) ||
+          stateRef.current.playbackStatus === 'playing' ||
+          stateRef.current.playbackStatus === 'loading';
+        pausedByBackgroundPolicyRef.current = wasPlayingOrLoading;
+        clearPendingBackgroundResume();
+        intentToPlayRef.current = false;
+        if (player) {
+          try {
+            if (player.playing) {
+              player.pause();
+            }
+          } catch {
+            // Ignore pause errors during background transition
+          }
+          if (Platform.OS !== 'web') {
+            try {
+              player.clearLockScreenControls();
+            } catch {
+              // Ignore MediaSession cleanup errors
+            }
+            lockScreenAttachedPlayerRef.current = null;
+          }
+        }
+        if (wasPlayingOrLoading) {
+          commitPlaybackStatus('paused');
+          setInterruptionNotice('Paused automatically because Background Play is Off.');
+        }
+        persistCurrentState();
+        return;
+      }
+
+      if (action === 'sync-foreground-lockscreen') {
+        pausedByBackgroundPolicyRef.current = false;
+        const player = playerRef.current;
+        if (player && player.isLoaded && player.playing && lockScreenAttachedPlayerRef.current === player) {
+          void syncLockScreen(player, stateRef.current.currentTrackId);
+        }
+        persistCurrentState();
+        return;
+      }
+
+      if (action === 'persist-only') {
+        persistCurrentState();
+        return;
+      }
+
+      void setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: stateRef.current.backgroundPlaybackEnabled,
+        interruptionMode: 'doNotMix',
+      }).catch(() => undefined);
+
+      const player = playerRef.current;
+      if (action === 'enforce-paused-on-foreground') {
+        pausedByBackgroundPolicyRef.current = false;
+        intentToPlayRef.current = false;
+        if (player) {
+          // Neutralize native AudioModule.OnActivityEntersForeground auto-resume when Bg Play is Off
+          try {
+            if (player.playing) {
+              player.pause();
+            }
+          } catch {
+            // Ignore
+          }
+          if (Platform.OS !== 'web') {
+            try {
+              player.clearLockScreenControls();
+            } catch {
+              // Ignore
+            }
+            lockScreenAttachedPlayerRef.current = null;
+          }
+        }
+        commitPlaybackStatus('paused');
+        persistCurrentState();
+        return;
+      }
+
+      if (!player) return;
+      const status = player.currentStatus;
+      const fallbackDur =
+        stateRef.current.trackSources[stateRef.current.currentTrackId]?.durationSec ??
+        lastDurationRef.current;
+      const duration = status.duration > 0 ? status.duration : fallbackDur;
+      const pos = Math.max(0, status.currentTime ?? lastPositionRef.current);
+      lastPositionRef.current = pos;
+      lastDurationRef.current = duration;
+      PlaybackProgressStore.update(pos, duration, true);
+      if (status.playing) {
+        commitPlaybackStatus('playing');
+      } else if (status.isLoaded && !status.didJustFinish && status.playbackState !== 'ended') {
+        commitPlaybackStatus('paused');
+      }
+    });
+    return () => subscription.remove();
+  }, [commitPlaybackStatus, persistCurrentState, syncLockScreen, unlocked]);
+
+  const selectTrack = useCallback(
+    async (trackId: TrackId, options: TrackLoadOptions = {}) => {
+      await loadAndOptionallyPlay(trackId, {
+        explicitUserChoice: options.explicitUserChoice ?? true,
+        autoplay: options.autoplay ?? false,
+        startPositionSec: options.startPositionSec,
+      });
+    },
+    [loadAndOptionallyPlay],
+  );
+
+  const playTrack = useCallback(
+    async (trackId?: TrackId) => {
+      const targetId = trackId ?? stateRef.current.currentTrackId;
+      const switching = targetId !== stateRef.current.currentTrackId;
+      await loadAndOptionallyPlay(targetId, {
+        autoplay: true,
+        explicitUserChoice: true,
+        startPositionSec: switching ? 0 : undefined,
+      });
+    },
+    [loadAndOptionallyPlay],
+  );
+
+  const pause = useCallback(
+    (notice?: string) => {
+      clearPendingBackgroundResume();
+      clearCrossfadeTransition();
+      intentToPlayRef.current = false;
+      pausedByCallRef.current = false;
+      pausedByBackgroundPolicyRef.current = false;
+      try {
+        playerRef.current?.pause();
+      } catch {
+        // Ignore
+      }
+      if (notice) setInterruptionNotice(notice);
+      if (stateRef.current.playbackStatus !== 'missing' && stateRef.current.playbackStatus !== 'error') {
+        commitPlaybackStatus('paused');
+      }
+      persistCurrentState();
+    },
+    [clearCrossfadeTransition, commitPlaybackStatus, persistCurrentState],
+  );
+
+  const resume = useCallback(async () => {
+    await loadAndOptionallyPlay(stateRef.current.currentTrackId, {
+      autoplay: true,
+      explicitUserChoice: true,
+    });
+  }, [loadAndOptionallyPlay]);
+
+  const togglePlayPause = useCallback(async () => {
+    if (playerRef.current?.playing || stateRef.current.playbackStatus === 'playing') {
+      pause();
+      return;
+    }
+    await resume();
+  }, [pause, resume]);
+
+  const next = useCallback(async () => {
+    const playableTrackIds = new Set<TrackId>(
+      TRACK_ORDER.filter((id) => {
+        const src = stateRef.current.trackSources[id];
+        return !src || Boolean(src.uri);
+      }),
+    );
+    const { nextTrackId } = resolveAdjacentTrackId({
+      currentTrackId: stateRef.current.currentTrackId,
+      queueIds: TRACK_ORDER,
+      playableTrackIds,
+      shuffle: stateRef.current.shuffle,
+      repeatMode: stateRef.current.repeatMode,
+      direction: 'next',
+      autoAdvance: false,
+    });
+    await loadAndOptionallyPlay(nextTrackId, {
+      autoplay: true,
+      startPositionSec: 0,
+      explicitUserChoice: true,
+    });
+  }, [loadAndOptionallyPlay]);
+
+  const previous = useCallback(async () => {
+    // Restart track cleanly if past 3 seconds, matching native mobile music players
+    if (lastPositionRef.current > 3 && playerRef.current?.isLoaded) {
+      lastPositionRef.current = 0;
+      PlaybackProgressStore.update(0, lastDurationRef.current, true);
+      await playerRef.current.seekTo(0).catch(() => undefined);
+      persistCurrentState({ positionSec: 0 });
+      return;
+    }
+
+    const playableTrackIds = new Set<TrackId>(
+      TRACK_ORDER.filter((id) => {
+        const src = stateRef.current.trackSources[id];
+        return !src || Boolean(src.uri);
+      }),
+    );
+    const { nextTrackId } = resolveAdjacentTrackId({
+      currentTrackId: stateRef.current.currentTrackId,
+      queueIds: TRACK_ORDER,
+      playableTrackIds,
+      shuffle: stateRef.current.shuffle,
+      repeatMode: stateRef.current.repeatMode,
+      direction: 'previous',
+      autoAdvance: false,
+    });
+    await loadAndOptionallyPlay(nextTrackId, {
+      autoplay: true,
+      startPositionSec: 0,
+      explicitUserChoice: true,
+    });
+  }, [loadAndOptionallyPlay, persistCurrentState]);
+
+  const seekTo = useCallback(
+    async (seconds: number) => {
+      const targetSource = stateRef.current.trackSources[stateRef.current.currentTrackId];
+      if (!targetSource?.uri) return;
+      const duration = Math.max(playerRef.current?.duration ?? 0, lastDurationRef.current);
+      const clamped = clampSeekPosition(seconds, duration);
+      lastPositionRef.current = clamped;
+      finishedGuardRef.current = null;
+      PlaybackProgressStore.update(clamped, duration, true);
+
+      if (playerRef.current?.isLoaded) {
+        await playerRef.current.seekTo(clamped).catch(() => undefined);
+      } else {
+        pendingSeekSecRef.current = clamped;
+      }
+      persistCurrentState({ positionSec: clamped });
+    },
+    [persistCurrentState],
+  );
+
+  const setVolume = useCallback(
+    (nextVolume: number, persist = true) => {
+      const clamped = clampVolume(nextVolume);
+      const nextMuted = clamped === 0;
+      stateRef.current.volume = clamped;
+      stateRef.current.muted = nextMuted;
+      setVolumeState(clamped);
+      setMuted(nextMuted);
+      if (playerRef.current) {
+        playerRef.current.muted = nextMuted;
+        playerRef.current.volume = clamped;
+      }
+      if (persist) {
+        persistCurrentState({ volume: clamped, muted: nextMuted });
+      }
+    },
+    [persistCurrentState],
+  );
+
+  // Extract genuine track waveform bins on Android via MediaExtractor + MediaCodec and cache by URI
+  const activeTrackUri = trackSources[currentTrackId]?.uri ?? null;
+  useEffect(() => {
+    if (!unlocked || !activeTrackUri) {
+      setCurrentTrackWaveform(null);
+      setWaveformLoading(false);
+      return;
+    }
+
+    const cached = waveformCacheRef.current[currentTrackId];
+    if (cached && cached.uri === activeTrackUri) {
+      setCurrentTrackWaveform(cached.bins);
+      setWaveformLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setWaveformLoading(true);
+    void loadOrExtractTrackWaveform(currentTrackId, activeTrackUri, 48)
+      .then((bins) => {
+        if (cancelled) return;
+        if (bins && bins.length > 0) {
+          waveformCacheRef.current[currentTrackId] = { uri: activeTrackUri, bins };
+          setCurrentTrackWaveform(bins);
+        } else {
+          setCurrentTrackWaveform(null);
+        }
+        setWaveformLoading(false);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCurrentTrackWaveform(null);
+          setWaveformLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTrackUri, currentTrackId, unlocked]);
+
+  // Background-safe sleep timer tick with smooth volume fade before pause
+  useEffect(() => {
+    if (!unlocked || sleepTimer.mode !== 'minutes' || !sleepTimer.endsAtMs) {
+      return;
+    }
+    const interval = setInterval(() => {
+      const tick = evaluateSleepTimerTick(stateRef.current.sleepTimer, Date.now());
+      const player = playerRef.current;
+      const baseVol = stateRef.current.muted ? 0 : clampVolume(stateRef.current.volume);
+
+      if (tick.expired) {
+        clearInterval(interval);
+        stateRef.current.sleepTimer = DEFAULT_SLEEP_TIMER_STATE;
+        setSleepTimerState(DEFAULT_SLEEP_TIMER_STATE);
+        clearCrossfadeTransition();
+        intentToPlayRef.current = false;
+        try {
+          player?.pause();
+          if (player && !stateRef.current.muted) {
+            player.volume = baseVol;
+          }
+        } catch {
+          // Ignore pause error
+        }
+        commitPlaybackStatus('paused');
+        setInterruptionNotice('Sleep timer paused music gently.');
+        persistCurrentState({
+          sleepTimerMode: 'off',
+          sleepTimerEndsAtMs: null,
+        });
+        return;
+      }
+
+      if (tick.fadeActive && player && player.playing && !stateRef.current.muted && !crossfadeIntervalRef.current) {
+        try {
+          player.volume = clampVolume(baseVol * tick.volumeMultiplier);
+        } catch {
+          // Ignore fade error
+        }
+      }
+    }, 450);
+
+    return () => clearInterval(interval);
+  }, [clearCrossfadeTransition, commitPlaybackStatus, persistCurrentState, sleepTimer.endsAtMs, sleepTimer.mode, unlocked]);
+
+  const isFavoriteTrack = useCallback(
+    (trackId: TrackId) => favoriteTrackIds.includes(trackId),
+    [favoriteTrackIds],
+  );
+
+  const toggleFavoriteTrack = useCallback(
+    (trackId: TrackId) => {
+      const nextFavs = toggleFavoriteTrackInList(stateRef.current.favoriteTrackIds, trackId);
+      stateRef.current.favoriteTrackIds = nextFavs;
+      setFavoriteTrackIds(nextFavs);
+      persistCurrentState({ favoriteTrackIds: nextFavs });
+    },
+    [persistCurrentState],
+  );
+
+  const setCrossfadeDuration = useCallback(
+    (sec: CrossfadeDurationSec) => {
+      const normalized = normalizeCrossfadeDuration(sec);
+      stateRef.current.crossfadeDurationSec = normalized;
+      setCrossfadeDurationState(normalized);
+      persistCurrentState({ crossfadeDurationSec: normalized });
+    },
+    [persistCurrentState],
+  );
+
+  const cycleCrossfadeDuration = useCallback(() => {
+    const nextSec = nextCrossfadeDuration(stateRef.current.crossfadeDurationSec);
+    setCrossfadeDuration(nextSec);
+  }, [setCrossfadeDuration]);
+
+  const setSleepTimer = useCallback(
+    (preset: SleepTimerPresetId) => {
+      const nextTimer = createSleepTimerState(preset, Date.now());
+      stateRef.current.sleepTimer = nextTimer;
+      setSleepTimerState(nextTimer);
+      if (playerRef.current && !stateRef.current.muted) {
+        try {
+          playerRef.current.volume = clampVolume(stateRef.current.volume);
+        } catch {
+          // Ignore reset error
+        }
+      }
+      persistCurrentState({
+        sleepTimerMode: nextTimer.mode,
+        sleepTimerEndsAtMs: nextTimer.endsAtMs,
+      });
+    },
+    [persistCurrentState],
+  );
+
+  const cancelSleepTimer = useCallback(() => {
+    setSleepTimer('off');
+  }, [setSleepTimer]);
+
+  const toggleMute = useCallback(() => {
+    const nextMuted = !stateRef.current.muted;
+    const restoredVol = nextMuted
+      ? stateRef.current.volume
+      : stateRef.current.volume > 0
+        ? stateRef.current.volume
+        : 0.7;
+    stateRef.current.muted = nextMuted;
+    setMuted(nextMuted);
+    if (!nextMuted && stateRef.current.volume === 0) {
+      stateRef.current.volume = 0.7;
+      setVolumeState(0.7);
+    }
+    if (playerRef.current) {
+      playerRef.current.muted = nextMuted;
+      playerRef.current.volume = nextMuted ? 0 : restoredVol;
+    }
+    persistCurrentState({ muted: nextMuted, volume: restoredVol });
+  }, [persistCurrentState]);
+
+  const cycleRepeatMode = useCallback(() => {
+    const nextMode = nextRepeatMode(stateRef.current.repeatMode);
+    stateRef.current.repeatMode = nextMode;
+    setRepeatMode(nextMode);
+    if (playerRef.current) {
+      playerRef.current.loop = nextMode === 'one';
+    }
+    persistCurrentState({ repeatMode: nextMode });
+  }, [persistCurrentState]);
+
+  const toggleShuffle = useCallback(() => {
+    const nextShuffle = !stateRef.current.shuffle;
+    stateRef.current.shuffle = nextShuffle;
+    setShuffle(nextShuffle);
+    persistCurrentState({ shuffle: nextShuffle });
+  }, [persistCurrentState]);
+
+  const setBackgroundPlaybackEnabled = useCallback(
+    (enabled: boolean) => {
+      stateRef.current.backgroundPlaybackEnabled = enabled;
+      setBackgroundPlaybackEnabledState(enabled);
+      pausedByBackgroundPolicyRef.current = false;
+      if (!enabled) {
+        pausedByCallRef.current = false;
+      }
+      persistCurrentState({ backgroundPlaybackEnabled: enabled });
+
+      if (enabled) {
+        setInterruptionNotice(null);
+        void ensureAndroidNotificationPermission(true);
+      }
+
+      void setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: enabled,
+        interruptionMode: 'doNotMix',
+      }).catch(() => undefined);
+
+      const player = playerRef.current;
+      if (Platform.OS !== 'web' && player) {
+        if (!enabled) {
+          try {
+            player.clearLockScreenControls();
+          } catch {
+            // Ignore MediaSession cleanup errors
+          }
+          lockScreenAttachedPlayerRef.current = null;
+        } else if (player.isLoaded && AppState.currentState === 'active') {
+          void syncLockScreen(player, stateRef.current.currentTrackId);
+        }
+      }
+    },
+    [ensureAndroidNotificationPermission, persistCurrentState, syncLockScreen],
+  );
+
+  const setActiveSection = useCallback((section: SoundtrackSectionId) => {
+    activeSectionRef.current = section;
+    const decision = evaluateSectionChange({
+      section,
+      hasActivePlayback:
+        Boolean(playerRef.current?.playing) || stateRef.current.playbackStatus === 'playing',
+      userExplicitlySelectedTrack: userExplicitTrackRef.current,
+    });
+    // Never force playback or interrupt a currently playing song on section changes,
+    // and avoid cross-tab re-renders when the selected track does not change.
+    if (
+      decision.shouldUpdateIdleSelection &&
+      loadedTrackIdRef.current === null &&
+      decision.recommendedTrackId !== stateRef.current.currentTrackId
+    ) {
+      commitTrackId(decision.recommendedTrackId);
+      const track = getTrackById(decision.recommendedTrackId);
+      const src = stateRef.current.trackSources[decision.recommendedTrackId];
+      const dur = src?.durationSec ?? track.expectedDurationSec;
+      lastPositionRef.current = 0;
+      lastDurationRef.current = dur;
+      PlaybackProgressStore.update(0, dur, true);
+    }
+  }, [commitTrackId]);
+
+  const openFullPlayer = useCallback((options?: { showQueue?: boolean }) => {
+    setFullPlayerShowQueue(Boolean(options?.showQueue));
+    setIsFullPlayerOpen(true);
+  }, []);
+
+  const closeFullPlayer = useCallback(() => {
+    setIsFullPlayerOpen(false);
+    setFullPlayerShowQueue(false);
+  }, []);
+
+  const currentTrack = useMemo(() => getTrackById(currentTrackId), [currentTrackId]);
+
+  const value = useMemo<MusicPlayerContextValue>(
+    () => ({
+      tracks: SOUNDTRACK_TRACKS,
+      currentTrack,
+      currentTrackId,
+      playbackStatus,
+      isPlaying: playbackStatus === 'playing',
+      isLoading: playbackStatus === 'loading',
+      volume,
+      muted,
+      repeatMode,
+      shuffle,
+      backgroundPlaybackEnabled,
+      errorMessage,
+      interruptionNotice,
+      sandboxProtected,
+      trackSources,
+      importedTracks,
+      favoriteTrackIds,
+      recentlyPlayed,
+      crossfadeDurationSec,
+      sleepTimer,
+      currentTrackWaveform,
+      waveformLoading,
+      isFavoriteTrack,
+      toggleFavoriteTrack,
+      setCrossfadeDuration,
+      cycleCrossfadeDuration,
+      setSleepTimer,
+      cancelSleepTimer,
+      selectTrack,
+      playTrack,
+      togglePlayPause,
+      pause,
+      resume,
+      next,
+      previous,
+      seekTo,
+      setVolume,
+      toggleMute,
+      cycleRepeatMode,
+      toggleShuffle,
+      setBackgroundPlaybackEnabled,
+      setActiveSection,
+      isFullPlayerOpen,
+      fullPlayerShowQueue,
+      openFullPlayer,
+      closeFullPlayer,
+    }),
+    [
+      currentTrack,
+      currentTrackId,
+      playbackStatus,
+      volume,
+      muted,
+      repeatMode,
+      shuffle,
+      backgroundPlaybackEnabled,
+      errorMessage,
+      interruptionNotice,
+      sandboxProtected,
+      trackSources,
+      importedTracks,
+      favoriteTrackIds,
+      recentlyPlayed,
+      crossfadeDurationSec,
+      sleepTimer,
+      currentTrackWaveform,
+      waveformLoading,
+      isFavoriteTrack,
+      toggleFavoriteTrack,
+      setCrossfadeDuration,
+      cycleCrossfadeDuration,
+      setSleepTimer,
+      cancelSleepTimer,
+      selectTrack,
+      playTrack,
+      togglePlayPause,
+      pause,
+      resume,
+      next,
+      previous,
+      seekTo,
+      setVolume,
+      toggleMute,
+      cycleRepeatMode,
+      toggleShuffle,
+      setBackgroundPlaybackEnabled,
+      setActiveSection,
+      isFullPlayerOpen,
+      fullPlayerShowQueue,
+      openFullPlayer,
+      closeFullPlayer,
+    ],
+  );
+
+  return <MusicPlayerContext.Provider value={value}>{children}</MusicPlayerContext.Provider>;
+}
+
+export function useMusicPlayer(): MusicPlayerContextValue {
+  const ctx = useContext(MusicPlayerContext);
+  if (!ctx) {
+    throw new Error('useMusicPlayer must be used within MusicPlayerProvider');
+  }
+  return ctx;
+}

@@ -10,9 +10,10 @@ interface LikeButtonProps {
   title: string;
   iconSize?: number;
   buttonStyle?: StyleProp<ViewStyle>;
+  inactiveColor?: string;
 }
 
-export default React.memo(function LikeButton({ kind, id, title, iconSize = 16, buttonStyle }: LikeButtonProps) {
+export default React.memo(function LikeButton({ kind, id, title, iconSize = 16, buttonStyle, inactiveColor = '#FFE5F1' }: LikeButtonProps) {
   const { isLiked, toggleLike } = useLikes();
   const liked = isLiked(kind, id);
   const scaleAnim = useRef(new Animated.Value(1)).current;
@@ -42,7 +43,7 @@ export default React.memo(function LikeButton({ kind, id, title, iconSize = 16, 
         <AppIcon
           name={liked ? 'heart-filled' : 'heart'}
           size={Math.max(iconSize, 16)}
-          color={liked ? '#FF5FA5' : '#FFE5F1'}
+          color={liked ? '#FF5FA5' : inactiveColor}
         />
       </Animated.View>
     </TouchableOpacity>

@@ -1,11 +1,11 @@
-import TabScene from '@/components/TabScene';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import TabScene, { useScreenFocused } from '@/components/TabScene';
+import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated,
   Dimensions,
   FlatList,
   LayoutChangeEvent,
-  Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
@@ -19,210 +19,281 @@ import {
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
-import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
+import Reanimated, { useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
-import { loveLetters, LoveLetter } from '@/data/loveLetters';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import type { LoveLetter } from '@/modules/private-vault/types';
+import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
-import EnvelopeOpening from '@/components/EnvelopeOpening';
+import LetterReaderModal from '@/components/LetterReaderModal';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
+import { useBookmarks } from '@/context/BookmarksContext';
+import { useLikes } from '@/context/LikesContext';
+import { useLettersExperience } from '@/context/LettersExperienceContext';
+import { getLetterThemePalette, type LetterThemeId } from '@/services/letters/letterThemes';
+import type { LetterReadingProgress } from '@/services/letters/letterExperienceModel';
+
+type LettersFilterMode = 'all' | 'recent' | 'saved' | 'liked';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 56) / 2;
 
+function extractLetterPreview(content: string): string {
+  const firstBreak = content.indexOf('\n');
+  if (firstBreak === -1) return `${content.slice(0, 60)}...`;
+  const secondBreak = content.indexOf('\n', firstBreak + 1);
+  if (secondBreak === -1) return `${content.slice(0, 60)}...`;
+  const thirdBreak = content.indexOf('\n', secondBreak + 1);
+  const thirdLine = thirdBreak === -1 ? content.slice(secondBreak + 1) : content.slice(secondBreak + 1, thirdBreak);
+  return thirdLine || `${content.slice(0, 60)}...`;
+}
+
 const LetterCard = React.memo(function LetterCard({
   letter,
+  preview,
+  themeId,
+  progress,
   onPress,
 }: {
   letter: LoveLetter;
+  preview: string;
+  themeId?: LetterThemeId;
+  progress?: LetterReadingProgress;
   onPress: (letter: LoveLetter) => void;
 }) {
   const handlePress = useCallback(() => {
     onPress(letter);
   }, [letter, onPress]);
 
-  const preview = useMemo(() => {
-    const lines = letter.content.split('\n');
-    return lines[2] || letter.content.slice(0, 60) + '...';
-  }, [letter.content]);
-
-  const scale = useRef(new Animated.Value(1)).current;
-
-  const onPressIn = useCallback(() => {
-    Animated.spring(scale, {
-      toValue: 0.94,
-      friction: 5,
-      tension: 250,
-      useNativeDriver: true,
-    }).start();
-  }, [scale]);
-
-  const onPressOut = useCallback(() => {
-    Animated.spring(scale, {
-      toValue: 1,
-      friction: 3.5,
-      tension: 180,
-      useNativeDriver: true,
-    }).start();
-  }, [scale]);
+  const progressPct = progress?.completed
+    ? 100
+    : progress && progress.ratio >= 0.03
+      ? Math.round(progress.ratio * 100)
+      : 0;
+  const customTheme = themeId && themeId !== 'plum' ? getLetterThemePalette(themeId) : null;
 
   return (
     <Pressable
-      style={styles.card}
+      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
       onPress={handlePress}
-      onPressIn={onPressIn}
-      onPressOut={onPressOut}
     >
-      <Animated.View style={[{ flex: 1 }, { transform: [{ scale }] }]}>
-        <GlassGradient
-          colors={['rgba(255,20,147,0.18)', 'rgba(70,6,92,0.72)']}
-          style={styles.cardGradient}
-        >
-          <View style={styles.cardTopRow}>
+      <GlassGradient
+        colors={['rgba(255,20,147,0.18)', 'rgba(70,6,92,0.72)']}
+        style={styles.cardGradient}
+      >
+        <View style={styles.cardTopRow}>
+          <View style={styles.cardMetaLeft}>
             <Text style={styles.cardNum}>#{letter.id}</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={14} buttonStyle={styles.cardBookmark} />
-              <BookmarkButton
-                kind="letter"
-                id={letter.id}
-                title={letter.title}
-                iconSize={14}
-                buttonStyle={styles.cardBookmark}
+            {customTheme && (
+              <View
+                style={[styles.cardThemeDot, { backgroundColor: customTheme.swatchColor }]}
               />
-            </View>
+            )}
+            {progressPct > 0 && (
+              <View style={styles.cardProgressBadge}>
+                <Text style={styles.cardProgressText}>
+                  {progressPct === 100 ? 'Read' : `${progressPct}%`}
+                </Text>
+              </View>
+            )}
           </View>
-          <View style={styles.cardIcon}>
-            <AppIcon name="mail" size={18} color="#F4A8C3" />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={14} buttonStyle={styles.cardBookmark} />
+            <BookmarkButton
+              kind="letter"
+              id={letter.id}
+              title={letter.title}
+              iconSize={14}
+              buttonStyle={styles.cardBookmark}
+            />
           </View>
-          <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
-          <Text style={styles.cardPreview} numberOfLines={2}>
-            {preview}
-          </Text>
-        </GlassGradient>
-      </Animated.View>
+        </View>
+        <View style={styles.cardIcon}>
+          <AppIcon name="mail" size={18} color="#F4A8C3" />
+        </View>
+        <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
+        <Text style={styles.cardPreview} numberOfLines={2}>
+          {preview}
+        </Text>
+      </GlassGradient>
     </Pressable>
   );
 });
 
-function LetterModal({
-  letter,
-  isSurprise = false,
-  onClose,
+const LettersListHeader = React.memo(function LettersListHeader({
+  totalCount,
+  filteredCount,
+  recentLetters,
+  savedCount,
+  likedCount,
+  filterMode,
+  onSelectFilter,
+  onOpenLetter,
+  readingProgress,
+  search,
+  onChangeSearch,
+  onClearSearch,
+  onSurprise,
 }: {
-  letter: LoveLetter;
-  isSurprise?: boolean;
-  onClose: () => void;
+  totalCount: number;
+  filteredCount: number;
+  recentLetters: LoveLetter[];
+  savedCount: number;
+  likedCount: number;
+  filterMode: LettersFilterMode;
+  onSelectFilter: (mode: LettersFilterMode) => void;
+  onOpenLetter: (letter: LoveLetter) => void;
+  readingProgress: Record<string, LetterReadingProgress>;
+  search: string;
+  onChangeSearch: (value: string) => void;
+  onClearSearch: () => void;
+  onSurprise: () => void;
 }) {
-  const insets = useSafeAreaInsets();
-  const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
-  const entranceAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (phase === 'reading') {
-      Animated.spring(entranceAnim, {
-        toValue: 1,
-        friction: 5,
-        tension: 180,
-        useNativeDriver: true,
-      }).start();
-    }
-  }, [phase, entranceAnim]);
+  const filters: { id: LettersFilterMode; label: string; count: number }[] = [
+    { id: 'all', label: 'All', count: totalCount },
+    { id: 'recent', label: 'Recent', count: recentLetters.length },
+    { id: 'saved', label: 'Saved', count: savedCount },
+    { id: 'liked', label: 'Favorites', count: likedCount },
+  ];
 
   return (
-    <Modal visible animationType="fade" transparent onRequestClose={onClose}>
-      {phase === 'opening' ? (
-        /* ── Envelope animation phase ─────────────────────────── */
-        <View style={styles.animOverlay}>
-          <EnvelopeOpening
-            title={letter.title}
-            letterNum={letter.id}
-            isSurprise={isSurprise}
-            onDone={() => {
-              if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setPhase('reading');
-            }}
-          />
-        </View>
-      ) : (
-        /* ── Letter content phase ─────────────────────────────── */
-        <Animated.View
-          style={[
-            styles.modalOverlay,
-            {
-              opacity: entranceAnim,
-              transform: [
-                {
-                  scale: entranceAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0.90, 1],
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
-          <LinearGradient
-            colors={['#1A0030', '#0D0018']}
-            style={[styles.modalContainer, { paddingBottom: insets.bottom + 20 }]}
-          >
-            <View style={styles.modalHeader}>
-              <View style={styles.modalHeaderLeft}>
-                <Text style={styles.modalNum}>Letter #{letter.id}</Text>
-                <Text style={styles.modalTitle}>{letter.title}</Text>
-              </View>
-              <View style={{ flexDirection: 'row', gap: 6 }}>
-                <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={17} buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]} />
-                <BookmarkButton
-                  kind="letter"
-                  id={letter.id}
-                  title={letter.title}
-                  iconSize={17}
-                  buttonStyle={[styles.closeBtn, styles.readerBookmarkButton]}
-                />
-              </View>
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <AppIcon name="x" size={22} color="#FF1493" />
-              </TouchableOpacity>
-            </View>
+    <View style={styles.header}>
+      <View style={styles.headerIcon}>
+        <AppIcon name="mail" size={24} color="#F4A8C3" />
+      </View>
+      <Text style={styles.headerTitle}>{totalCount} Love Letters</Text>
+      <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
+      <View style={styles.searchBox}>
+        <AppIcon name="search" size={17} color="#FF8CCB" />
+        <TextInput
+          value={search}
+          onChangeText={onChangeSearch}
+          placeholder="Search by title or text"
+          placeholderTextColor="#A86491"
+          style={styles.searchInput}
+          returnKeyType="search"
+        />
+        {search.length > 0 && (
+          <TouchableOpacity onPress={onClearSearch} hitSlop={10}>
+            <AppIcon name="x-circle" size={17} color="#FF8CCB" />
+          </TouchableOpacity>
+        )}
+      </View>
 
-            <ScrollView
-              style={styles.modalScroll}
-              showsVerticalScrollIndicator
-              indicatorStyle="white"
-              persistentScrollbar
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.filterScroller}
+        contentContainerStyle={styles.filterScrollContent}
+      >
+        {filters.map((chip) => {
+          const active = chip.id === filterMode;
+          return (
+            <TouchableOpacity
+              key={chip.id}
+              onPress={() => onSelectFilter(chip.id)}
+              activeOpacity={0.82}
+              style={[styles.filterChip, active && styles.filterChipActive]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
             >
-              <View style={styles.modalIllustration}>
-                <AppIcon name="mail" size={28} color="#F4A8C3" />
-              </View>
-              {letter.content.split('\n').map((line, i) => (
-                <Text
-                  key={i}
-                  style={line.trim() === '' ? styles.modalSpacer : styles.modalContent}
+              <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                {chip.label} ({chip.count})
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
+      <TouchableOpacity
+        style={styles.surpriseButton}
+        onPress={onSurprise}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel="Surprise me with a letter"
+      >
+        <AppIcon name="star" size={15} color="#FFFFFF" />
+        <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
+      </TouchableOpacity>
+
+      {filterMode === 'all' && search.trim().length === 0 && recentLetters.length > 0 && (
+        <View style={styles.recentSection}>
+          <View style={styles.recentHeaderRow}>
+            <Text style={styles.recentHeading}>Recently Opened</Text>
+            <TouchableOpacity onPress={() => onSelectFilter('recent')}>
+              <Text style={styles.recentSeeAll}>View trail →</Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.recentRailContent}
+          >
+            {recentLetters.slice(0, 8).map((item) => {
+              const prog = readingProgress[String(item.id)];
+              const pct = prog?.completed ? 100 : prog ? Math.round(prog.ratio * 100) : 0;
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  onPress={() => onOpenLetter(item)}
+                  activeOpacity={0.85}
+                  style={styles.recentMiniCard}
                 >
-                  {line}
-                </Text>
-              ))}
-              <View style={styles.modalFooter}>
-                <Text style={styles.modalFooterText}>With all my love</Text>
-              </View>
-            </ScrollView>
-          </LinearGradient>
-        </Animated.View>
+                  <View style={styles.recentMiniTop}>
+                    <Text style={styles.recentMiniNum}>#{item.id}</Text>
+                    {pct > 0 && (
+                      <Text style={styles.recentMiniPct}>
+                        {pct === 100 ? 'Done' : `${pct}%`}
+                      </Text>
+                    )}
+                  </View>
+                  <Text style={styles.recentMiniTitle} numberOfLines={2}>
+                    {item.title}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
       )}
-    </Modal>
+
+      <View style={{ width: '100%', marginTop: 14 }}>
+        <SectionSoundtrackBar section="letters" />
+      </View>
+      <Text style={styles.resultCount}>
+        {filteredCount} {filteredCount === 1 ? 'letter' : 'letters'} found
+      </Text>
+    </View>
   );
-}
+});
 
 function LettersScreenContent() {
   const insets = useSafeAreaInsets();
+  const { loveLetters } = usePrivateContent();
+  const { setActiveSection } = useMusicPlayer();
+  const { tier } = useAdaptivePerformance();
+  const { bookmarkedIds } = useBookmarks();
+  const { likedIds } = useLikes();
+  const { recentlyOpened, themesByLetterId, readingProgress } = useLettersExperience();
+  const isFocused = useScreenFocused();
+
+  useEffect(() => {
+    if (isFocused) {
+      setActiveSection('letters');
+    }
+  }, [isFocused, setActiveSection]);
+
   const { letterId, surprise } = useLocalSearchParams<{
     letterId?: string | string[];
     surprise?: string | string[];
   }>();
   const [search, setSearch] = useState('');
+  const [filterMode, setFilterMode] = useState<LettersFilterMode>('all');
+  const deferredSearch = useDeferredValue(search);
   const [selected, setSelected] = useState<{ letter: LoveLetter; isSurprise: boolean } | null>(null);
   const [listContentHeight, setListContentHeight] = useState(0);
   const [listViewportHeight, setListViewportHeight] = useState(0);
@@ -230,28 +301,81 @@ function LettersScreenContent() {
   const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
   const scrollToOffset = useCallback((offset: number) => {
     listRef.current?.scrollToOffset({ offset, animated: false });
-  }, []);
-  const scrollToOffsetOnUI = useCallback((offset: number) => {
-    'worklet';
-    scrollTo(listRef, 0, offset, false);
   }, [listRef]);
   const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
   }, []);
   const handleListLayout = useCallback((event: LayoutChangeEvent) => {
-    setListViewportHeight(event.nativeEvent.layout.height);
+    const nextHeight = Math.round(event.nativeEvent.layout.height);
+    setListViewportHeight((prev) => (Math.abs(prev - nextHeight) < 2 ? prev : nextHeight));
   }, []);
   const handleContentSizeChange = useCallback((_contentWidth: number, height: number) => {
-    setListContentHeight(height);
+    const nextHeight = Math.round(height);
+    setListContentHeight((prev) => (Math.abs(prev - nextHeight) < 2 ? prev : nextHeight));
   }, []);
 
+  const indexedLetters = useMemo(
+    () =>
+      loveLetters.map((letter) => ({
+        letter,
+        preview: extractLetterPreview(letter.content),
+        searchText: `${letter.title}\n${letter.content}`.toLowerCase(),
+      })),
+    [loveLetters],
+  );
+
+  const previewById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const entry of indexedLetters) {
+      map.set(entry.letter.id, entry.preview);
+    }
+    return map;
+  }, [indexedLetters]);
+
+  const letterById = useMemo(() => {
+    const map = new Map<number, LoveLetter>();
+    for (const letter of loveLetters) {
+      map.set(letter.id, letter);
+    }
+    return map;
+  }, [loveLetters]);
+
+  const recentLetters = useMemo(() => {
+    const resolved: LoveLetter[] = [];
+    for (const entry of recentlyOpened) {
+      const found = letterById.get(entry.id);
+      if (found) resolved.push(found);
+    }
+    return resolved;
+  }, [letterById, recentlyOpened]);
+
+  const savedSet = useMemo(() => new Set(bookmarkedIds.letter), [bookmarkedIds.letter]);
+  const likedSet = useMemo(() => new Set(likedIds.letter), [likedIds.letter]);
+
   const filteredLetters = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return loveLetters;
-    return loveLetters.filter((letter) =>
-      `${letter.title} ${letter.content}`.toLowerCase().includes(query)
-    );
-  }, [search]);
+    const query = deferredSearch.trim().toLowerCase();
+    let pool: LoveLetter[] = loveLetters;
+    if (filterMode === 'recent') {
+      pool = recentLetters;
+    } else if (filterMode === 'saved') {
+      pool = loveLetters.filter((letter) => savedSet.has(letter.id));
+    } else if (filterMode === 'liked') {
+      pool = loveLetters.filter((letter) => likedSet.has(letter.id));
+    }
+
+    if (!query) return pool;
+    const allowedIds = filterMode === 'all' ? null : new Set(pool.map((letter) => letter.id));
+    const matches: LoveLetter[] = [];
+    for (const entry of indexedLetters) {
+      if (allowedIds && !allowedIds.has(entry.letter.id)) continue;
+      if (entry.searchText.includes(query)) matches.push(entry.letter);
+    }
+    if (filterMode === 'recent') {
+      const matchSet = new Set(matches.map((item) => item.id));
+      return recentLetters.filter((item) => matchSet.has(item.id));
+    }
+    return matches;
+  }, [deferredSearch, filterMode, indexedLetters, likedSet, loveLetters, recentLetters, savedSet]);
 
   useEffect(() => {
     const rawId = Array.isArray(letterId) ? letterId[0] : letterId;
@@ -259,11 +383,14 @@ function LettersScreenContent() {
     const requested = loveLetters.find((letter) => letter.id === Number(rawId));
     const rawSurprise = Array.isArray(surprise) ? surprise[0] : surprise;
     if (requested) setSelected({ letter: requested, isSurprise: rawSurprise === '1' });
-  }, [letterId, surprise]);
+  }, [letterId, loveLetters, surprise]);
 
   const handlePress = useCallback((letter: LoveLetter, isSurprise = false) => {
-    if (Platform.OS !== 'web') Haptics.selectionAsync();
-    setSelected({ letter, isSurprise });
+    if (Platform.OS !== 'web') {
+      void Haptics.selectionAsync().catch(() => undefined);
+    }
+    // Guard against rapid double-taps resetting an in-progress envelope opening sequence
+    setSelected((current) => (current ? current : { letter, isSurprise }));
   }, []);
 
   const handleCardPress = useCallback((letter: LoveLetter) => {
@@ -273,14 +400,98 @@ function LettersScreenContent() {
   const renderItem = useCallback(({ item: letter }: { item: LoveLetter }) => (
     <LetterCard
       letter={letter}
+      preview={previewById.get(letter.id) ?? extractLetterPreview(letter.content)}
+      themeId={themesByLetterId[String(letter.id)]}
+      progress={readingProgress[String(letter.id)]}
       onPress={handleCardPress}
     />
-  ), [handleCardPress]);
+  ), [handleCardPress, previewById, readingProgress, themesByLetterId]);
 
-  const openRandomLetter = () => {
+  const openRandomLetter = useCallback(() => {
     const pool = filteredLetters.length > 0 ? filteredLetters : loveLetters;
     handlePress(pool[Math.floor(Math.random() * pool.length)], true);
-  };
+  }, [filteredLetters, handlePress, loveLetters]);
+
+  const handleClearSearch = useCallback(() => {
+    setSearch('');
+  }, []);
+
+  const listContentContainerStyle = useMemo(
+    () => [
+      styles.scrollContent,
+      {
+        paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
+        paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
+      },
+    ],
+    [insets.bottom, insets.top],
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <LettersListHeader
+        totalCount={loveLetters.length}
+        filteredCount={filteredLetters.length}
+        recentLetters={recentLetters}
+        savedCount={bookmarkedIds.letter.length}
+        likedCount={likedIds.letter.length}
+        filterMode={filterMode}
+        onSelectFilter={setFilterMode}
+        onOpenLetter={handleCardPress}
+        readingProgress={readingProgress}
+        search={search}
+        onChangeSearch={setSearch}
+        onClearSearch={handleClearSearch}
+        onSurprise={openRandomLetter}
+      />
+    ),
+    [
+      bookmarkedIds.letter.length,
+      filterMode,
+      filteredLetters.length,
+      handleCardPress,
+      handleClearSearch,
+      likedIds.letter.length,
+      loveLetters.length,
+      openRandomLetter,
+      readingProgress,
+      recentLetters,
+      search,
+    ],
+  );
+
+  const emptyMessage = useMemo(() => {
+    if (deferredSearch.trim().length > 0) {
+      return {
+        title: 'No matching letter',
+        text: 'Try another keyword or clear your search filter.',
+      };
+    }
+    if (filterMode === 'recent') {
+      return {
+        title: 'No recently opened letters yet',
+        text: 'Open any letter to keep your recent reading trail here.',
+      };
+    }
+    if (filterMode === 'saved') {
+      return {
+        title: 'No bookmarked letters yet',
+        text: 'Tap the bookmark icon on any letter to save it here.',
+      };
+    }
+    if (filterMode === 'liked') {
+      return {
+        title: 'No favorite letters yet',
+        text: 'Tap the heart icon on any letter to keep it among favorites.',
+      };
+    }
+    return {
+      title: 'No letter found',
+      text: 'Try another word or let the app surprise you.',
+    };
+  }, [deferredSearch, filterMode]);
+
+  const isLowEndAndroid = Platform.OS === 'android' && tier === 'low';
 
   return (
     <View style={styles.root}>
@@ -292,69 +503,37 @@ function LettersScreenContent() {
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
         scrollEventThrottle={16}
-        initialNumToRender={Platform.OS === 'android' ? 8 : 16}
-        maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 24}
-        updateCellsBatchingPeriod={Platform.OS === 'android' ? 30 : 15}
-        windowSize={Platform.OS === 'web' ? 7 : (Platform.OS === 'android' ? 5 : 7)}
-        removeClippedSubviews={Platform.OS === 'android'}
+        initialNumToRender={isLowEndAndroid ? 10 : 12}
+        maxToRenderPerBatch={isLowEndAndroid ? 10 : 12}
+        updateCellsBatchingPeriod={16}
+        windowSize={isLowEndAndroid ? 9 : 13}
+        removeClippedSubviews={false}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
         columnWrapperStyle={styles.letterRow}
         renderItem={renderItem}
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
-            paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
-          },
-        ]}
+        contentContainerStyle={listContentContainerStyle}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <View style={styles.headerIcon}>
-              <AppIcon name="mail" size={24} color="#F4A8C3" />
-            </View>
-            <Text style={styles.headerTitle}>{loveLetters.length} Love Letters</Text>
-            <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
-            <View style={styles.searchBox}>
-              <AppIcon name="search" size={17} color="#FF8CCB" />
-              <TextInput
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search by title or text"
-                placeholderTextColor="#A86491"
-                style={styles.searchInput}
-                returnKeyType="search"
-              />
-              {search.length > 0 && (
-                <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
-                  <AppIcon name="x-circle" size={17} color="#FF8CCB" />
-                </TouchableOpacity>
-              )}
-            </View>
-            <TouchableOpacity
-              style={styles.surpriseButton}
-              onPress={openRandomLetter}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel="Surprise me with a letter"
-            >
-              <AppIcon name="star" size={15} color="#FFFFFF" />
-              <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
-            </TouchableOpacity>
-            <Text style={styles.resultCount}>
-              {filteredLetters.length} {filteredLetters.length === 1 ? 'letter' : 'letters'} found
-            </Text>
-          </View>
-        }
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <View style={styles.emptyIcon}>
               <AppIcon name="mail" size={26} color="#F4A8C3" />
             </View>
-            <Text style={styles.emptyTitle}>No letter found</Text>
-            <Text style={styles.emptyText}>Try another word or let the app surprise you.</Text>
+            <Text style={styles.emptyTitle}>{emptyMessage.title}</Text>
+            <Text style={styles.emptyText}>{emptyMessage.text}</Text>
+            {(filterMode !== 'all' || search.length > 0) && (
+              <TouchableOpacity
+                onPress={() => {
+                  setFilterMode('all');
+                  setSearch('');
+                }}
+                style={styles.emptyResetBtn}
+              >
+                <Text style={styles.emptyResetText}>Show All Letters</Text>
+              </TouchableOpacity>
+            )}
           </View>
         }
       />
@@ -364,13 +543,12 @@ function LettersScreenContent() {
           contentHeight={listContentHeight}
           viewportHeight={listViewportHeight}
           onScrollTo={scrollToOffset}
-          scrollToOnUI={scrollToOffsetOnUI}
           accessibilityLabel="Scroll through letters"
         />
       )}
 
       {selected && (
-        <LetterModal
+        <LetterReaderModal
           letter={selected.letter}
           isSurprise={selected.isSurprise}
           onClose={() => setSelected(null)}
@@ -456,6 +634,126 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
   },
+  filterScroller: {
+    width: '100%',
+    marginTop: 12,
+  },
+  filterScrollContent: {
+    gap: 8,
+    paddingHorizontal: 2,
+  },
+  filterChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,20,147,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.22)',
+  },
+  filterChipActive: {
+    backgroundColor: '#FF1493',
+    borderColor: '#FF1493',
+  },
+  filterChipText: {
+    color: '#CC88AA',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF',
+  },
+  recentSection: {
+    width: '100%',
+    marginTop: 14,
+  },
+  recentHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  recentHeading: {
+    color: '#FFD700',
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  recentSeeAll: {
+    color: '#FF8CCB',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  recentRailContent: {
+    gap: 10,
+  },
+  recentMiniCard: {
+    width: 148,
+    padding: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,20,147,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,215,0,0.24)',
+  },
+  recentMiniTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  recentMiniNum: {
+    color: '#FF8CCB',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  recentMiniPct: {
+    color: '#FFD700',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  recentMiniTitle: {
+    color: '#FFE8F0',
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  cardMetaLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  cardThemeDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.45)',
+  },
+  cardProgressBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,215,0,0.16)',
+  },
+  cardProgressText: {
+    color: '#FFD700',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  emptyResetBtn: {
+    marginTop: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,20,147,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,105,180,0.4)',
+  },
+  emptyResetText: {
+    color: '#FFE8F0',
+    fontSize: 12,
+    fontWeight: '700',
+  },
   resultCount: {
     color: '#A86491',
     fontSize: 11,
@@ -468,6 +766,7 @@ const styles = StyleSheet.create({
   },
   card: {
     width: CARD_WIDTH,
+    height: 184,
     borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,
@@ -477,10 +776,13 @@ const styles = StyleSheet.create({
     elevation: 0,
     shadowOpacity: 0,
   },
+  cardPressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.97 }],
+  },
   cardGradient: {
     flex: 1,
     padding: 14,
-    minHeight: 150,
   },
   cardTopRow: {
     flexDirection: 'row',
@@ -495,10 +797,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.06)',
-  },
-  readerBookmarkButton: {
-    marginRight: 8,
-    backgroundColor: 'rgba(255,20,147,0.12)',
   },
   cardNum: {
     color: '#FF1493',
@@ -552,93 +850,14 @@ const styles = StyleSheet.create({
     marginTop: 6,
     textAlign: 'center',
   },
-  animOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(5,0,18,0.96)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'flex-end',
-  },
-  modalContainer: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    maxHeight: '90%',
-    minHeight: '65%',
-    paddingTop: 8,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,20,147,0.15)',
-  },
-  modalHeaderLeft: {
-    flex: 1,
-  },
-  modalNum: {
-    color: '#FF1493',
-    fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  modalTitle: {
-    color: '#FFD700',
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,20,147,0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalScroll: {
-    flex: 1,
-    minHeight: 0,
-    paddingHorizontal: 24,
-  },
-  modalIllustration: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignSelf: 'center',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,20,147,0.12)',
-    marginTop: 20,
-    marginBottom: 16,
-  },
-  modalContent: {
-    color: '#FFE0EE',
-    fontSize: 15,
-    lineHeight: 26,
-  },
-  modalSpacer: {
-    height: 10,
-  },
-  modalFooter: {
-    alignItems: 'center',
-    paddingVertical: 24,
-  },
-  modalFooterText: {
-    color: '#FF69B4',
-    fontSize: 16,
-    fontWeight: '600',
-  },
 });
 
 export default function LettersScreen() {
   return (
     <TabScene>
-      <LettersScreenContent />
+      <PrivateContentGate>
+        <LettersScreenContent />
+      </PrivateContentGate>
     </TabScene>
   );
 }

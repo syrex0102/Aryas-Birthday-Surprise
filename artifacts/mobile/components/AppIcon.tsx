@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, StyleProp, ViewStyle } from 'react-native';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 
 export type AppIconName =
   | 'alert-circle'
@@ -9,8 +9,15 @@ export type AppIconName =
   | 'book-open'
   | 'bookmark'
   | 'bookmark-filled'
+  | 'calendar'
+  | 'check'
+  | 'check-circle'
+  | 'chevron-down'
   | 'chevron-left'
   | 'chevron-right'
+  | 'clock'
+  | 'disc'
+  | 'feather'
   | 'maximize'
   | 'gift'
   | 'grid'
@@ -18,14 +25,32 @@ export type AppIconName =
   | 'heart-filled'
   | 'home'
   | 'image'
+  | 'list'
   | 'mail'
+  | 'lock'
+  | 'message-circle'
+  | 'moon'
   | 'music'
   | 'pause'
   | 'play'
+  | 'plus'
+  | 'refresh-cw'
+  | 'repeat'
   | 'search'
+  | 'send'
+  | 'shield'
+  | 'shuffle'
+  | 'skip-back'
+  | 'skip-forward'
+  | 'sliders'
   | 'star'
+  | 'trash-2'
+  | 'upload'
   | 'user'
   | 'users'
+  | 'volume-2'
+  | 'volume-x'
+  | 'wifi-off'
   | 'x'
   | 'x-circle';
 
@@ -61,8 +86,10 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
         </>
       )}
       {iconName === 'arrow-right' && <Path d="M5 12h14m-7-7 7 7-7 7" />}
+      {iconName === 'chevron-down' && <Path d="m6 9 6 6 6-6" />}
       {iconName === 'chevron-left' && <Path d="m15 18-6-6 6-6" />}
       {iconName === 'chevron-right' && <Path d="m9 18 6-6-6-6" />}
+      {iconName === 'list' && <Path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />}
       {iconName === 'maximize' && <Path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />}
       {iconName === 'arrow-up-right' && <Path d="M7 17 17 7M7 7h10v10" />}
       {iconName === 'book-open' && (
@@ -116,6 +143,12 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
           <Path d="m3 7 9 6 9-6" />
         </>
       )}
+      {iconName === 'lock' && (
+        <>
+          <Rect x={4} y={10} width={16} height={11} rx={2} />
+          <Path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" />
+        </>
+      )}
       {iconName === 'music' && (
         <>
           <Path d="M9 18V5l12-2v13" />
@@ -125,6 +158,71 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
       )}
       {iconName === 'pause' && <Path d="M8 5v14m8-14v14" />}
       {iconName === 'play' && <Path d="m8 5 12 7-12 7V5Z" fill={color} />}
+      {iconName === 'check-circle' && (
+        <>
+          <Circle cx={12} cy={12} r={9} />
+          <Path d="m9 12 2 2 4-4" />
+        </>
+      )}
+      {iconName === 'disc' && (
+        <>
+          <Circle cx={12} cy={12} r={9} />
+          <Circle cx={12} cy={12} r={2.5} />
+        </>
+      )}
+      {iconName === 'repeat' && (
+        <>
+          <Path d="m17 2 4 4-4 4" />
+          <Path d="M3 11V9a4 4 0 0 1 4-4h14" />
+          <Path d="m7 22-4-4 4-4" />
+          <Path d="M21 13v2a4 4 0 0 1-4 4H3" />
+        </>
+      )}
+      {iconName === 'shield' && (
+        <Path d="M12 3 5 6v6c0 5 3.4 8.7 7 9.9 3.6-1.2 7-4.9 7-9.9V6l-7-3Z" />
+      )}
+      {iconName === 'shuffle' && (
+        <>
+          <Path d="M16 3h5v5" />
+          <Path d="M4 20 21 3" />
+          <Path d="M21 16v5h-5" />
+          <Path d="M15 15l6 6" />
+          <Path d="M4 4l5 5" />
+        </>
+      )}
+      {iconName === 'skip-back' && (
+        <>
+          <Path d="M19 20 9 12l10-8v16Z" fill={color} />
+          <Line x1={5} y1={19} x2={5} y2={5} />
+        </>
+      )}
+      {iconName === 'skip-forward' && (
+        <>
+          <Path d="m5 4 10 8-10 8V4Z" fill={color} />
+          <Line x1={19} y1={5} x2={19} y2={19} />
+        </>
+      )}
+      {iconName === 'upload' && (
+        <>
+          <Path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <Path d="m17 8-5-5-5 5" />
+          <Path d="M12 3v12" />
+        </>
+      )}
+      {iconName === 'volume-2' && (
+        <>
+          <Path d="M11 5 6 9H2v6h4l5 4V5Z" />
+          <Path d="M15.5 8.5a5 5 0 0 1 0 7" />
+          <Path d="M19.1 5a10 10 0 0 1 0 14" />
+        </>
+      )}
+      {iconName === 'volume-x' && (
+        <>
+          <Path d="M11 5 6 9H2v6h4l5 4V5Z" />
+          <Path d="m22 9-6 6" />
+          <Path d="m16 9 6 6" />
+        </>
+      )}
       {iconName === 'search' && (
         <>
           <Circle cx={11} cy={11} r={7} />
@@ -152,6 +250,81 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
         <>
           <Circle cx={12} cy={12} r={10} />
           <Path d="m15 9-6 6m0-6 6 6" />
+        </>
+      )}
+      {iconName === 'moon' && (
+        <Path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+      )}
+      {iconName === 'clock' && (
+        <>
+          <Circle cx={12} cy={12} r={9} />
+          <Path d="M12 7v5l3 2" />
+        </>
+      )}
+      {iconName === 'sliders' && (
+        <>
+          <Line x1={4} y1={21} x2={4} y2={14} />
+          <Line x1={4} y1={10} x2={4} y2={3} />
+          <Line x1={12} y1={21} x2={12} y2={12} />
+          <Line x1={12} y1={8} x2={12} y2={3} />
+          <Line x1={20} y1={21} x2={20} y2={16} />
+          <Line x1={20} y1={12} x2={20} y2={3} />
+          <Line x1={1} y1={14} x2={7} y2={14} />
+          <Line x1={9} y1={8} x2={15} y2={8} />
+          <Line x1={17} y1={16} x2={23} y2={16} />
+        </>
+      )}
+      {iconName === 'feather' && (
+        <>
+          <Path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5l6.74-6.76z" />
+          <Line x1={16} y1={8} x2={2} y2={22} />
+          <Line x1={17.5} y1={15} x2={9} y2={15} />
+        </>
+      )}
+      {iconName === 'message-circle' && (
+        <Path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+      )}
+      {iconName === 'send' && (
+        <>
+          <Line x1={22} y1={2} x2={11} y2={13} />
+          <Path d="M22 2 15 22l-4-9-9-4 20-7z" />
+        </>
+      )}
+      {iconName === 'calendar' && (
+        <>
+          <Rect x={3} y={4} width={18} height={18} rx={2} />
+          <Line x1={16} y1={2} x2={16} y2={6} />
+          <Line x1={8} y1={2} x2={8} y2={6} />
+          <Line x1={3} y1={10} x2={21} y2={10} />
+        </>
+      )}
+      {iconName === 'check' && <Path d="m20 6-11 11-5-5" />}
+      {iconName === 'plus' && (
+        <>
+          <Line x1={12} y1={5} x2={12} y2={19} />
+          <Line x1={5} y1={12} x2={19} y2={12} />
+        </>
+      )}
+      {iconName === 'trash-2' && (
+        <>
+          <Path d="M3 6h18" />
+          <Path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+          <Path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+        </>
+      )}
+      {iconName === 'refresh-cw' && (
+        <>
+          <Path d="M23 4v6h-6" />
+          <Path d="M1 20v-6h6" />
+          <Path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+        </>
+      )}
+      {iconName === 'wifi-off' && (
+        <>
+          <Line x1={2} y1={2} x2={22} y2={22} />
+          <Path d="M8.5 16.5a5 5 0 0 1 7 0" />
+          <Path d="M5 13a10 10 0 0 1 5.17-2.69" />
+          <Path d="M16.72 11.06A10.94 10.94 0 0 1 19 13" />
         </>
       )}
     </Svg>
