@@ -55,6 +55,7 @@ export default function LetterReaderModal({
     getLetterProgress,
     setLetterTheme,
     recordLetterOpened,
+    recordLetterContentDisplayed,
     saveReadingProgress,
     resetReadingProgress,
   } = useLettersExperience();
@@ -63,6 +64,7 @@ export default function LetterReaderModal({
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const sheetOpacity = useRef(new Animated.Value(0)).current;
   const sheetTranslateY = useRef(new Animated.Value(30)).current;
+  const displayedRecordedForRef = useRef<number | null>(null);
   const sheetScale = useRef(new Animated.Value(0.95)).current;
   const closingRef = useRef(false);
   const scrollRef = useRef<ScrollView | null>(null);
@@ -110,9 +112,17 @@ export default function LetterReaderModal({
   const handleReaderLayout = useCallback(
     (event: { nativeEvent: { layout: { height: number } } }) => {
       viewportHeightRef.current = event.nativeEvent.layout.height;
+      if (
+        phase === 'reading' &&
+        letter.content.trim().length > 0 &&
+        displayedRecordedForRef.current !== letter.id
+      ) {
+        displayedRecordedForRef.current = letter.id;
+        recordLetterContentDisplayed(letter.id);
+      }
       tryRestoreSavedScroll();
     },
-    [tryRestoreSavedScroll],
+    [letter.content, letter.id, phase, recordLetterContentDisplayed, tryRestoreSavedScroll],
   );
 
   const handleReaderContentSize = useCallback(

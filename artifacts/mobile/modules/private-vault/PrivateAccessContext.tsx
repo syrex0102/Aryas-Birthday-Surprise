@@ -63,7 +63,14 @@ import {
   parseProvisioningOrPairingCode,
 } from './pairingProtocol';
 import { PrivateVault, type BiometricAvailability, type DeviceIdentity } from './src';
+import {
+  evaluateBackgroundTransition,
+  shouldLockImmediatelyWhenCallEnds,
+  shouldLockOnInactivityTick,
+  type ActiveCallSessionClaim,
+} from './callBiometricPolicy';
 import type { PrivateContentData } from './types';
+import { sanitizePrivateContentForDisplay } from '@/services/letters/displaySanitizer';
 
 type StatusTone = 'info' | 'success' | 'error';
 
@@ -97,6 +104,8 @@ type PrivateAccessContextValue = {
   handleRemoteDeviceRevoked(): Promise<void>;
   loadPrivateImage(assetId: string, priority?: ImageLoadPriority): Promise<string>;
   getCachedPrivateImageUri(assetId: string): string | null;
+  registerActiveCallSession(claim: ActiveCallSessionClaim | null): void;
+  runWithSystemPermissionPrompt<T>(operation: () => Promise<T>): Promise<T>;
 };
 
 const PrivateAccessContext = createContext<PrivateAccessContextValue | null>(null);
@@ -188,7 +197,9 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const completingPairingRef = useRef(false);
   const revokingLocalRef = useRef(false);
   const nativeAuthenticationActive = useRef(false);
-  const externalActivityRef = useRef<'picker' | 'share' | null>(null);
+  const externalActivityRef = useRef<'picker' | 'share' | 'permission' | null>(null);
+  const activeCallSessionRef = useRef<ActiveCallSessionClaim | null>(null);
+  const callBackgroundedAtRef = useRef<number | null>(null);
   const restorePairingOnActiveRef = useRef(false);
   const unlockedRef = useRef(false);
   const provisioningVisibleRef = useRef(false);
@@ -213,8 +224,16 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       nativeAuthenticationActive.current = false;
     }
   }, []);
-  const setExternalActivity = useCallback((kind: 'picker' | 'share' | null) => {
+  const setExternalActivity = useCallback((kind: 'picker' | 'share' | 'permission' | null) => {
     externalActivityRef.current = kind;
+  }, []);
+  const runWithSystemPermissionPrompt = useCallback(async <T,>(operation: () => Promise<T>) => {
+    externalActivityRef.current = 'permission';
+    try {
+      return await operation();
+    } finally {
+      externalActivityRef.current = null;
+    }
   }, []);
   const waitForActiveForeground = useCallback(async () => {
     if (AppState.currentState === 'active') {
@@ -285,6 +304,8 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const lockPrivateSession = useCallback(() => {
     backgroundedAt.current = null;
     resumeSessionAfterBackground.current = false;
+    activeCallSessionRef.current = null;
+    callBackgroundedAtRef.current = null;
     setPrimarySyncReady(false);
     clearPrivateContent();
     if (externalActivityRef.current !== 'share') {
@@ -306,6 +327,10 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
     inactivityTimer.current = setTimeout(() => {
       inactivityTimer.current = null;
+      if (!shouldLockOnInactivityTick(activeCallSessionRef.current)) {
+        resetInactivityTimer();
+        return;
+      }
       lockPrivateSession();
       setProvisioningVisible(false);
       setPairingVisible(false);
@@ -554,32 +579,44 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       }
       appStateRef.current = state;
       if (state !== 'active') {
-        if (externalActivityRef.current === 'picker' && !unlockedRef.current && provisioningVisibleRef.current) {
+        const decision = evaluateBackgroundTransition({
+          unlocked: unlockedRef.current,
+          provisioningVisible: provisioningVisibleRef.current,
+          pairingVisible: pairingVisibleRef.current,
+          externalActivity: externalActivityRef.current,
+          activeCall: activeCallSessionRef.current,
+        });
+        if (decision.preserveUnlockInMemory) {
+          callBackgroundedAtRef.current = Date.now();
           return;
         }
-        const sharingFromPairing = externalActivityRef.current === 'share' && pairingVisibleRef.current;
+        if (
+          !decision.shouldClearPrivateContent &&
+          !decision.shouldLockVault &&
+          externalActivityRef.current === 'picker'
+        ) {
+          return;
+        }
         if (backgroundedAt.current === null) {
           backgroundedAt.current = Date.now();
-          resumeSessionAfterBackground.current =
-            unlockedRef.current &&
-            (!provisioningVisibleRef.current && (!pairingVisibleRef.current || sharingFromPairing));
-          restorePairingOnActiveRef.current = sharingFromPairing;
+          resumeSessionAfterBackground.current = decision.shouldClearPrivateContent;
+          restorePairingOnActiveRef.current = decision.restorePairingOnActive;
         }
         if (unlockedRef.current || provisioningVisibleRef.current || pairingVisibleRef.current) {
           void PrivateVault.setScreenSecure(false).catch((error) => {
             console.warn('Screen privacy could not be updated in the background:', error);
           });
         }
-        if (resumeSessionAfterBackground.current) {
+        if (decision.shouldClearPrivateContent) {
           clearPrivateContent();
-        } else {
+        } else if (decision.shouldLockVault) {
           lockPrivateSession();
           void PrivateVault.lock().catch((error) => {
             console.warn('Private session could not be locked while backgrounding:', error);
           });
         }
         setCameraReady(false);
-        if (!sharingFromPairing) {
+        if (!decision.restorePairingOnActive) {
           setProvisioningVisible(false);
           setPairingVisible(false);
           setPairingInvitation(null);
@@ -588,6 +625,14 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
           setPairingRequestId(null);
           setPairingApproval(null);
         }
+        return;
+      }
+      callBackgroundedAtRef.current = null;
+      if (activeCallSessionRef.current && unlockedRef.current) {
+        backgroundedAt.current = null;
+        resumeSessionAfterBackground.current = false;
+        restorePairingOnActiveRef.current = false;
+        resetInactivityTimer();
         return;
       }
       if (!unlockedRef.current) {
@@ -1361,6 +1406,33 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     }
   }, [clearPairingShareCache, deviceRole]);
 
+  const registerActiveCallSession = useCallback(
+    (claim: ActiveCallSessionClaim | null) => {
+      if (claim && unlockedRef.current) {
+        activeCallSessionRef.current = claim;
+        lastInactivityResetAt.current = Date.now();
+        resetInactivityTimer();
+        return;
+      }
+      const hadActiveCall = activeCallSessionRef.current !== null;
+      activeCallSessionRef.current = null;
+      callBackgroundedAtRef.current = null;
+      if (!hadActiveCall) return;
+
+      if (shouldLockImmediatelyWhenCallEnds(appStateRef.current)) {
+        lockPrivateSession();
+        void PrivateVault.lock().catch((error) => {
+          console.warn('Private session could not be locked after call ended in background:', error);
+        });
+        setStatus('Call ended. Authenticate again to continue.', 'info');
+      } else {
+        lastInactivityResetAt.current = Date.now();
+        resetInactivityTimer();
+      }
+    },
+    [lockPrivateSession, resetInactivityTimer, setStatus],
+  );
+
   const isPrimaryDevice = unlocked && deviceRole === 'primary';
 
   const contextValue = useMemo(
@@ -1376,6 +1448,8 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       activateHiddenAccess,
       openDeviceManagement,
       handleRemoteDeviceRevoked,
+      registerActiveCallSession,
+      runWithSystemPermissionPrompt,
     }),
     [
       unlocked,
@@ -1389,6 +1463,8 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       activateHiddenAccess,
       openDeviceManagement,
       handleRemoteDeviceRevoked,
+      registerActiveCallSession,
+      runWithSystemPermissionPrompt,
     ],
   );
 
@@ -1446,12 +1522,15 @@ export function usePrivateAccess() {
 
 export function usePrivateContent() {
   const { privateContent } = usePrivateAccess();
-  const content = privateContent ?? EMPTY_CONTENT;
+  const displayContent = useMemo(
+    () => (privateContent ? sanitizePrivateContentForDisplay(privateContent) : EMPTY_CONTENT),
+    [privateContent],
+  );
   return {
-    galleryItems: content.gallery,
-    loveLetters: content.letters,
-    shayariList: content.shayari,
-    homeMessage: content.homeMessage,
+    galleryItems: displayContent.gallery,
+    loveLetters: displayContent.letters,
+    shayariList: displayContent.shayari,
+    homeMessage: displayContent.homeMessage,
   };
 }
 

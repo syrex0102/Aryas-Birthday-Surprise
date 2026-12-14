@@ -10,15 +10,26 @@ export type AppIconName =
   | 'bookmark'
   | 'bookmark-filled'
   | 'calendar'
+  | 'camera'
+  | 'camera-off'
   | 'check'
   | 'check-circle'
   | 'chevron-down'
   | 'chevron-left'
   | 'chevron-right'
   | 'clock'
+  | 'copy'
   | 'disc'
+  | 'edit'
   | 'feather'
+  | 'forward'
   | 'maximize'
+  | 'mic'
+  | 'mic-off'
+  | 'phone'
+  | 'phone-off'
+  | 'pin'
+  | 'video'
   | 'gift'
   | 'grid'
   | 'heart'
@@ -325,6 +336,73 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
           <Path d="M8.5 16.5a5 5 0 0 1 7 0" />
           <Path d="M5 13a10 10 0 0 1 5.17-2.69" />
           <Path d="M16.72 11.06A10.94 10.94 0 0 1 19 13" />
+        </>
+      )}
+      {iconName === 'phone' && (
+        <Path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+      )}
+      {iconName === 'phone-off' && (
+        <>
+          <Path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07" />
+          <Path d="M22 16.92v3" />
+          <Line x1={2} y1={2} x2={22} y2={22} />
+        </>
+      )}
+      {iconName === 'video' && (
+        <>
+          <Path d="m23 7-7 5 7 5V7z" />
+          <Rect x={1} y={5} width={15} height={14} rx={2} />
+        </>
+      )}
+      {iconName === 'mic' && (
+        <>
+          <Path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+          <Path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+          <Line x1={12} y1={19} x2={12} y2={23} />
+          <Line x1={8} y1={23} x2={16} y2={23} />
+        </>
+      )}
+      {iconName === 'mic-off' && (
+        <>
+          <Line x1={1} y1={1} x2={23} y2={23} />
+          <Path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" />
+          <Path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23" />
+          <Line x1={12} y1={19} x2={12} y2={23} />
+          <Line x1={8} y1={23} x2={16} y2={23} />
+        </>
+      )}
+      {iconName === 'camera' && (
+        <>
+          <Path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+          <Circle cx={12} cy={13} r={4} />
+        </>
+      )}
+      {iconName === 'camera-off' && (
+        <>
+          <Line x1={2} y1={2} x2={22} y2={22} />
+          <Path d="M7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16" />
+          <Path d="M9.5 4h5L17 7h3a2 2 0 0 1 2 2v7.5" />
+        </>
+      )}
+      {iconName === 'copy' && (
+        <>
+          <Rect x={9} y={9} width={13} height={13} rx={2} />
+          <Path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+        </>
+      )}
+      {iconName === 'pin' && (
+        <>
+          <Line x1={12} y1={17} x2={12} y2={22} />
+          <Path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z" />
+        </>
+      )}
+      {iconName === 'edit' && (
+        <Path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+      )}
+      {iconName === 'forward' && (
+        <>
+          <Path d="m15 17 5-5-5-5" />
+          <Path d="M4 18v-2a4 4 0 0 1 4-4h12" />
         </>
       )}
     </Svg>

@@ -35,7 +35,10 @@ import { useBookmarks } from '@/context/BookmarksContext';
 import { useLikes } from '@/context/LikesContext';
 import { useLettersExperience } from '@/context/LettersExperienceContext';
 import { getLetterThemePalette, type LetterThemeId } from '@/services/letters/letterThemes';
-import type { LetterReadingProgress } from '@/services/letters/letterExperienceModel';
+import {
+  formatReadingProgressSummary,
+  type LetterReadingProgress,
+} from '@/services/letters/letterExperienceModel';
 
 type LettersFilterMode = 'all' | 'recent' | 'saved' | 'liked';
 
@@ -138,6 +141,7 @@ const LettersListHeader = React.memo(function LettersListHeader({
   onChangeSearch,
   onClearSearch,
   onSurprise,
+  openedLettersCount,
 }: {
   totalCount: number;
   filteredCount: number;
@@ -152,7 +156,12 @@ const LettersListHeader = React.memo(function LettersListHeader({
   onChangeSearch: (value: string) => void;
   onClearSearch: () => void;
   onSurprise: () => void;
+  openedLettersCount: number;
 }) {
+  const progressSummary = useMemo(
+    () => formatReadingProgressSummary(openedLettersCount, totalCount || 1550, 'Letters'),
+    [openedLettersCount, totalCount],
+  );
   const filters: { id: LettersFilterMode; label: string; count: number }[] = [
     { id: 'all', label: 'All', count: totalCount },
     { id: 'recent', label: 'Recent', count: recentLetters.length },
@@ -167,6 +176,24 @@ const LettersListHeader = React.memo(function LettersListHeader({
       </View>
       <Text style={styles.headerTitle}>{totalCount} Love Letters</Text>
       <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
+      <View
+        style={styles.readingGoalCard}
+        accessible
+        accessibilityLabel={`${progressSummary.label}, ${progressSummary.percentText} complete`}
+      >
+        <View style={styles.readingGoalTop}>
+          <Text style={styles.readingGoalLabel}>{progressSummary.label}</Text>
+          <Text style={styles.readingGoalPct}>{progressSummary.percentText}</Text>
+        </View>
+        <View style={styles.readingGoalTrack}>
+          <View
+            style={[
+              styles.readingGoalFill,
+              { width: `${Math.round(progressSummary.ratio * 100)}%` },
+            ]}
+          />
+        </View>
+      </View>
       <View style={styles.searchBox}>
         <AppIcon name="search" size={17} color="#FF8CCB" />
         <TextInput
@@ -278,7 +305,7 @@ function LettersScreenContent() {
   const { tier } = useAdaptivePerformance();
   const { bookmarkedIds } = useBookmarks();
   const { likedIds } = useLikes();
-  const { recentlyOpened, themesByLetterId, readingProgress } = useLettersExperience();
+  const { recentlyOpened, themesByLetterId, readingProgress, openedLetterIds } = useLettersExperience();
   const isFocused = useScreenFocused();
 
   useEffect(() => {
@@ -439,6 +466,7 @@ function LettersScreenContent() {
         onSelectFilter={setFilterMode}
         onOpenLetter={handleCardPress}
         readingProgress={readingProgress}
+        openedLettersCount={openedLetterIds.length}
         search={search}
         onChangeSearch={setSearch}
         onClearSearch={handleClearSearch}
@@ -849,6 +877,45 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 6,
     textAlign: 'center',
+  },
+  readingGoalCard: {
+    width: '100%',
+    marginTop: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 20, 147, 0.08)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 182, 224, 0.25)',
+    gap: 6,
+  },
+  readingGoalTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  readingGoalLabel: {
+    color: '#FFE4F0',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  readingGoalPct: {
+    color: '#F5D28A',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  readingGoalTrack: {
+    width: '100%',
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    overflow: 'hidden',
+  },
+  readingGoalFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#FF5FA5',
   },
 });
 

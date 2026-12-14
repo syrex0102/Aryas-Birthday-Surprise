@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
   type NativeScrollEvent,
@@ -20,9 +22,10 @@ import TabScene, { useScreenFocused } from '@/components/TabScene';
 import AudioSeekBar from '@/components/audio/AudioSeekBar';
 import { LiveAudioWaveform } from '@/components/audio/LiveAudioWaveform';
 import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
-import SleepTimerDrawer, { useSleepTimerLabel } from '@/components/audio/SleepTimerDrawer';
 import VolumeControlBar from '@/components/audio/VolumeControlBar';
+import { PlaybackProgressStore } from '@/context/PlaybackProgressStore';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
 import {
@@ -192,6 +195,7 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
   isCorrupt,
   isFavorite,
   onToggleFavorite,
+  onEnqueue,
   onSelectPlay,
 }: {
   track: SoundtrackTrackMetadata;
@@ -203,6 +207,7 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
   isCorrupt: boolean;
   isFavorite?: boolean;
   onToggleFavorite?: (trackId: TrackId) => void;
+  onEnqueue?: (trackId: TrackId) => void;
   onSelectPlay: (trackId: TrackId) => void;
 }) {
   const artwork = BUNDLED_SOUNDTRACK_ASSETS[track.id].artworkAsset;
@@ -305,6 +310,20 @@ const PlaylistTrackCard = React.memo(function PlaylistTrackCard({
         </View>
 
         <View style={styles.trackRight}>
+          {onEnqueue && (
+            <TouchableOpacity
+              onPress={(event) => {
+                event.stopPropagation();
+                onEnqueue(track.id);
+              }}
+              hitSlop={8}
+              style={styles.rowQueueBtn}
+              accessibilityRole="button"
+              accessibilityLabel={`Add ${track.title} to queue`}
+            >
+              <Text style={styles.rowQueueBtnText}>+Q</Text>
+            </TouchableOpacity>
+          )}
           {onToggleFavorite && (
             <TouchableOpacity
               onPress={(event) => {
@@ -383,13 +402,24 @@ export default function AarusMelodyScreen() {
     favoriteTrackIds,
     recentlyPlayed,
     crossfadeDurationSec,
-    sleepTimer,
+    upNextQueue,
+    playbackRate,
+    normalizationEnabled,
+    soundProfileId,
+    listeningStats,
+    songMemories,
+    equalizerCapabilities,
     currentTrackWaveform,
     waveformLoading,
     isFavoriteTrack,
     toggleFavoriteTrack,
+    enqueueTrack,
     cycleCrossfadeDuration,
-    setSleepTimer,
+    cyclePlaybackRate,
+    toggleNormalization,
+    setSoundProfile,
+    setSongMemory,
+    resetListeningStats,
     playTrack,
     togglePlayPause,
     next,
@@ -405,12 +435,136 @@ export default function AarusMelodyScreen() {
 
   const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>('all');
   const [showVolumeDrawer, setShowVolumeDrawer] = useState(false);
-  const [showSleepDrawer, setShowSleepDrawer] = useState(false);
+  const [showAudioSettingsDrawer, setShowAudioSettingsDrawer] = useState(false);
   const [showDockedPlayer, setShowDockedPlayer] = useState(false);
+  const [memoryDraft, setMemoryDraft] = useState('');
+  const [listeningTogetherOn, setListeningTogetherOn] = useState(false);
+  const [syncingTogether, setSyncingTogether] = useState(false);
   const [bgFeedbackHighlighted, setBgFeedbackHighlighted] = useState(false);
   const bgFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sleepTimerLabel = useSleepTimerLabel(sleepTimer);
   const isCurrentFavorite = isFavoriteTrack(currentTrackId);
+  const privateSpace = useOptionalPrivateSpace();
+
+  const partnerListening = useMemo(() => {
+    if (!privateSpace?.identity || !privateSpace.sharedRecords?.length) return null;
+    const myRole = privateSpace.identity.role;
+    const match = privateSpace.sharedRecords
+      .filter(
+        (rec) =>
+          rec.recordType === 'listening_state' &&
+          !rec.deletedAt &&
+          rec.ownerRole !== myRole,
+      )
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+    if (!match || !match.data) return null;
+    const rawTrackId = typeof match.data.trackId === 'string' ? match.data.trackId : '';
+    const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === rawTrackId);
+    if (!track) return null;
+    const basePos =
+      typeof match.data.positionSec === 'number' && Number.isFinite(match.data.positionSec)
+        ? Math.max(0, match.data.positionSec)
+        : 0;
+    const updatedMs = Date.parse(
+      typeof match.data.updatedAtIso === 'string' ? match.data.updatedAtIso : match.updatedAt,
+    );
+    const playing = Boolean(match.data.isPlaying);
+    const ageSec = Number.isFinite(updatedMs) ? Math.max(0, (Date.now() - updatedMs) / 1000) : 0;
+    const stale = ageSec > 1800;
+    const estimatedPos =
+      playing && ageSec < 3600 ? Math.min(track.expectedDurationSec, basePos + ageSec) : basePos;
+    const senderName =
+      match.ownerRole === 'primary'
+        ? 'Anup'
+        : (typeof match.data.senderName === 'string' && match.data.senderName.trim()) ||
+          privateSpace.pairIdentity?.pairedPermanentName ||
+          'Arya';
+    return {
+      track,
+      playing,
+      estimatedPos,
+      senderName,
+      stale,
+    };
+  }, [privateSpace?.identity, privateSpace?.pairIdentity?.pairedPermanentName, privateSpace?.sharedRecords]);
+
+  const partnerTrackMemory = useMemo(() => {
+    if (!privateSpace?.sharedRecords?.length) return null;
+    const hit = privateSpace.sharedRecords.find(
+      (r) => r.recordType === 'song_memory' && !r.deletedAt && r.id === currentTrackId,
+    );
+    const note = typeof hit?.data?.note === 'string' ? hit.data.note.trim() : '';
+    if (!note) return null;
+    const author =
+      hit?.ownerRole === 'primary'
+        ? 'Anup'
+        : (typeof hit?.data?.authorName === 'string' && hit.data.authorName.trim()) || 'Partner';
+    return { note, author };
+  }, [currentTrackId, privateSpace?.sharedRecords]);
+
+  useEffect(() => {
+    if (!listeningTogetherOn || !privateSpace?.identity) return;
+    const myRole = privateSpace.identity.role;
+    const senderName =
+      myRole === 'primary'
+        ? 'Anup'
+        : privateSpace.myDisplayName?.trim() || 'Arya';
+    const snap = PlaybackProgressStore.getSnapshot();
+    void privateSpace.upsertSharedFeature('listening_state', `listen-${myRole}`, {
+      trackId: currentTrackId,
+      trackTitle: currentTrack.title,
+      isPlaying,
+      positionSec: snap.currentTime,
+      senderName,
+      updatedAtIso: new Date().toISOString(),
+    });
+  }, [
+    currentTrack.title,
+    currentTrackId,
+    isPlaying,
+    listeningTogetherOn,
+    privateSpace?.identity,
+    privateSpace?.myDisplayName,
+    privateSpace?.upsertSharedFeature,
+  ]);
+
+  const handleToggleListeningTogether = useCallback(async () => {
+    if (!privateSpace?.identity) return;
+    const myRole = privateSpace.identity.role;
+    const nextOn = !listeningTogetherOn;
+    setListeningTogetherOn(nextOn);
+    setSyncingTogether(true);
+    try {
+      if (!nextOn) {
+        await privateSpace.deleteSharedFeature('listening_state', `listen-${myRole}`);
+      } else {
+        const snap = PlaybackProgressStore.getSnapshot();
+        await privateSpace.upsertSharedFeature('listening_state', `listen-${myRole}`, {
+          trackId: currentTrackId,
+          trackTitle: currentTrack.title,
+          isPlaying,
+          positionSec: snap.currentTime,
+          senderName:
+            myRole === 'primary' ? 'Anup' : privateSpace.myDisplayName?.trim() || 'Arya',
+          updatedAtIso: new Date().toISOString(),
+        });
+        await privateSpace.syncNow({ silent: true });
+      }
+    } finally {
+      setSyncingTogether(false);
+    }
+  }, [currentTrack.title, currentTrackId, isPlaying, listeningTogetherOn, privateSpace]);
+
+  const handleJoinPartnerTrack = useCallback(async () => {
+    if (!partnerListening) return;
+    await playTrack(partnerListening.track.id);
+    if (partnerListening.estimatedPos > 1) {
+      await seekTo(partnerListening.estimatedPos);
+    }
+  }, [partnerListening, playTrack, seekTo]);
+
+  useEffect(() => {
+    setMemoryDraft(songMemories[currentTrackId]?.memoryNote ?? '');
+  }, [currentTrackId, songMemories]);
 
   useEffect(() => {
     return () => {
@@ -809,7 +963,7 @@ export default function AarusMelodyScreen() {
               <TouchableOpacity
                 onPress={() => {
                   setShowVolumeDrawer((prev) => !prev);
-                  setShowSleepDrawer(false);
+                  setShowAudioSettingsDrawer(false);
                 }}
                 style={[styles.optionChip, showVolumeDrawer && styles.optionChipActive]}
                 activeOpacity={0.82}
@@ -822,29 +976,6 @@ export default function AarusMelodyScreen() {
                   color="#F5D28A"
                 />
                 <Text style={styles.optionChipText}>{effectivePercent}%</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => {
-                  setShowSleepDrawer((prev) => !prev);
-                  setShowVolumeDrawer(false);
-                }}
-                style={[
-                  styles.optionChip,
-                  (showSleepDrawer || sleepTimer.mode !== 'off') && styles.optionChipActive,
-                ]}
-                activeOpacity={0.82}
-                accessibilityRole="button"
-                accessibilityLabel="Sleep timer"
-              >
-                <AppIcon
-                  name="moon"
-                  size={12}
-                  color={sleepTimer.mode !== 'off' ? '#F5D28A' : '#DAB8CF'}
-                />
-                <Text style={styles.optionChipText}>
-                  {sleepTimer.mode === 'off' ? 'Sleep' : sleepTimerLabel}
-                </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -861,6 +992,53 @@ export default function AarusMelodyScreen() {
                 />
                 <Text style={styles.optionChipText}>
                   Fade: {crossfadeDurationSec === 0 ? 'Off' : `${crossfadeDurationSec}s`}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={cyclePlaybackRate}
+                style={[styles.optionChip, playbackRate !== 1 && styles.optionChipActive]}
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                accessibilityLabel={`Playback speed ${playbackRate}x`}
+              >
+                <Text style={styles.optionChipText}>{playbackRate}x</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  setShowAudioSettingsDrawer((prev) => !prev);
+                  setShowVolumeDrawer(false);
+                }}
+                style={[
+                  styles.optionChip,
+                  (showAudioSettingsDrawer || normalizationEnabled || soundProfileId !== 'natural') &&
+                    styles.optionChipActive,
+                ]}
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                accessibilityLabel="Audio normalization and sound profiles"
+              >
+                <AppIcon
+                  name="music"
+                  size={12}
+                  color={normalizationEnabled ? '#F5D28A' : '#DAB8CF'}
+                />
+                <Text style={styles.optionChipText}>
+                  {normalizationEnabled ? 'Norm: On' : 'Audio'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => openFullPlayer({ showQueue: true })}
+                style={[styles.optionChip, upNextQueue.length > 0 && styles.optionChipActive]}
+                activeOpacity={0.82}
+                accessibilityRole="button"
+                accessibilityLabel={`Open song queue (${upNextQueue.length} queued)`}
+              >
+                <AppIcon name="list" size={12} color={upNextQueue.length > 0 ? '#F5D28A' : '#DAB8CF'} />
+                <Text style={styles.optionChipText}>
+                  Queue{upNextQueue.length > 0 ? ` (${upNextQueue.length})` : ''}
                 </Text>
               </TouchableOpacity>
 
@@ -893,11 +1071,48 @@ export default function AarusMelodyScreen() {
               </TouchableOpacity>
             </View>
 
-            {showSleepDrawer && (
-              <SleepTimerDrawer
-                timer={sleepTimer}
-                onSelectPreset={(preset) => setSleepTimer(preset)}
-              />
+            {showAudioSettingsDrawer && (
+              <View style={styles.audioTuningCard}>
+                <View style={styles.audioTuningHeader}>
+                  <Text style={styles.audioTuningTitle}>Loudness & Sound Profile</Text>
+                  <TouchableOpacity
+                    onPress={toggleNormalization}
+                    style={[styles.filterPill, normalizationEnabled && styles.filterPillActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.filterPillText,
+                        normalizationEnabled && styles.filterPillTextActive,
+                      ]}
+                    >
+                      Normalization: {normalizationEnabled ? 'On' : 'Off'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={styles.audioProfileChipsRow}>
+                  {(['natural', 'warm-night', 'clarity'] as const).map((pid) => (
+                    <TouchableOpacity
+                      key={pid}
+                      onPress={() => setSoundProfile(pid)}
+                      style={[styles.filterPill, soundProfileId === pid && styles.filterPillActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.filterPillText,
+                          soundProfileId === pid && styles.filterPillTextActive,
+                        ]}
+                      >
+                        {pid === 'natural'
+                          ? 'Natural'
+                          : pid === 'warm-night'
+                            ? 'Warm Night (-8%)'
+                            : 'Clarity Max'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={styles.audioTuningNote}>{equalizerCapabilities.note}</Text>
+              </View>
             )}
 
             <View
@@ -1085,6 +1300,7 @@ export default function AarusMelodyScreen() {
                   isCorrupt={src ? src.availability === 'corrupt' || src.availability === 'unsupported' : false}
                   isFavorite={isFavoriteTrack(track.id)}
                   onToggleFavorite={toggleFavoriteTrack}
+                  onEnqueue={enqueueTrack}
                   onSelectPlay={handleSelectOrToggleTrack}
                 />
               );
@@ -1176,12 +1392,142 @@ export default function AarusMelodyScreen() {
                     isCorrupt={src ? src.availability === 'corrupt' || src.availability === 'unsupported' : false}
                     isFavorite={isFavoriteTrack(track.id)}
                     onToggleFavorite={toggleFavoriteTrack}
+                    onEnqueue={enqueueTrack}
                     onSelectPlay={handleSelectOrToggleTrack}
                   />
                 );
               })
             )}
           </View>
+
+          {/* Listening Insights & Song Memory Dedication */}
+          <GlassView radius={22} tintColor="rgba(48, 10, 56, 0.28)" style={styles.insightsCard}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionEyebrow}>OUR MUSIC STORY</Text>
+                <Text style={styles.insightsTitle}>Listening Insights & Song Memories</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  Alert.alert(
+                    'Reset Listening Insights',
+                    'Clear your play counts and listening timer? Your songs, favorites, and song memories stay safe.',
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Reset Stats', style: 'destructive', onPress: resetListeningStats },
+                    ],
+                  );
+                }}
+                style={styles.rowQueueBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Reset listening insights"
+              >
+                <Text style={styles.rowQueueBtnText}>Reset Stats</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.insightsStatsRow}>
+              <View style={styles.insightBox}>
+                <Text style={styles.insightVal}>
+                  {Math.floor(listeningStats.totalListeningSec / 60)}m{' '}
+                  {Math.round(listeningStats.totalListeningSec % 60)}s
+                </Text>
+                <Text style={styles.insightLbl}>Listened Together</Text>
+              </View>
+              <View style={styles.insightBox}>
+                <Text style={styles.insightVal}>
+                  {Object.values(listeningStats.playCountsByTrack).reduce((a, b) => a + (b ?? 0), 0)}
+                </Text>
+                <Text style={styles.insightLbl}>Song Plays</Text>
+              </View>
+              <View style={styles.insightBox}>
+                <Text style={styles.insightVal}>{favoriteTrackIds.length}</Text>
+                <Text style={styles.insightLbl}>Our Songs</Text>
+              </View>
+            </View>
+            <View style={styles.memoryBox}>
+              <Text style={styles.memoryLabel}>Memory for &quot;{currentTrack.title}&quot;</Text>
+              <TextInput
+                value={memoryDraft}
+                onChangeText={setMemoryDraft}
+                placeholder="Write a personal note or memory tied to this song…"
+                placeholderTextColor="#B07D9E"
+                style={styles.memoryInput}
+                multiline
+              />
+              {partnerTrackMemory && partnerTrackMemory.note !== memoryDraft.trim() ? (
+                <Text style={{ color: '#F5D28A', fontSize: 11.5, lineHeight: 16 }}>
+                  {partnerTrackMemory.author}: &quot;{partnerTrackMemory.note}&quot;
+                </Text>
+              ) : null}
+              <TouchableOpacity
+                onPress={() => {
+                  setSongMemory(currentTrackId, memoryDraft);
+                  if (privateSpace?.identity) {
+                    const authorName =
+                      privateSpace.identity.role === 'primary'
+                        ? 'Anup'
+                        : privateSpace.myDisplayName?.trim() || 'Arya';
+                    void privateSpace.upsertSharedFeature('song_memory', currentTrackId, {
+                      trackId: currentTrackId,
+                      note: memoryDraft.trim(),
+                      authorName,
+                      updatedAtIso: new Date().toISOString(),
+                    });
+                  }
+                }}
+                style={styles.memorySaveBtn}
+                activeOpacity={0.84}
+              >
+                <Text style={styles.memorySaveText}>Save Song Memory</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Optional Listening Together Pair Sync */}
+            <View style={[styles.memoryBox, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.12)', paddingTop: 10 }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.memoryLabel}>Listen Together (Pair Sync)</Text>
+                  <Text style={{ color: '#C99EC0', fontSize: 11.5 }}>
+                    {privateSpace?.identity
+                      ? 'Syncs your bundled track ID and position over E2EE without copying audio files.'
+                      : 'Pair both devices in Messenger/Diary to share what track you are playing.'}
+                  </Text>
+                </View>
+                {privateSpace?.identity ? (
+                  <TouchableOpacity
+                    onPress={() => void handleToggleListeningTogether()}
+                    disabled={syncingTogether}
+                    style={[
+                      styles.memorySaveBtn,
+                      listeningTogetherOn && { backgroundColor: 'rgba(94, 234, 212, 0.22)', borderColor: '#5EEAD4' },
+                    ]}
+                  >
+                    <Text style={styles.memorySaveText}>
+                      {syncingTogether ? 'Syncing…' : listeningTogetherOn ? 'Sharing On' : 'Share Now'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              {partnerListening && !partnerListening.stale ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: 'rgba(255,255,255,0.05)', padding: 10, borderRadius: 12 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: '#FFF4F9', fontSize: 12, fontWeight: '700' }}>
+                      {partnerListening.senderName}: {partnerListening.track.title}
+                    </Text>
+                    <Text style={{ color: '#DFB6D6', fontSize: 11 }}>
+                      {partnerListening.playing ? 'Playing' : 'Paused'} · {formatAudioTime(partnerListening.estimatedPos)}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => void handleJoinPartnerTrack()}
+                    style={[styles.memorySaveBtn, { alignSelf: 'center' }]}
+                  >
+                    <Text style={styles.memorySaveText}>Join Track</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+            </View>
+          </GlassView>
 
           {/* Footer Signature */}
           <GlassView radius={22} tintColor="rgba(92, 12, 46, 0.24)" style={styles.footerCard}>
@@ -2307,5 +2653,118 @@ const styles = StyleSheet.create({
   },
   dockHairlineWrap: {
     width: '100%',
+  },
+  rowQueueBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 10,
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.34)',
+  },
+  rowQueueBtnText: {
+    color: '#F5D28A',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  audioTuningCard: {
+    marginTop: 10,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(24, 6, 36, 0.72)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.25)',
+    gap: 8,
+  },
+  audioTuningHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  audioTuningTitle: {
+    color: '#F5D28A',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  audioProfileChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  audioTuningNote: {
+    color: '#C79DB8',
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  insightsCard: {
+    marginTop: 18,
+    padding: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.28)',
+    gap: 10,
+  },
+  insightsTitle: {
+    color: '#FFF4F9',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  insightsStatsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  insightBox: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    alignItems: 'center',
+  },
+  insightVal: {
+    color: '#F5D28A',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  insightLbl: {
+    color: '#D4A8C4',
+    fontSize: 10.5,
+    marginTop: 2,
+    textAlign: 'center',
+  },
+  memoryBox: {
+    marginTop: 4,
+    gap: 6,
+  },
+  memoryLabel: {
+    color: '#F4BCDB',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  memoryInput: {
+    borderRadius: 12,
+    backgroundColor: 'rgba(12, 2, 20, 0.65)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 188, 224, 0.25)',
+    color: '#FFF4F9',
+    fontSize: 12.5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: 54,
+  },
+  memorySaveBtn: {
+    alignSelf: 'flex-end',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: 'rgba(232, 74, 127, 0.25)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 130, 185, 0.5)',
+  },
+  memorySaveText: {
+    color: '#FFF4F9',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

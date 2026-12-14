@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
+  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -15,44 +16,49 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
+import { Ionicons } from '@expo/vector-icons';
+import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import AppIcon from '@/components/AppIcon';
-import { GlassView } from '@/components/Glass';
 import TabScene, { useScreenFocused } from '@/components/TabScene';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { usePrivateSpace } from '@/context/PrivateSpaceContext';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
+import { DiaryEntryCard } from '@/components/diary/DiaryEntryCard';
+import { DiaryReaderModal } from '@/components/diary/DiaryReaderModal';
+import { DiarySketchModal } from '@/components/diary/DiarySketchModal';
+import { DiaryStoryBookModal } from '@/components/diary/DiaryStoryBookModal';
 import {
   DIARY_MOODS,
+  estimateReadingMinutes,
   filterAndGroupDiaryEntries,
   formatIsoDateYmd,
+  PRIMARY_PERMANENT_DISPLAY_NAME,
+  validatePermanentDisplayName,
+  type DiaryLocationTag,
+  type DiaryMediaAttachmentMeta,
   type DiaryMoodId,
+  type DiaryVisibility,
+  type DiaryVoiceNoteMeta,
   type LocalDiaryEntry,
 } from '@/services/sync/privateSpaceModel';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
-function formatHumanDate(ymd: string): { day: string; monthYear: string; weekday: string; full: string } {
-  const parsed = new Date(`${ymd}T12:00:00Z`);
-  if (Number.isNaN(parsed.getTime())) {
-    return { day: '--', monthYear: ymd, weekday: '', full: ymd };
-  }
-  const day = String(parsed.getUTCDate()).padStart(2, '0');
-  const monthNames = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  const fullMonths = [
-    'January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December',
-  ];
-  const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const m = parsed.getUTCMonth();
-  const y = parsed.getUTCFullYear();
-  return {
-    day,
-    monthYear: `${monthNames[m]} ${y}`,
-    weekday: weekdays[parsed.getUTCDay()],
-    full: `${fullMonths[m]} ${parsed.getUTCDate()}, ${y}`,
-  };
-}
+const BLANK_TEMPLATES = [
+  { id: 'blank', label: 'Blank', body: '' },
+  { id: 'gratitude', label: 'Gratitude', body: '**Today I feel grateful for:**\n\n**A quiet moment worth keeping:**\n' },
+  { id: 'tonight', label: 'Tonight', body: '**What happened tonight:**\n\n**How I felt:**\n' },
+  { id: 'to-us', label: 'To Us', body: '**A note to both of us later:**\n' },
+] as const;
 
 function shiftIsoDate(ymd: string, deltaDays: number): string {
   const base = Date.parse(`${ymd}T12:00:00Z`);
@@ -63,45 +69,92 @@ function shiftIsoDate(ymd: string, deltaDays: number): string {
   return `${y}-${m}-${d}`;
 }
 
-function getMoodMeta(moodId: DiaryMoodId | null) {
-  return DIARY_MOODS.find((item) => item.id === moodId) ?? null;
+function formatMonthLabel(ym: string): string {
+  const dt = new Date(`${ym}-15T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return ym;
+  return dt.toLocaleDateString([], { month: 'short', year: 'numeric' });
 }
 
-function DiaryScreenContent() {
+function DiaryJournalContent() {
   const insets = useSafeAreaInsets();
   const isFocused = useScreenFocused();
   const { setActiveSection } = useMusicPlayer();
   const {
+    isLoaded,
+    identity,
     diaryEntries,
     diaryDraft,
     connectionState,
-    connectionLabel,
     myDisplayName,
+    myPermanentNameLocked,
     saveDiaryEntry,
+    updateDiaryVisibility,
+    addDiaryPartnerAddition,
+    addDiaryComment,
+    restoreDiaryVersion,
+    downloadDiaryMediaAttachment,
     deleteDiaryEntry,
     resolveDiaryConflictKeepBoth,
     setDiaryDraft,
+    toggleDiaryBookmark,
+    markDiaryOpened,
     setMyDisplayName,
     syncNow,
     getAuthorInfo,
   } = usePrivateSpace();
 
   const [search, setSearch] = useState('');
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const [selectedMood, setSelectedMood] = useState<DiaryMoodId | null>(null);
+  const [selectedVisibility, setSelectedVisibility] = useState<'all' | DiaryVisibility>('all');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-
   const [readerEntryId, setReaderEntryId] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [sketchOpen, setSketchOpen] = useState(false);
+  const [storyBookOpen, setStoryBookOpen] = useState(false);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
-  const [draftDate, setDraftDate] = useState<string>(() => formatIsoDateYmd());
+  const [draftDate, setDraftDate] = useState(() => formatIsoDateYmd());
   const [draftMood, setDraftMood] = useState<DiaryMoodId | null>('warm');
+  const [draftVisibility, setDraftVisibility] = useState<DiaryVisibility>('private');
   const [draftTitle, setDraftTitle] = useState('');
   const [draftBody, setDraftBody] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const [nameModalOpen, setNameModalOpen] = useState(false);
+  const [draftTags, setDraftTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
+  const [draftPlace, setDraftPlace] = useState('');
+  const [draftVoiceNotes, setDraftVoiceNotes] = useState<DiaryVoiceNoteMeta[]>([]);
+  const [draftMedia, setDraftMedia] = useState<DiaryMediaAttachmentMeta[]>([]);
   const [penNameInput, setPenNameInput] = useState(myDisplayName ?? '');
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [nameModalVisible, setNameModalVisible] = useState(false);
+  const [savingEntry, setSavingEntry] = useState(false);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recState = useAudioRecorderState(recorder);
+  const [voicePaused, setVoicePaused] = useState(false);
+  const [dictating, setDictating] = useState(false);
+
+  useEffect(() => {
+    if (!dictating) return;
+    const unsub = AaruAudioSystem.subscribeSpeechDictation({
+      onResult: (text, isFinal) => {
+        if (isFinal && text.trim()) {
+          setDraftBody((prev) => `${prev}${prev.trim() ? ' ' : ''}${text.trim()}`);
+          setDictating(false);
+        }
+      },
+      onError: (message) => {
+        setDictating(false);
+        Alert.alert('Offline Voice Dictation', message);
+      },
+      onEnd: () => {
+        setDictating(false);
+      },
+    });
+    return () => {
+      unsub();
+    };
+  }, [dictating]);
 
   useEffect(() => {
     if (isFocused) {
@@ -114,27 +167,63 @@ function DiaryScreenContent() {
     setPenNameInput(myDisplayName ?? '');
   }, [myDisplayName]);
 
-  const distinctDates = useMemo(() => {
+  const distinctMonths = useMemo(() => {
     const seen = new Set<string>();
-    for (const entry of diaryEntries) {
-      seen.add(entry.entryDate);
+    for (const e of diaryEntries) {
+      if (e.entryDate.length >= 7) seen.add(e.entryDate.slice(0, 7));
     }
-    return Array.from(seen).sort((a, b) => b.localeCompare(a)).slice(0, 12);
+    return Array.from(seen).sort((a, b) => b.localeCompare(a)).slice(0, 10);
   }, [diaryEntries]);
 
-  const filteredEntries = useMemo(
+  const recentlyOpened = useMemo(
     () =>
-      filterAndGroupDiaryEntries(diaryEntries, {
-        query: search,
-        selectedDate,
-        selectedMood,
-      }),
-    [diaryEntries, search, selectedDate, selectedMood],
+      diaryEntries
+        .filter((e) => !e.deletedAt && Boolean(e.lastOpenedAt))
+        .sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? ''))
+        .slice(0, 6),
+    [diaryEntries],
   );
 
+  const distinctTags = useMemo(() => {
+    const s = new Set<string>();
+    for (const e of diaryEntries) {
+      for (const tg of e.tags ?? []) s.add(tg);
+    }
+    return Array.from(s).slice(0, 12);
+  }, [diaryEntries]);
+
+  const filteredEntries = useMemo(() => {
+    let base = filterAndGroupDiaryEntries(diaryEntries, {
+      query: search,
+      selectedMonth,
+      selectedMood,
+    });
+    if (bookmarkedOnly) base = base.filter((e) => e.isBookmarked);
+    if (selectedVisibility !== 'all') {
+      base = base.filter((e) => (e.visibility ?? 'private') === selectedVisibility);
+    }
+    if (selectedTag) {
+      base = base.filter((e) => (e.tags ?? []).includes(selectedTag));
+    }
+    return base;
+  }, [bookmarkedOnly, diaryEntries, search, selectedMood, selectedMonth, selectedTag, selectedVisibility]);
+
   const activeReaderEntry = useMemo(
-    () => diaryEntries.find((entry) => entry.id === readerEntryId) ?? null,
+    () => diaryEntries.find((e) => e.id === readerEntryId) ?? null,
     [diaryEntries, readerEntryId],
+  );
+
+  const bookmarkedCount = useMemo(
+    () => diaryEntries.filter((e) => e.isBookmarked).length,
+    [diaryEntries],
+  );
+
+  const handleOpenEntry = useCallback(
+    (entry: LocalDiaryEntry) => {
+      markDiaryOpened(entry.id);
+      setReaderEntryId(entry.id);
+    },
+    [markDiaryOpened],
   );
 
   const openNewComposer = useCallback(() => {
@@ -145,81 +234,103 @@ function DiaryScreenContent() {
       setEditingEntryId(null);
       setDraftDate(diaryDraft.entryDate);
       setDraftMood(diaryDraft.mood);
+      setDraftVisibility('private');
       setDraftTitle(diaryDraft.title);
       setDraftBody(diaryDraft.body);
+      setDraftTags([]);
+      setDraftPlace('');
+      setDraftVoiceNotes([]);
+      setDraftMedia([]);
     } else {
       setEditingEntryId(null);
-      setDraftDate(selectedDate ?? formatIsoDateYmd());
+      setDraftDate(formatIsoDateYmd());
       setDraftMood('warm');
+      setDraftVisibility('private');
       setDraftTitle('');
       setDraftBody('');
+      setDraftTags([]);
+      setDraftPlace('');
+      setDraftVoiceNotes([]);
+      setDraftMedia([]);
     }
     setComposerOpen(true);
-  }, [diaryDraft, selectedDate]);
+  }, [diaryDraft]);
 
   const openEditComposer = useCallback((entry: LocalDiaryEntry) => {
     setReaderEntryId(null);
     setEditingEntryId(entry.id);
     setDraftDate(entry.entryDate);
     setDraftMood(entry.mood);
+    setDraftVisibility(entry.visibility ?? 'private');
     setDraftTitle(entry.title);
     setDraftBody(entry.body);
+    setDraftTags(entry.tags ?? []);
+    setDraftPlace(entry.locationTag?.label ?? '');
+    setDraftVoiceNotes(entry.voiceNotes ?? []);
+    setDraftMedia(entry.mediaAttachments ?? []);
     setComposerOpen(true);
   }, []);
 
-  const persistWorkingDraft = useCallback(
-    (nextTitle: string, nextBody: string, nextMood: DiaryMoodId | null, nextDate: string) => {
-      if (!editingEntryId && (nextTitle.trim() || nextBody.trim())) {
-        setDiaryDraft({
-          id: null,
-          title: nextTitle,
-          body: nextBody,
-          mood: nextMood,
-          entryDate: nextDate,
-        });
+  const persistComposerDraft = useCallback(
+    (next: { title?: string; body?: string; mood?: DiaryMoodId | null; date?: string }) => {
+      if (editingEntryId) return;
+      const t = next.title ?? draftTitle;
+      const b = next.body ?? draftBody;
+      const m = next.mood !== undefined ? next.mood : draftMood;
+      const d = next.date ?? draftDate;
+      if (!t.trim() && !b.trim()) {
+        setDiaryDraft(null);
+        return;
       }
+      setDiaryDraft({ id: null, title: t, body: b, mood: m, entryDate: d });
     },
-    [editingEntryId, setDiaryDraft],
+    [draftBody, draftDate, draftMood, draftTitle, editingEntryId, setDiaryDraft],
   );
 
   const handleSaveEntry = useCallback(async () => {
-    const cleanTitle = draftTitle.trim();
-    const cleanBody = draftBody.trim();
-    if (!cleanTitle && !cleanBody) {
-      Alert.alert('Empty Page', 'Write a title or thought before saving your diary page.');
+    if (!draftTitle.trim() && !draftBody.trim()) {
+      Alert.alert('Empty Page', 'Write a title or thought before saving this page.');
       return;
     }
-    setSaving(true);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(draftDate.trim())) {
+      Alert.alert('Date Format', 'Use YYYY-MM-DD (for example 2026-12-14).');
+      return;
+    }
+    setSavingEntry(true);
     try {
-      const saved = await saveDiaryEntry({
+      const locationTag: DiaryLocationTag | null = draftPlace.trim()
+        ? { label: draftPlace.trim() }
+        : null;
+      await saveDiaryEntry({
         id: editingEntryId ?? undefined,
-        title: cleanTitle || 'Untitled Memory',
+        title: draftTitle.trim() || 'Untitled Journal Page',
         body: draftBody,
         mood: draftMood,
-        entryDate: draftDate,
+        entryDate: draftDate.trim(),
+        visibility: draftVisibility,
+        tags: draftTags,
+        voiceNotes: draftVoiceNotes,
+        mediaAttachments: draftMedia,
+        locationTag,
       });
       if (Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       }
       setComposerOpen(false);
-      setEditingEntryId(null);
-      if (saved) {
-        setReaderEntryId(saved.id);
-      }
     } finally {
-      setSaving(false);
+      setSavingEntry(false);
     }
-  }, [draftBody, draftDate, draftMood, draftTitle, editingEntryId, saveDiaryEntry]);
+  }, [draftBody, draftDate, draftMedia, draftMood, draftPlace, draftTags, draftTitle, draftVisibility, draftVoiceNotes, editingEntryId, saveDiaryEntry]);
 
   const handleConfirmDelete = useCallback(
     (entry: LocalDiaryEntry) => {
       Alert.alert(
-        'Remove Diary Page?',
-        `Are you sure you want to remove "${entry.title || 'this entry'}"? This syncs across your paired devices.`,
+        'Remove Journal Page?',
+        `"${entry.title || 'Untitled Page'}" will be removed for both of you.`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
-            text: 'Remove',
+            text: 'Delete',
             style: 'destructive',
             onPress: () => {
               setReaderEntryId(null);
@@ -241,1291 +352,1231 @@ function DiaryScreenContent() {
     }
   }, [syncNow]);
 
-  const handleSavePenName = useCallback(async () => {
-    await setMyDisplayName(penNameInput);
-    setNameModalOpen(false);
-  }, [penNameInput, setMyDisplayName]);
-
-  const conflictEntriesCount = useMemo(
-    () => diaryEntries.filter((entry) => entry.syncStatus === 'conflict').length,
-    [diaryEntries],
-  );
-
-  return (
-    <View style={styles.root}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 12,
-            paddingBottom: insets.bottom + 112,
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void handleRefresh()}
-            tintColor="#F5D28A"
-            colors={['#F5D28A', '#FF1493']}
-          />
-        }
+  const renderHeader = () => (
+    <View style={styles.headerContainer}>
+      {/* Editorial Journal Cover */}
+      <LinearGradient
+        colors={['#2B0C3C', '#1A072C', '#130521']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.coverCard}
       >
-        {/* Editorial Cover Card */}
-        <GlassView radius={26} floating tintColor="rgba(58, 12, 68, 0.44)" style={styles.coverCard}>
-          <LinearGradient
-            colors={['rgba(72, 12, 86, 0.88)', 'rgba(30, 5, 42, 0.94)', 'rgba(14, 2, 22, 0.98)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={StyleSheet.absoluteFill}
-          />
-          <View pointerEvents="none" style={styles.coverGoldRim} />
-
-          <View style={styles.coverTopRow}>
-            <View style={styles.e2eeBadge}>
-              <AppIcon
-                name={connectionState === 'offline' ? 'wifi-off' : 'shield'}
-                size={12}
-                color={connectionState === 'synced' ? '#5EEAD4' : '#F5D28A'}
-              />
-              <Text style={styles.e2eeBadgeText}>{connectionLabel}</Text>
-            </View>
-
-            <TouchableOpacity
-              onPress={() => setNameModalOpen(true)}
-              style={styles.penNameChip}
-              activeOpacity={0.82}
-              accessibilityRole="button"
-              accessibilityLabel="Set your diary author signature"
-            >
-              <AppIcon name="feather" size={12} color="#F5D28A" />
-              <Text style={styles.penNameChipText}>
-                {myDisplayName ? `Signing as ${myDisplayName}` : 'Set Pen Name'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.coverCenter}>
-            <View style={styles.crestCircle}>
-              <AppIcon name="feather" size={24} color="#F5D28A" />
-            </View>
-            <Text style={styles.coverTitle}>Our Shared Diary</Text>
-            <Text style={styles.coverSubtitle}>
-              A private end-to-end encrypted journal for our days, quiet feelings & moments worth keeping.
+        <View style={styles.coverTopRow}>
+          <View style={styles.coverBadge}>
+            <Ionicons name="shield-checkmark" size={12} color="#5EEAD4" />
+            <Text style={styles.coverBadgeText}>
+              {connectionState === 'offline' ? 'OFFLINE QUEUE' : 'SHARED & ENCRYPTED'}
             </Text>
           </View>
 
-          <View style={styles.coverFooterRow}>
-            <TouchableOpacity
-              onPress={openNewComposer}
-              activeOpacity={0.86}
-              style={styles.writePrimaryWrap}
-              accessibilityRole="button"
-              accessibilityLabel="Write a new diary entry"
-            >
-              <LinearGradient
-                colors={['#FF2D95', '#B920C8']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.writePrimaryBtn}
-              >
-                <AppIcon name="plus" size={16} color="#FFFFFF" />
-                <Text style={styles.writePrimaryText}>
-                  {diaryDraft && !diaryDraft.id && (diaryDraft.title || diaryDraft.body)
-                    ? 'Resume Draft'
-                    : 'Write Diary Page'}
-                </Text>
-              </LinearGradient>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => void handleRefresh()}
-              style={styles.syncCircleBtn}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel="Refresh and sync shared diary"
-            >
-              <AppIcon name="refresh-cw" size={16} color="#F5D28A" />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.statsStrip}>
-            <Text style={styles.statText}>
-              {diaryEntries.length} {diaryEntries.length === 1 ? 'page kept' : 'pages kept'}
+          <TouchableOpacity
+            onPress={() => setNameModalVisible(true)}
+            style={styles.penNameChip}
+            accessibilityLabel="View or register permanent author identity"
+          >
+            <AppIcon name="feather" size={12} color="#F5D28A" />
+            <Text style={styles.penNameText}>
+              {identity?.role === 'primary'
+                ? PRIMARY_PERMANENT_DISPLAY_NAME
+                : myDisplayName?.trim() || 'Register Name'}
             </Text>
-            <Text style={styles.statDivider}>•</Text>
-            <Text style={styles.statText}>Zero plaintext leaves your device</Text>
-          </View>
-        </GlassView>
-
-        {conflictEntriesCount > 0 && (
-          <View style={styles.conflictNoticeBanner}>
-            <AppIcon name="alert-circle" size={16} color="#FBBF24" />
-            <Text style={styles.conflictNoticeText}>
-              {conflictEntriesCount} diary page edited simultaneously on both phones. Tap to keep both copies safely.
-            </Text>
-          </View>
-        )}
-
-        {/* Search & Date Explorer */}
-        <View style={styles.searchBox}>
-          <AppIcon name="search" size={16} color="#FF8CCB" />
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search diary pages..."
-            placeholderTextColor="#9F6B91"
-            style={styles.searchInput}
-            returnKeyType="search"
-          />
-          {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
-              <AppIcon name="x-circle" size={16} color="#FF8CCB" />
-            </TouchableOpacity>
-          )}
+          </TouchableOpacity>
         </View>
 
-        {/* Calendar Date Chips */}
-        {distinctDates.length > 0 && (
+        <Text style={styles.coverOverline}>PRIVATE DIGITAL STATIONERY</Text>
+        <Text style={styles.coverTitle}>Our Shared Journal</Text>
+        <Text style={styles.coverSubtitle}>
+          Two voices, one private binding. Pages start Private by default and share with your partner whenever you choose, encrypted on-device with per-page keys.
+        </Text>
+
+        <View style={styles.coverFooter}>
+          <View style={styles.statsGroup}>
+            <Text style={styles.statNumber}>{diaryEntries.length}</Text>
+            <Text style={styles.statLabel}>Pages</Text>
+            <View style={styles.statDot} />
+            <Text style={styles.statNumber}>{bookmarkedCount}</Text>
+            <Text style={styles.statLabel}>Saved</Text>
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity
+              onPress={() => setStoryBookOpen(true)}
+              style={styles.penNameChip}
+              accessibilityLabel="Open Our Story Book view and encrypted archive"
+            >
+              <Ionicons name="book-outline" size={14} color="#F5D28A" />
+              <Text style={styles.penNameText}>Story Book</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={openNewComposer}
+              style={styles.writeCta}
+              accessibilityRole="button"
+              accessibilityLabel="Write a new diary page"
+            >
+              <LinearGradient
+                colors={['#F5D28A', '#D9A754']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.writeCtaInner}
+              >
+                <Ionicons name="create-outline" size={16} color="#1E092C" />
+                <Text style={styles.writeCtaText}>Pen a Page</Text>
+              </LinearGradient>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </LinearGradient>
+
+      {/* Unsaved Draft Strip */}
+      {diaryDraft && !diaryDraft.id && (diaryDraft.title.trim() || diaryDraft.body.trim()) ? (
+        <TouchableOpacity onPress={openNewComposer} style={styles.draftBanner}>
+          <Ionicons name="document-text-outline" size={17} color="#F5D28A" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.draftBannerTitle}>Resume Saved Draft</Text>
+            <Text numberOfLines={1} style={styles.draftBannerSub}>
+              {diaryDraft.title.trim() || diaryDraft.body.trim()}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={17} color="#F5D28A" />
+        </TouchableOpacity>
+      ) : null}
+
+      {/* Recently Opened Shelf */}
+      {recentlyOpened.length > 0 && !search.trim() ? (
+        <View style={styles.shelfSection}>
+          <Text style={styles.sectionHeading}>Recently Opened</Text>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            style={styles.chipsScroller}
-            contentContainerStyle={styles.chipsContent}
+            contentContainerStyle={styles.shelfRow}
           >
-            <TouchableOpacity
-              onPress={() => setSelectedDate(null)}
-              style={[styles.dateChip, selectedDate === null && styles.dateChipActive]}
-            >
-              <AppIcon name="calendar" size={12} color={selectedDate === null ? '#FFFFFF' : '#F5D28A'} />
-              <Text style={[styles.dateChipText, selectedDate === null && styles.dateChipTextActive]}>
-                All Dates
-              </Text>
-            </TouchableOpacity>
-            {distinctDates.map((ymd) => {
-              const meta = formatHumanDate(ymd);
-              const active = selectedDate === ymd;
+            {recentlyOpened.map((item) => {
+              const author = getAuthorInfo(item.authorDeviceId, item.authorRole);
               return (
                 <TouchableOpacity
-                  key={ymd}
-                  onPress={() => setSelectedDate(active ? null : ymd)}
-                  style={[styles.dateChip, active && styles.dateChipActive]}
+                  key={item.id}
+                  onPress={() => handleOpenEntry(item)}
+                  style={styles.recentCard}
                 >
-                  <Text style={[styles.dateChipText, active && styles.dateChipTextActive]}>
-                    {meta.day} {meta.monthYear.split(' ')[0]}
+                  <Text style={styles.recentDate}>{item.entryDate}</Text>
+                  <Text numberOfLines={1} style={styles.recentTitle}>
+                    {item.title || 'Untitled Page'}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.recentAuthor}>
+                    by {author.label}
                   </Text>
                 </TouchableOpacity>
               );
             })}
           </ScrollView>
-        )}
+        </View>
+      ) : null}
 
-        {/* Mood Filter Pills */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.chipsScroller}
-          contentContainerStyle={styles.chipsContent}
+      {/* Search Bar */}
+      <View style={styles.searchBar}>
+        <Ionicons name="search" size={16} color="#BA96B7" />
+        <TextInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Search journal titles & pages locally…"
+          placeholderTextColor="#956F92"
+          style={styles.searchInput}
+        />
+        {search.length > 0 ? (
+          <TouchableOpacity onPress={() => setSearch('')}>
+            <Ionicons name="close-circle" size={17} color="#BA96B7" />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      {/* Filter Chips: Bookmarks + Months + Moods */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filterRail}
+      >
+        <TouchableOpacity
+          onPress={() =>
+            setSelectedVisibility((v) => (v === 'all' ? 'private' : v === 'private' ? 'shared' : 'all'))
+          }
+          style={[styles.chip, selectedVisibility !== 'all' && styles.chipGoldActive]}
         >
+          <Text style={[styles.chipText, selectedVisibility !== 'all' && styles.chipGoldTextActive]}>
+            {selectedVisibility === 'all'
+              ? 'All Visibility'
+              : selectedVisibility === 'private'
+                ? 'Private Only'
+                : 'Shared Only'}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => setBookmarkedOnly((v) => !v)}
+          style={[styles.chip, bookmarkedOnly && styles.chipGoldActive]}
+        >
+          <Ionicons
+            name={bookmarkedOnly ? 'bookmark' : 'bookmark-outline'}
+            size={13}
+            color={bookmarkedOnly ? '#1F092D' : '#F5D28A'}
+          />
+          <Text style={[styles.chipText, bookmarkedOnly && styles.chipGoldTextActive]}>
+            Bookmarked ({bookmarkedCount})
+          </Text>
+        </TouchableOpacity>
+
+        {distinctTags.map((tg) => (
           <TouchableOpacity
-            onPress={() => setSelectedMood(null)}
-            style={[styles.moodChip, selectedMood === null && styles.moodChipActive]}
+            key={`tag-${tg}`}
+            onPress={() => setSelectedTag((p) => (p === tg ? null : tg))}
+            style={[styles.chip, selectedTag === tg && styles.chipActive]}
           >
-            <Text style={[styles.moodChipText, selectedMood === null && styles.moodChipTextActive]}>
-              All Moods
+            <Text style={[styles.chipText, selectedTag === tg && styles.chipTextActive]}>
+              #{tg}
             </Text>
           </TouchableOpacity>
-          {DIARY_MOODS.map((mood) => {
-            const active = selectedMood === mood.id;
-            return (
-              <TouchableOpacity
-                key={mood.id}
-                onPress={() => setSelectedMood(active ? null : mood.id)}
-                style={[
-                  styles.moodChip,
-                  active && { backgroundColor: `${mood.color}28`, borderColor: mood.color },
-                ]}
-              >
-                <View style={[styles.moodDot, { backgroundColor: mood.color }]} />
-                <Text style={[styles.moodChipText, active && { color: '#FFF8FC' }]}>
-                  {mood.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+        ))}
 
-        {/* Entries Timeline */}
-        {filteredEntries.length === 0 ? (
-          <GlassView radius={22} tintColor="rgba(42, 8, 54, 0.34)" style={styles.emptyCard}>
-            <View style={styles.emptyIconCircle}>
-              <AppIcon name="feather" size={26} color="#F5D28A" />
-            </View>
-            <Text style={styles.emptyTitle}>
-              {diaryEntries.length === 0 ? 'Your Shared Diary Awaits' : 'No matching diary pages'}
-            </Text>
-            <Text style={styles.emptySub}>
-              {diaryEntries.length === 0
-                ? 'Every entry is encrypted on your phone before syncing so only your paired devices can ever read it.'
-                : 'Clear your filters or search keyword to see all saved memories.'}
-            </Text>
+        {distinctMonths.map((ym) => {
+          const active = selectedMonth === ym;
+          return (
             <TouchableOpacity
-              onPress={
-                diaryEntries.length === 0
-                  ? openNewComposer
-                  : () => {
-                      setSearch('');
-                      setSelectedDate(null);
-                      setSelectedMood(null);
-                    }
-              }
-              style={styles.emptyActionBtn}
-              activeOpacity={0.85}
+              key={ym}
+              onPress={() => setSelectedMonth((prev) => (prev === ym ? null : ym))}
+              style={[styles.chip, active && styles.chipActive]}
             >
-              <Text style={styles.emptyActionText}>
-                {diaryEntries.length === 0 ? 'Write First Diary Page' : 'Reset Filters'}
+              <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                {formatMonthLabel(ym)}
               </Text>
             </TouchableOpacity>
-          </GlassView>
-        ) : (
-          <View style={styles.timelineList}>
-            {filteredEntries.map((entry) => {
-              const dateMeta = formatHumanDate(entry.entryDate);
-              const moodMeta = getMoodMeta(entry.mood);
-              const author = getAuthorInfo(entry.authorDeviceId, entry.authorRole);
-              return (
-                <Pressable
-                  key={entry.id}
-                  onPress={() => setReaderEntryId(entry.id)}
-                  style={({ pressed }) => [styles.entryCard, pressed && styles.entryCardPressed]}
-                >
-                  <LinearGradient
-                    colors={
-                      author.isMe
-                        ? ['rgba(78, 12, 74, 0.72)', 'rgba(28, 6, 38, 0.88)']
-                        : ['rgba(56, 18, 92, 0.72)', 'rgba(22, 7, 46, 0.88)']
-                    }
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.entryCardInner}
-                  >
-                    <View style={styles.entryCardTop}>
-                      <View style={styles.entryDateRibbon}>
-                        <Text style={styles.entryDayNum}>{dateMeta.day}</Text>
-                        <View>
-                          <Text style={styles.entryMonthText}>{dateMeta.monthYear}</Text>
-                          <Text style={styles.entryWeekdayText}>{dateMeta.weekday}</Text>
-                        </View>
-                      </View>
+          );
+        })}
 
-                      <View style={styles.entryBadgesCol}>
-                        <View
-                          style={[
-                            styles.authorPill,
-                            author.isMe ? styles.authorPillSelf : styles.authorPillPartner,
-                          ]}
-                        >
-                          <Text style={styles.authorPillText}>{author.label}</Text>
-                        </View>
-                        {entry.syncStatus !== 'synced' && (
-                          <View
-                            style={[
-                              styles.syncBadgePill,
-                              entry.syncStatus === 'conflict' && styles.syncBadgeConflict,
-                            ]}
-                          >
-                            <Text style={styles.syncBadgeText}>
-                              {entry.syncStatus === 'conflict'
-                                ? 'Conflict'
-                                : entry.syncStatus === 'failed'
-                                  ? 'Queued Offline'
-                                  : 'Pending Sync'}
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-                    </View>
-
-                    <Text style={styles.entryTitle} numberOfLines={2}>
-                      {entry.title || 'Untitled Memory'}
-                    </Text>
-
-                    {entry.body.trim().length > 0 && (
-                      <Text style={styles.entryPreview} numberOfLines={3}>
-                        {entry.body.trim()}
-                      </Text>
-                    )}
-
-                    <View style={styles.entryBottomRow}>
-                      {moodMeta ? (
-                        <View style={[styles.entryMoodTag, { borderColor: `${moodMeta.color}55` }]}>
-                          <View style={[styles.moodDot, { backgroundColor: moodMeta.color }]} />
-                          <Text style={[styles.entryMoodText, { color: moodMeta.color }]}>
-                            {moodMeta.label}
-                          </Text>
-                        </View>
-                      ) : (
-                        <View />
-                      )}
-                      <Text style={styles.entryReadLink}>Open page →</Text>
-                    </View>
-                  </LinearGradient>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
+        {DIARY_MOODS.map((m) => {
+          const active = selectedMood === m.id;
+          return (
+            <TouchableOpacity
+              key={m.id}
+              onPress={() => setSelectedMood((prev) => (prev === m.id ? null : m.id))}
+              style={[styles.chip, active && { borderColor: m.color, backgroundColor: `${m.color}22` }]}
+            >
+              <View style={[styles.chipDot, { backgroundColor: m.color }]} />
+              <Text style={[styles.chipText, active && { color: m.color }]}>{m.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
       </ScrollView>
-
-      {/* Editorial Entry Reader Modal */}
-      {activeReaderEntry && (
-        <Modal
-          visible
-          transparent
-          animationType="fade"
-          statusBarTranslucent
-          onRequestClose={() => setReaderEntryId(null)}
-        >
-          <View style={styles.modalBackdrop}>
-            <LinearGradient
-              colors={['#2B083D', '#160424', '#0A0113']}
-              style={[styles.readerSheet, { paddingBottom: insets.bottom + 20 }]}
-            >
-              <View style={styles.readerHeader}>
-                <View style={styles.readerHeaderLeft}>
-                  <Text style={styles.readerDateOverline}>
-                    {formatHumanDate(activeReaderEntry.entryDate).full}
-                  </Text>
-                  <Text style={styles.readerAuthorSub}>
-                    Written by {getAuthorInfo(activeReaderEntry.authorDeviceId, activeReaderEntry.authorRole).label}
-                  </Text>
-                </View>
-
-                <View style={styles.readerHeaderActions}>
-                  <TouchableOpacity
-                    onPress={() => openEditComposer(activeReaderEntry)}
-                    style={styles.readerIconBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel="Edit diary entry"
-                  >
-                    <AppIcon name="feather" size={17} color="#F5D28A" />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => handleConfirmDelete(activeReaderEntry)}
-                    style={styles.readerIconBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel="Delete diary entry"
-                  >
-                    <AppIcon name="trash-2" size={17} color="#FF8CCB" />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => setReaderEntryId(null)}
-                    style={styles.readerIconBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel="Close diary entry"
-                  >
-                    <AppIcon name="x" size={18} color="#F5D28A" />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {activeReaderEntry.syncStatus === 'conflict' && (
-                <View style={styles.readerConflictBox}>
-                  <Text style={styles.readerConflictTitle}>Simultaneous Edit Detected</Text>
-                  <Text style={styles.readerConflictSub}>
-                    This entry was changed on a paired phone while your device had unsynced edits. Keep both copies so zero words are lost.
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => {
-                      void resolveDiaryConflictKeepBoth(activeReaderEntry.id);
-                      setReaderEntryId(null);
-                    }}
-                    style={styles.readerConflictBtn}
-                  >
-                    <Text style={styles.readerConflictBtnText}>Keep Both Entries Safely</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              <ScrollView style={styles.readerBodyScroll} showsVerticalScrollIndicator>
-                {(() => {
-                  const moodMeta = getMoodMeta(activeReaderEntry.mood);
-                  if (!moodMeta) return null;
-                  return (
-                    <View style={[styles.readerMoodPill, { borderColor: `${moodMeta.color}55` }]}>
-                      <View style={[styles.moodDot, { backgroundColor: moodMeta.color }]} />
-                      <Text style={[styles.readerMoodText, { color: moodMeta.color }]}>
-                        {moodMeta.label}
-                      </Text>
-                    </View>
-                  );
-                })()}
-                <Text style={styles.readerTitle}>
-                  {activeReaderEntry.title || 'Untitled Memory'}
-                </Text>
-                <Text style={styles.readerBody}>
-                  {activeReaderEntry.body}
-                </Text>
-              </ScrollView>
-            </LinearGradient>
-          </View>
-        </Modal>
-      )}
-
-      {/* Composer / Editor Modal */}
-      {composerOpen && (
-        <Modal
-          visible
-          transparent
-          animationType="slide"
-          statusBarTranslucent
-          onRequestClose={() => setComposerOpen(false)}
-        >
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={styles.modalBackdrop}
-          >
-            <LinearGradient
-              colors={['#250636', '#13021F', '#0A0012']}
-              style={[styles.composerSheet, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}
-            >
-              <View style={styles.composerTop}>
-                <TouchableOpacity
-                  onPress={() => setComposerOpen(false)}
-                  style={styles.readerIconBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel="Close composer"
-                >
-                  <AppIcon name="x" size={18} color="#F5D28A" />
-                </TouchableOpacity>
-                <Text style={styles.composerHeading}>
-                  {editingEntryId ? 'Edit Diary Page' : 'New Diary Page'}
-                </Text>
-                <TouchableOpacity
-                  onPress={() => void handleSaveEntry()}
-                  disabled={saving}
-                  style={styles.savePageBtn}
-                  activeOpacity={0.85}
-                >
-                  <AppIcon name="lock" size={13} color="#FFFFFF" />
-                  <Text style={styles.savePageBtnText}>
-                    {saving ? 'Saving…' : 'Save'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                style={styles.composerScroll}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-              >
-                {/* Date Picker Row */}
-                <View style={styles.dateStepperRow}>
-                  <TouchableOpacity
-                    onPress={() => {
-                      const nextDate = shiftIsoDate(draftDate, -1);
-                      setDraftDate(nextDate);
-                      persistWorkingDraft(draftTitle, draftBody, draftMood, nextDate);
-                    }}
-                    style={styles.stepDayBtn}
-                    accessibilityLabel="Previous day"
-                  >
-                    <AppIcon name="chevron-left" size={16} color="#F5D28A" />
-                  </TouchableOpacity>
-
-                  <View style={styles.stepDateCenter}>
-                    <AppIcon name="calendar" size={14} color="#F5D28A" />
-                    <Text style={styles.stepDateLabel}>{formatHumanDate(draftDate).full}</Text>
-                  </View>
-
-                  <TouchableOpacity
-                    onPress={() => {
-                      const nextDate = shiftIsoDate(draftDate, 1);
-                      setDraftDate(nextDate);
-                      persistWorkingDraft(draftTitle, draftBody, draftMood, nextDate);
-                    }}
-                    style={styles.stepDayBtn}
-                    accessibilityLabel="Next day"
-                  >
-                    <AppIcon name="chevron-right" size={16} color="#F5D28A" />
-                  </TouchableOpacity>
-                </View>
-
-                {/* Mood Tags */}
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={styles.composerMoodScroll}
-                  contentContainerStyle={styles.chipsContent}
-                >
-                  {DIARY_MOODS.map((mood) => {
-                    const active = draftMood === mood.id;
-                    return (
-                      <TouchableOpacity
-                        key={mood.id}
-                        onPress={() => {
-                          const next = active ? null : mood.id;
-                          setDraftMood(next);
-                          persistWorkingDraft(draftTitle, draftBody, next, draftDate);
-                        }}
-                        style={[
-                          styles.moodChip,
-                          active && { backgroundColor: `${mood.color}28`, borderColor: mood.color },
-                        ]}
-                      >
-                        <View style={[styles.moodDot, { backgroundColor: mood.color }]} />
-                        <Text style={[styles.moodChipText, active && { color: '#FFFFFF' }]}>
-                          {mood.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-
-                <TextInput
-                  value={draftTitle}
-                  onChangeText={(text) => {
-                    setDraftTitle(text);
-                    persistWorkingDraft(text, draftBody, draftMood, draftDate);
-                  }}
-                  placeholder="Give today's page a gentle title…"
-                  placeholderTextColor="#956288"
-                  style={styles.composerTitleInput}
-                  maxLength={140}
-                />
-
-                <TextInput
-                  value={draftBody}
-                  onChangeText={(text) => {
-                    setDraftBody(text);
-                    persistWorkingDraft(draftTitle, text, draftMood, draftDate);
-                  }}
-                  placeholder="Write freely here… Your words stay encrypted end-to-end between our paired phones."
-                  placeholderTextColor="#8B5A7F"
-                  multiline
-                  textAlignVertical="top"
-                  style={styles.composerBodyInput}
-                />
-              </ScrollView>
-            </LinearGradient>
-          </KeyboardAvoidingView>
-        </Modal>
-      )}
-
-      {/* Encrypted Pen Name Signature Modal */}
-      {nameModalOpen && (
-        <Modal
-          visible
-          transparent
-          animationType="fade"
-          statusBarTranslucent
-          onRequestClose={() => setNameModalOpen(false)}
-        >
-          <View style={styles.nameModalOverlay}>
-            <LinearGradient colors={['#29073C', '#14031F']} style={styles.nameModalCard}>
-              <Text style={styles.nameModalTitle}>Your Diary & Chat Pen Name</Text>
-              <Text style={styles.nameModalSub}>
-                Saved encrypted with your vault key so paired devices see who wrote each entry.
-              </Text>
-              <TextInput
-                value={penNameInput}
-                onChangeText={setPenNameInput}
-                placeholder="Enter name (e.g., Arya or Anup)"
-                placeholderTextColor="#8E5F83"
-                style={styles.nameModalInput}
-                maxLength={32}
-                autoFocus
-              />
-              <View style={styles.nameModalActions}>
-                <TouchableOpacity
-                  onPress={() => setNameModalOpen(false)}
-                  style={styles.nameCancelBtn}
-                >
-                  <Text style={styles.nameCancelText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => void handleSavePenName()}
-                  style={styles.nameSaveBtn}
-                >
-                  <Text style={styles.nameSaveText}>Save Encrypted</Text>
-                </TouchableOpacity>
-              </View>
-            </LinearGradient>
-          </View>
-        </Modal>
-      )}
     </View>
+  );
+
+  return (
+    <LinearGradient colors={['#0B0214', '#160726', '#0D0217']} style={styles.root}>
+      <FlatList
+        data={filteredEntries}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{
+          paddingTop: Math.max(insets.top, 12) + 6,
+          paddingHorizontal: 16,
+          paddingBottom: Math.max(insets.bottom, 16) + 98,
+          gap: 12,
+        }}
+        windowSize={9}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        removeClippedSubviews={Platform.OS === 'android'}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor="#F5D28A"
+          />
+        }
+        ListHeaderComponent={renderHeader()}
+        ListEmptyComponent={
+          !isLoaded ? (
+            <View style={styles.emptyBox}>
+              <ActivityIndicator color="#F5D28A" />
+              <Text style={styles.emptyBody}>Unlocking encrypted journal pages…</Text>
+            </View>
+          ) : (
+            <View style={styles.emptyBox}>
+              <Ionicons name="book-outline" size={30} color="#F5D28A" />
+              <Text style={styles.emptyTitle}>
+                {search.trim() || selectedMonth || selectedMood || bookmarkedOnly
+                  ? 'No Matching Journal Pages'
+                  : 'Your First Page Awaits'}
+              </Text>
+              <Text style={styles.emptyBody}>
+                {search.trim() || selectedMonth || selectedMood || bookmarkedOnly
+                  ? 'Try clearing a chapter, mood, or bookmark filter.'
+                  : 'Write a shared memory, reflection, or quiet note for both of you to keep forever.'}
+              </Text>
+              {!search.trim() && !bookmarkedOnly ? (
+                <TouchableOpacity onPress={openNewComposer} style={styles.emptyWriteBtn}>
+                  <Text style={styles.emptyWriteText}>Write First Page</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          )
+        }
+        renderItem={({ item }) => {
+          const author = getAuthorInfo(item.authorDeviceId, item.authorRole);
+          return (
+            <DiaryEntryCard
+              entry={item}
+              authorLabel={author.label}
+              isMe={author.isMe}
+              onPress={handleOpenEntry}
+              onToggleBookmark={toggleDiaryBookmark}
+            />
+          );
+        }}
+      />
+
+      {/* Stationery Reader Modal */}
+      <DiaryReaderModal
+        entry={activeReaderEntry}
+        authorLabel={
+          activeReaderEntry
+            ? getAuthorInfo(activeReaderEntry.authorDeviceId, activeReaderEntry.authorRole).label
+            : ''
+        }
+        topInset={insets.top}
+        bottomInset={insets.bottom}
+        onClose={() => setReaderEntryId(null)}
+        onEdit={openEditComposer}
+        onDelete={handleConfirmDelete}
+        onToggleBookmark={toggleDiaryBookmark}
+        onResolveConflictKeepBoth={(id) => void resolveDiaryConflictKeepBoth(id)}
+        onUpdateProgress={markDiaryOpened}
+        onUpdateVisibility={updateDiaryVisibility}
+        onAddPartnerSide={addDiaryPartnerAddition}
+        onAddComment={addDiaryComment}
+        onRestoreVersion={restoreDiaryVersion}
+        onDownloadDiaryAttachment={downloadDiaryMediaAttachment}
+      />
+
+      <DiaryStoryBookModal
+        visible={storyBookOpen}
+        onClose={() => setStoryBookOpen(false)}
+        vaultId={identity?.vaultId ?? null}
+        entries={diaryEntries}
+        resolveAuthorLabel={(e) => getAuthorInfo(e.authorDeviceId, e.authorRole).label}
+      />
+
+      {/* Compose / Edit Page Modal */}
+      <Modal
+        visible={composerOpen}
+        animationType="slide"
+        statusBarTranslucent
+        onRequestClose={() => setComposerOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={[styles.composerRoot, { paddingTop: Math.max(insets.top, 12) + 4 }]}
+        >
+          <View style={styles.composerTop}>
+            <TouchableOpacity onPress={() => setComposerOpen(false)} style={styles.composerCancel}>
+              <Text style={styles.composerCancelText}>Cancel</Text>
+            </TouchableOpacity>
+            <Text style={styles.composerHeading}>
+              {editingEntryId ? 'Edit Journal Page' : 'New Journal Page'}
+            </Text>
+            <TouchableOpacity
+              disabled={savingEntry}
+              onPress={() => void handleSaveEntry()}
+              style={styles.composerSaveBtn}
+            >
+              <Text style={styles.composerSaveText}>
+                {savingEntry ? 'Saving…' : 'Save Page'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            contentContainerStyle={[
+              styles.composerScroll,
+              { paddingBottom: Math.max(insets.bottom, 20) + 28 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+          >
+            {/* Date Stepper */}
+            <View style={styles.datePickerRow}>
+              <TouchableOpacity
+                onPress={() => {
+                  const d = shiftIsoDate(draftDate, -1);
+                  setDraftDate(d);
+                  persistComposerDraft({ date: d });
+                }}
+                style={styles.dateStepBtn}
+              >
+                <Ionicons name="chevron-back" size={16} color="#F5D28A" />
+              </TouchableOpacity>
+              <TextInput
+                value={draftDate}
+                onChangeText={(d) => {
+                  setDraftDate(d);
+                  persistComposerDraft({ date: d });
+                }}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor="#956F92"
+                style={styles.dateInput}
+                maxLength={10}
+              />
+              <TouchableOpacity
+                onPress={() => {
+                  const d = shiftIsoDate(draftDate, 1);
+                  setDraftDate(d);
+                  persistComposerDraft({ date: d });
+                }}
+                style={styles.dateStepBtn}
+              >
+                <Ionicons name="chevron-forward" size={16} color="#F5D28A" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  const today = formatIsoDateYmd();
+                  setDraftDate(today);
+                  persistComposerDraft({ date: today });
+                }}
+                style={styles.todayChip}
+              >
+                <Text style={styles.todayChipText}>Today</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Visibility Toggle: Private by Default or Shared Together */}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                onPress={() => setDraftVisibility('private')}
+                style={[styles.chip, draftVisibility === 'private' && styles.chipGoldActive]}
+              >
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={13}
+                  color={draftVisibility === 'private' ? '#1F092D' : '#F5D28A'}
+                />
+                <Text style={[styles.chipText, draftVisibility === 'private' && styles.chipGoldTextActive]}>
+                  Private (Only You)
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  if (draftVisibility === 'private') {
+                    Alert.alert(
+                      'Share Entry With Partner?',
+                      'Shared pages sync end-to-end with your paired partner.',
+                      [
+                        { text: 'Keep Private', style: 'cancel' },
+                        { text: 'Share Together', onPress: () => setDraftVisibility('shared') },
+                      ],
+                    );
+                  }
+                }}
+                style={[styles.chip, draftVisibility === 'shared' && styles.chipGoldActive]}
+              >
+                <Ionicons
+                  name="people-outline"
+                  size={13}
+                  color={draftVisibility === 'shared' ? '#1F092D' : '#F5D28A'}
+                />
+                <Text style={[styles.chipText, draftVisibility === 'shared' && styles.chipGoldTextActive]}>
+                  Shared Together
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Blank Stationery Templates */}
+            {!editingEntryId ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.moodPickerRail}>
+                {BLANK_TEMPLATES.map((tpl) => (
+                  <TouchableOpacity
+                    key={tpl.id}
+                    onPress={() => {
+                      if (!draftBody.trim()) {
+                        setDraftBody(tpl.body);
+                      } else {
+                        setDraftBody((prev) => `${prev}\n${tpl.body}`);
+                      }
+                    }}
+                    style={styles.chip}
+                  >
+                    <Text style={styles.chipText}>Template: {tpl.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            ) : null}
+
+            {/* Formatting Toolbar */}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {[
+                { lbl: 'B', ins: '**bold**' },
+                { lbl: 'I', ins: '_italic_' },
+                { lbl: 'Check', ins: '\n- [ ] ' },
+                { lbl: 'Rule', ins: '\n---\n' },
+              ].map((tool) => (
+                <TouchableOpacity
+                  key={tool.lbl}
+                  onPress={() => setDraftBody((prev) => `${prev}${prev ? ' ' : ''}${tool.ins}`)}
+                  style={styles.chip}
+                >
+                  <Text style={styles.chipText}>{tool.lbl}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {/* Mood Row */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.moodPickerRail}
+            >
+              {DIARY_MOODS.map((m) => {
+                const selected = draftMood === m.id;
+                return (
+                  <TouchableOpacity
+                    key={m.id}
+                    onPress={() => {
+                      const nextMood = selected ? null : m.id;
+                      setDraftMood(nextMood);
+                      persistComposerDraft({ mood: nextMood });
+                    }}
+                    style={[
+                      styles.chip,
+                      selected && { borderColor: m.color, backgroundColor: `${m.color}26` },
+                    ]}
+                  >
+                    <View style={[styles.chipDot, { backgroundColor: m.color }]} />
+                    <Text style={[styles.chipText, selected && { color: m.color }]}>{m.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <TextInput
+              value={draftTitle}
+              onChangeText={(t) => {
+                setDraftTitle(t);
+                persistComposerDraft({ title: t });
+              }}
+              placeholder="Give this memory a title…"
+              placeholderTextColor="#8B688B"
+              style={styles.titleInput}
+              maxLength={140}
+            />
+
+            <TextInput
+              value={draftBody}
+              onChangeText={(b) => {
+                setDraftBody(b);
+                persistComposerDraft({ body: b });
+              }}
+              placeholder="Write what only the two of you should keep…"
+              placeholderTextColor="#8B688B"
+              multiline
+              textAlignVertical="top"
+              style={styles.bodyInput}
+            />
+
+            {/* Optional Tags & Place Tag */}
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <TextInput
+                value={tagInput}
+                onChangeText={setTagInput}
+                placeholder="Add #tag (press +)"
+                placeholderTextColor="#8B688B"
+                style={[styles.dateInput, { flex: 1 }]}
+              />
+              <TouchableOpacity
+                onPress={() => {
+                  const cleaned = tagInput.trim().replace(/^#+/, '').toLowerCase();
+                  if (cleaned && !draftTags.includes(cleaned)) {
+                    setDraftTags((p) => [...p, cleaned].slice(0, 8));
+                  }
+                  setTagInput('');
+                }}
+                style={styles.todayChip}
+              >
+                <Text style={styles.todayChipText}>+ Tag</Text>
+              </TouchableOpacity>
+            </View>
+            {draftTags.length > 0 ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {draftTags.map((tg) => (
+                  <TouchableOpacity
+                    key={tg}
+                    onPress={() => setDraftTags((p) => p.filter((t) => t !== tg))}
+                    style={styles.chip}
+                  >
+                    <Text style={styles.chipText}>#{tg} ×</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+
+            <TextInput
+              value={draftPlace}
+              onChangeText={setDraftPlace}
+              placeholder="Optional place tag (e.g. Home Terrace, Pune)"
+              placeholderTextColor="#8B688B"
+              style={styles.dateInput}
+              maxLength={64}
+            />
+
+            {/* Voice Note, Photo & Handwriting Sketch Toolbar */}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              <TouchableOpacity
+                onPress={() => {
+                  if (recState.isRecording || voicePaused) {
+                    const dur = Math.max(1, Math.round((recState.durationMillis ?? 0) / 1000));
+                    void recorder.stop().then(() => {
+                      setVoicePaused(false);
+                      if (recorder.uri) {
+                        setDraftVoiceNotes((p) => [
+                          ...p,
+                          {
+                            id: `dvn-${Date.now()}`,
+                            localUri: recorder.uri,
+                            durationSec: dur,
+                            createdAt: new Date().toISOString(),
+                          },
+                        ]);
+                      }
+                    });
+                  } else {
+                    void requestRecordingPermissionsAsync().then((perm) => {
+                      if (!perm.granted) {
+                        Alert.alert('Microphone Needed', 'Allow mic access to attach a voice reflection.');
+                        return;
+                      }
+                      setVoicePaused(false);
+                      void recorder.prepareToRecordAsync().then(() => recorder.record());
+                    });
+                  }
+                }}
+                style={[styles.chip, (recState.isRecording || voicePaused) && styles.chipGoldActive]}
+              >
+                <Ionicons name="mic-outline" size={14} color={recState.isRecording || voicePaused ? '#1F092D' : '#F5D28A'} />
+                <Text style={[styles.chipText, (recState.isRecording || voicePaused) && styles.chipGoldTextActive]}>
+                  {recState.isRecording || voicePaused ? 'Stop Voice' : `Voice (${draftVoiceNotes.length})`}
+                </Text>
+              </TouchableOpacity>
+
+              {(recState.isRecording || voicePaused) ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    if (voicePaused) {
+                      recorder.record();
+                      setVoicePaused(false);
+                    } else {
+                      recorder.pause();
+                      setVoicePaused(true);
+                    }
+                  }}
+                  style={styles.chip}
+                >
+                  <Ionicons name={voicePaused ? 'play-outline' : 'pause-outline'} size={14} color="#F5D28A" />
+                  <Text style={styles.chipText}>{voicePaused ? 'Resume' : 'Pause'}</Text>
+                </TouchableOpacity>
+              ) : null}
+
+              <TouchableOpacity
+                onPress={() => {
+                  void ImagePicker.requestMediaLibraryPermissionsAsync().then(async (perm) => {
+                    if (!perm.granted) return;
+                    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+                    if (res.canceled || !res.assets?.[0]?.uri) return;
+                    const dir = `${FileSystem.documentDirectory ?? ''}diary-media/`;
+                    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+                    const dest = `${dir}photo-${Date.now()}.jpg`;
+                    await FileSystem.copyAsync({ from: res.assets[0].uri, to: dest });
+                    setDraftMedia((p) => [...p, { id: `dma-${Date.now()}`, kind: 'photo', localUri: dest }]);
+                  });
+                }}
+                style={styles.chip}
+              >
+                <Ionicons name="image-outline" size={14} color="#F5D28A" />
+                <Text style={styles.chipText}>Photo ({draftMedia.filter((m) => m.kind === 'photo').length})</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  void ImagePicker.requestMediaLibraryPermissionsAsync().then(async (perm) => {
+                    if (!perm.granted) return;
+                    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], quality: 0.7 });
+                    if (res.canceled || !res.assets?.[0]?.uri) return;
+                    const dir = `${FileSystem.documentDirectory ?? ''}diary-media/`;
+                    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+                    const dest = `${dir}video-${Date.now()}.mp4`;
+                    await FileSystem.copyAsync({ from: res.assets[0].uri, to: dest });
+                    setDraftMedia((p) => [...p, { id: `dmv-${Date.now()}`, kind: 'video', localUri: dest }]);
+                  });
+                }}
+                style={styles.chip}
+              >
+                <Ionicons name="videocam-outline" size={14} color="#F5D28A" />
+                <Text style={styles.chipText}>Video ({draftMedia.filter((m) => m.kind === 'video').length})</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity onPress={() => setSketchOpen(true)} style={styles.chip}>
+                <AppIcon name="feather" size={14} color="#F5D28A" />
+                <Text style={styles.chipText}>Sketch ({draftMedia.filter((m) => m.kind === 'handwriting').length})</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  if (dictating) {
+                    void AaruAudioSystem.stopVoiceDictation();
+                    setDictating(false);
+                    return;
+                  }
+                  void requestRecordingPermissionsAsync().then(async (perm) => {
+                    if (!perm.granted) {
+                      Alert.alert('Microphone Needed', 'Allow mic access to use voice dictation.');
+                      return;
+                    }
+                    setDictating(true);
+                    const started = await AaruAudioSystem.startVoiceDictation('en-IN');
+                    if (!started.started) {
+                      setDictating(false);
+                      Alert.alert('Voice Dictation', started.error || 'Could not start speech dictation.');
+                    }
+                  });
+                }}
+                style={[styles.chip, dictating && styles.chipGoldActive]}
+              >
+                <Ionicons name={dictating ? 'radio' : 'mic'} size={14} color={dictating ? '#1F092D' : '#F5D28A'} />
+                <Text style={[styles.chipText, dictating && styles.chipGoldTextActive]}>
+                  {dictating ? 'Listening…' : 'Dictate'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.wordMeta}>
+              {draftBody.trim() ? `${estimateReadingMinutes(draftBody)} min read` : 'Draft saved encrypted locally while writing'}
+            </Text>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      <DiarySketchModal
+        visible={sketchOpen}
+        onClose={() => setSketchOpen(false)}
+        onSaveSketch={(uri) =>
+          setDraftMedia((p) => [...p, { id: `dsk-${Date.now()}`, kind: 'handwriting', localUri: uri }])
+        }
+      />
+
+      {/* Permanent Author Display Name Modal */}
+      <Modal
+        visible={nameModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setNameModalVisible(false)}
+      >
+        <View style={styles.nameBackdrop}>
+          <View style={styles.nameSheet}>
+            <Text style={styles.nameTitle}>Permanent Personal Identity</Text>
+            {identity?.role === 'primary' || myPermanentNameLocked ? (
+              <>
+                <Text style={styles.nameDesc}>
+                  Your personal identity is permanently saved as &quot;
+                  {identity?.role === 'primary' ? PRIMARY_PERMANENT_DISPLAY_NAME : myDisplayName}
+                  &quot; across Diary, Messenger & Calling and cannot be modified.
+                </Text>
+                <TouchableOpacity onPress={() => setNameModalVisible(false)} style={[styles.nameSaveBtn, { flex: undefined, width: '100%' }]}>
+                  <Text style={styles.nameSaveText}>Done</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <Text style={styles.nameDesc}>
+                  Enter your name once (e.g. Arya). “Anup” is reserved for the primary device. Once saved, it stays locked across Diary, Messenger, and Calling.
+                </Text>
+                <TextInput
+                  value={penNameInput}
+                  onChangeText={(t) => {
+                    setPenNameInput(t);
+                    if (nameError) setNameError(null);
+                  }}
+                  placeholder="e.g. Arya"
+                  placeholderTextColor="#956F92"
+                  maxLength={32}
+                  style={styles.nameInput}
+                />
+                {nameError ? (
+                  <Text style={{ color: '#FCA5A5', fontSize: 12 }}>{nameError}</Text>
+                ) : null}
+                <View style={styles.nameBtnRow}>
+                  <TouchableOpacity
+                    onPress={() => setNameModalVisible(false)}
+                    style={styles.nameCancelBtn}
+                  >
+                    <Text style={styles.nameCancelText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => {
+                      const check = validatePermanentDisplayName('paired', penNameInput);
+                      if (!check.valid) {
+                        setNameError(check.error);
+                        return;
+                      }
+                      void setMyDisplayName(check.normalized).then((res) => {
+                        if (!res.ok) {
+                          setNameError(res.error || 'Could not save permanent identity.');
+                        } else {
+                          setNameModalVisible(false);
+                        }
+                      });
+                    }}
+                    style={styles.nameSaveBtn}
+                  >
+                    <Text style={styles.nameSaveText}>Save Once</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
+    </LinearGradient>
+  );
+}
+
+export default function DiaryScreen() {
+  return (
+    <TabScene>
+      <PrivateContentGate sectionLabel="Shared Private Diary">
+        <DiaryJournalContent />
+      </PrivateContentGate>
+    </TabScene>
   );
 }
 
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#0D0018',
   },
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 18,
-    gap: 14,
+  headerContainer: {
+    gap: 12,
+    marginBottom: 4,
   },
   coverCard: {
-    borderRadius: 26,
-    overflow: 'hidden',
-    padding: 20,
+    borderRadius: 24,
+    padding: 18,
     borderWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.32)',
-    gap: 14,
-  },
-  coverGoldRim: {
-    position: 'absolute',
-    top: 0,
-    left: 28,
-    right: 28,
-    height: 1.5,
-    backgroundColor: 'rgba(245, 210, 138, 0.6)',
+    borderColor: 'rgba(245, 210, 138, 0.28)',
+    gap: 8,
   },
   coverTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    flexWrap: 'wrap',
   },
-  e2eeBadge: {
+  coverBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: 'rgba(94, 234, 212, 0.10)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(94, 234, 212, 0.35)',
+    gap: 5,
+    backgroundColor: 'rgba(94, 234, 212, 0.12)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 10,
   },
-  e2eeBadgeText: {
-    color: '#EAFBF7',
-    fontSize: 11,
+  coverBadgeText: {
+    fontSize: 10,
     fontWeight: '700',
+    letterSpacing: 0.6,
+    color: '#8AF0D8',
   },
   penNameChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: 'rgba(245, 210, 138, 0.12)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.35)',
-  },
-  penNameChipText: {
-    color: '#F5D28A',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  coverCenter: {
-    alignItems: 'center',
-    gap: 6,
-  },
-  crestCircle: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(245, 210, 138, 0.12)',
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.38)',
+    borderColor: 'rgba(245, 210, 138, 0.25)',
+  },
+  penNameText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#F5D28A',
+  },
+  coverOverline: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 1.4,
+    color: '#E7C582',
+    marginTop: 4,
   },
   coverTitle: {
-    color: '#FFF6FA',
-    fontSize: 25,
-    fontWeight: '800',
     fontFamily: SERIF,
-    letterSpacing: 0.5,
+    fontSize: 28,
+    fontWeight: '700',
+    color: '#FFF7ED',
   },
   coverSubtitle: {
-    color: '#D8B1CD',
-    fontSize: 12.5,
-    textAlign: 'center',
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#D5B8D2',
   },
-  coverFooterRow: {
+  coverFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    justifyContent: 'space-between',
+    marginTop: 8,
   },
-  writePrimaryWrap: {
-    flex: 1,
-  },
-  writePrimaryBtn: {
+  statsGroup: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 13,
-    borderRadius: 18,
+    alignItems: 'baseline',
+    gap: 5,
   },
-  writePrimaryText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
+  statNumber: {
+    fontFamily: SERIF,
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FFF4E6',
   },
-  syncCircleBtn: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.32)',
-  },
-  statsStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  statText: {
-    color: '#CBA2BF',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  statDivider: {
-    color: '#7A4E70',
-    fontSize: 11,
-  },
-  conflictNoticeBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    padding: 12,
-    borderRadius: 16,
-    backgroundColor: 'rgba(251, 191, 36, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(251, 191, 36, 0.45)',
-  },
-  conflictNoticeText: {
-    flex: 1,
-    color: '#FEF3C7',
+  statLabel: {
     fontSize: 12,
-    lineHeight: 17,
-    fontWeight: '600',
+    color: '#B994B5',
   },
-  searchBox: {
+  statDot: {
+    width: 3,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: '#F5D28A',
+    marginHorizontal: 4,
+  },
+  writeCta: {
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  writeCtaInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
+    gap: 6,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+  },
+  writeCtaText: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#1E092C',
+  },
+  draftBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
     borderRadius: 16,
-    backgroundColor: 'rgba(255, 20, 147, 0.09)',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     borderWidth: 1,
-    borderColor: 'rgba(255, 105, 180, 0.25)',
+    borderColor: 'rgba(245, 210, 138, 0.35)',
+  },
+  draftBannerTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#F5D28A',
+  },
+  draftBannerSub: {
+    fontSize: 12,
+    color: '#F3DFBF',
+  },
+  shelfSection: {
+    gap: 7,
+  },
+  sectionHeading: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#EBD19E',
+    letterSpacing: 0.7,
+    textTransform: 'uppercase',
+  },
+  shelfRow: {
+    gap: 10,
+    paddingRight: 8,
+  },
+  recentCard: {
+    width: 158,
+    backgroundColor: '#1B0A2E',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.2)',
+    gap: 3,
+  },
+  recentDate: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#F5D28A',
+  },
+  recentTitle: {
+    fontFamily: SERIF,
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: '#FFF6ED',
+  },
+  recentAuthor: {
+    fontSize: 11,
+    color: '#BA96B7',
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#18082A',
+    borderRadius: 15,
+    paddingHorizontal: 13,
+    paddingVertical: Platform.OS === 'ios' ? 11 : 6,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.2)',
   },
   searchInput: {
     flex: 1,
-    color: '#FFEBF5',
+    color: '#FFF6ED',
     fontSize: 14,
-    paddingVertical: 11,
-    paddingHorizontal: 10,
   },
-  chipsScroller: {
-    maxHeight: 40,
-  },
-  chipsContent: {
+  filterRail: {
     gap: 8,
-    alignItems: 'center',
-  },
-  dateChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.28)',
-  },
-  dateChipActive: {
-    backgroundColor: '#FF1493',
-    borderColor: '#FF1493',
-  },
-  dateChipText: {
-    color: '#EBD3E4',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  dateChipTextActive: {
-    color: '#FFFFFF',
-  },
-  moodChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
-  },
-  moodChipActive: {
-    backgroundColor: 'rgba(245, 210, 138, 0.18)',
-    borderColor: '#F5D28A',
-  },
-  moodChipText: {
-    color: '#C99EBC',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  moodChipTextActive: {
-    color: '#F5D28A',
-  },
-  moodDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  timelineList: {
-    gap: 12,
-  },
-  entryCard: {
-    borderRadius: 20,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.24)',
-  },
-  entryCardPressed: {
-    opacity: 0.92,
-    transform: [{ scale: 0.985 }],
-  },
-  entryCardInner: {
-    padding: 16,
-    gap: 10,
-  },
-  entryCardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: 10,
-  },
-  entryDateRibbon: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  entryDayNum: {
-    color: '#F5D28A',
-    fontSize: 24,
-    fontWeight: '800',
-    fontFamily: SERIF,
-  },
-  entryMonthText: {
-    color: '#FFEBF5',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-  },
-  entryWeekdayText: {
-    color: '#BA8CAE',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  entryBadgesCol: {
-    alignItems: 'flex-end',
-    gap: 4,
-  },
-  authorPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  authorPillSelf: {
-    backgroundColor: 'rgba(255, 20, 147, 0.18)',
-    borderColor: 'rgba(255, 140, 203, 0.45)',
-  },
-  authorPillPartner: {
-    backgroundColor: 'rgba(245, 210, 138, 0.16)',
-    borderColor: 'rgba(245, 210, 138, 0.48)',
-  },
-  authorPillText: {
-    color: '#FFF4FA',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  syncBadgePill: {
-    paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
   },
-  syncBadgeConflict: {
-    backgroundColor: 'rgba(251, 191, 36, 0.25)',
-  },
-  syncBadgeText: {
-    color: '#FDE68A',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  entryTitle: {
-    color: '#FFF6FA',
-    fontSize: 18,
-    fontWeight: '800',
-    fontFamily: SERIF,
-    lineHeight: 24,
-  },
-  entryPreview: {
-    color: '#E5C3DA',
-    fontSize: 13.5,
-    lineHeight: 20,
-  },
-  entryBottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 2,
-  },
-  entryMoodTag: {
+  chip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    backgroundColor: 'rgba(0, 0, 0, 0.22)',
-  },
-  entryMoodText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  entryReadLink: {
-    color: '#FF8CCB',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  emptyCard: {
-    padding: 28,
-    alignItems: 'center',
-    gap: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.28)',
-  },
-  emptyIconCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(245, 210, 138, 0.12)',
-  },
-  emptyTitle: {
-    color: '#F5D28A',
-    fontSize: 18,
-    fontWeight: '800',
-    fontFamily: SERIF,
-  },
-  emptySub: {
-    color: '#D5B0CB',
-    fontSize: 13,
-    lineHeight: 19,
-    textAlign: 'center',
-  },
-  emptyActionBtn: {
-    marginTop: 6,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 999,
-    backgroundColor: '#FF1493',
-  },
-  emptyActionText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(6, 0, 14, 0.88)',
-    justifyContent: 'flex-end',
-  },
-  readerSheet: {
-    maxHeight: '90%',
-    minHeight: '62%',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingTop: 18,
-    paddingHorizontal: 22,
-    borderTopWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.36)',
-  },
-  readerHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: 12,
-    paddingBottom: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(245, 210, 138, 0.24)',
-  },
-  readerHeaderLeft: {
-    flex: 1,
-  },
-  readerDateOverline: {
-    color: '#F5D28A',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-  },
-  readerAuthorSub: {
-    color: '#D8B1CD',
-    fontSize: 12,
-    marginTop: 3,
-  },
-  readerHeaderActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  readerIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.32)',
-  },
-  readerConflictBox: {
-    marginTop: 12,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: 'rgba(251, 191, 36, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(251, 191, 36, 0.45)',
-    gap: 6,
-  },
-  readerConflictTitle: {
-    color: '#FDE68A',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  readerConflictSub: {
-    color: '#FEF3C7',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  readerConflictBtn: {
-    alignSelf: 'flex-start',
-    marginTop: 4,
     paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: '#F59E0B',
+    borderRadius: 14,
+    backgroundColor: '#18082A',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
   },
-  readerConflictBtnText: {
-    color: '#1F0C00',
+  chipActive: {
+    borderColor: '#FF8CCB',
+    backgroundColor: 'rgba(255, 140, 203, 0.18)',
+  },
+  chipGoldActive: {
+    backgroundColor: '#F5D28A',
+    borderColor: '#F5D28A',
+  },
+  chipText: {
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
+    color: '#D5B8D2',
   },
-  readerBodyScroll: {
-    marginTop: 16,
+  chipTextActive: {
+    color: '#FFFFFF',
   },
-  readerMoodPill: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginBottom: 10,
-  },
-  readerMoodText: {
-    fontSize: 11.5,
+  chipGoldTextActive: {
+    color: '#1F092D',
     fontWeight: '700',
   },
-  readerTitle: {
-    color: '#FFF6FA',
-    fontSize: 22,
-    fontWeight: '800',
+  chipDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  emptyBox: {
+    backgroundColor: '#160726',
+    borderRadius: 22,
+    padding: 28,
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.16)',
+  },
+  emptyTitle: {
     fontFamily: SERIF,
-    lineHeight: 29,
-    marginBottom: 14,
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FFF6ED',
   },
-  readerBody: {
-    color: '#FCEEF5',
-    fontSize: 15.5,
-    lineHeight: 26,
-    paddingBottom: 24,
+  emptyBody: {
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+    color: '#BA96B7',
   },
-  composerSheet: {
-    height: '88%',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingTop: 18,
-    paddingHorizontal: 20,
-    borderTopWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.36)',
+  emptyWriteBtn: {
+    marginTop: 8,
+    backgroundColor: '#F5D28A',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 14,
+  },
+  emptyWriteText: {
+    color: '#1E092C',
+    fontWeight: '800',
+    fontSize: 13.5,
+  },
+  composerRoot: {
+    flex: 1,
+    backgroundColor: '#11041E',
   },
   composerTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingBottom: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(245, 210, 138, 0.22)',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(245, 210, 138, 0.16)',
+  },
+  composerCancel: {
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+  },
+  composerCancelText: {
+    color: '#C7A3C4',
+    fontSize: 15,
   },
   composerHeading: {
-    color: '#FFF6FA',
-    fontSize: 16,
-    fontWeight: '800',
     fontFamily: SERIF,
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#FFF6ED',
   },
-  savePageBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+  composerSaveBtn: {
+    backgroundColor: '#F5D28A',
+    borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: '#FF1493',
   },
-  savePageBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13,
+  composerSaveText: {
+    color: '#1E092C',
     fontWeight: '800',
+    fontSize: 13.5,
   },
   composerScroll: {
-    flex: 1,
-    marginTop: 14,
+    padding: 18,
+    gap: 14,
   },
-  dateStepperRow: {
+  datePickerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.24)',
-    marginBottom: 12,
+    gap: 8,
   },
-  stepDayBtn: {
+  dateStepBtn: {
     width: 34,
     height: 34,
-    borderRadius: 17,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(245, 210, 138, 0.12)',
+    backgroundColor: '#1C0A2F',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.25)',
   },
-  stepDateCenter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  stepDateLabel: {
-    color: '#FFEBF5',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  composerMoodScroll: {
-    maxHeight: 40,
-    marginBottom: 14,
-  },
-  composerTitleInput: {
-    color: '#FFF6FA',
-    fontSize: 20,
-    fontWeight: '800',
-    fontFamily: SERIF,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(245, 210, 138, 0.25)',
-    marginBottom: 12,
-  },
-  composerBodyInput: {
-    minHeight: 260,
-    color: '#FCEEF5',
-    fontSize: 15.5,
-    lineHeight: 25,
-    paddingVertical: 8,
-  },
-  nameModalOverlay: {
+  dateInput: {
     flex: 1,
-    backgroundColor: 'rgba(6, 0, 14, 0.85)',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
+    backgroundColor: '#1C0A2F',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    color: '#FFF6ED',
+    fontSize: 14,
+    textAlign: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.22)',
   },
-  nameModalCard: {
+  todayChip: {
+    backgroundColor: 'rgba(245, 210, 138, 0.16)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 11,
+  },
+  todayChipText: {
+    color: '#F5D28A',
+    fontWeight: '700',
+    fontSize: 12.5,
+  },
+  moodPickerRail: {
+    gap: 8,
+  },
+  titleInput: {
+    fontFamily: SERIF,
+    fontSize: 23,
+    fontWeight: '700',
+    color: '#FFF8F0',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(245, 210, 138, 0.18)',
+  },
+  bodyInput: {
+    fontFamily: SERIF,
+    fontSize: 16.5,
+    lineHeight: 26,
+    color: '#F7EBF5',
+    minHeight: 260,
+    paddingTop: 6,
+  },
+  wordMeta: {
+    fontSize: 12,
+    color: '#A784A5',
+  },
+  nameBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(8, 2, 16, 0.78)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  nameSheet: {
+    backgroundColor: '#1A082E',
     borderRadius: 22,
     padding: 20,
     borderWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.36)',
-    gap: 10,
-  },
-  nameModalTitle: {
-    color: '#FFF6FA',
-    fontSize: 17,
-    fontWeight: '800',
-    fontFamily: SERIF,
-  },
-  nameModalSub: {
-    color: '#D5B0CB',
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  nameModalInput: {
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: 1,
     borderColor: 'rgba(245, 210, 138, 0.3)',
-    color: '#FFFFFF',
-    fontSize: 14.5,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    gap: 12,
   },
-  nameModalActions: {
+  nameTitle: {
+    fontFamily: SERIF,
+    fontSize: 19,
+    fontWeight: '700',
+    color: '#FFF6ED',
+  },
+  nameDesc: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#C7A3C4',
+  },
+  nameInput: {
+    backgroundColor: '#10031C',
+    borderRadius: 12,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    color: '#FFFFFF',
+    fontSize: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.25)',
+  },
+  nameBtnRow: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
     gap: 10,
-    marginTop: 6,
+    marginTop: 4,
   },
   nameCancelBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.06)',
   },
   nameCancelText: {
-    color: '#CFA1BE',
-    fontSize: 13,
-    fontWeight: '700',
+    color: '#D5B8D2',
+    fontWeight: '600',
   },
   nameSaveBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 999,
-    backgroundColor: '#FF1493',
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: '#F5D28A',
   },
   nameSaveText: {
-    color: '#FFFFFF',
-    fontSize: 13,
+    color: '#1E092C',
     fontWeight: '800',
   },
 });
-
-export default function DiaryScreen() {
-  return (
-    <TabScene>
-      <PrivateContentGate>
-        <DiaryScreenContent />
-      </PrivateContentGate>
-    </TabScene>
-  );
-}

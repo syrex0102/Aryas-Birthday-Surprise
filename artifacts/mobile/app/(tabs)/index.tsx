@@ -66,7 +66,9 @@ function HomeScreenContent() {
 
   const latestVisibleChat = useMemo(() => {
     for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
-      if (!chatMessages[i].deletedAt) return chatMessages[i];
+      if (!chatMessages[i].deletedAt && chatMessages[i].messageKind !== 'system') {
+        return chatMessages[i];
+      }
     }
     return null;
   }, [chatMessages]);

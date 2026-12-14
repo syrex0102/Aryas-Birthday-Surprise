@@ -14,11 +14,25 @@ android {
     versionCode 1
     versionName '1.0.0'
   }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+    coreLibraryDesugaringEnabled true
+  }
+
+  packaging {
+    jniLibs {
+      excludes += ['**/libsignal_jni_testing.so']
+    }
+  }
 }
 
 dependencies {
+  coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
   implementation 'androidx.biometric:biometric:1.1.0'
   implementation 'com.google.crypto.tink:tink-android:1.24.0'
+  implementation 'org.signal:libsignal-android:0.86.5'
   implementation 'com.google.zxing:core:3.5.3'
   implementation 'com.google.mlkit:barcode-scanning:17.3.0'
   testImplementation 'junit:junit:4.13.2'

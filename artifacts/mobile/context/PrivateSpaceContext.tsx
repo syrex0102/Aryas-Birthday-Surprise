@@ -10,23 +10,45 @@ import React, {
 import { AppState } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
-import { PrivateVault, type DeviceIdentity } from '@/modules/private-vault/src';
+import {
+  PrivateVault,
+  type DeviceIdentity,
+  type SignalRecipientTarget,
+  type SignalSafetyNumber,
+} from '@/modules/private-vault/src';
 import {
   acknowledgeChatMessages,
   deleteDiaryEntry as remoteDeleteDiaryEntry,
   deleteEncryptedChatMessage,
+  deleteSharedRecord,
+  downloadEncryptedChatAttachment,
+  editEncryptedChatMessage,
+  fetchCallHistory,
   fetchChatMessages,
   fetchDiaryEntries,
   fetchPairProfiles,
+  fetchSignalPreKeyBundle,
   isVaultSyncConfigured,
+  listSharedRecords,
+  pinEncryptedChatMessage,
+  registerSignalDeviceKeys,
   sendEncryptedChatMessage,
+  shareDiaryEntryEnvelopes,
   subscribePrivateSpaceChannel,
   updatePairProfile,
+  uploadEncryptedChatAttachment,
   upsertDiaryEntry as remoteUpsertDiaryEntry,
+  upsertSharedRecord,
+  type RemoteCallSessionRow,
+  type RemoteCallStats,
   type RemoteChatMessageRow,
   type RemoteDiaryEntryRow,
+  type RemotePairDevice,
+  type RemoteSignalDevice,
+  type SharedRecordType,
 } from '@/modules/private-vault/VaultSyncService';
 import {
+  base64ToUtf8,
   buildChatAad,
   buildDiaryAad,
   buildProfileAad,
@@ -37,13 +59,30 @@ import {
   filterAndGroupDiaryEntries,
   mergeChatMessages,
   mergeRemoteDiaryEntries,
+  PRIMARY_PERMANENT_DISPLAY_NAME,
   resolveAuthorAttribution,
+  utf8ToBase64,
+  validatePermanentDisplayName,
+  type ChatAttachmentMeta,
+  type ChatContactCardPayload,
+  type ChatMessageKind,
   type ChatPlaintextPayload,
+  type ChatPollPayload,
+  type ChatPostcardPayload,
+  type ChatSystemEventPayload,
+  type DiaryCommentItem,
+  type DiaryLocationTag,
+  type DiaryMediaAttachmentMeta,
   type DiaryMoodId,
+  type DiaryPartnerAddition,
   type DiaryPlaintextPayload,
+  type DiaryVisibility,
+  type DiaryVoiceNoteMeta,
   type LocalChatMessage,
   type LocalDiaryEntry,
+  type NotificationPrivacyMode,
   type PairAuthorInfo,
+  type DraftAttachmentItem,
   type PairRole,
   type PrivateSpaceLocalSnapshot,
 } from '@/services/sync/privateSpaceModel';
@@ -60,47 +99,225 @@ export type SpaceSyncConnectionState =
   | 'offline'
   | 'revoked';
 
+type PendingAttachmentCipher = {
+  attachmentId: string;
+  ciphertextBase64: string;
+  ciphertextSha256: string;
+};
+
+export interface DecryptedSharedFeatureRecord<T = Record<string, unknown>> {
+  id: string;
+  recordType: SharedRecordType;
+  ownerDeviceId: string;
+  ownerRole: PairRole;
+  unlockAt: string | null;
+  timeLocked: boolean;
+  data: T | null;
+  deletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface PrivateSpaceContextValue {
   isLoaded: boolean;
   identity: DeviceIdentity | null;
   connectionState: SpaceSyncConnectionState;
   connectionLabel: string;
+  signalReady: boolean;
+  changedIdentityDevices: PairAuthorInfo[];
   diaryEntries: LocalDiaryEntry[];
   diaryDraft: PrivateSpaceLocalSnapshot['diaryDraft'];
   chatMessages: LocalChatMessage[];
   hasMoreOlderChat: boolean;
   unreadChatCount: number;
   partnerTyping: boolean;
+  chatDraft: string;
+  chatDraftAttachments: DraftAttachmentItem[];
+  conversationMuted: boolean;
+  conversationPinned: boolean;
+  conversationArchived: boolean;
+  notificationPrivacyMode: NotificationPrivacyMode;
   authorsByDeviceId: Record<string, PairAuthorInfo>;
   myDisplayName: string | null;
+  myPermanentNameLocked: boolean;
+  pairIdentity: { primaryPermanentName: string; pairedPermanentName: string | null };
   privacyHideHomePreview: boolean;
+  verifiedSafetyNumbers: Record<string, string>;
+  savedMessageIds: string[];
+  chatWallpaperId: string;
+  customWallpaperUri: string | null;
+  notificationSoundId: string;
+  sendConfirmationEnabled: boolean;
+  presenceVisible: boolean;
+  readReceiptsEnabled: boolean;
+  quietHours: { enabled: boolean; startHour: number; endHour: number };
+  momentsHidden: boolean;
+  personalStickers: Array<{ id: string; uri: string; createdAt: string }>;
+  callHistory: RemoteCallSessionRow[];
+  callStats: RemoteCallStats;
+  sharedRecords: DecryptedSharedFeatureRecord[];
   syncNow: (options?: { silent?: boolean }) => Promise<void>;
+  refreshCallHistory: () => Promise<void>;
   saveDiaryEntry: (params: {
     id?: string;
     title: string;
     body: string;
     mood: DiaryMoodId | null;
     entryDate: string;
+    visibility?: DiaryVisibility;
+    tags?: string[];
+    templateId?: string | null;
+    coverId?: string | null;
+    voiceNotes?: DiaryVoiceNoteMeta[];
+    mediaAttachments?: DiaryMediaAttachmentMeta[];
+    locationTag?: DiaryLocationTag | null;
   }) => Promise<LocalDiaryEntry | null>;
+  updateDiaryVisibility: (entryId: string, visibility: DiaryVisibility) => Promise<void>;
+  addDiaryPartnerAddition: (entryId: string, bodyText: string) => Promise<void>;
+  addDiaryComment: (entryId: string, commentText: string) => Promise<void>;
+  restoreDiaryVersion: (entryId: string, versionNumber: number) => Promise<void>;
   deleteDiaryEntry: (entryId: string) => Promise<void>;
   resolveDiaryConflictKeepBoth: (entryId: string) => Promise<void>;
   setDiaryDraft: (draft: PrivateSpaceLocalSnapshot['diaryDraft']) => void;
+  toggleDiaryBookmark: (entryId: string) => void;
+  markDiaryOpened: (entryId: string, readingProgress?: number) => void;
   sendChatMessage: (
     text: string,
     replyTo?: { id: string; excerpt: string } | null,
+    extras?: {
+      messageKind?: ChatMessageKind;
+      forwardedFrom?: { senderName: string; originalDate: string } | null;
+      poll?: ChatPollPayload | null;
+      contactCard?: ChatContactCardPayload | null;
+      postcard?: ChatPostcardPayload | null;
+      capsuleUnlockAt?: string | null;
+    },
   ) => Promise<void>;
+  sendAttachmentMessage: (params: {
+    uri: string;
+    fileName: string;
+    mimeType: string;
+    isImage: boolean;
+    messageKind?: 'media' | 'file' | 'voice' | 'video' | 'sticker';
+    width?: number;
+    height?: number;
+    caption?: string;
+    replyTo?: { id: string; excerpt: string } | null;
+  }) => Promise<void>;
+  downloadAttachmentMedia: (messageId: string) => Promise<string | null>;
+  downloadDiaryMediaAttachment: (
+    entryId: string,
+    kind: 'media' | 'voice',
+    itemId: string,
+  ) => Promise<string | null>;
+  editChatMessage: (messageId: string, newText: string) => Promise<void>;
+  pinChatMessage: (messageId: string, pinned: boolean) => Promise<void>;
+  toggleSavedMessage: (messageId: string) => void;
+  deleteChatMessageForSelf: (messageId: string) => void;
+  sendReaction: (targetMessageId: string, emoji: string) => Promise<void>;
   retryChatMessage: (messageId: string) => Promise<void>;
   deleteChatMessage: (messageId: string) => Promise<void>;
   loadEarlierChat: () => Promise<void>;
   markMessengerActive: (active: boolean) => void;
   notifyTyping: (typing: boolean) => void;
-  setMyDisplayName: (name: string) => Promise<void>;
+  setChatDraft: (draft: string) => void;
+  setChatDraftAttachments: (items: DraftAttachmentItem[]) => void;
+  setConversationPrefs: (prefs: {
+    muted?: boolean;
+    pinned?: boolean;
+    archived?: boolean;
+  }) => void;
+  setNotificationPrivacyMode: (mode: NotificationPrivacyMode) => void;
+  setMyDisplayName: (name: string) => Promise<{ ok: boolean; error?: string }>;
   setPrivacyHideHomePreview: (hidden: boolean) => void;
+  setChatWallpaper: (wallpaperId: string, customUri?: string | null) => void;
+  setNotificationSound: (soundId: string) => void;
+  setSendConfirmationEnabled: (enabled: boolean) => void;
+  setPresenceVisible: (visible: boolean) => void;
+  setReadReceiptsEnabled: (enabled: boolean) => void;
+  setQuietHours: (hours: { enabled: boolean; startHour: number; endHour: number }) => void;
+  setMomentsHidden: (hidden: boolean) => void;
+  savePersonalSticker: (uri: string) => void;
+  deletePersonalSticker: (stickerId: string) => void;
+  upsertSharedFeature: (
+    recordType: SharedRecordType,
+    id: string,
+    payload: Record<string, unknown>,
+    unlockAt?: string | null,
+  ) => Promise<void>;
+  deleteSharedFeature: (recordType: SharedRecordType, id: string) => Promise<void>;
+  importChatBackupMessages: (restored: LocalChatMessage[]) => Promise<number>;
   clearLocalSpaceCache: () => Promise<void>;
   getAuthorInfo: (deviceId: string, role: PairRole) => { label: string; badge: string; isMe: boolean };
+  getSafetyNumberForDevice: (remoteDeviceId: string) => Promise<SignalSafetyNumber | null>;
+  verifySafetyNumberQrForDevice: (remoteDeviceId: string, scannedBase64: string) => Promise<boolean>;
+  markSafetyNumberVerified: (remoteDeviceId: string, fingerprintDisplay: string) => void;
+  trustChangedDeviceIdentity: (remoteDeviceId: string) => Promise<boolean>;
+  rotateSignalPreKeys: () => Promise<boolean>;
+  wrapSignalPayloadForDevices: (
+    plaintextBase64: string,
+    associatedData: string,
+    onlyRole?: PairRole,
+  ) => Promise<Array<{ recipientDeviceId: string; ciphertextType: number; ciphertext: string }>>;
 }
 
 const PrivateSpaceContext = createContext<PrivateSpaceContextValue | undefined>(undefined);
+
+function extractExtension(fileName: string, mimeType: string): string {
+  const match = /\.([a-z0-9]{1,8})$/i.exec(fileName.trim());
+  if (match) return match[1].toLowerCase();
+  if (mimeType.includes('png')) return 'png';
+  if (mimeType.includes('jpeg') || mimeType.includes('jpg')) return 'jpg';
+  if (mimeType.includes('webp')) return 'webp';
+  if (mimeType.includes('pdf')) return 'pdf';
+  if (mimeType.includes('audio') || mimeType.includes('m4a')) return 'm4a';
+  return 'bin';
+}
+
+async function decryptAndCacheVaultAttachment(
+  vaultId: string,
+  deviceId: string,
+  att: ChatAttachmentMeta,
+): Promise<string> {
+  const downloaded = await downloadEncryptedChatAttachment(vaultId, deviceId, att.attachmentId);
+  return PrivateVault.decryptAttachmentToPrivateFile(
+    att.attachmentId,
+    att.attachmentKeyBase64,
+    downloaded.ciphertextBase64,
+    att.ciphertextSha256,
+    att.plaintextSha256 ?? null,
+    att.fileExtension || 'bin',
+  );
+}
+
+async function encryptAndUploadSingleDiaryAttachment(
+  vaultId: string,
+  deviceId: string,
+  localUri: string,
+  fileName: string,
+  mimeType: string,
+  isImage: boolean,
+): Promise<ChatAttachmentMeta> {
+  const attachmentId = Crypto.randomUUID();
+  const fileExtension = extractExtension(fileName, mimeType);
+  const encrypted = await PrivateVault.encryptAttachmentFile(attachmentId, localUri, isImage);
+  await uploadEncryptedChatAttachment(vaultId, deviceId, {
+    attachmentId: encrypted.attachmentId,
+    ciphertextBase64: encrypted.ciphertextBase64,
+    ciphertextSha256: encrypted.ciphertextSha256,
+  });
+  return {
+    attachmentId: encrypted.attachmentId,
+    fileName,
+    mimeType,
+    fileExtension,
+    sizeBytes: encrypted.sizeBytes,
+    attachmentKeyBase64: encrypted.attachmentKeyBase64,
+    ciphertextSha256: encrypted.ciphertextSha256,
+    plaintextSha256: encrypted.plaintextSha256,
+    localUri,
+  };
+}
 
 export function PrivateSpaceProvider({ children }: { children: React.ReactNode }) {
   const { unlocked, handleRemoteDeviceRevoked } = usePrivateAccess();
@@ -111,11 +328,34 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   const [connectionState, setConnectionState] = useState<SpaceSyncConnectionState>('local-only');
   const [hasMoreOlderChat, setHasMoreOlderChat] = useState(false);
   const [partnerTyping, setPartnerTyping] = useState(false);
+  const [signalReady, setSignalReady] = useState(false);
+  const [pairIdentity, setPairIdentity] = useState<{
+    primaryPermanentName: string;
+    pairedPermanentName: string | null;
+  }>({
+    primaryPermanentName: PRIMARY_PERMANENT_DISPLAY_NAME,
+    pairedPermanentName: null,
+  });
+  const [callHistory, setCallHistory] = useState<RemoteCallSessionRow[]>([]);
+  const [callStats, setCallStats] = useState<RemoteCallStats>({
+    voiceTotalSec: 0,
+    voiceCount: 0,
+    videoTotalSec: 0,
+    videoCount: 0,
+    combinedTotalSec: 0,
+    mostRecentCall: null,
+  });
+  const [sharedRecords, setSharedRecords] = useState<DecryptedSharedFeatureRecord[]>([]);
 
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
   const identityRef = useRef(identity);
   identityRef.current = identity;
+  const activeDevicesRef = useRef<RemotePairDevice[]>([]);
+  const signalDevicesRef = useRef<Map<string, RemoteSignalDevice>>(new Map());
+  const authorsRef = useRef(authorsByDeviceId);
+  authorsRef.current = authorsByDeviceId;
+  const pendingAttachmentCipherRef = useRef<Map<string, PendingAttachmentCipher>>(new Map());
   const messengerActiveRef = useRef(false);
   const syncingRef = useRef(false);
   const retryAttemptsRef = useRef(0);
@@ -144,14 +384,121 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     [persistSnapshot],
   );
 
+  const isRevokedError = (err: unknown): boolean =>
+    err instanceof Error && err.message.toLowerCase().includes('device_revoked');
+
+  const buildSignalEnvelopes = useCallback(
+    async (
+      vaultId: string,
+      selfDeviceId: string,
+      plaintextBase64: string,
+      associatedData: string,
+      onlyRole?: PairRole,
+    ) => {
+      let devices = activeDevicesRef.current;
+      let sigMap = signalDevicesRef.current;
+      if (devices.length === 0) {
+        const fetched = await fetchPairProfiles(vaultId, selfDeviceId);
+        devices = fetched.devices;
+        sigMap = new Map(fetched.signalDevices.map((s) => [s.device_id, s]));
+        activeDevicesRef.current = devices;
+        signalDevicesRef.current = sigMap;
+      }
+
+      const targets: SignalRecipientTarget[] = [{ deviceId: selfDeviceId }];
+      const otherDevices = devices.filter(
+        (d) =>
+          d.device_id.toLowerCase() !== selfDeviceId.toLowerCase() &&
+          (!onlyRole || d.role === onlyRole),
+      );
+
+      for (const dev of otherDevices) {
+        const sig = sigMap.get(dev.device_id);
+        if (!sig) {
+          throw new Error(
+            'A linked partner device has not finished Signal key setup yet. Ask that device to unlock once.',
+          );
+        }
+        const identityStatus = await PrivateVault.checkSignalRemoteIdentity(
+          dev.device_id,
+          sig.identity_key,
+        );
+        if (identityStatus === 'changed') {
+          const authorLabel =
+            authorsRef.current[dev.device_id]?.displayName || 'your paired device';
+          throw new Error(
+            `Safety number changed for ${authorLabel}. Verify the new Signal identity key before sending.`,
+          );
+        }
+
+        const hasSession = await PrivateVault.hasSignalSession(dev.device_id);
+        if (hasSession) {
+          targets.push({ deviceId: dev.device_id });
+        } else {
+          const { bundle } = await fetchSignalPreKeyBundle(vaultId, selfDeviceId, dev.device_id);
+          targets.push({ deviceId: dev.device_id, bundle });
+        }
+      }
+
+      return PrivateVault.encryptSignalPayloadForDevices(
+        plaintextBase64,
+        associatedData,
+        targets,
+      );
+    },
+    [],
+  );
+
   const decryptDiaryRow = useCallback(
     async (vaultId: string, row: RemoteDiaryEntryRow): Promise<LocalDiaryEntry | null> => {
+      const existing = snapshotRef.current.diaryEntries.find((e) => e.id === row.id);
+      if (
+        existing &&
+        !existing.lastError &&
+        existing.version === Number(row.version) &&
+        (existing.title || existing.body || existing.deletedAt)
+      ) {
+        return {
+          ...existing,
+          entryDate: row.entry_date,
+          deletedAt: row.deleted_at,
+          updatedAt: row.updated_at,
+          syncStatus: 'synced',
+        };
+      }
+
       try {
-        const plaintext = await PrivateVault.decryptText(
-          row.ciphertext,
-          buildDiaryAad(vaultId, row.id),
-        );
+        const keyVersion = Number(row.key_version) === 2 ? 2 : 1;
+        let plaintext: string;
+        let dekBase64: string | null = existing?.dekBase64 ?? null;
+
+        if (keyVersion === 2) {
+          if (!dekBase64) {
+            if (!row.envelope) {
+              return existing ?? null;
+            }
+            dekBase64 = await PrivateVault.decryptSignalEnvelope(
+              row.envelope.sender_device_id,
+              row.envelope.ciphertext_type,
+              row.envelope.wrapped_key_ciphertext,
+              buildDiaryAad(vaultId, row.id),
+            );
+          }
+          plaintext = await PrivateVault.decryptTextWithKey(
+            row.ciphertext,
+            dekBase64,
+            buildDiaryAad(vaultId, row.id),
+          );
+        } else {
+          plaintext = await PrivateVault.decryptText(
+            row.ciphertext,
+            buildDiaryAad(vaultId, row.id),
+          );
+        }
+
         const parsed = JSON.parse(plaintext) as Partial<DiaryPlaintextPayload>;
+        const visibility: DiaryVisibility =
+          row.visibility === 'private' || parsed.visibility === 'private' ? 'private' : 'shared';
         return {
           id: row.id,
           authorDeviceId: row.author_device_id,
@@ -160,6 +507,23 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           title: typeof parsed.title === 'string' ? parsed.title : '',
           body: typeof parsed.body === 'string' ? parsed.body : '',
           mood: (parsed.mood as DiaryMoodId | null) ?? null,
+          visibility,
+          tags: Array.isArray(parsed.tags) ? parsed.tags : existing?.tags,
+          templateId: parsed.templateId ?? existing?.templateId ?? null,
+          coverId: parsed.coverId ?? existing?.coverId ?? null,
+          versions: Array.isArray(parsed.versions) ? parsed.versions : existing?.versions,
+          voiceNotes: Array.isArray(parsed.voiceNotes) ? parsed.voiceNotes : existing?.voiceNotes,
+          mediaAttachments: Array.isArray(parsed.mediaAttachments)
+            ? parsed.mediaAttachments
+            : existing?.mediaAttachments,
+          partnerAddition: parsed.partnerAddition ?? existing?.partnerAddition ?? null,
+          comments: Array.isArray(parsed.comments) ? parsed.comments : existing?.comments,
+          locationTag: parsed.locationTag ?? existing?.locationTag ?? null,
+          keyVersion,
+          dekBase64,
+          isBookmarked: existing?.isBookmarked ?? false,
+          lastOpenedAt: existing?.lastOpenedAt ?? null,
+          readingProgress: existing?.readingProgress ?? 0,
           version: Number(row.version),
           deletedAt: row.deleted_at,
           createdAt: row.created_at,
@@ -180,11 +544,95 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       row: RemoteChatMessageRow,
       myDeviceId: string | null,
     ): Promise<LocalChatMessage | null> => {
+      const existing = snapshotRef.current.chatMessages.find((m) => m.id === row.id);
+      const remoteEdited = row.edited_at ?? null;
+
+      if (row.deleted_at) {
+        return {
+          id: row.id,
+          seq: Number(row.seq),
+          senderDeviceId: row.sender_device_id,
+          senderRole: row.sender_role,
+          clientCreatedAt: row.client_created_at,
+          protocolVersion: Number(row.protocol_version) === 2 ? 2 : 1,
+          messageKind: row.message_kind ?? 'text',
+          text: '',
+          replyToId: null,
+          replyToExcerpt: null,
+          attachment: null,
+          pinnedAt: null,
+          editedAt: remoteEdited,
+          deliveredTo: row.delivered_to ?? {},
+          readBy: row.read_by ?? {},
+          deletedAt: row.deleted_at,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          localStatus: 'read',
+        };
+      }
+
+      // Preserve already-decrypted Double Ratchet message when only metadata (read_by/pinned_at) changed
+      if (
+        existing &&
+        !existing.decryptionError &&
+        (existing.editedAt ?? null) === remoteEdited &&
+        (existing.text || existing.attachment || existing.systemEvent)
+      ) {
+        return {
+          ...existing,
+          seq: Number(row.seq),
+          pinnedAt: row.pinned_at ?? null,
+          editedAt: remoteEdited,
+          deliveredTo: row.delivered_to ?? existing.deliveredTo,
+          readBy: row.read_by ?? existing.readBy,
+          deletedAt: row.deleted_at,
+          updatedAt: row.updated_at,
+        };
+      }
+
       try {
-        const plaintext = await PrivateVault.decryptText(
-          row.ciphertext,
-          buildChatAad(vaultId, row.id),
-        );
+        const protocolVersion = Number(row.protocol_version) === 2 ? 2 : 1;
+        let plaintext: string;
+
+        if (protocolVersion === 2) {
+          if (!row.envelope) {
+            return {
+              id: row.id,
+              seq: Number(row.seq),
+              senderDeviceId: row.sender_device_id,
+              senderRole: row.sender_role,
+              clientCreatedAt: row.client_created_at,
+              protocolVersion: 2,
+              messageKind: row.message_kind ?? 'text',
+              text: '',
+              replyToId: null,
+              replyToExcerpt: null,
+              pinnedAt: row.pinned_at ?? null,
+              editedAt: remoteEdited,
+              decryptionError:
+                'Encrypted before this device linked its Signal keys. History stays only on prior devices.',
+              deliveredTo: row.delivered_to ?? {},
+              readBy: row.read_by ?? {},
+              deletedAt: row.deleted_at,
+              createdAt: row.created_at,
+              updatedAt: row.updated_at,
+              localStatus: 'read',
+            };
+          }
+          const plainB64 = await PrivateVault.decryptSignalEnvelope(
+            row.envelope.sender_device_id,
+            row.envelope.ciphertext_type,
+            row.envelope.ciphertext,
+            buildChatAad(vaultId, row.id),
+          );
+          plaintext = base64ToUtf8(plainB64);
+        } else {
+          plaintext = await PrivateVault.decryptText(
+            row.ciphertext,
+            buildChatAad(vaultId, row.id),
+          );
+        }
+
         const parsed = JSON.parse(plaintext) as Partial<ChatPlaintextPayload>;
         const msg: LocalChatMessage = {
           id: row.id,
@@ -192,9 +640,21 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           senderDeviceId: row.sender_device_id,
           senderRole: row.sender_role,
           clientCreatedAt: row.client_created_at,
+          protocolVersion,
+          messageKind: row.message_kind ?? 'text',
           text: typeof parsed.text === 'string' ? parsed.text : '',
           replyToId: typeof parsed.replyToId === 'string' ? parsed.replyToId : null,
           replyToExcerpt: typeof parsed.replyToExcerpt === 'string' ? parsed.replyToExcerpt : null,
+          attachment: parsed.attachment ?? existing?.attachment ?? null,
+          systemEvent: (parsed.systemEvent as ChatSystemEventPayload | null) ?? null,
+          pinnedAt: row.pinned_at ?? null,
+          editedAt: remoteEdited,
+          forwardedFrom: parsed.forwardedFrom ?? null,
+          poll: parsed.poll ?? null,
+          contactCard: parsed.contactCard ?? null,
+          postcard: parsed.postcard ?? null,
+          capsuleUnlockAt: parsed.capsuleUnlockAt ?? null,
+          decryptionError: null,
           deliveredTo: row.delivered_to ?? {},
           readBy: row.read_by ?? {},
           deletedAt: row.deleted_at,
@@ -212,15 +672,35 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             : 'read';
         return msg;
       } catch (err) {
-        console.warn('Failed to decrypt private message:', err);
-        return null;
+        const msgText = err instanceof Error ? err.message : '';
+        const isIdentityChanged = msgText.includes('SIGNAL_IDENTITY_CHANGED');
+        return {
+          id: row.id,
+          seq: Number(row.seq),
+          senderDeviceId: row.sender_device_id,
+          senderRole: row.sender_role,
+          clientCreatedAt: row.client_created_at,
+          protocolVersion: Number(row.protocol_version) === 2 ? 2 : 1,
+          messageKind: row.message_kind ?? 'text',
+          text: '',
+          replyToId: null,
+          replyToExcerpt: null,
+          pinnedAt: row.pinned_at ?? null,
+          editedAt: row.edited_at ?? null,
+          decryptionError: isIdentityChanged
+            ? 'Partner safety number changed. Open Security to verify identity before reading.'
+            : 'Encrypted message could not be decrypted with current session keys.',
+          deliveredTo: row.delivered_to ?? {},
+          readBy: row.read_by ?? {},
+          deletedAt: row.deleted_at,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          localStatus: 'read',
+        };
       }
     },
     [],
   );
-
-  const isRevokedError = (err: unknown): boolean =>
-    err instanceof Error && err.message.toLowerCase().includes('device_revoked');
 
   const acknowledgeVisibleMessages = useCallback(
     async (vaultId: string, deviceId: string, messages: LocalChatMessage[]) => {
@@ -240,7 +720,12 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       if (deliveredIds.length === 0 && readIds.length === 0) return;
 
       try {
-        await acknowledgeChatMessages(vaultId, deviceId, deliveredIds.slice(0, 100), readIds.slice(0, 100));
+        await acknowledgeChatMessages(
+          vaultId,
+          deviceId,
+          deliveredIds.slice(0, 100),
+          readIds.slice(0, 100),
+        );
         const nowIso = new Date().toISOString();
         const deliveredSet = new Set(deliveredIds);
         const readSet = new Set(readIds);
@@ -260,7 +745,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           }),
         }));
       } catch {
-        // Non-fatal; will retry on next sync
+        // Retry on next sync
       }
     },
     [updateSnapshot],
@@ -284,35 +769,147 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       }
 
       try {
-        // 1. Sync pair profiles
-        const { devices, profiles } = await fetchPairProfiles(id.vaultId, id.deviceId);
+        // 0. Ensure local Signal identity & prekey bundle is generated
+        const sigReg = await PrivateVault.ensureSignalIdentity(25, false);
+        setSignalReady(true);
+
+        // 1. Sync pair profiles, permanent display names, Signal keys, and active devices (max 5)
+        const fetchedProfileBundle = await fetchPairProfiles(id.vaultId, id.deviceId);
+        let { devices, profiles, signalDevices, pairIdentity: remotePairIdentity } = fetchedProfileBundle;
+        activeDevicesRef.current = devices;
+        let sigMap = new Map(signalDevices.map((s) => [s.device_id, s]));
+
+        // Register / replenish own Signal prekey bundle if needed
+        const ownRemoteSig = sigMap.get(id.deviceId);
+        if (
+          !ownRemoteSig ||
+          ownRemoteSig.identity_key !== sigReg.identityKey ||
+          ownRemoteSig.registration_id !== sigReg.registrationId ||
+          sigReg.oneTimePreKeys.length > 0
+        ) {
+          await registerSignalDeviceKeys(id.vaultId, id.deviceId, {
+            registrationId: sigReg.registrationId,
+            identityKey: sigReg.identityKey,
+            identityFingerprint: sigReg.identityFingerprint,
+            signedPreKeyId: sigReg.signedPreKeyId,
+            signedPreKeyPublic: sigReg.signedPreKeyPublic,
+            signedPreKeySignature: sigReg.signedPreKeySignature,
+            kyberPreKeyId: sigReg.kyberPreKeyId,
+            kyberPreKeyPublic: sigReg.kyberPreKeyPublic,
+            kyberPreKeySignature: sigReg.kyberPreKeySignature,
+            oneTimePreKeys: sigReg.oneTimePreKeys,
+          });
+          const refreshed = await fetchPairProfiles(id.vaultId, id.deviceId);
+          devices = refreshed.devices;
+          profiles = refreshed.profiles;
+          remotePairIdentity = refreshed.pairIdentity;
+          activeDevicesRef.current = devices;
+          sigMap = new Map(refreshed.signalDevices.map((s) => [s.device_id, s]));
+        }
+        signalDevicesRef.current = sigMap;
+
+        // Purge Signal Double Ratchet sessions and identities for any device no longer active/authorized
+        const activeIdSet = new Set(devices.map((d) => d.device_id.toLowerCase()));
+        const staleSessionIds = (sigReg.sessionDeviceIds ?? []).filter(
+          (sid) => sid.toLowerCase() !== id.deviceId.toLowerCase() && !activeIdSet.has(sid.toLowerCase()),
+        );
+        for (const staleId of staleSessionIds) {
+          await PrivateVault.deleteSignalDeviceSession(staleId).catch(() => undefined);
+        }
+
+        const canonicalPrimaryName = remotePairIdentity?.primaryPermanentName || PRIMARY_PERMANENT_DISPLAY_NAME;
+        const canonicalPairedName = remotePairIdentity?.pairedPermanentName || null;
+        setPairIdentity({
+          primaryPermanentName: canonicalPrimaryName,
+          pairedPermanentName: canonicalPairedName,
+        });
+
         const profileMap = new Map(profiles.map((p) => [p.device_id, p]));
+        const myRemoteProfile = profileMap.get(id.deviceId);
+
+        if (id.role === 'primary') {
+          if (
+            snapshotRef.current.myDisplayName !== canonicalPrimaryName ||
+            !snapshotRef.current.myPermanentNameLocked
+          ) {
+            updateSnapshot((prev) => ({
+              ...prev,
+              myDisplayName: canonicalPrimaryName,
+              myPermanentNameLocked: true,
+            }));
+          }
+          if (!myRemoteProfile?.permanent_name) {
+            const ct = await PrivateVault.encryptText(
+              JSON.stringify({ displayName: canonicalPrimaryName }),
+              buildProfileAad(id.vaultId, id.deviceId),
+            );
+            await updatePairProfile(id.vaultId, id.deviceId, ct, canonicalPrimaryName).catch(() => undefined);
+          }
+        } else if (id.role === 'paired' && canonicalPairedName) {
+          if (
+            snapshotRef.current.myDisplayName !== canonicalPairedName ||
+            !snapshotRef.current.myPermanentNameLocked
+          ) {
+            updateSnapshot((prev) => ({
+              ...prev,
+              myDisplayName: canonicalPairedName,
+              myPermanentNameLocked: true,
+            }));
+          }
+          if (!myRemoteProfile?.permanent_name) {
+            const ct = await PrivateVault.encryptText(
+              JSON.stringify({ displayName: canonicalPairedName }),
+              buildProfileAad(id.vaultId, id.deviceId),
+            );
+            await updatePairProfile(id.vaultId, id.deviceId, ct, canonicalPairedName).catch(() => undefined);
+          }
+        }
+
         const nextAuthors: Record<string, PairAuthorInfo> = {};
-        for (const dev of devices) {
+        for (const dev of activeDevicesRef.current) {
           const p = profileMap.get(dev.device_id);
           let displayName: string | null = null;
-          if (p) {
-            try {
-              const raw = await PrivateVault.decryptText(
-                p.display_name_ciphertext,
-                buildProfileAad(id.vaultId, dev.device_id),
-              );
-              const parsed = JSON.parse(raw) as { displayName?: string };
-              displayName = typeof parsed.displayName === 'string' ? parsed.displayName : null;
-            } catch {
-              displayName = null;
+          if (dev.role === 'primary') {
+            displayName = canonicalPrimaryName;
+          } else {
+            displayName = p?.permanent_name?.trim() || canonicalPairedName || null;
+            if (!displayName && p) {
+              try {
+                const raw = await PrivateVault.decryptText(
+                  p.display_name_ciphertext,
+                  buildProfileAad(id.vaultId, dev.device_id),
+                );
+                const parsed = JSON.parse(raw) as { displayName?: string };
+                const candidate = typeof parsed.displayName === 'string' ? parsed.displayName.trim() : null;
+                displayName = candidate && candidate.toLowerCase() !== 'anup' ? candidate : null;
+              } catch {
+                displayName = null;
+              }
             }
+          }
+          const sigDev = sigMap.get(dev.device_id);
+          let identityChanged = false;
+          if (sigDev && dev.device_id !== id.deviceId) {
+            const status = await PrivateVault.checkSignalRemoteIdentity(
+              dev.device_id,
+              sigDev.identity_key,
+            ).catch(() => 'new');
+            identityChanged = status === 'changed';
           }
           nextAuthors[dev.device_id] = {
             deviceId: dev.device_id,
             role: dev.role,
             fingerprint: dev.fingerprint,
             displayName,
+            signalIdentityKey: sigDev?.identity_key ?? null,
+            signalFingerprint: sigDev?.identity_fingerprint ?? null,
+            signalLastSeenAt: sigDev?.last_seen_at ?? null,
+            identityChanged,
           };
         }
         setAuthorsByDeviceId(nextAuthors);
 
-        // 2. Flush pending Diary outbox idempotently
+        // 2. Flush pending Diary outbox with per-device Signal-wrapped DEK (keyVersion = 2)
         let currentSnap = snapshotRef.current;
         for (const outboxId of [...currentSnap.diaryOutboxIds]) {
           const entry = currentSnap.diaryEntries.find((item) => item.id === outboxId);
@@ -364,23 +961,104 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                 }));
               }
             } else {
+              const entryVisibility: DiaryVisibility = entry.visibility === 'shared' ? 'shared' : 'private';
+              let uploadedVoiceNotes = entry.voiceNotes;
+              if (uploadedVoiceNotes && uploadedVoiceNotes.length > 0) {
+                uploadedVoiceNotes = await Promise.all(
+                  uploadedVoiceNotes.map(async (vn) => {
+                    if (vn.encryptedAttachment || !vn.localUri) return vn;
+                    const meta = await encryptAndUploadSingleDiaryAttachment(
+                      id.vaultId,
+                      id.deviceId,
+                      vn.localUri,
+                      `diary-voice-${vn.id}.m4a`,
+                      'audio/m4a',
+                      false,
+                    );
+                    return { ...vn, encryptedAttachment: meta };
+                  }),
+                );
+              }
+              let uploadedMedia = entry.mediaAttachments;
+              if (uploadedMedia && uploadedMedia.length > 0) {
+                uploadedMedia = await Promise.all(
+                  uploadedMedia.map(async (ma) => {
+                    if (ma.encryptedAttachment || !ma.localUri) return ma;
+                    const mime =
+                      ma.kind === 'handwriting'
+                        ? 'application/json'
+                        : ma.kind === 'video'
+                          ? 'video/mp4'
+                          : 'image/jpeg';
+                    const ext = ma.kind === 'handwriting' ? 'json' : ma.kind === 'video' ? 'mp4' : 'jpg';
+                    const meta = await encryptAndUploadSingleDiaryAttachment(
+                      id.vaultId,
+                      id.deviceId,
+                      ma.localUri,
+                      `diary-${ma.kind}-${ma.id}.${ext}`,
+                      mime,
+                      ma.kind === 'photo',
+                    );
+                    return { ...ma, encryptedAttachment: meta };
+                  }),
+                );
+              }
+
+              const stripLocal = <T extends { localUri?: string | null; encryptedAttachment?: ChatAttachmentMeta | null }>(
+                list: T[] | undefined,
+              ): T[] | undefined =>
+                list?.map(({ localUri: _drop, encryptedAttachment, ...rest }) => ({
+                  ...rest,
+                  encryptedAttachment: encryptedAttachment
+                    ? { ...encryptedAttachment, localUri: undefined }
+                    : encryptedAttachment,
+                }) as T);
+
               const payload: DiaryPlaintextPayload = {
                 title: entry.title,
                 body: entry.body,
                 mood: entry.mood,
                 entryDate: entry.entryDate,
+                visibility: entryVisibility,
+                tags: entry.tags,
+                templateId: entry.templateId ?? null,
+                coverId: entry.coverId ?? null,
+                versions: entry.versions,
+                voiceNotes: stripLocal(uploadedVoiceNotes),
+                mediaAttachments: stripLocal(uploadedMedia),
+                partnerAddition: entry.partnerAddition ?? null,
+                comments: entry.comments,
+                locationTag: entry.locationTag ?? null,
               };
-              const ciphertext = await PrivateVault.encryptText(
+              const dekBase64 = entry.dekBase64 || (await PrivateVault.generateRandomKeyBase64());
+              const ciphertext = await PrivateVault.encryptTextWithKey(
                 JSON.stringify(payload),
+                dekBase64,
                 buildDiaryAad(id.vaultId, entry.id),
               );
+              const rawEnvelopes = await buildSignalEnvelopes(
+                id.vaultId,
+                id.deviceId,
+                dekBase64,
+                buildDiaryAad(id.vaultId, entry.id),
+                entryVisibility === 'private' ? (id.role === 'paired' ? 'paired' : 'primary') : undefined,
+              );
+              const envelopes = rawEnvelopes.map((env) => ({
+                recipientDeviceId: env.recipientDeviceId,
+                ciphertextType: env.ciphertextType,
+                wrappedKeyCiphertext: env.ciphertext,
+              }));
               const res = await remoteUpsertDiaryEntry(id.vaultId, id.deviceId, {
                 entryId: entry.id,
                 entryDate: entry.entryDate,
                 ciphertext,
                 expectedVersion: entry.version,
+                keyVersion: 2,
+                visibility: entryVisibility,
+                envelopes,
               });
               if (!res.conflict) {
+                const coveredIds = activeDevicesRef.current.map((d) => d.device_id);
                 updateSnapshot((prev) => ({
                   ...prev,
                   diaryOutboxIds: prev.diaryOutboxIds.filter((x) => x !== outboxId),
@@ -388,6 +1066,11 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                     item.id === outboxId
                       ? {
                           ...item,
+                          voiceNotes: uploadedVoiceNotes,
+                          mediaAttachments: uploadedMedia,
+                          keyVersion: 2,
+                          dekBase64,
+                          sharedDeviceIds: coveredIds,
                           version: Number(res.entry.version),
                           updatedAt: res.entry.updated_at,
                           syncStatus: 'synced',
@@ -430,7 +1113,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           currentSnap = snapshotRef.current;
         }
 
-        // 3. Flush pending Chat outbox idempotently
+        // 3. Flush pending Chat outbox idempotently using Signal Protocol v2
         for (const chatId of [...snapshotRef.current.chatOutboxIds]) {
           const msg = snapshotRef.current.chatMessages.find((item) => item.id === chatId);
           if (!msg) {
@@ -441,27 +1124,59 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             continue;
           }
           try {
+            const pendingAtt = pendingAttachmentCipherRef.current.get(chatId);
+            if (pendingAtt) {
+              await uploadEncryptedChatAttachment(id.vaultId, id.deviceId, pendingAtt);
+              pendingAttachmentCipherRef.current.delete(chatId);
+            }
+
+            const serializedAttachment = msg.attachment
+              ? {
+                  ...msg.attachment,
+                  localUri: undefined,
+                }
+              : null;
+
             const chatPayload: ChatPlaintextPayload = {
               text: msg.text,
               replyToId: msg.replyToId,
               replyToExcerpt: msg.replyToExcerpt,
+              attachment: serializedAttachment,
+              systemEvent: msg.systemEvent ?? null,
+              forwardedFrom: msg.forwardedFrom ?? null,
+              poll: msg.poll ?? null,
+              contactCard: msg.contactCard ?? null,
+              postcard: msg.postcard ?? null,
+              capsuleUnlockAt: msg.capsuleUnlockAt ?? null,
             };
-            const ciphertext = await PrivateVault.encryptText(
-              JSON.stringify(chatPayload),
+            const envelopes = await buildSignalEnvelopes(
+              id.vaultId,
+              id.deviceId,
+              utf8ToBase64(JSON.stringify(chatPayload)),
               buildChatAad(id.vaultId, msg.id),
             );
             const res = await sendEncryptedChatMessage(id.vaultId, id.deviceId, {
               messageId: msg.id,
               clientCreatedAt: msg.clientCreatedAt,
-              ciphertext,
+              protocolVersion: 2,
+              messageKind: msg.messageKind ?? 'text',
+              envelopes,
             });
-            const confirmed = await decryptChatRow(id.vaultId, res.message, id.deviceId);
+            const confirmed: LocalChatMessage = {
+              ...msg,
+              seq: Number(res.message.seq),
+              protocolVersion: 2,
+              createdAt: res.message.created_at,
+              updatedAt: res.message.updated_at,
+              deliveredTo: res.message.delivered_to ?? {},
+              readBy: res.message.read_by ?? {},
+              localStatus: 'sent',
+              lastError: undefined,
+            };
             updateSnapshot((prev) => ({
               ...prev,
               chatOutboxIds: prev.chatOutboxIds.filter((x) => x !== chatId),
-              chatMessages: confirmed
-                ? mergeChatMessages(prev.chatMessages, [confirmed], id.deviceId)
-                : prev.chatMessages,
+              chatMessages: mergeChatMessages(prev.chatMessages, [confirmed], id.deviceId),
             }));
           } catch (chatErr) {
             if (isRevokedError(chatErr)) throw chatErr;
@@ -472,7 +1187,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                   ? {
                       ...item,
                       localStatus: 'failed',
-                      lastError: chatErr instanceof Error ? chatErr.message : 'Message delivery queued.',
+                      lastError:
+                        chatErr instanceof Error ? chatErr.message : 'Message encrypted delivery failed.',
                     }
                   : item,
               ),
@@ -507,6 +1223,46 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           updateSnapshot((prev) => ({ ...prev, diaryLastSyncAt: diaryResp.serverTime }));
         }
 
+        // 4b. Wrap shared Diary entry DEKs for newly linked authorized Signal devices (never wrap private entries for partner)
+        const readyDeviceIds = activeDevicesRef.current
+          .filter((d) => signalDevicesRef.current.has(d.device_id))
+          .map((d) => d.device_id);
+        if (readyDeviceIds.length > 1) {
+          for (const entry of snapshotRef.current.diaryEntries) {
+            if (entry.deletedAt || entry.keyVersion !== 2 || !entry.dekBase64) continue;
+            if (entry.visibility !== 'shared') continue;
+            const covered = new Set(entry.sharedDeviceIds ?? []);
+            const missingAny = readyDeviceIds.some((did) => !covered.has(did));
+            if (!missingAny) continue;
+            try {
+              const rawEnvelopes = await buildSignalEnvelopes(
+                id.vaultId,
+                id.deviceId,
+                entry.dekBase64,
+                buildDiaryAad(id.vaultId, entry.id),
+              );
+              await shareDiaryEntryEnvelopes(
+                id.vaultId,
+                id.deviceId,
+                entry.id,
+                rawEnvelopes.map((env) => ({
+                  recipientDeviceId: env.recipientDeviceId,
+                  ciphertextType: env.ciphertextType,
+                  wrappedKeyCiphertext: env.ciphertext,
+                })),
+              );
+              updateSnapshot((prev) => ({
+                ...prev,
+                diaryEntries: prev.diaryEntries.map((item) =>
+                  item.id === entry.id ? { ...item, sharedDeviceIds: readyDeviceIds } : item,
+                ),
+              }));
+            } catch {
+              // Skip quietly until target device registers or verifies safety number
+            }
+          }
+        }
+
         // 5. Pull remote Chat messages (incremental or initial latest 50)
         const chatCursor = snapshotRef.current.chatLastSyncAt;
         const chatResp = await fetchChatMessages(
@@ -535,6 +1291,70 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         }
 
         await acknowledgeVisibleMessages(id.vaultId, id.deviceId, latestMessages);
+
+        // 6. Refresh encrypted shared feature records and authoritative call history
+        try {
+          const [sharedRes, callRes] = await Promise.all([
+            listSharedRecords(id.vaultId, id.deviceId),
+            fetchCallHistory(id.vaultId, id.deviceId),
+          ]);
+          const parsedRecords: DecryptedSharedFeatureRecord[] = [];
+          for (const row of sharedRes.records) {
+            let decData: Record<string, unknown> | null = null;
+            if (row.ciphertext && !row.timeLocked) {
+              try {
+                const aad = `arya-shared-rec:${id.vaultId.toLowerCase()}:${row.record_type}:${row.id}`;
+                let rawJson: string;
+                if (row.ciphertext.trim().startsWith('{')) {
+                  const wrapped = JSON.parse(row.ciphertext) as {
+                    v?: number;
+                    senderDeviceId?: string;
+                    ct?: string;
+                    envelopes?: Array<{ recipientDeviceId: string; ciphertextType: number; ciphertext: string }>;
+                  };
+                  if (wrapped.v === 2 && wrapped.ct && wrapped.senderDeviceId && Array.isArray(wrapped.envelopes)) {
+                    const myEnv = wrapped.envelopes.find(
+                      (e) => e.recipientDeviceId.toLowerCase() === id.deviceId.toLowerCase(),
+                    );
+                    if (!myEnv) throw new Error('Shared record not addressed to this device.');
+                    const dekBase64 = await PrivateVault.decryptSignalEnvelope(
+                      wrapped.senderDeviceId,
+                      myEnv.ciphertextType,
+                      myEnv.ciphertext,
+                      aad,
+                    );
+                    rawJson = await PrivateVault.decryptTextWithKey(wrapped.ct, dekBase64, aad);
+                  } else {
+                    rawJson = await PrivateVault.decryptText(row.ciphertext, aad);
+                  }
+                } else {
+                  rawJson = await PrivateVault.decryptText(row.ciphertext, aad);
+                }
+                decData = JSON.parse(rawJson) as Record<string, unknown>;
+              } catch {
+                decData = null;
+              }
+            }
+            parsedRecords.push({
+              id: row.id,
+              recordType: row.record_type,
+              ownerDeviceId: row.owner_device_id,
+              ownerRole: row.owner_role,
+              unlockAt: row.unlock_at,
+              timeLocked: Boolean(row.timeLocked),
+              data: decData,
+              deletedAt: row.deleted_at,
+              createdAt: row.created_at,
+              updatedAt: row.updated_at,
+            });
+          }
+          setSharedRecords(parsedRecords);
+          setCallHistory(callRes.calls);
+          setCallStats(callRes.stats);
+        } catch {
+          // Non-fatal extension refresh; message/diary E2EE state stays intact
+        }
+
         retryAttemptsRef.current = 0;
         setConnectionState('synced');
       } catch (err) {
@@ -556,6 +1376,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     },
     [
       acknowledgeVisibleMessages,
+      buildSignalEnvelopes,
       decryptChatRow,
       decryptDiaryRow,
       handleRemoteDeviceRevoked,
@@ -575,6 +1396,10 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     if (!unlocked) {
       setIdentity(null);
       setIsLoaded(false);
+      setSignalReady(false);
+      activeDevicesRef.current = [];
+      signalDevicesRef.current = new Map();
+      pendingAttachmentCipherRef.current.clear();
       setSnapshot(createEmptyPrivateSpaceSnapshot());
       setAuthorsByDeviceId({});
       setConnectionState('local-only');
@@ -631,7 +1456,6 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     };
   }, [syncNow, unlocked]);
 
-  //Foreground resume sync
   useEffect(() => {
     if (!unlocked) return;
     const sub = AppState.addEventListener('change', (nextAppState) => {
@@ -649,6 +1473,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       body: string;
       mood: DiaryMoodId | null;
       entryDate: string;
+      visibility?: DiaryVisibility;
+      tags?: string[];
+      templateId?: string | null;
+      coverId?: string | null;
+      voiceNotes?: DiaryVoiceNoteMeta[];
+      mediaAttachments?: DiaryMediaAttachmentMeta[];
+      locationTag?: DiaryLocationTag | null;
     }): Promise<LocalDiaryEntry | null> => {
       const id = identityRef.current;
       if (!unlocked || !id) return null;
@@ -656,6 +1487,27 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       const entryId = params.id ?? Crypto.randomUUID();
       const nowIso = new Date().toISOString();
       const existing = snapshotRef.current.diaryEntries.find((e) => e.id === entryId);
+      const myAuthorLabel = resolveAuthorAttribution(
+        id.deviceId,
+        id.role === 'paired' ? 'paired' : 'primary',
+        authorsRef.current,
+        id.deviceId,
+      ).label;
+      const nextVersions = existing
+        ? [
+            {
+              version: existing.version + 1,
+              title: existing.title,
+              body: existing.body,
+              savedAt: nowIso,
+              editorName: myAuthorLabel,
+            },
+            ...(existing.versions ?? []),
+          ].slice(0, 15)
+        : [];
+      const resolvedVisibility: DiaryVisibility = existing
+        ? params.visibility ?? existing.visibility ?? 'shared'
+        : params.visibility ?? 'private';
 
       const nextEntry: LocalDiaryEntry = existing
         ? {
@@ -664,6 +1516,15 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             body: params.body,
             mood: params.mood,
             entryDate: params.entryDate,
+            visibility: resolvedVisibility,
+            tags: params.tags ?? existing.tags,
+            templateId: params.templateId ?? existing.templateId ?? null,
+            coverId: params.coverId ?? existing.coverId ?? null,
+            voiceNotes: params.voiceNotes ?? existing.voiceNotes,
+            mediaAttachments: params.mediaAttachments ?? existing.mediaAttachments,
+            locationTag: params.locationTag !== undefined ? params.locationTag : existing.locationTag ?? null,
+            versions: nextVersions,
+            keyVersion: 2,
             deletedAt: null,
             updatedAt: nowIso,
             syncStatus: 'pending',
@@ -677,6 +1538,21 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             title: params.title.trim(),
             body: params.body,
             mood: params.mood,
+            visibility: resolvedVisibility,
+            tags: params.tags ?? [],
+            templateId: params.templateId ?? null,
+            coverId: params.coverId ?? null,
+            voiceNotes: params.voiceNotes ?? [],
+            mediaAttachments: params.mediaAttachments ?? [],
+            partnerAddition: null,
+            comments: [],
+            locationTag: params.locationTag ?? null,
+            versions: [],
+            keyVersion: 2,
+            dekBase64: null,
+            isBookmarked: false,
+            lastOpenedAt: nowIso,
+            readingProgress: 0,
             version: 0,
             deletedAt: null,
             createdAt: nowIso,
@@ -700,6 +1576,112 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       return nextEntry;
     },
     [syncNow, unlocked, updateSnapshot],
+  );
+
+  const updateDiaryVisibility = useCallback(
+    async (entryId: string, visibility: DiaryVisibility) => {
+      const existing = snapshotRef.current.diaryEntries.find((e) => e.id === entryId);
+      if (!existing || !identityRef.current) return;
+      const nowIso = new Date().toISOString();
+      updateSnapshot((prev) => ({
+        ...prev,
+        diaryEntries: prev.diaryEntries.map((item) =>
+          item.id === entryId
+            ? { ...item, visibility, updatedAt: nowIso, syncStatus: 'pending' }
+            : item,
+        ),
+        diaryOutboxIds: prev.diaryOutboxIds.includes(entryId)
+          ? prev.diaryOutboxIds
+          : [...prev.diaryOutboxIds, entryId],
+      }));
+      void syncNow({ silent: true });
+    },
+    [syncNow, updateSnapshot],
+  );
+
+  const addDiaryPartnerAddition = useCallback(
+    async (entryId: string, bodyText: string) => {
+      const id = identityRef.current;
+      const existing = snapshotRef.current.diaryEntries.find((e) => e.id === entryId);
+      const trimmed = bodyText.trim();
+      if (!id || !existing || existing.visibility !== 'shared' || !trimmed) return;
+      const role: PairRole = id.role === 'paired' ? 'paired' : 'primary';
+      const authorLabel = resolveAuthorAttribution(id.deviceId, role, authorsRef.current, id.deviceId).label;
+      const nowIso = new Date().toISOString();
+      const addition: DiaryPartnerAddition = {
+        authorName: authorLabel,
+        authorRole: role,
+        body: trimmed,
+        updatedAt: nowIso,
+      };
+      updateSnapshot((prev) => ({
+        ...prev,
+        diaryEntries: prev.diaryEntries.map((item) =>
+          item.id === entryId
+            ? { ...item, partnerAddition: addition, updatedAt: nowIso, syncStatus: 'pending' }
+            : item,
+        ),
+        diaryOutboxIds: prev.diaryOutboxIds.includes(entryId)
+          ? prev.diaryOutboxIds
+          : [...prev.diaryOutboxIds, entryId],
+      }));
+      void syncNow({ silent: true });
+    },
+    [syncNow, updateSnapshot],
+  );
+
+  const addDiaryComment = useCallback(
+    async (entryId: string, commentText: string) => {
+      const id = identityRef.current;
+      const existing = snapshotRef.current.diaryEntries.find((e) => e.id === entryId);
+      const trimmed = commentText.trim();
+      if (!id || !existing || existing.visibility !== 'shared' || !trimmed) return;
+      const role: PairRole = id.role === 'paired' ? 'paired' : 'primary';
+      const authorLabel = resolveAuthorAttribution(id.deviceId, role, authorsRef.current, id.deviceId).label;
+      const nowIso = new Date().toISOString();
+      const comment: DiaryCommentItem = {
+        id: Crypto.randomUUID(),
+        authorName: authorLabel,
+        authorRole: role,
+        text: trimmed,
+        createdAt: nowIso,
+      };
+      updateSnapshot((prev) => ({
+        ...prev,
+        diaryEntries: prev.diaryEntries.map((item) =>
+          item.id === entryId
+            ? {
+                ...item,
+                comments: [...(item.comments ?? []), comment],
+                updatedAt: nowIso,
+                syncStatus: 'pending',
+              }
+            : item,
+        ),
+        diaryOutboxIds: prev.diaryOutboxIds.includes(entryId)
+          ? prev.diaryOutboxIds
+          : [...prev.diaryOutboxIds, entryId],
+      }));
+      void syncNow({ silent: true });
+    },
+    [syncNow, updateSnapshot],
+  );
+
+  const restoreDiaryVersion = useCallback(
+    async (entryId: string, versionNumber: number) => {
+      const existing = snapshotRef.current.diaryEntries.find((e) => e.id === entryId);
+      const target = existing?.versions?.find((v) => v.version === versionNumber);
+      if (!existing || !target) return;
+      await saveDiaryEntry({
+        id: existing.id,
+        title: target.title,
+        body: target.body,
+        mood: existing.mood,
+        entryDate: existing.entryDate,
+        visibility: existing.visibility,
+      });
+    },
+    [saveDiaryEntry],
   );
 
   const deleteDiaryEntry = useCallback(
@@ -761,11 +1743,61 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     [updateSnapshot],
   );
 
+  const toggleDiaryBookmark = useCallback(
+    (entryId: string) => {
+      updateSnapshot((prev) => ({
+        ...prev,
+        diaryEntries: prev.diaryEntries.map((e) =>
+          e.id === entryId ? { ...e, isBookmarked: !e.isBookmarked } : e,
+        ),
+      }));
+    },
+    [updateSnapshot],
+  );
+
+  const markDiaryOpened = useCallback(
+    (entryId: string, readingProgress?: number) => {
+      const nowIso = new Date().toISOString();
+      updateSnapshot((prev) => ({
+        ...prev,
+        diaryEntries: prev.diaryEntries.map((e) =>
+          e.id === entryId
+            ? {
+                ...e,
+                lastOpenedAt: nowIso,
+                ...(typeof readingProgress === 'number'
+                  ? { readingProgress: Math.max(e.readingProgress ?? 0, readingProgress) }
+                  : {}),
+              }
+            : e,
+        ),
+      }));
+    },
+    [updateSnapshot],
+  );
+
   const sendChatMessage = useCallback(
-    async (text: string, replyTo?: { id: string; excerpt: string } | null) => {
+    async (
+      text: string,
+      replyTo?: { id: string; excerpt: string } | null,
+      extras?: {
+        messageKind?: ChatMessageKind;
+        forwardedFrom?: { senderName: string; originalDate: string } | null;
+        poll?: ChatPollPayload | null;
+        contactCard?: ChatContactCardPayload | null;
+        postcard?: ChatPostcardPayload | null;
+        capsuleUnlockAt?: string | null;
+      },
+    ) => {
       const trimmed = text.trim();
       const id = identityRef.current;
-      if (!trimmed || !unlocked || !id) return;
+      if (
+        (!trimmed && !extras?.poll && !extras?.contactCard && !extras?.postcard) ||
+        !unlocked ||
+        !id
+      ) {
+        return;
+      }
 
       const messageId = Crypto.randomUUID();
       const nowIso = new Date().toISOString();
@@ -775,9 +1807,94 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         senderDeviceId: id.deviceId,
         senderRole: id.role === 'paired' ? 'paired' : 'primary',
         clientCreatedAt: nowIso,
+        protocolVersion: 2,
+        messageKind: extras?.messageKind ?? 'text',
         text: trimmed,
         replyToId: replyTo?.id ?? null,
         replyToExcerpt: replyTo?.excerpt ?? null,
+        forwardedFrom: extras?.forwardedFrom ?? null,
+        poll: extras?.poll ?? null,
+        contactCard: extras?.contactCard ?? null,
+        postcard: extras?.postcard ?? null,
+        capsuleUnlockAt: extras?.capsuleUnlockAt ?? null,
+        deliveredTo: {},
+        readBy: {},
+        deletedAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        localStatus: 'sending',
+      };
+
+      updateSnapshot((prev) => ({
+        ...prev,
+        chatDraft: '',
+        chatMessages: mergeChatMessages(prev.chatMessages, [localMsg], id.deviceId),
+        chatOutboxIds: [...prev.chatOutboxIds, messageId],
+      }));
+
+      channelRef.current?.sendTyping(id.deviceId, false);
+      void syncNow({ silent: true });
+    },
+    [syncNow, unlocked, updateSnapshot],
+  );
+
+  const sendAttachmentMessage = useCallback(
+    async (params: {
+      uri: string;
+      fileName: string;
+      mimeType: string;
+      isImage: boolean;
+      messageKind?: 'media' | 'file' | 'voice' | 'video' | 'sticker';
+      width?: number;
+      height?: number;
+      caption?: string;
+      replyTo?: { id: string; excerpt: string } | null;
+    }) => {
+      const id = identityRef.current;
+      if (!unlocked || !id) return;
+
+      const messageId = Crypto.randomUUID();
+      const attachmentId = Crypto.randomUUID();
+      const fileExtension = extractExtension(params.fileName, params.mimeType);
+      const encrypted = await PrivateVault.encryptAttachmentFile(
+        attachmentId,
+        params.uri,
+        params.isImage,
+      );
+
+      pendingAttachmentCipherRef.current.set(messageId, {
+        attachmentId: encrypted.attachmentId,
+        ciphertextBase64: encrypted.ciphertextBase64,
+        ciphertextSha256: encrypted.ciphertextSha256,
+      });
+
+      const attachment: ChatAttachmentMeta = {
+        attachmentId: encrypted.attachmentId,
+        fileName: params.fileName,
+        mimeType: params.mimeType,
+        fileExtension,
+        sizeBytes: encrypted.sizeBytes,
+        width: params.width,
+        height: params.height,
+        attachmentKeyBase64: encrypted.attachmentKeyBase64,
+        ciphertextSha256: encrypted.ciphertextSha256,
+        plaintextSha256: encrypted.plaintextSha256,
+        localUri: params.uri,
+      };
+
+      const nowIso = new Date().toISOString();
+      const localMsg: LocalChatMessage = {
+        id: messageId,
+        seq: null,
+        senderDeviceId: id.deviceId,
+        senderRole: id.role === 'paired' ? 'paired' : 'primary',
+        clientCreatedAt: nowIso,
+        protocolVersion: 2,
+        messageKind: params.messageKind ?? (params.isImage ? 'media' : 'file'),
+        text: params.caption?.trim() ?? '',
+        replyToId: params.replyTo?.id ?? null,
+        replyToExcerpt: params.replyTo?.excerpt ?? null,
+        attachment,
         deliveredTo: {},
         readBy: {},
         deletedAt: null,
@@ -792,7 +1909,174 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         chatOutboxIds: [...prev.chatOutboxIds, messageId],
       }));
 
-      channelRef.current?.sendTyping(id.deviceId, false);
+      void syncNow({ silent: true });
+    },
+    [syncNow, unlocked, updateSnapshot],
+  );
+
+  const downloadAttachmentMedia = useCallback(
+    async (messageId: string): Promise<string | null> => {
+      const id = identityRef.current;
+      const msg = snapshotRef.current.chatMessages.find((m) => m.id === messageId);
+      const att = msg?.attachment;
+      if (!id || !att) return null;
+      if (att.localUri) return att.localUri;
+
+      const localUri = await decryptAndCacheVaultAttachment(id.vaultId, id.deviceId, att);
+      updateSnapshot((prev) => ({
+        ...prev,
+        chatMessages: prev.chatMessages.map((m) =>
+          m.id === messageId && m.attachment
+            ? { ...m, attachment: { ...m.attachment, localUri } }
+            : m,
+        ),
+      }));
+      return localUri;
+    },
+    [updateSnapshot],
+  );
+
+  const downloadDiaryMediaAttachment = useCallback(
+    async (entryId: string, kind: 'media' | 'voice', itemId: string): Promise<string | null> => {
+      const id = identityRef.current;
+      const entry = snapshotRef.current.diaryEntries.find((e) => e.id === entryId);
+      if (!id || !entry) return null;
+      const list = kind === 'voice' ? entry.voiceNotes ?? [] : entry.mediaAttachments ?? [];
+      const target = list.find((x) => x.id === itemId);
+      if (!target) return null;
+      if (target.localUri) return target.localUri;
+      const att = target.encryptedAttachment;
+      if (!att) return null;
+      const localUri = await decryptAndCacheVaultAttachment(id.vaultId, id.deviceId, att);
+      updateSnapshot((prev) => ({
+        ...prev,
+        diaryEntries: prev.diaryEntries.map((e) => {
+          if (e.id !== entryId) return e;
+          if (kind === 'voice') {
+            return {
+              ...e,
+              voiceNotes: (e.voiceNotes ?? []).map((v) => (v.id === itemId ? { ...v, localUri } : v)),
+            };
+          }
+          return {
+            ...e,
+            mediaAttachments: (e.mediaAttachments ?? []).map((m) => (m.id === itemId ? { ...m, localUri } : m)),
+          };
+        }),
+      }));
+      return localUri;
+    },
+    [updateSnapshot],
+  );
+
+  const editChatMessage = useCallback(
+    async (messageId: string, newText: string) => {
+      const cleaned = newText.trim();
+      const id = identityRef.current;
+      const existing = snapshotRef.current.chatMessages.find((m) => m.id === messageId);
+      if (!id || !existing || !cleaned || existing.senderDeviceId !== id.deviceId) return;
+
+      const payload: ChatPlaintextPayload = {
+        text: cleaned,
+        replyToId: existing.replyToId,
+        replyToExcerpt: existing.replyToExcerpt,
+        attachment: existing.attachment ? { ...existing.attachment, localUri: undefined } : null,
+      };
+      const envelopes = await buildSignalEnvelopes(
+        id.vaultId,
+        id.deviceId,
+        utf8ToBase64(JSON.stringify(payload)),
+        buildChatAad(id.vaultId, messageId),
+      );
+      const res = await editEncryptedChatMessage(id.vaultId, id.deviceId, {
+        messageId,
+        envelopes,
+      });
+      updateSnapshot((prev) => ({
+        ...prev,
+        chatMessages: prev.chatMessages.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                text: cleaned,
+                editedAt: res.message.edited_at ?? new Date().toISOString(),
+                updatedAt: res.message.updated_at,
+              }
+            : m,
+        ),
+      }));
+    },
+    [buildSignalEnvelopes, updateSnapshot],
+  );
+
+  const pinChatMessage = useCallback(
+    async (messageId: string, pinned: boolean) => {
+      const id = identityRef.current;
+      if (!id) return;
+      const optimisticPinnedAt = pinned ? new Date().toISOString() : null;
+      updateSnapshot((prev) => ({
+        ...prev,
+        chatMessages: prev.chatMessages.map((m) =>
+          m.id === messageId ? { ...m, pinnedAt: optimisticPinnedAt } : m,
+        ),
+      }));
+      if (!isVaultSyncConfigured()) return;
+      try {
+        const res = await pinEncryptedChatMessage(id.vaultId, id.deviceId, messageId, pinned);
+        updateSnapshot((prev) => ({
+          ...prev,
+          chatMessages: prev.chatMessages.map((m) =>
+            m.id === messageId ? { ...m, pinnedAt: res.pinnedAt } : m,
+          ),
+        }));
+      } catch {
+        // Retry via sync
+      }
+    },
+    [updateSnapshot],
+  );
+
+  const sendReaction = useCallback(
+    async (targetMessageId: string, emoji: string) => {
+      const id = identityRef.current;
+      if (!unlocked || !id) return;
+      const target = snapshotRef.current.chatMessages.find((m) => m.id === targetMessageId);
+      if (!target || target.deletedAt) return;
+      const currentSenders = target.reactions?.[emoji] ?? [];
+      const action: 'add' | 'remove' = currentSenders.includes(id.deviceId) ? 'remove' : 'add';
+
+      const eventId = Crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      const sysMsg: LocalChatMessage = {
+        id: eventId,
+        seq: null,
+        senderDeviceId: id.deviceId,
+        senderRole: id.role === 'paired' ? 'paired' : 'primary',
+        clientCreatedAt: nowIso,
+        protocolVersion: 2,
+        messageKind: 'system',
+        text: '',
+        replyToId: null,
+        replyToExcerpt: null,
+        systemEvent: {
+          systemType: 'reaction',
+          targetMessageId,
+          emoji,
+          action,
+        },
+        deliveredTo: {},
+        readBy: {},
+        deletedAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        localStatus: 'sending',
+      };
+
+      updateSnapshot((prev) => ({
+        ...prev,
+        chatMessages: mergeChatMessages(prev.chatMessages, [sysMsg], id.deviceId),
+        chatOutboxIds: [...prev.chatOutboxIds, eventId],
+      }));
       void syncNow({ silent: true });
     },
     [syncNow, unlocked, updateSnapshot],
@@ -822,6 +2106,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       if (!msg) return;
 
       if (msg.seq === null) {
+        pendingAttachmentCipherRef.current.delete(messageId);
         updateSnapshot((prev) => ({
           ...prev,
           chatMessages: prev.chatMessages.filter((m) => m.id !== messageId),
@@ -897,24 +2182,266 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     channelRef.current.sendTyping(id.deviceId, typing);
   }, []);
 
+  const setChatDraft = useCallback(
+    (draft: string) => {
+      updateSnapshot((prev) => ({ ...prev, chatDraft: draft }));
+    },
+    [updateSnapshot],
+  );
+
+  const setChatDraftAttachments = useCallback(
+    (items: DraftAttachmentItem[]) => {
+      updateSnapshot((prev) => ({ ...prev, chatDraftAttachments: items }));
+    },
+    [updateSnapshot],
+  );
+
+  const setConversationPrefs = useCallback(
+    (prefs: { muted?: boolean; pinned?: boolean; archived?: boolean }) => {
+      updateSnapshot((prev) => ({
+        ...prev,
+        ...(prefs.muted !== undefined ? { conversationMuted: prefs.muted } : {}),
+        ...(prefs.pinned !== undefined ? { conversationPinned: prefs.pinned } : {}),
+        ...(prefs.archived !== undefined ? { conversationArchived: prefs.archived } : {}),
+      }));
+    },
+    [updateSnapshot],
+  );
+
+  const setNotificationPrivacyMode = useCallback(
+    (mode: NotificationPrivacyMode) => {
+      updateSnapshot((prev) => ({ ...prev, notificationPrivacyMode: mode }));
+    },
+    [updateSnapshot],
+  );
+
+  const toggleSavedMessage = useCallback(
+    (messageId: string) => {
+      updateSnapshot((prev) => {
+        const current = prev.savedMessageIds ?? [];
+        const nextSaved = current.includes(messageId)
+          ? current.filter((x) => x !== messageId)
+          : [messageId, ...current];
+        return { ...prev, savedMessageIds: nextSaved };
+      });
+    },
+    [updateSnapshot],
+  );
+
+  const deleteChatMessageForSelf = useCallback(
+    (messageId: string) => {
+      pendingAttachmentCipherRef.current.delete(messageId);
+      updateSnapshot((prev) => ({
+        ...prev,
+        chatMessages: prev.chatMessages.filter((m) => m.id !== messageId),
+        chatOutboxIds: prev.chatOutboxIds.filter((x) => x !== messageId),
+        savedMessageIds: (prev.savedMessageIds ?? []).filter((x) => x !== messageId),
+      }));
+    },
+    [updateSnapshot],
+  );
+
   const setMyDisplayName = useCallback(
-    async (name: string) => {
-      const cleaned = name.trim().slice(0, 32);
+    async (name: string): Promise<{ ok: boolean; error?: string }> => {
       const id = identityRef.current;
-      updateSnapshot((prev) => ({ ...prev, myDisplayName: cleaned || null }));
-      if (!id || !cleaned || !isVaultSyncConfigured()) return;
+      if (!id || (id.role !== 'primary' && id.role !== 'paired')) {
+        return { ok: false, error: 'Device identity is not ready yet.' };
+      }
+      if (snapshotRef.current.myPermanentNameLocked) {
+        return {
+          ok: false,
+          error: `Display name "${snapshotRef.current.myDisplayName ?? ''}" is permanent and cannot be edited.`,
+        };
+      }
+      const validation = validatePermanentDisplayName(id.role, name);
+      if (!validation.valid) {
+        return { ok: false, error: validation.error };
+      }
+      if (!isVaultSyncConfigured()) {
+        updateSnapshot((prev) => ({
+          ...prev,
+          myDisplayName: validation.normalized,
+          myPermanentNameLocked: true,
+        }));
+        return { ok: true };
+      }
       try {
         const ciphertext = await PrivateVault.encryptText(
-          JSON.stringify({ displayName: cleaned }),
+          JSON.stringify({ displayName: validation.normalized }),
           buildProfileAad(id.vaultId, id.deviceId),
         );
-        await updatePairProfile(id.vaultId, id.deviceId, ciphertext);
+        const res = await updatePairProfile(
+          id.vaultId,
+          id.deviceId,
+          ciphertext,
+          validation.normalized,
+        );
+        const canonical = res.permanentName || validation.normalized;
+        updateSnapshot((prev) => ({
+          ...prev,
+          myDisplayName: canonical,
+          myPermanentNameLocked: true,
+        }));
         await syncNow({ silent: true });
-      } catch {
-        // Retry on next profile sync
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Display name could not be saved.';
+        return { ok: false, error: msg };
       }
     },
     [syncNow, updateSnapshot],
+  );
+
+  const setChatWallpaper = useCallback(
+    (wallpaperId: string, customUri?: string | null) => {
+      updateSnapshot((prev) => ({
+        ...prev,
+        chatWallpaperId: wallpaperId,
+        customWallpaperUri: customUri !== undefined ? customUri : prev.customWallpaperUri ?? null,
+      }));
+    },
+    [updateSnapshot],
+  );
+
+  const setNotificationSound = useCallback(
+    (soundId: string) => {
+      updateSnapshot((prev) => ({ ...prev, notificationSoundId: soundId }));
+    },
+    [updateSnapshot],
+  );
+
+  const setSendConfirmationEnabled = useCallback(
+    (enabled: boolean) => {
+      updateSnapshot((prev) => ({ ...prev, sendConfirmationEnabled: enabled }));
+    },
+    [updateSnapshot],
+  );
+
+  const setPresenceVisible = useCallback(
+    (visible: boolean) => {
+      updateSnapshot((prev) => ({ ...prev, presenceVisible: visible }));
+    },
+    [updateSnapshot],
+  );
+
+  const setReadReceiptsEnabled = useCallback(
+    (enabled: boolean) => {
+      updateSnapshot((prev) => ({ ...prev, readReceiptsEnabled: enabled }));
+    },
+    [updateSnapshot],
+  );
+
+  const setQuietHours = useCallback(
+    (hours: { enabled: boolean; startHour: number; endHour: number }) => {
+      updateSnapshot((prev) => ({ ...prev, quietHours: hours }));
+    },
+    [updateSnapshot],
+  );
+
+  const setMomentsHidden = useCallback(
+    (hidden: boolean) => {
+      updateSnapshot((prev) => ({ ...prev, momentsHidden: hidden }));
+    },
+    [updateSnapshot],
+  );
+
+  const savePersonalSticker = useCallback(
+    (uri: string) => {
+      const next = { id: Crypto.randomUUID(), uri, createdAt: new Date().toISOString() };
+      updateSnapshot((prev) => ({
+        ...prev,
+        personalStickers: [next, ...(prev.personalStickers ?? [])].slice(0, 24),
+      }));
+    },
+    [updateSnapshot],
+  );
+
+  const deletePersonalSticker = useCallback(
+    (stickerId: string) => {
+      updateSnapshot((prev) => ({
+        ...prev,
+        personalStickers: (prev.personalStickers ?? []).filter((s) => s.id !== stickerId),
+      }));
+    },
+    [updateSnapshot],
+  );
+
+  const upsertSharedFeature = useCallback(
+    async (
+      recordType: SharedRecordType,
+      id: string,
+      payload: Record<string, unknown>,
+      unlockAt?: string | null,
+    ) => {
+      const devId = identityRef.current;
+      if (!devId || !isVaultSyncConfigured()) return;
+      const aad = `arya-shared-rec:${devId.vaultId.toLowerCase()}:${recordType}:${id}`;
+      const dekBase64 = await PrivateVault.generateRandomKeyBase64();
+      const ct = await PrivateVault.encryptTextWithKey(JSON.stringify(payload), dekBase64, aad);
+      const envelopes = await buildSignalEnvelopes(devId.vaultId, devId.deviceId, dekBase64, aad);
+      const ciphertext = JSON.stringify({
+        v: 2,
+        senderDeviceId: devId.deviceId,
+        ct,
+        envelopes,
+      });
+      await upsertSharedRecord(devId.vaultId, devId.deviceId, {
+        recordType,
+        id,
+        ciphertext,
+        unlockAt: unlockAt ?? null,
+      });
+      await syncNow({ silent: true });
+    },
+    [buildSignalEnvelopes, syncNow],
+  );
+
+  const deleteSharedFeature = useCallback(
+    async (recordType: SharedRecordType, id: string) => {
+      const devId = identityRef.current;
+      if (!devId || !isVaultSyncConfigured()) return;
+      await deleteSharedRecord(devId.vaultId, devId.deviceId, recordType, id);
+      await syncNow({ silent: true });
+    },
+    [syncNow],
+  );
+
+  const refreshCallHistory = useCallback(async () => {
+    const devId = identityRef.current;
+    if (!devId || !isVaultSyncConfigured()) return;
+    try {
+      const res = await fetchCallHistory(devId.vaultId, devId.deviceId);
+      setCallHistory(res.calls);
+      setCallStats(res.stats);
+    } catch {
+      // Ignore refresh failure when offline
+    }
+  }, []);
+
+  const importChatBackupMessages = useCallback(
+    async (restored: LocalChatMessage[]): Promise<number> => {
+      const valid = restored.filter(
+        (m) =>
+          m &&
+          typeof m.id === 'string' &&
+          typeof m.clientCreatedAt === 'string' &&
+          typeof m.senderDeviceId === 'string',
+      );
+      if (valid.length === 0) return 0;
+      let addedCount = 0;
+      updateSnapshot((prev) => {
+        const beforeIds = new Set(prev.chatMessages.map((m) => m.id));
+        const merged = mergeChatMessages(
+          prev.chatMessages,
+          valid,
+          identityRef.current?.deviceId ?? null,
+        );
+        addedCount = merged.filter((m) => !beforeIds.has(m.id)).length;
+        return { ...prev, chatMessages: merged };
+      });
+      return addedCount;
+    },
+    [updateSnapshot],
   );
 
   const setPrivacyHideHomePreview = useCallback(
@@ -924,14 +2451,121 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     [updateSnapshot],
   );
 
+  const getSafetyNumberForDevice = useCallback(
+    async (remoteDeviceId: string): Promise<SignalSafetyNumber | null> => {
+      const author = authorsRef.current[remoteDeviceId];
+      if (!author?.signalIdentityKey) return null;
+      return PrivateVault.getSignalSafetyNumber(remoteDeviceId, author.signalIdentityKey);
+    },
+    [],
+  );
+
+  const verifySafetyNumberQrForDevice = useCallback(
+    async (remoteDeviceId: string, scannedBase64: string): Promise<boolean> => {
+      const author = authorsRef.current[remoteDeviceId];
+      if (!author?.signalIdentityKey) return false;
+      const ok = await PrivateVault.verifySignalSafetyNumberQr(
+        remoteDeviceId,
+        author.signalIdentityKey,
+        scannedBase64,
+      );
+      if (ok) {
+        const sn = await PrivateVault.getSignalSafetyNumber(
+          remoteDeviceId,
+          author.signalIdentityKey,
+        );
+        updateSnapshot((prev) => ({
+          ...prev,
+          verifiedSafetyNumbers: {
+            ...prev.verifiedSafetyNumbers,
+            [remoteDeviceId]: sn.displayNumber,
+          },
+        }));
+      }
+      return ok;
+    },
+    [updateSnapshot],
+  );
+
+  const markSafetyNumberVerified = useCallback(
+    (remoteDeviceId: string, fingerprintDisplay: string) => {
+      updateSnapshot((prev) => ({
+        ...prev,
+        verifiedSafetyNumbers: {
+          ...prev.verifiedSafetyNumbers,
+          [remoteDeviceId]: fingerprintDisplay,
+        },
+      }));
+    },
+    [updateSnapshot],
+  );
+
+  const trustChangedDeviceIdentity = useCallback(
+    async (remoteDeviceId: string): Promise<boolean> => {
+      const author = authorsRef.current[remoteDeviceId];
+      if (!author?.signalIdentityKey) return false;
+      const accepted = await PrivateVault.trustChangedSignalIdentity(
+        remoteDeviceId,
+        author.signalIdentityKey,
+      );
+      if (accepted) {
+        updateSnapshot((prev) => {
+          const nextVerified = { ...prev.verifiedSafetyNumbers };
+          delete nextVerified[remoteDeviceId];
+          return { ...prev, verifiedSafetyNumbers: nextVerified };
+        });
+        await syncNow({ silent: false });
+      }
+      return accepted;
+    },
+    [syncNow, updateSnapshot],
+  );
+
+  const rotateSignalPreKeys = useCallback(async (): Promise<boolean> => {
+    const id = identityRef.current;
+    if (!unlocked || !id || !isVaultSyncConfigured()) return false;
+    try {
+      const sigReg = await PrivateVault.ensureSignalIdentity(25, true);
+      await registerSignalDeviceKeys(id.vaultId, id.deviceId, {
+        registrationId: sigReg.registrationId,
+        identityKey: sigReg.identityKey,
+        identityFingerprint: sigReg.identityFingerprint,
+        signedPreKeyId: sigReg.signedPreKeyId,
+        signedPreKeyPublic: sigReg.signedPreKeyPublic,
+        signedPreKeySignature: sigReg.signedPreKeySignature,
+        kyberPreKeyId: sigReg.kyberPreKeyId,
+        kyberPreKeyPublic: sigReg.kyberPreKeyPublic,
+        kyberPreKeySignature: sigReg.kyberPreKeySignature,
+        oneTimePreKeys: sigReg.oneTimePreKeys,
+      });
+      await syncNow({ silent: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }, [syncNow, unlocked]);
+
+  const wrapSignalPayloadForDevices = useCallback(
+    async (plaintextBase64: string, associatedData: string, onlyRole?: PairRole) => {
+      const id = identityRef.current;
+      if (!unlocked || !id) {
+        throw new Error('Private Vault is locked.');
+      }
+      return buildSignalEnvelopes(id.vaultId, id.deviceId, plaintextBase64, associatedData, onlyRole);
+    },
+    [buildSignalEnvelopes, unlocked],
+  );
+
   const clearLocalSpaceCache = useCallback(async () => {
     const id = identityRef.current;
     if (!id) return;
     await clearPrivateSpaceSnapshot(id.vaultId);
+    await PrivateVault.wipePrivateMessengerMedia().catch(() => undefined);
     const fresh: PrivateSpaceLocalSnapshot = {
       ...createEmptyPrivateSpaceSnapshot(),
       hideHomePreview: snapshotRef.current.hideHomePreview,
       myDisplayName: snapshotRef.current.myDisplayName,
+      notificationPrivacyMode: snapshotRef.current.notificationPrivacyMode,
     };
     snapshotRef.current = fresh;
     setSnapshot(fresh);
@@ -949,6 +2583,11 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     [snapshot.diaryEntries],
   );
 
+  const changedIdentityDevices = useMemo(
+    () => Object.values(authorsByDeviceId).filter((a) => Boolean(a.identityChanged)),
+    [authorsByDeviceId],
+  );
+
   const unreadChatCount = useMemo(
     () => computeUnreadChatCount(snapshot.chatMessages, identity?.deviceId ?? null),
     [identity?.deviceId, snapshot.chatMessages],
@@ -956,11 +2595,16 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
 
   const connectionLabel = useMemo(() => {
     if (connectionState === 'revoked') return 'Access revoked';
-    if (connectionState === 'syncing') return 'Syncing E2EE…';
-    if (connectionState === 'synced') return 'End-to-End Encrypted';
-    if (connectionState === 'offline') return 'Offline · Queued safely';
+    if (connectionState === 'syncing') return 'Syncing Signal E2EE…';
+    if (connectionState === 'synced') {
+      const hasPartnerSignal = Object.values(authorsByDeviceId).some(
+        (a) => a.deviceId !== identity?.deviceId && Boolean(a.signalIdentityKey),
+      );
+      return hasPartnerSignal ? 'Signal PQXDH E2EE Active' : 'Signal E2EE · Ready to Pair';
+    }
+    if (connectionState === 'offline') return 'Offline · Queued Safely';
     return 'Local E2EE Vault';
-  }, [connectionState]);
+  }, [authorsByDeviceId, connectionState, identity?.deviceId]);
 
   const value = useMemo<PrivateSpaceContextValue>(
     () => ({
@@ -968,60 +2612,183 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       identity,
       connectionState,
       connectionLabel,
+      signalReady,
+      changedIdentityDevices,
       diaryEntries: visibleDiaryEntries,
       diaryDraft: snapshot.diaryDraft,
       chatMessages: snapshot.chatMessages,
       hasMoreOlderChat,
       unreadChatCount,
       partnerTyping,
+      chatDraft: snapshot.chatDraft,
+      chatDraftAttachments: snapshot.chatDraftAttachments,
+      conversationMuted: snapshot.conversationMuted,
+      conversationPinned: snapshot.conversationPinned,
+      conversationArchived: snapshot.conversationArchived,
+      notificationPrivacyMode: snapshot.notificationPrivacyMode,
       authorsByDeviceId,
       myDisplayName: snapshot.myDisplayName,
+      myPermanentNameLocked: Boolean(snapshot.myPermanentNameLocked),
+      pairIdentity,
       privacyHideHomePreview: snapshot.hideHomePreview,
+      verifiedSafetyNumbers: snapshot.verifiedSafetyNumbers,
+      savedMessageIds: snapshot.savedMessageIds ?? [],
+      chatWallpaperId: snapshot.chatWallpaperId ?? 'midnight-velvet',
+      customWallpaperUri: snapshot.customWallpaperUri ?? null,
+      notificationSoundId: snapshot.notificationSoundId ?? 'chime-soft',
+      sendConfirmationEnabled: Boolean(snapshot.sendConfirmationEnabled),
+      presenceVisible: snapshot.presenceVisible ?? true,
+      readReceiptsEnabled: snapshot.readReceiptsEnabled ?? true,
+      quietHours: snapshot.quietHours ?? { enabled: false, startHour: 23, endHour: 7 },
+      momentsHidden: Boolean(snapshot.momentsHidden),
+      personalStickers: snapshot.personalStickers ?? [],
+      callHistory,
+      callStats,
+      sharedRecords,
       syncNow,
+      refreshCallHistory,
       saveDiaryEntry,
+      updateDiaryVisibility,
+      addDiaryPartnerAddition,
+      addDiaryComment,
+      restoreDiaryVersion,
       deleteDiaryEntry,
       resolveDiaryConflictKeepBoth,
       setDiaryDraft,
+      toggleDiaryBookmark,
+      markDiaryOpened,
       sendChatMessage,
+      sendAttachmentMessage,
+      downloadAttachmentMedia,
+      downloadDiaryMediaAttachment,
+      editChatMessage,
+      pinChatMessage,
+      toggleSavedMessage,
+      deleteChatMessageForSelf,
+      sendReaction,
       retryChatMessage,
       deleteChatMessage,
       loadEarlierChat,
       markMessengerActive,
       notifyTyping,
+      setChatDraft,
+      setChatDraftAttachments,
+      setConversationPrefs,
+      setNotificationPrivacyMode,
       setMyDisplayName,
       setPrivacyHideHomePreview,
+      setChatWallpaper,
+      setNotificationSound,
+      setSendConfirmationEnabled,
+      setPresenceVisible,
+      setReadReceiptsEnabled,
+      setQuietHours,
+      setMomentsHidden,
+      savePersonalSticker,
+      deletePersonalSticker,
+      upsertSharedFeature,
+      deleteSharedFeature,
+      importChatBackupMessages,
       clearLocalSpaceCache,
       getAuthorInfo,
+      getSafetyNumberForDevice,
+      verifySafetyNumberQrForDevice,
+      markSafetyNumberVerified,
+      trustChangedDeviceIdentity,
+      rotateSignalPreKeys,
+      wrapSignalPayloadForDevices,
     }),
     [
+      addDiaryComment,
+      addDiaryPartnerAddition,
       authorsByDeviceId,
+      buildSignalEnvelopes,
+      callHistory,
+      callStats,
+      changedIdentityDevices,
       clearLocalSpaceCache,
       connectionLabel,
       connectionState,
       deleteChatMessage,
+      deleteChatMessageForSelf,
       deleteDiaryEntry,
+      deletePersonalSticker,
+      deleteSharedFeature,
+      downloadAttachmentMedia,
+      downloadDiaryMediaAttachment,
+      editChatMessage,
       getAuthorInfo,
+      getSafetyNumberForDevice,
       hasMoreOlderChat,
       identity,
+      importChatBackupMessages,
       isLoaded,
       loadEarlierChat,
+      markDiaryOpened,
       markMessengerActive,
+      markSafetyNumberVerified,
       notifyTyping,
+      pairIdentity,
       partnerTyping,
+      pinChatMessage,
+      refreshCallHistory,
       resolveDiaryConflictKeepBoth,
+      restoreDiaryVersion,
       retryChatMessage,
+      rotateSignalPreKeys,
       saveDiaryEntry,
+      savePersonalSticker,
+      sendAttachmentMessage,
       sendChatMessage,
+      sendReaction,
+      setChatDraft,
+      setChatDraftAttachments,
+      setChatWallpaper,
+      setConversationPrefs,
       setDiaryDraft,
+      setMomentsHidden,
       setMyDisplayName,
+      setNotificationPrivacyMode,
+      setNotificationSound,
+      setPresenceVisible,
       setPrivacyHideHomePreview,
+      setQuietHours,
+      setReadReceiptsEnabled,
+      setSendConfirmationEnabled,
+      sharedRecords,
+      signalReady,
+      snapshot.chatDraft,
+      snapshot.chatDraftAttachments,
       snapshot.chatMessages,
+      snapshot.chatWallpaperId,
+      snapshot.conversationArchived,
+      snapshot.conversationMuted,
+      snapshot.conversationPinned,
+      snapshot.customWallpaperUri,
       snapshot.diaryDraft,
       snapshot.hideHomePreview,
+      snapshot.momentsHidden,
       snapshot.myDisplayName,
+      snapshot.myPermanentNameLocked,
+      snapshot.notificationPrivacyMode,
+      snapshot.notificationSoundId,
+      snapshot.personalStickers,
+      snapshot.presenceVisible,
+      snapshot.quietHours,
+      snapshot.readReceiptsEnabled,
+      snapshot.savedMessageIds,
+      snapshot.sendConfirmationEnabled,
+      snapshot.verifiedSafetyNumbers,
       syncNow,
+      toggleDiaryBookmark,
+      toggleSavedMessage,
+      trustChangedDeviceIdentity,
       unreadChatCount,
+      updateDiaryVisibility,
+      upsertSharedFeature,
+      verifySafetyNumberQrForDevice,
       visibleDiaryEntries,
+      wrapSignalPayloadForDevices,
     ],
   );
 
@@ -1038,4 +2805,8 @@ export function usePrivateSpace(): PrivateSpaceContextValue {
     throw new Error('usePrivateSpace must be used within PrivateSpaceProvider');
   }
   return ctx;
+}
+
+export function useOptionalPrivateSpace(): PrivateSpaceContextValue | null {
+  return useContext(PrivateSpaceContext) ?? null;
 }

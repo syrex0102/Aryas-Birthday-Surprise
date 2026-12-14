@@ -17,6 +17,8 @@ import { PrivateAccessProvider } from '@/modules/private-vault/PrivateAccessCont
 import { VaultSyncProvider } from '@/modules/private-vault/VaultSyncContext';
 import { AppDisguise } from '@/modules/app-disguise';
 import { MusicPlayerProvider } from '@/context/MusicPlayerContext';
+import { CallManagerProvider } from '@/services/calls/CallManagerContext';
+import { CallOverlay } from '@/components/messenger/CallOverlay';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -60,13 +62,16 @@ export default function RootLayout() {
                   <BookmarksProvider>
                     <LettersExperienceProvider>
                       <PrivateSpaceProvider>
-                        <VaultSyncProvider>
-                          <KeyboardProvider>
-                            <GalleryViewProvider>
-                              <RootLayoutNav />
-                            </GalleryViewProvider>
-                          </KeyboardProvider>
-                        </VaultSyncProvider>
+                        <CallManagerProvider>
+                          <VaultSyncProvider>
+                            <KeyboardProvider>
+                              <GalleryViewProvider>
+                                <RootLayoutNav />
+                                <CallOverlay />
+                              </GalleryViewProvider>
+                            </KeyboardProvider>
+                          </VaultSyncProvider>
+                        </CallManagerProvider>
                       </PrivateSpaceProvider>
                     </LettersExperienceProvider>
                   </BookmarksProvider>

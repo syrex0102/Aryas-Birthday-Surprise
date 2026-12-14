@@ -28,6 +28,8 @@ import * as Haptics from 'expo-haptics';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import type { Shayari } from '@/modules/private-vault/types';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
+import { useLettersExperience } from '@/context/LettersExperienceContext';
+import { formatReadingProgressSummary } from '@/services/letters/letterExperienceModel';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
@@ -92,10 +94,34 @@ const ShayariCard = React.memo(function ShayariCard({
   );
 });
 
-function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void }) {
+function ShayariModal({
+  item,
+  onClose,
+  onDisplayed,
+}: {
+  item: Shayari;
+  onClose: () => void;
+  onDisplayed: (shayariId: number) => void;
+}) {
   const insets = useSafeAreaInsets();
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
   const entranceAnim = useRef(new Animated.Value(0)).current;
+  const recordedForRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    recordedForRef.current = null;
+  }, [item.id]);
+
+  const handleReaderLayout = useCallback(() => {
+    if (
+      item.lines.length > 0 &&
+      item.lines.some((line) => line.trim().length > 0) &&
+      recordedForRef.current !== item.id
+    ) {
+      recordedForRef.current = item.id;
+      onDisplayed(item.id);
+    }
+  }, [item.id, item.lines, onDisplayed]);
 
   useEffect(() => {
     Animated.spring(entranceAnim, {
@@ -156,6 +182,7 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
             style={styles.readerScroll}
             contentContainerStyle={styles.readerScrollContent}
             showsVerticalScrollIndicator={false}
+            onLayout={handleReaderLayout}
           >
             <Text style={styles.modalNum}>Shayari #{item.id}</Text>
             <Text style={styles.modalTitle}>{item.title}</Text>
@@ -185,6 +212,7 @@ const ShayariListHeader = React.memo(function ShayariListHeader({
   categories,
   selectedCategory,
   onSelectCategory,
+  openedShayariCount,
 }: {
   totalCount: number;
   filteredCount: number;
@@ -194,7 +222,12 @@ const ShayariListHeader = React.memo(function ShayariListHeader({
   categories: string[];
   selectedCategory: string;
   onSelectCategory: (category: string) => void;
+  openedShayariCount: number;
 }) {
+  const progressSummary = useMemo(
+    () => formatReadingProgressSummary(openedShayariCount, totalCount || 1550, 'Shayari'),
+    [openedShayariCount, totalCount],
+  );
   return (
     <View style={styles.header}>
       <View style={styles.headerIcon}>
@@ -202,6 +235,24 @@ const ShayariListHeader = React.memo(function ShayariListHeader({
       </View>
       <Text style={styles.headerTitle}>{totalCount} Shayaris</Text>
       <Text style={styles.headerSub}>Words from the heart, just for you</Text>
+      <View
+        style={styles.readingGoalCard}
+        accessible
+        accessibilityLabel={`${progressSummary.label}, ${progressSummary.percentText} complete`}
+      >
+        <View style={styles.readingGoalTop}>
+          <Text style={styles.readingGoalLabel}>{progressSummary.label}</Text>
+          <Text style={styles.readingGoalPct}>{progressSummary.percentText}</Text>
+        </View>
+        <View style={styles.readingGoalTrack}>
+          <View
+            style={[
+              styles.readingGoalFill,
+              { width: `${Math.round(progressSummary.ratio * 100)}%` },
+            ]}
+          />
+        </View>
+      </View>
       <View style={styles.searchBox}>
         <AppIcon name="search" size={17} color="#FF8CCB" />
         <TextInput
@@ -254,6 +305,7 @@ function ShayariScreenContent() {
   const insets = useSafeAreaInsets();
   const { shayariList } = usePrivateContent();
   const { setActiveSection } = useMusicPlayer();
+  const { openedShayariIds, recordShayariContentDisplayed } = useLettersExperience();
   const isFocused = useScreenFocused();
 
   useEffect(() => {
@@ -344,9 +396,10 @@ function ShayariScreenContent() {
         categories={categories}
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
+        openedShayariCount={openedShayariIds.length}
       />
     ),
-    [categories, filteredShayaris.length, handleClearSearch, search, selectedCategory, shayariList.length],
+    [categories, filteredShayaris.length, handleClearSearch, openedShayariIds.length, search, selectedCategory, shayariList.length],
   );
 
   const isLowEndAndroid = Platform.OS === 'android' && tier === 'low';
@@ -393,7 +446,11 @@ function ShayariScreenContent() {
       )}
 
       {selected && (
-        <ShayariModal item={selected} onClose={() => setSelected(null)} />
+        <ShayariModal
+          item={selected}
+          onClose={() => setSelected(null)}
+          onDisplayed={recordShayariContentDisplayed}
+        />
       )}
     </View>
   );
@@ -683,6 +740,45 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'center',
     marginTop: 20,
+  },
+  readingGoalCard: {
+    width: '100%',
+    marginTop: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 20, 147, 0.08)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 182, 224, 0.25)',
+    gap: 6,
+  },
+  readingGoalTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  readingGoalLabel: {
+    color: '#FFE4F0',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  readingGoalPct: {
+    color: '#FFD700',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  readingGoalTrack: {
+    width: '100%',
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    overflow: 'hidden',
+  },
+  readingGoalFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#FF1493',
   },
 });
 

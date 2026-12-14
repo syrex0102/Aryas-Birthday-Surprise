@@ -88,7 +88,8 @@ export default function AudioSeekBar({
     const pan = Gesture.Pan()
       .enabled(!disabled && effectiveDuration > 0)
       .activeOffsetX([-3, 3])
-      .failOffsetY([-28, 28])
+      .failOffsetY([-80, 80])
+      .shouldCancelWhenOutside(false)
       .onBegin((event) => {
         const w = trackWidthSV.value;
         if (w <= 0) return;

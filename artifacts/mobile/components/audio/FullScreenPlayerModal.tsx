@@ -14,13 +14,13 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import AudioSeekBar from '@/components/audio/AudioSeekBar';
 import { LiveAudioWaveform } from '@/components/audio/LiveAudioWaveform';
 import { MusicEqualizer } from '@/components/audio/MusicEqualizer';
-import SleepTimerDrawer, { useSleepTimerLabel } from '@/components/audio/SleepTimerDrawer';
 import VolumeControlBar from '@/components/audio/VolumeControlBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
@@ -29,7 +29,7 @@ import {
   buildMissingAudioGuidance,
   describeBackgroundPlaybackMode,
 } from '@/services/audio/AudioValidation';
-import { formatAudioTime, type TrackId } from '@/services/audio/soundtrackCatalog';
+import { formatAudioTime, getTrackById, type TrackId } from '@/services/audio/soundtrackCatalog';
 
 const SERIF_FONT = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
@@ -59,13 +59,27 @@ export default function FullScreenPlayerModal() {
     trackSources,
     favoriteTrackIds,
     crossfadeDurationSec,
-    sleepTimer,
+    upNextQueue,
+    allowQueueDuplicates,
+    playbackRate,
+    normalizationEnabled,
+    soundProfileId,
+    equalizerCapabilities,
+    songMemories,
     currentTrackWaveform,
     waveformLoading,
     isFavoriteTrack,
     toggleFavoriteTrack,
     cycleCrossfadeDuration,
-    setSleepTimer,
+    enqueueTrack,
+    playNextTrack,
+    removeQueuedTrack,
+    reorderQueuedTrack,
+    clearQueue,
+    toggleAllowQueueDuplicates,
+    cyclePlaybackRate,
+    toggleNormalization,
+    setSoundProfile,
     isFullPlayerOpen,
     fullPlayerShowQueue,
     playTrack,
@@ -83,8 +97,7 @@ export default function FullScreenPlayerModal() {
 
   const [showQueue, setShowQueue] = useState(false);
   const [showVolume, setShowVolume] = useState(false);
-  const [showSleepTimer, setShowSleepTimer] = useState(false);
-  const sleepTimerLabel = useSleepTimerLabel(sleepTimer);
+  const [showSoundDrawer, setShowSoundDrawer] = useState(false);
   const isCurrentFavorite = isFavoriteTrack(currentTrackId);
   const haloAnim = useRef(new Animated.Value(0)).current;
 
@@ -159,7 +172,7 @@ export default function FullScreenPlayerModal() {
       statusBarTranslucent
       onRequestClose={closeFullPlayer}
     >
-      <View style={styles.root}>
+      <GestureHandlerRootView style={styles.root}>
         <LinearGradient
           colors={
             isAakhriSaans
@@ -235,9 +248,81 @@ export default function FullScreenPlayerModal() {
               contentContainerStyle={styles.queueScrollContent}
               showsVerticalScrollIndicator={false}
             >
+              <View style={styles.queueSectionHeader}>
+                <View style={styles.queueBannerRow}>
+                  <Text style={styles.queueHeading}>Up Next ({upNextQueue.length})</Text>
+                  <View style={styles.queueActionRow}>
+                    <TouchableOpacity
+                      onPress={toggleAllowQueueDuplicates}
+                      style={[styles.queueSmallChip, !allowQueueDuplicates && styles.queueSmallChipActive]}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.queueSmallChipText}>
+                        {allowQueueDuplicates ? 'Dupes: On' : 'Unique'}
+                      </Text>
+                    </TouchableOpacity>
+                    {upNextQueue.length > 0 && (
+                      <TouchableOpacity
+                        onPress={clearQueue}
+                        style={styles.queueSmallChip}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.queueSmallChipText}>Clear</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+                {upNextQueue.length === 0 ? (
+                  <Text style={styles.queueSub}>
+                    Add songs with &quot;Next&quot; or &quot;+Q&quot; below to shape your listening flow.
+                  </Text>
+                ) : (
+                  <View style={styles.upNextList}>
+                    {upNextQueue.map((queuedId, qIndex) => {
+                      const qTrack = getTrackById(queuedId);
+                      return (
+                        <View key={`upnext-${queuedId}-${qIndex}`} style={styles.upNextRow}>
+                          <Text style={styles.upNextIdx}>{qIndex + 1}.</Text>
+                          <Text numberOfLines={1} style={styles.upNextTitle}>
+                            {qTrack.title}
+                          </Text>
+                          <View style={styles.upNextControls}>
+                            {qIndex > 0 && (
+                              <TouchableOpacity
+                                onPress={() => reorderQueuedTrack(qIndex, qIndex - 1)}
+                                style={styles.queueMiniBtn}
+                                accessibilityLabel={`Move ${qTrack.title} up`}
+                              >
+                                <Text style={styles.queueMiniBtnText}>↑</Text>
+                              </TouchableOpacity>
+                            )}
+                            {qIndex < upNextQueue.length - 1 && (
+                              <TouchableOpacity
+                                onPress={() => reorderQueuedTrack(qIndex, qIndex + 1)}
+                                style={styles.queueMiniBtn}
+                                accessibilityLabel={`Move ${qTrack.title} down`}
+                              >
+                                <Text style={styles.queueMiniBtnText}>↓</Text>
+                              </TouchableOpacity>
+                            )}
+                            <TouchableOpacity
+                              onPress={() => removeQueuedTrack(qIndex)}
+                              style={styles.queueMiniBtn}
+                              accessibilityLabel={`Remove ${qTrack.title} from queue`}
+                            >
+                              <AppIcon name="x" size={11} color="#FFB8D6" />
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
+
               <View style={styles.queueBannerRow}>
-                <Text style={styles.queueHeading}>Complete Queue ({tracks.length})</Text>
-                <Text style={styles.queueSub}>Tap any song to switch seamlessly</Text>
+                <Text style={styles.queueHeading}>All Soundtracks ({tracks.length})</Text>
+                <Text style={styles.queueSub}>Tap song to play · Next / +Q to queue</Text>
               </View>
               {tracks.map((track) => {
                 const src = trackSources[track.id];
@@ -267,12 +352,31 @@ export default function FullScreenPlayerModal() {
                         )}
                       </View>
                       <Text numberOfLines={1} style={styles.queueArtist}>
-                        {track.artist}
+                        {track.artist} · {unavailable ? 'Pending' : formatAudioTime(track.expectedDurationSec)}
                       </Text>
                     </View>
-                    <Text style={styles.queueDur}>
-                      {unavailable ? 'Pending' : formatAudioTime(track.expectedDurationSec)}
-                    </Text>
+                    <View style={styles.queueRowBtns}>
+                      <TouchableOpacity
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          playNextTrack(track.id);
+                        }}
+                        style={styles.queueRowChip}
+                        accessibilityLabel={`Play ${track.title} next`}
+                      >
+                        <Text style={styles.queueRowChipText}>Next</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          enqueueTrack(track.id);
+                        }}
+                        style={styles.queueRowChip}
+                        accessibilityLabel={`Add ${track.title} to queue`}
+                      >
+                        <Text style={styles.queueRowChipText}>+Q</Text>
+                      </TouchableOpacity>
+                    </View>
                   </TouchableOpacity>
                 );
               })}
@@ -470,12 +574,12 @@ export default function FullScreenPlayerModal() {
                 </TouchableOpacity>
               </View>
 
-              {/* Utility Strip + Expandable Sleep Timer & Volume */}
+              {/* Utility Strip + Sound Profile & Volume Controls (Zero Sleep Mode) */}
               <View style={styles.bottomActions}>
                 <TouchableOpacity
                   onPress={() => {
                     setShowVolume((prev) => !prev);
-                    setShowSleepTimer(false);
+                    setShowSoundDrawer(false);
                   }}
                   style={[styles.utilChip, showVolume && styles.utilChipActive]}
                   activeOpacity={0.8}
@@ -487,29 +591,6 @@ export default function FullScreenPlayerModal() {
                   />
                   <Text style={styles.utilChipText}>
                     {muted ? 'Muted' : `${Math.round(volume * 100)}%`}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    setShowSleepTimer((prev) => !prev);
-                    setShowVolume(false);
-                  }}
-                  style={[
-                    styles.utilChip,
-                    (showSleepTimer || sleepTimer.mode !== 'off') && styles.utilChipActive,
-                  ]}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Configure sleep timer"
-                >
-                  <AppIcon
-                    name="moon"
-                    size={13}
-                    color={sleepTimer.mode !== 'off' ? '#F5D28A' : '#DAB8CF'}
-                  />
-                  <Text style={styles.utilChipText}>
-                    {sleepTimer.mode === 'off' ? 'Sleep' : sleepTimerLabel}
                   </Text>
                 </TouchableOpacity>
 
@@ -534,6 +615,36 @@ export default function FullScreenPlayerModal() {
                 </TouchableOpacity>
 
                 <TouchableOpacity
+                  onPress={cyclePlaybackRate}
+                  style={[styles.utilChip, playbackRate !== 1 && styles.utilChipActive]}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Playback speed ${playbackRate}x`}
+                >
+                  <Text style={styles.utilChipText}>{playbackRate}x</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => {
+                    setShowSoundDrawer((prev) => !prev);
+                    setShowVolume(false);
+                  }}
+                  style={[
+                    styles.utilChip,
+                    (showSoundDrawer || normalizationEnabled || soundProfileId !== 'natural') &&
+                      styles.utilChipActive,
+                  ]}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Sound normalization and audio profile"
+                >
+                  <AppIcon name="music" size={13} color={normalizationEnabled ? '#F5D28A' : '#DAB8CF'} />
+                  <Text style={styles.utilChipText}>
+                    {normalizationEnabled ? 'Norm: On' : 'Audio'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   onPress={() => setBackgroundPlaybackEnabled(!backgroundPlaybackEnabled)}
                   style={[styles.utilChip, backgroundPlaybackEnabled && styles.utilChipActive]}
                   activeOpacity={0.8}
@@ -553,16 +664,61 @@ export default function FullScreenPlayerModal() {
                 >
                   <AppIcon name="list" size={13} color="#F7D8EC" />
                   <Text style={styles.utilChipText}>
-                    {currentTrack.order}/{tracks.length}
+                    {upNextQueue.length > 0 ? `Q (${upNextQueue.length})` : `${currentTrack.order}/${tracks.length}`}
                   </Text>
                 </TouchableOpacity>
               </View>
 
-              {showSleepTimer && (
-                <SleepTimerDrawer
-                  timer={sleepTimer}
-                  onSelectPreset={(preset) => setSleepTimer(preset)}
-                />
+              {songMemories[currentTrackId]?.memoryNote && (
+                <View style={styles.songMemoryStrip}>
+                  <AppIcon name="heart-filled" size={11} color="#FF79B8" />
+                  <Text numberOfLines={2} style={styles.songMemoryText}>
+                    {songMemories[currentTrackId]?.dedicatedBy
+                      ? `${songMemories[currentTrackId]?.dedicatedBy}: `
+                      : ''}
+                    &quot;{songMemories[currentTrackId]?.memoryNote}&quot;
+                  </Text>
+                </View>
+              )}
+
+              {showSoundDrawer && (
+                <View style={styles.soundDrawerCard}>
+                  <View style={styles.soundDrawerTop}>
+                    <Text style={styles.soundDrawerTitle}>Audio Normalization & Profiles</Text>
+                    <TouchableOpacity
+                      onPress={toggleNormalization}
+                      style={[
+                        styles.queueSmallChip,
+                        normalizationEnabled && styles.queueSmallChipActive,
+                      ]}
+                    >
+                      <Text style={styles.queueSmallChipText}>
+                        Loudness Norm: {normalizationEnabled ? 'ON' : 'OFF'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.soundProfileRow}>
+                    {(['natural', 'warm-night', 'clarity'] as const).map((pid) => (
+                      <TouchableOpacity
+                        key={pid}
+                        onPress={() => setSoundProfile(pid)}
+                        style={[
+                          styles.queueSmallChip,
+                          soundProfileId === pid && styles.queueSmallChipActive,
+                        ]}
+                      >
+                        <Text style={styles.queueSmallChipText}>
+                          {pid === 'natural'
+                            ? 'Natural'
+                            : pid === 'warm-night'
+                              ? 'Warm Night (-8%)'
+                              : 'Clarity Max'}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={styles.soundHardwareNote}>{equalizerCapabilities.note}</Text>
+                </View>
               )}
 
               {showVolume && (
@@ -577,7 +733,7 @@ export default function FullScreenPlayerModal() {
             </View>
           )}
         </View>
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -908,5 +1064,145 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+  },
+  queueSectionHeader: {
+    marginBottom: 14,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.25)',
+    gap: 8,
+  },
+  queueActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  queueSmallChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.3)',
+  },
+  queueSmallChipActive: {
+    backgroundColor: 'rgba(245, 210, 138, 0.22)',
+    borderColor: '#F5D28A',
+  },
+  queueSmallChipText: {
+    color: '#FFEBF4',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  upNextList: {
+    gap: 6,
+  },
+  upNextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(232, 74, 127, 0.14)',
+  },
+  upNextIdx: {
+    color: '#F5D28A',
+    fontSize: 11,
+    fontWeight: '800',
+    width: 18,
+  },
+  upNextTitle: {
+    flex: 1,
+    color: '#FFF4F9',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  upNextControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  queueMiniBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  queueMiniBtnText: {
+    color: '#FFEBF4',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  queueRowBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  queueRowChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(245, 210, 138, 0.16)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.36)',
+  },
+  queueRowChipText: {
+    color: '#F5D28A',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  songMemoryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 95, 165, 0.12)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 188, 224, 0.22)',
+  },
+  songMemoryText: {
+    flex: 1,
+    color: '#FAD2E6',
+    fontSize: 11.5,
+    fontStyle: 'italic',
+  },
+  soundDrawerCard: {
+    marginTop: 10,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(20, 4, 28, 0.85)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.3)',
+    gap: 8,
+  },
+  soundDrawerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  soundDrawerTitle: {
+    color: '#F5D28A',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  soundProfileRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  soundHardwareNote: {
+    color: '#C79DB8',
+    fontSize: 10.5,
+    lineHeight: 14,
   },
 });

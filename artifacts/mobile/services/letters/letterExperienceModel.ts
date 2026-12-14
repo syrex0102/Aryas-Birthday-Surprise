@@ -23,20 +23,42 @@ export interface LetterExperienceState {
   themesByLetterId: Record<string, LetterThemeId>;
   recentlyOpened: RecentlyOpenedLetter[];
   readingProgress: Record<string, LetterReadingProgress>;
+  openedLetterIds: number[];
+  openedShayariIds: number[];
+  pendingLetterSyncIds: number[];
+  pendingShayariSyncIds: number[];
 }
 
 export const MAX_RECENTLY_OPENED_LETTERS = 18;
+export const MAX_UNIQUE_LETTERS = 1550;
+export const MAX_UNIQUE_SHAYARI = 1550;
 
 export function createEmptyLetterExperienceState(): LetterExperienceState {
   return {
     themesByLetterId: {},
     recentlyOpened: [],
     readingProgress: {},
+    openedLetterIds: [],
+    openedShayariIds: [],
+    pendingLetterSyncIds: [],
+    pendingShayariSyncIds: [],
   };
 }
 
 function isValidLetterIdNumber(id: unknown): id is number {
   return typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
+}
+
+function normalizeBoundedUniqueIds(raw: unknown, maxCount: number): number[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  for (const val of raw) {
+    if (isValidLetterIdNumber(val) && val <= maxCount && !seen.has(val)) {
+      seen.add(val);
+      if (seen.size >= maxCount) break;
+    }
+  }
+  return Array.from(seen).sort((a, b) => a - b);
 }
 
 export function parseLetterExperienceState(raw: string | null): LetterExperienceState {
@@ -101,7 +123,20 @@ export function parseLetterExperienceState(raw: string | null): LetterExperience
     }
   }
 
-  return { themesByLetterId, recentlyOpened, readingProgress };
+  const openedLetterIds = normalizeBoundedUniqueIds(obj.openedLetterIds, MAX_UNIQUE_LETTERS);
+  const openedShayariIds = normalizeBoundedUniqueIds(obj.openedShayariIds, MAX_UNIQUE_SHAYARI);
+  const pendingLetterSyncIds = normalizeBoundedUniqueIds(obj.pendingLetterSyncIds, MAX_UNIQUE_LETTERS);
+  const pendingShayariSyncIds = normalizeBoundedUniqueIds(obj.pendingShayariSyncIds, MAX_UNIQUE_SHAYARI);
+
+  return {
+    themesByLetterId,
+    recentlyOpened,
+    readingProgress,
+    openedLetterIds,
+    openedShayariIds,
+    pendingLetterSyncIds,
+    pendingShayariSyncIds,
+  };
 }
 
 export function setLetterThemeInState(
@@ -188,5 +223,111 @@ export function resetReadingProgressInState(
   return {
     ...state,
     readingProgress: nextProgress,
+  };
+}
+
+export function recordOpenedLetterIdInState(
+  state: LetterExperienceState,
+  letterId: number,
+): LetterExperienceState {
+  if (!isValidLetterIdNumber(letterId) || letterId > MAX_UNIQUE_LETTERS) {
+    return state;
+  }
+  if (state.openedLetterIds.includes(letterId)) {
+    return state;
+  }
+  const openedLetterIds = [...state.openedLetterIds, letterId]
+    .slice(0, MAX_UNIQUE_LETTERS)
+    .sort((a, b) => a - b);
+  const pendingLetterSyncIds = state.pendingLetterSyncIds.includes(letterId)
+    ? state.pendingLetterSyncIds
+    : [...state.pendingLetterSyncIds, letterId];
+  return {
+    ...state,
+    openedLetterIds,
+    pendingLetterSyncIds,
+  };
+}
+
+export function recordOpenedShayariIdInState(
+  state: LetterExperienceState,
+  shayariId: number,
+): LetterExperienceState {
+  if (!isValidLetterIdNumber(shayariId) || shayariId > MAX_UNIQUE_SHAYARI) {
+    return state;
+  }
+  if (state.openedShayariIds.includes(shayariId)) {
+    return state;
+  }
+  const openedShayariIds = [...state.openedShayariIds, shayariId]
+    .slice(0, MAX_UNIQUE_SHAYARI)
+    .sort((a, b) => a - b);
+  const pendingShayariSyncIds = state.pendingShayariSyncIds.includes(shayariId)
+    ? state.pendingShayariSyncIds
+    : [...state.pendingShayariSyncIds, shayariId];
+  return {
+    ...state,
+    openedShayariIds,
+    pendingShayariSyncIds,
+  };
+}
+
+export function mergeRemoteReadingProgressInState(
+  state: LetterExperienceState,
+  remoteLetterIds: number[],
+  remoteShayariIds: number[],
+  clearPendingSynced = false,
+): LetterExperienceState {
+  const remoteLettersSet = new Set(normalizeBoundedUniqueIds(remoteLetterIds, MAX_UNIQUE_LETTERS));
+  const remoteShayariSet = new Set(normalizeBoundedUniqueIds(remoteShayariIds, MAX_UNIQUE_SHAYARI));
+
+  const mergedLetters = Array.from(
+    new Set([...state.openedLetterIds, ...remoteLettersSet]),
+  )
+    .slice(0, MAX_UNIQUE_LETTERS)
+    .sort((a, b) => a - b);
+  const mergedShayari = Array.from(
+    new Set([...state.openedShayariIds, ...remoteShayariSet]),
+  )
+    .slice(0, MAX_UNIQUE_SHAYARI)
+    .sort((a, b) => a - b);
+
+  const pendingLetterSyncIds = clearPendingSynced
+    ? state.pendingLetterSyncIds.filter((id) => !remoteLettersSet.has(id))
+    : state.pendingLetterSyncIds;
+  const pendingShayariSyncIds = clearPendingSynced
+    ? state.pendingShayariSyncIds.filter((id) => !remoteShayariSet.has(id))
+    : state.pendingShayariSyncIds;
+
+  return {
+    ...state,
+    openedLetterIds: mergedLetters,
+    openedShayariIds: mergedShayari,
+    pendingLetterSyncIds,
+    pendingShayariSyncIds,
+  };
+}
+
+export function formatReadingProgressSummary(
+  openedCount: number,
+  totalCount = MAX_UNIQUE_LETTERS,
+  noun: 'Letters' | 'Shayari' = 'Letters',
+): {
+  count: number;
+  total: number;
+  ratio: number;
+  percentText: string;
+  label: string;
+} {
+  const safeTotal = Math.max(1, totalCount);
+  const clampedCount = Math.min(safeTotal, Math.max(0, Math.floor(openedCount)));
+  const ratio = Math.min(1, Math.max(0, clampedCount / safeTotal));
+  const pct = Math.round(ratio * 1000) / 10;
+  return {
+    count: clampedCount,
+    total: safeTotal,
+    ratio,
+    percentText: `${pct.toFixed(pct % 1 === 0 ? 0 : 1)}%`,
+    label: `${clampedCount.toLocaleString('en-US')} / ${safeTotal.toLocaleString('en-US')} ${noun} opened`,
   };
 }

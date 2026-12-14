@@ -77,7 +77,8 @@ export default function VolumeControlBar({
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
       .activeOffsetX([-3, 3])
-      .failOffsetY([-28, 28])
+      .failOffsetY([-80, 80])
+      .shouldCancelWhenOutside(false)
       .onBegin((event) => {
         const w = trackWidthSV.value;
         if (w <= 0) return;

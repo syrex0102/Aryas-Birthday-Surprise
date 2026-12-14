@@ -39,6 +39,39 @@ interface NativeAaruAudioSystem {
   probeAudioFile(fileUri: string): Promise<AudioFileProbeResult>;
   extractAudioWaveform?: (fileUri: string, bins: number) => Promise<AudioWaveformResult>;
   pickAndImportAuthorizedAudio(trackId: string): Promise<PickAuthorizedAudioResult>;
+  probeNativeEqualizerSupport?: () => Promise<{ supported: boolean; bandCount: number; reason: string }>;
+  setCallAudioRoute?: (route: 'earpiece' | 'speaker' | 'bluetooth') => Promise<{ applied: boolean; route: string; error?: string }>;
+  clearCallAudioRoute?: () => Promise<boolean>;
+  isPipSupported?: () => Promise<boolean>;
+  setAutoEnterCallPip?: (enabled: boolean, isVideo: boolean) => Promise<boolean>;
+  enterCallPipMode?: (aspectW: number, aspectH: number) => Promise<{ supported: boolean; entered: boolean }>;
+  getSpeechRecognitionCapabilities?: () => Promise<{
+    liveAvailable: boolean;
+    onDeviceAvailable: boolean;
+    fileTranscriptionSupported: boolean;
+  }>;
+  startVoiceDictation?: (localeTag: string) => Promise<{ started: boolean; error?: string }>;
+  stopVoiceDictation?: () => Promise<boolean>;
+  transcribeAudioFileOnDevice?: (
+    fileUri: string,
+    localeTag: string,
+  ) => Promise<{ ok: boolean; supported: boolean; transcript?: string; reason?: string }>;
+  prepareOfflineTranslationPair?: (
+    sourceLang: 'en' | 'hi' | 'mr',
+    targetLang: 'en' | 'hi' | 'mr',
+  ) => Promise<{ ready: boolean; message: string }>;
+  translateOnDevice?: (
+    text: string,
+    sourceLang: 'en' | 'hi' | 'mr',
+    targetLang: 'en' | 'hi' | 'mr',
+    autoDownload: boolean,
+  ) => Promise<{
+    ok: boolean;
+    translatedText?: string;
+    error?: string;
+    needsModelDownload?: boolean;
+    offlineOnly?: boolean;
+  }>;
 }
 
 function getNativeModule(): NativeAaruAudioSystem | null {
@@ -141,6 +174,231 @@ export const AaruAudioSystem = {
       return await mod.extractAudioWaveform(fileUri, bins);
     } catch {
       return null;
+    }
+  },
+
+  async probeNativeEqualizerSupport(): Promise<{
+    supported: boolean;
+    bandCount: number;
+    reason: string;
+  }> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.probeNativeEqualizerSupport !== 'function') {
+      return {
+        supported: false,
+        bandCount: 0,
+        reason: 'Android native equalizer bridge unavailable in current runtime.',
+      };
+    }
+    try {
+      return await mod.probeNativeEqualizerSupport();
+    } catch {
+      return {
+        supported: false,
+        bandCount: 0,
+        reason: 'Android equalizer probe unavailable on this device.',
+      };
+    }
+  },
+
+  async setCallAudioRoute(route: 'earpiece' | 'speaker' | 'bluetooth'): Promise<{
+    applied: boolean;
+    route: string;
+    error?: string;
+  }> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.setCallAudioRoute !== 'function') {
+      return { applied: false, route, error: 'Native call audio routing unavailable.' };
+    }
+    try {
+      return await mod.setCallAudioRoute(route);
+    } catch {
+      return { applied: false, route, error: 'Call audio routing threw a native error.' };
+    }
+  },
+
+  async clearCallAudioRoute(): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.clearCallAudioRoute !== 'function') return false;
+    try {
+      return await mod.clearCallAudioRoute();
+    } catch {
+      return false;
+    }
+  },
+
+  async isPipSupported(): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.isPipSupported !== 'function') return false;
+    try {
+      return await mod.isPipSupported();
+    } catch {
+      return false;
+    }
+  },
+
+  async setAutoEnterCallPip(enabled: boolean, isVideo: boolean): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.setAutoEnterCallPip !== 'function') return false;
+    try {
+      return await mod.setAutoEnterCallPip(enabled, isVideo);
+    } catch {
+      return false;
+    }
+  },
+
+  async enterCallPipMode(isVideo: boolean): Promise<{ supported: boolean; entered: boolean }> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.enterCallPipMode !== 'function') {
+      return { supported: false, entered: false };
+    }
+    try {
+      return await mod.enterCallPipMode(isVideo ? 9 : 3, isVideo ? 16 : 4);
+    } catch {
+      return { supported: false, entered: false };
+    }
+  },
+
+  subscribePipMode(listener: (isInPip: boolean) => void): () => void {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.addListener !== 'function') return () => {};
+    const sub = mod.addListener('onPipModeChanged', (event) => {
+      listener(Boolean(event?.isInPip));
+    });
+    return () => {
+      try {
+        sub.remove();
+      } catch {
+      }
+    };
+  },
+
+  async getSpeechRecognitionCapabilities(): Promise<{
+    liveAvailable: boolean;
+    onDeviceAvailable: boolean;
+    fileTranscriptionSupported: boolean;
+  }> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.getSpeechRecognitionCapabilities !== 'function') {
+      return { liveAvailable: false, onDeviceAvailable: false, fileTranscriptionSupported: false };
+    }
+    try {
+      return await mod.getSpeechRecognitionCapabilities();
+    } catch {
+      return { liveAvailable: false, onDeviceAvailable: false, fileTranscriptionSupported: false };
+    }
+  },
+
+  subscribeSpeechDictation(handlers: {
+    onResult: (text: string, isFinal: boolean) => void;
+    onError: (message: string) => void;
+    onEnd: () => void;
+  }): () => void {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.addListener !== 'function') return () => {};
+    const subs = [
+      mod.addListener('onSpeechDictationResult', (e) => {
+        handlers.onResult(String(e?.text ?? ''), Boolean(e?.isFinal));
+      }),
+      mod.addListener('onSpeechDictationError', (e) => {
+        handlers.onError(String(e?.message ?? 'Speech dictation error.'));
+      }),
+      mod.addListener('onSpeechDictationEnd', () => {
+        handlers.onEnd();
+      }),
+    ];
+    return () => {
+      for (const s of subs) {
+        try {
+          s.remove();
+        } catch {
+        }
+      }
+    };
+  },
+
+  async startVoiceDictation(localeTag = 'en-IN'): Promise<{ started: boolean; error?: string }> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.startVoiceDictation !== 'function') {
+      return { started: false, error: 'Android speech bridge is unavailable in this runtime.' };
+    }
+    try {
+      return await mod.startVoiceDictation(localeTag);
+    } catch (err) {
+      return { started: false, error: err instanceof Error ? err.message : 'Could not start speech dictation.' };
+    }
+  },
+
+  async stopVoiceDictation(): Promise<void> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.stopVoiceDictation !== 'function') return;
+    await mod.stopVoiceDictation().catch(() => undefined);
+  },
+
+  async transcribeAudioFileOnDevice(
+    fileUri: string,
+    localeTag = 'en-IN',
+  ): Promise<{ ok: boolean; supported: boolean; transcript?: string; reason?: string }> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.transcribeAudioFileOnDevice !== 'function') {
+      return {
+        ok: false,
+        supported: false,
+        reason: 'Offline voice transcription requires an installed Android APK build (Android 13+).',
+      };
+    }
+    try {
+      return await mod.transcribeAudioFileOnDevice(fileUri, localeTag);
+    } catch (err) {
+      return {
+        ok: false,
+        supported: false,
+        reason: err instanceof Error ? err.message : 'On-device audio transcription failed.',
+      };
+    }
+  },
+
+  async prepareOfflineTranslationPair(
+    sourceLang: 'en' | 'hi' | 'mr',
+    targetLang: 'en' | 'hi' | 'mr',
+  ): Promise<{ ready: boolean; message: string }> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.prepareOfflineTranslationPair !== 'function') {
+      return { ready: false, message: 'Offline ML Kit translation requires the Android native build.' };
+    }
+    try {
+      return await mod.prepareOfflineTranslationPair(sourceLang, targetLang);
+    } catch (err) {
+      return { ready: false, message: err instanceof Error ? err.message : 'Model download failed.' };
+    }
+  },
+
+  async translateOnDevice(
+    text: string,
+    sourceLang: 'en' | 'hi' | 'mr',
+    targetLang: 'en' | 'hi' | 'mr',
+    autoDownload = true,
+  ): Promise<{
+    ok: boolean;
+    translatedText?: string;
+    error?: string;
+    needsModelDownload?: boolean;
+    offlineOnly?: boolean;
+  }> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.translateOnDevice !== 'function') {
+      return {
+        ok: false,
+        error: 'Offline ML Kit translation requires an installed Android APK build.',
+      };
+    }
+    try {
+      return await mod.translateOnDevice(text, sourceLang, targetLang, autoDownload);
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'On-device translation failed.',
+      };
     }
   },
 };

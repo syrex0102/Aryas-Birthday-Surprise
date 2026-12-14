@@ -69,15 +69,15 @@ export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
 
       <View style={styles.content}>
         <Text style={[styles.title, { color: colors.foreground }]}>
-          Something went wrong
+          Session Recovering
         </Text>
 
         <Text style={[styles.message, { color: colors.mutedForeground }]}>
-          Please reload the app to continue.
+          A temporary screen error occurred. Resume where you left off without dropping active state, or reload cleanly if needed.
         </Text>
 
         <Pressable
-          onPress={handleRestart}
+          onPress={resetError}
           style={({ pressed }) => [
             styles.button,
             {
@@ -90,7 +90,25 @@ export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
           <Text
             style={[styles.buttonText, { color: colors.primaryForeground }]}
           >
-            Try Again
+            Resume Safely
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={handleRestart}
+          style={({ pressed }) => [
+            styles.button,
+            {
+              marginTop: 10,
+              backgroundColor: 'rgba(255,255,255,0.12)',
+              opacity: pressed ? 0.9 : 1,
+            },
+          ]}
+        >
+          <Text
+            style={[styles.buttonText, { color: colors.foreground }]}
+          >
+            Reload Application
           </Text>
         </Pressable>
       </View>

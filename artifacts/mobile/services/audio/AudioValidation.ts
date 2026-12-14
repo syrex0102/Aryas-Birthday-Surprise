@@ -5,9 +5,21 @@ import type {
 } from './soundtrackCatalog';
 import type {
   CrossfadeDurationSec,
+  MusicListeningStats,
+  PlaybackSpeedOption,
   RecentlyPlayedTrackEntry,
-  SleepTimerMode,
+  SongMemoryNote,
+  SoundProfileId,
 } from './AudioPlaybackFeatures';
+
+const MAX_QUEUE_LENGTH_PERSISTED = 50;
+
+function normalizeRateForPersist(value: unknown): PlaybackSpeedOption {
+  if (value === 0.75 || value === 1 || value === 1.25 || value === 1.5 || value === 2) {
+    return value;
+  }
+  return 1;
+}
 
 const VALID_TRACK_IDS = new Set<TrackId>([
   'sab-tere',
@@ -132,9 +144,19 @@ export interface PersistedPlaybackState {
   favoriteTrackIds: TrackId[];
   recentlyPlayed: RecentlyPlayedTrackEntry[];
   crossfadeDurationSec: CrossfadeDurationSec;
-  sleepTimerMode: SleepTimerMode;
-  sleepTimerEndsAtMs: number | null;
+  upNextQueue?: TrackId[];
+  allowQueueDuplicates?: boolean;
+  playbackRate?: PlaybackSpeedOption;
+  normalizationEnabled?: boolean;
+  soundProfileId?: SoundProfileId;
+  listeningStats?: MusicListeningStats;
+  songMemories?: Partial<Record<TrackId, SongMemoryNote>>;
 }
+
+export const DEFAULT_LISTENING_STATS: MusicListeningStats = {
+  totalListeningSec: 0,
+  playCountsByTrack: {},
+};
 
 export const DEFAULT_PERSISTED_PLAYBACK_STATE: PersistedPlaybackState = {
   version: 1,
@@ -150,8 +172,13 @@ export const DEFAULT_PERSISTED_PLAYBACK_STATE: PersistedPlaybackState = {
   favoriteTrackIds: [],
   recentlyPlayed: [],
   crossfadeDurationSec: 3,
-  sleepTimerMode: 'off',
-  sleepTimerEndsAtMs: null,
+  upNextQueue: [],
+  allowQueueDuplicates: true,
+  playbackRate: 1,
+  normalizationEnabled: false,
+  soundProfileId: 'natural',
+  listeningStats: DEFAULT_LISTENING_STATS,
+  songMemories: {},
 };
 
 const VALID_REPEAT_MODES = new Set<RepeatMode>(['off', 'all', 'one']);
@@ -237,17 +264,64 @@ export function parsePlaybackPersistenceState(raw: string | null | undefined): P
       parsed.crossfadeDurationSec === 8
         ? parsed.crossfadeDurationSec
         : 3;
-    const rawSleepMode = parsed.sleepTimerMode;
-    const sleepTimerEndsAtMs =
-      typeof parsed.sleepTimerEndsAtMs === 'number' && Number.isFinite(parsed.sleepTimerEndsAtMs)
-        ? parsed.sleepTimerEndsAtMs
-        : null;
-    const sleepTimerMode: SleepTimerMode =
-      rawSleepMode === 'end-of-track'
-        ? 'end-of-track'
-        : rawSleepMode === 'minutes' && sleepTimerEndsAtMs && sleepTimerEndsAtMs > 0
-          ? 'minutes'
-          : 'off';
+
+    const upNextQueue: TrackId[] = [];
+    if (Array.isArray(parsed.upNextQueue)) {
+      for (const id of parsed.upNextQueue) {
+        if (isValidTrackId(id) && upNextQueue.length < MAX_QUEUE_LENGTH_PERSISTED) {
+          upNextQueue.push(id);
+        }
+      }
+    }
+    const allowQueueDuplicates =
+      typeof parsed.allowQueueDuplicates === 'boolean' ? parsed.allowQueueDuplicates : true;
+    const playbackRate = normalizeRateForPersist(parsed.playbackRate);
+    const normalizationEnabled = Boolean(parsed.normalizationEnabled);
+    const soundProfileId: SoundProfileId =
+      parsed.soundProfileId === 'warm-night' || parsed.soundProfileId === 'clarity'
+        ? parsed.soundProfileId
+        : 'natural';
+
+    const playCountsByTrack: Partial<Record<TrackId, number>> = {};
+    const rawStats =
+      parsed.listeningStats && typeof parsed.listeningStats === 'object'
+        ? (parsed.listeningStats as Record<string, unknown>)
+        : {};
+    if (rawStats.playCountsByTrack && typeof rawStats.playCountsByTrack === 'object') {
+      for (const [k, v] of Object.entries(rawStats.playCountsByTrack as Record<string, unknown>)) {
+        if (isValidTrackId(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+          playCountsByTrack[k] = Math.floor(v);
+        }
+      }
+    }
+    const totalListeningSec =
+      typeof rawStats.totalListeningSec === 'number' &&
+      Number.isFinite(rawStats.totalListeningSec) &&
+      rawStats.totalListeningSec >= 0
+        ? Math.round(rawStats.totalListeningSec * 10) / 10
+        : 0;
+
+    const songMemories: Partial<Record<TrackId, SongMemoryNote>> = {};
+    if (parsed.songMemories && typeof parsed.songMemories === 'object') {
+      for (const [k, v] of Object.entries(parsed.songMemories as Record<string, unknown>)) {
+        if (!isValidTrackId(k) || !v || typeof v !== 'object') continue;
+        const rec = v as Record<string, unknown>;
+        if (typeof rec.memoryNote !== 'string') continue;
+        const cleaned = rec.memoryNote.trim().slice(0, 280);
+        if (!cleaned) continue;
+        songMemories[k] = {
+          memoryNote: cleaned,
+          dedicatedBy:
+            typeof rec.dedicatedBy === 'string' && rec.dedicatedBy.trim()
+              ? rec.dedicatedBy.trim().slice(0, 32)
+              : undefined,
+          updatedAt:
+            typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt)
+              ? rec.updatedAt
+              : Date.now(),
+        };
+      }
+    }
 
     return {
       version: 1,
@@ -263,8 +337,13 @@ export function parsePlaybackPersistenceState(raw: string | null | undefined): P
       favoriteTrackIds: Array.from(favoriteSet),
       recentlyPlayed,
       crossfadeDurationSec,
-      sleepTimerMode,
-      sleepTimerEndsAtMs: sleepTimerMode === 'minutes' ? sleepTimerEndsAtMs : null,
+      upNextQueue,
+      allowQueueDuplicates,
+      playbackRate,
+      normalizationEnabled,
+      soundProfileId,
+      listeningStats: { totalListeningSec, playCountsByTrack },
+      songMemories,
     };
   } catch {
     return {

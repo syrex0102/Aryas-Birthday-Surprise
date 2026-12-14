@@ -231,50 +231,78 @@ export default function AppDisguiseModal({
     null,
   );
   const applyBusyRef = React.useRef(false);
+  const wasVisibleRef = React.useRef(false);
+  const latestRequestedIdRef = React.useRef<AppDisguiseId>(activeId);
+  const onAppliedRef = React.useRef(onApplied);
+  onAppliedRef.current = onApplied;
 
   useEffect(() => {
-    if (!visible) return;
+    const justOpened = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!visible) {
+      setFeedback(null);
+      return;
+    }
+    if (!justOpened) return;
+
     setSelectedId(activeId);
+    latestRequestedIdRef.current = activeId;
     setFeedback(null);
     let cancelled = false;
     void AppDisguise.getState().then((state) => {
-      if (cancelled) return;
+      if (cancelled || applyBusyRef.current) return;
       setSupported(state.supported);
       setSelectedId(state.activeId);
+      latestRequestedIdRef.current = state.activeId;
       if (state.activeId !== activeId) {
-        onApplied(state.activeId);
+        onAppliedRef.current(state.activeId);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [activeId, onApplied, visible]);
+  }, [activeId, visible]);
 
   const selectedPreset = getAppDisguisePreset(selectedId);
   const applying = applyingId !== null;
   const isAlreadyActive = selectedId === activeId;
 
   const handleSelectPreset = useCallback((targetId: AppDisguiseId) => {
-    if (applyBusyRef.current) return;
     setSelectedId(targetId);
+    latestRequestedIdRef.current = targetId;
     setFeedback(null);
   }, []);
 
   const handleConfirmDone = useCallback(async () => {
     if (applyBusyRef.current) return;
-    if (selectedId === activeId) {
+    const requestedAtStart = latestRequestedIdRef.current;
+    if (requestedAtStart === activeId) {
       onClose();
       return;
     }
 
-    const preset = getAppDisguisePreset(selectedId);
+    const preset = getAppDisguisePreset(requestedAtStart);
     applyBusyRef.current = true;
-    setApplyingId(selectedId);
+    setApplyingId(requestedAtStart);
     setFeedback(null);
     try {
-      const result = await AppDisguise.applyPreset(selectedId);
+      const result = await AppDisguise.applyPreset(requestedAtStart);
       if (result.success) {
-        onApplied(result.activeId);
+        onAppliedRef.current(result.activeId);
+        // If user tapped a newer icon while previous change was finishing, keep applying up to latest
+        const queuedLatest = latestRequestedIdRef.current;
+        if (queuedLatest !== requestedAtStart) {
+          const nextPreset = getAppDisguisePreset(queuedLatest);
+          setApplyingId(queuedLatest);
+          const nextResult = await AppDisguise.applyPreset(queuedLatest);
+          onAppliedRef.current(nextResult.activeId);
+          setSelectedId(nextResult.activeId);
+          setFeedback({
+            kind: nextResult.success ? 'success' : 'error',
+            text: nextResult.message || `"${nextPreset.appName}" is active.`,
+          });
+          return;
+        }
         setSelectedId(result.activeId);
         setFeedback({
           kind: 'success',
@@ -283,7 +311,8 @@ export default function AppDisguiseModal({
             `App logo & name switched to "${preset.appName}" and saved.`,
         });
       } else {
-        onApplied(result.activeId);
+        onAppliedRef.current(result.activeId);
+        setSelectedId(result.activeId);
         setFeedback({ kind: 'error', text: result.message });
       }
     } catch {
@@ -295,7 +324,7 @@ export default function AppDisguiseModal({
       applyBusyRef.current = false;
       setApplyingId(null);
     }
-  }, [activeId, onApplied, onClose, selectedId]);
+  }, [activeId, onClose]);
 
   return (
     <Modal
@@ -387,7 +416,6 @@ export default function AppDisguiseModal({
                   <TouchableOpacity
                     key={preset.id}
                     activeOpacity={0.82}
-                    disabled={applying}
                     onPress={() => handleSelectPreset(preset.id)}
                     style={[
                       styles.presetTile,
@@ -443,8 +471,7 @@ export default function AppDisguiseModal({
             )}
 
             <Text style={styles.androidNote}>
-              Changes both your app icon and app name. The app will close for a moment so your
-              phone launcher updates right away.
+              Changes both your Android launcher icon and app name immediately without closing the app. Some launchers may take 1–2 seconds to refresh the home screen badge.
             </Text>
           </ScrollView>
 

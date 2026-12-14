@@ -40,13 +40,21 @@ import {
 } from '../../../context/AudioCoordinator.ts';
 import {
   computeEqualPowerCrossfadeGains,
-  createSleepTimerState,
-  evaluateSleepTimerTick,
-  formatSleepTimerRemaining,
+  computeNormalizationGain,
+  consumeNextFromQueue,
+  enqueueQueueTrack,
   MAX_RECENTLY_PLAYED_TRACKS,
   nextCrossfadeDuration,
+  nextPlaybackRate,
+  normalizePlaybackRate,
+  playNextInQueue,
+  recordListeningProgressSeconds,
   recordRecentlyPlayedTrack,
+  recordTrackStartCount,
+  removeQueueItem,
+  reorderQueueItem,
   sampleWaveformEnergyAtProgress,
+  shouldShowMiniPlayer,
   toggleFavoriteTrackInList,
 } from '../AudioPlaybackFeatures.ts';
 
@@ -440,35 +448,64 @@ test('equal-power crossfade gains smoothly transition outgoing and incoming play
   assert.equal(nextCrossfadeDuration(8), 0);
 });
 
-test('sleep timer supports countdown, fade window, expiration, and end-of-track mode', () => {
-  const now = 1_000_000;
-  const timer = createSleepTimerState('15m', now);
-  assert.equal(timer.mode, 'minutes');
-  assert.equal(timer.endsAtMs, now + 15 * 60 * 1000);
-  assert.equal(formatSleepTimerRemaining(timer, now), '15:00');
+test('smart queue, playback rate, normalization, and mini-player visibility work reliably without sleep mode', () => {
+  let queue = enqueueQueueTrack([], 'heeriye', false);
+  queue = enqueueQueueTrack(queue, 'heeriye', false);
+  assert.deepEqual(queue, ['heeriye']);
 
-  const midTick = evaluateSleepTimerTick(timer, now + 5 * 60 * 1000);
-  assert.equal(midTick.active, true);
-  assert.equal(midTick.expired, false);
-  assert.equal(midTick.fadeActive, false);
-  assert.equal(midTick.volumeMultiplier, 1);
+  queue = enqueueQueueTrack(queue, 'hawayein', true);
+  queue = playNextInQueue(queue, 'sab-tere', false);
+  assert.deepEqual(queue, ['sab-tere', 'heeriye', 'hawayein']);
 
-  const fadeTick = evaluateSleepTimerTick(timer, timer.endsAtMs - 2000);
-  assert.equal(fadeTick.active, true);
-  assert.equal(fadeTick.fadeActive, true);
-  assert.ok(fadeTick.volumeMultiplier > 0 && fadeTick.volumeMultiplier < 1);
+  queue = reorderQueueItem(queue, 2, 0);
+  assert.deepEqual(queue, ['hawayein', 'sab-tere', 'heeriye']);
 
-  const expiredTick = evaluateSleepTimerTick(timer, timer.endsAtMs + 50);
-  assert.equal(expiredTick.active, false);
-  assert.equal(expiredTick.expired, true);
-  assert.equal(expiredTick.volumeMultiplier, 0);
+  const first = consumeNextFromQueue(queue);
+  assert.equal(first.nextTrackId, 'hawayein');
+  assert.deepEqual(first.remaining, ['sab-tere', 'heeriye']);
 
-  const endTrackTimer = createSleepTimerState('end-of-track', now);
-  assert.equal(formatSleepTimerRemaining(endTrackTimer, now), 'End of song');
-  assert.equal(evaluateSleepTimerTick(endTrackTimer, now).active, true);
+  assert.deepEqual(removeQueueItem(first.remaining, 0), ['heeriye']);
+
+  assert.equal(normalizePlaybackRate(1.5), 1.5);
+  assert.equal(normalizePlaybackRate(99), 1);
+  assert.equal(nextPlaybackRate(1), 1.25);
+  assert.equal(nextPlaybackRate(2), 0.75);
+
+  const normLoud = computeNormalizationGain([0.9, 0.85, 0.88], true, 'natural');
+  const normQuiet = computeNormalizationGain([0.2, 0.25, 0.22], true, 'natural');
+  assert.ok(normLoud < normQuiet);
+  assert.equal(computeNormalizationGain([0.9], false, 'natural'), 1);
+
+  assert.equal(
+    shouldShowMiniPlayer({
+      activeRouteName: 'letters',
+      hasCurrentTrack: true,
+      playbackStatus: 'paused',
+      isPlaying: false,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowMiniPlayer({
+      activeRouteName: 'letters',
+      hasCurrentTrack: true,
+      playbackStatus: 'playing',
+      isPlaying: true,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldShowMiniPlayer({
+      activeRouteName: 'melody',
+      hasCurrentTrack: true,
+      playbackStatus: 'playing',
+      isPlaying: true,
+    }),
+    false,
+  );
 });
 
-test('music favorites, recently played history, and waveform sampling stay consistent', () => {
+test('music favorites, recently played history, stats, and waveform sampling stay consistent', () => {
   let favorites = toggleFavoriteTrackInList([], 'heeriye');
   assert.deepEqual(favorites, ['heeriye']);
   favorites = toggleFavoriteTrackInList(favorites, 'sab-tere');
@@ -485,6 +522,11 @@ test('music favorites, recently played history, and waveform sampling stay consi
   assert.equal(recent[0].trackId, 'heeriye');
   assert.equal(recent.filter((entry) => entry.trackId === 'heeriye').length, 1);
 
+  let stats = recordTrackStartCount({ totalListeningSec: 0, playCountsByTrack: {} }, 'heeriye');
+  stats = recordListeningProgressSeconds(stats, 1.5);
+  assert.equal(stats.playCountsByTrack.heeriye, 1);
+  assert.equal(stats.totalListeningSec, 1.5);
+
   assert.equal(sampleWaveformEnergyAtProgress([0.2, 0.9, 0.4], 15, 30), 0.9);
 
   const raw = serializePlaybackPersistenceState({
@@ -492,12 +534,14 @@ test('music favorites, recently played history, and waveform sampling stay consi
     favoriteTrackIds: ['heeriye', 'aakhri_saans_ho'],
     recentlyPlayed: [{ trackId: 'heeriye', playedAt: 123456 }],
     crossfadeDurationSec: 5,
-    sleepTimerMode: 'minutes',
-    sleepTimerEndsAtMs: 9_999_999,
+    upNextQueue: ['heeriye', 'hawayein'],
+    playbackRate: 1.25,
+    normalizationEnabled: true,
   });
   const parsed = parsePlaybackPersistenceState(raw);
   assert.deepEqual(parsed.favoriteTrackIds, ['heeriye', 'aakhri_saans_ho']);
   assert.equal(parsed.crossfadeDurationSec, 5);
-  assert.equal(parsed.sleepTimerMode, 'minutes');
-  assert.equal(parsed.sleepTimerEndsAtMs, 9_999_999);
+  assert.deepEqual(parsed.upNextQueue, ['heeriye', 'hawayein']);
+  assert.equal(parsed.playbackRate, 1.25);
+  assert.equal(parsed.normalizationEnabled, true);
 });

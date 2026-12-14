@@ -107,4 +107,27 @@ class PrivateVaultSecurityPolicyTest {
       String(PrivateVaultSecurityPolicy.pairingCompletionPayload("r1", "v1", "d1"), Charsets.UTF_8),
     )
   }
+
+  @Test
+  fun signalEnvelopePolicyValidatesTypesRoundTripsAesGcmAndDerivesPerDeviceKeys() {
+    assertTrue(SignalEnvelopePolicy.isValidCiphertextType(SignalEnvelopePolicy.SIGNAL_WHISPER_TYPE, isSelf = false))
+    assertTrue(SignalEnvelopePolicy.isValidCiphertextType(SignalEnvelopePolicy.SIGNAL_PREKEY_TYPE, isSelf = false))
+    assertFalse(SignalEnvelopePolicy.isValidCiphertextType(SignalEnvelopePolicy.SELF_HPKE_CIPHERTEXT_TYPE, isSelf = false))
+    assertTrue(SignalEnvelopePolicy.isValidCiphertextType(SignalEnvelopePolicy.SELF_HPKE_CIPHERTEXT_TYPE, isSelf = true))
+
+    val keyA = SignalEnvelopePolicy.deriveDeviceLocalStoreKey("hpke-priv-a", "sign-priv-a", "vault-1", "dev-1")
+    val keyB = SignalEnvelopePolicy.deriveDeviceLocalStoreKey("hpke-priv-b", "sign-priv-b", "vault-1", "dev-2")
+    assertEquals(32, keyA.size)
+    assertFalse(keyA.contentEquals(keyB))
+
+    val aad = "arya-chat-attachment-v1:vault-1:att-1".toByteArray(Charsets.UTF_8)
+    val plaintext = "Secret romantic note".toByteArray(Charsets.UTF_8)
+    val encrypted = SignalEnvelopePolicy.encryptAesGcm(keyA, plaintext, aad)
+    assertEquals(64, encrypted.ciphertextSha256Hex.length)
+    val decrypted = SignalEnvelopePolicy.decryptAesGcm(keyA, encrypted.ivPlusCiphertext, aad)
+    assertArrayEquals(plaintext, decrypted)
+
+    val formatted = SignalEnvelopePolicy.formatSafetyNumber60("123456789012345678901234567890123456789012345678901234567890")
+    assertEquals("12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890", formatted)
+  }
 }

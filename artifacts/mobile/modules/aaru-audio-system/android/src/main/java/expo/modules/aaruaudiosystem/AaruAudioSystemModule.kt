@@ -1,28 +1,43 @@
 package expo.modules.aaruaudiosystem
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.audiofx.Equalizer
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.provider.OpenableColumns
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Rational
+import androidx.core.app.OnPictureInPictureModeChangedProvider
+import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
+import androidx.core.util.Consumer
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.ref.WeakReference
 import java.nio.ByteOrder
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -33,7 +48,7 @@ import kotlin.math.sqrt
 class AaruAudioSystemModule : Module() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private val mainExecutor = Executor { command -> mainHandler.post(command) }
-  private val ioExecutor = Executors.newSingleThreadExecutor()
+  private val ioExecutor = Executors.newCachedThreadPool()
 
   private var audioManager: AudioManager? = null
   private var playbackWakeLock: PowerManager.WakeLock? = null
@@ -41,6 +56,15 @@ class AaruAudioSystemModule : Module() {
   private var modeListenerRegistered = false
   private var pendingPickPromise: Promise? = null
   private var pendingTrackId: String? = null
+
+  @Volatile private var autoEnterCallPip = false
+  @Volatile private var pipAspectW = 9
+  @Volatile private var pipAspectH = 16
+  @Volatile private var lastKnownPipState = false
+  private var pipListenerActivityRef: WeakReference<Activity>? = null
+  private var pipListener: Consumer<PictureInPictureModeChangedInfo>? = null
+  private var liveSpeechRecognizer: SpeechRecognizer? = null
+  private var fileSpeechRecognizer: SpeechRecognizer? = null
 
   private val becomingNoisyReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -73,7 +97,289 @@ class AaruAudioSystemModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("AaruAudioSystem")
 
-    Events("onAudioBecomingNoisy", "onAudioInterruption")
+    Events(
+      "onAudioBecomingNoisy",
+      "onAudioInterruption",
+      "onPipModeChanged",
+      "onSpeechDictationResult",
+      "onSpeechDictationError",
+      "onSpeechDictationEnd",
+    )
+
+    AsyncFunction("isPipSupported") {
+      hasPipSupport()
+    }
+
+    AsyncFunction("setAutoEnterCallPip") { enabled: Boolean, isVideo: Boolean ->
+      autoEnterCallPip = enabled
+      pipAspectW = if (isVideo) 9 else 3
+      pipAspectH = if (isVideo) 16 else 4
+      val activity = appContext.currentActivity
+      attachPipListenerIfNeeded(activity)
+      if (enabled && activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasPipSupport()) {
+        try {
+          activity.setPictureInPictureParams(buildPipParams(autoEnter = true, pipAspectW, pipAspectH))
+        } catch (_: Exception) {
+          // Ignore OEM PiP param quirks
+        }
+      } else if (!enabled && activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasPipSupport()) {
+        try {
+          activity.setPictureInPictureParams(buildPipParams(autoEnter = false, 9, 16))
+        } catch (_: Exception) {
+        }
+      }
+      true
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("enterCallPipMode") { aspectW: Int, aspectH: Int ->
+      val activity = appContext.currentActivity
+      if (!hasPipSupport() || activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        return@AsyncFunction mapOf("supported" to false, "entered" to false)
+      }
+      attachPipListenerIfNeeded(activity)
+      if (activity.isInPictureInPictureMode) {
+        return@AsyncFunction mapOf("supported" to true, "entered" to true)
+      }
+      val safeW = max(1, aspectW)
+      val safeH = max(1, aspectH)
+      val entered = try {
+        activity.enterPictureInPictureMode(buildPipParams(autoEnter = autoEnterCallPip, safeW, safeH))
+      } catch (_: Exception) {
+        false
+      }
+      mapOf("supported" to true, "entered" to entered)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("getSpeechRecognitionCapabilities") {
+      val context = appContext.reactContext
+      if (context == null) {
+        mapOf(
+          "liveAvailable" to false,
+          "onDeviceAvailable" to false,
+          "fileTranscriptionSupported" to false,
+        )
+      } else {
+        val live = SpeechRecognizer.isRecognitionAvailable(context)
+        val onDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+          SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        mapOf(
+          "liveAvailable" to live,
+          "onDeviceAvailable" to onDevice,
+          "fileTranscriptionSupported" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && onDevice),
+        )
+      }
+    }
+
+    AsyncFunction("startVoiceDictation") { localeTag: String ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf(
+        "started" to false,
+        "error" to "Android context unavailable.",
+      )
+      stopLiveRecognizer()
+      val recognizer = createPreferredRecognizer(context)
+      if (recognizer == null) {
+        return@AsyncFunction mapOf(
+          "started" to false,
+          "error" to "No Android speech recognition service is installed on this phone.",
+        )
+      }
+      liveSpeechRecognizer = recognizer
+      recognizer.setRecognitionListener(object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {
+          sendEvent("onSpeechDictationEnd", emptyMap())
+        }
+        override fun onError(error: Int) {
+          sendEvent(
+            "onSpeechDictationError",
+            mapOf("code" to error, "message" to mapSpeechErrorMessage(error)),
+          )
+        }
+        override fun onResults(results: Bundle?) {
+          val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+          sendEvent("onSpeechDictationResult", mapOf("text" to text, "isFinal" to true))
+        }
+        override fun onPartialResults(partialResults: Bundle?) {
+          val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+          if (text.isNotEmpty()) {
+            sendEvent("onSpeechDictationResult", mapOf("text" to text, "isFinal" to false))
+          }
+        }
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+      })
+      val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        if (localeTag.isNotBlank()) {
+          putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+        }
+      }
+      recognizer.startListening(intent)
+      mapOf("started" to true)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("stopVoiceDictation") {
+      try {
+        liveSpeechRecognizer?.stopListening()
+      } catch (_: Exception) {
+      }
+      true
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("transcribeAudioFileOnDevice") { fileUri: String, localeTag: String, promise: Promise ->
+      val context = appContext.reactContext
+      if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+      ) {
+        promise.resolve(
+          mapOf(
+            "ok" to false,
+            "supported" to false,
+            "reason" to "On-device audio-file transcription requires Android 13+ with Android's free Offline Speech pack downloaded in System Settings.",
+          ),
+        )
+        return@AsyncFunction
+      }
+
+      stopFileRecognizer()
+      val recognizer = try {
+        SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+      } catch (_: Exception) {
+        null
+      }
+      if (recognizer == null) {
+        promise.resolve(
+          mapOf(
+            "ok" to false,
+            "supported" to false,
+            "reason" to "Could not initialize Android on-device SpeechRecognizer.",
+          ),
+        )
+        return@AsyncFunction
+      }
+      fileSpeechRecognizer = recognizer
+
+      val pipe = try {
+        ParcelFileDescriptor.createPipe()
+      } catch (err: Exception) {
+        recognizer.destroy()
+        fileSpeechRecognizer = null
+        promise.resolve(mapOf("ok" to false, "supported" to true, "reason" to (err.message ?: "Pipe creation failed.")))
+        return@AsyncFunction
+      }
+      val readFd = pipe[0]
+      val writeFd = pipe[1]
+      var settled = false
+
+      val finishOnce: (Map<String, Any?>) -> Unit = { payload ->
+        mainHandler.post {
+          if (!settled) {
+            settled = true
+            try { readFd.close() } catch (_: Exception) {}
+            try { writeFd.close() } catch (_: Exception) {}
+            stopFileRecognizer()
+            promise.resolve(payload)
+          }
+        }
+      }
+
+      mainHandler.postDelayed({
+        finishOnce(mapOf("ok" to false, "supported" to true, "reason" to "On-device transcription timed out."))
+      }, 28_000L)
+
+      val latestPartial = StringBuilder()
+      recognizer.setRecognitionListener(object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onError(error: Int) {
+          val partial = latestPartial.toString().trim()
+          if (partial.isNotEmpty()) {
+            finishOnce(mapOf("ok" to true, "supported" to true, "transcript" to partial))
+          } else {
+            finishOnce(mapOf("ok" to false, "supported" to true, "reason" to mapSpeechErrorMessage(error)))
+          }
+        }
+        override fun onResults(results: Bundle?) {
+          val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+          val chosen = if (text.isNotEmpty()) text else latestPartial.toString().trim()
+          if (chosen.isNotEmpty()) {
+            finishOnce(mapOf("ok" to true, "supported" to true, "transcript" to chosen))
+          } else {
+            finishOnce(mapOf("ok" to false, "supported" to true, "reason" to "No clear speech detected in this voice note."))
+          }
+        }
+        override fun onPartialResults(partialResults: Bundle?) {
+          val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+          if (text.isNotEmpty()) {
+            latestPartial.setLength(0)
+            latestPartial.append(text)
+          }
+        }
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+      })
+
+      val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, readFd)
+        putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+        putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+        putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
+        if (localeTag.isNotBlank()) {
+          putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+        }
+      }
+      recognizer.startListening(intent)
+
+      ioExecutor.execute {
+        try {
+          ParcelFileDescriptor.AutoCloseOutputStream(writeFd).use { out ->
+            AaruMediaTranslateSpeechHelper.decodeAudioUriToPcm16kMono(context, fileUri, out)
+          }
+        } catch (err: Exception) {
+          finishOnce(
+            mapOf(
+              "ok" to false,
+              "supported" to true,
+              "reason" to (err.message ?: "Could not decode encrypted voice note audio."),
+            ),
+          )
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("prepareOfflineTranslationPair") { sourceLang: String, targetLang: String, promise: Promise ->
+      AaruMediaTranslateSpeechHelper.prepareLanguagePairOffline(sourceLang, targetLang) { ready, msg ->
+        promise.resolve(mapOf("ready" to ready, "message" to msg))
+      }
+    }
+
+    AsyncFunction("translateOnDevice") { text: String, sourceLang: String, targetLang: String, autoDownload: Boolean, promise: Promise ->
+      AaruMediaTranslateSpeechHelper.translateTextOffline(
+        text,
+        sourceLang,
+        targetLang,
+        autoDownload,
+      ) { ok, translated, error, needsDownload ->
+        promise.resolve(
+          mapOf(
+            "ok" to ok,
+            "translatedText" to translated,
+            "error" to error,
+            "needsModelDownload" to needsDownload,
+            "offlineOnly" to true,
+          ),
+        )
+      }
+    }
 
     AsyncFunction("startSystemAudioMonitoring") {
       registerReceivers()
@@ -108,6 +414,98 @@ class AaruAudioSystemModule : Module() {
         promise.resolve(extractWaveformBins(fileUri, bins))
       }
     }
+
+    AsyncFunction("probeNativeEqualizerSupport") {
+      var eq: Equalizer? = null
+      try {
+        eq = Equalizer(0, 0)
+        val bands = eq.numberOfBands.toInt()
+        val range = eq.bandLevelRange
+        mapOf(
+          "supported" to (bands > 0),
+          "bandCount" to bands,
+          "minMb" to (range.getOrNull(0)?.toInt() ?: -1500),
+          "maxMb" to (range.getOrNull(1)?.toInt() ?: 1500),
+          "reason" to "Native Android output-mix Equalizer available."
+        )
+      } catch (err: Exception) {
+        mapOf(
+          "supported" to false,
+          "bandCount" to 0,
+          "reason" to "Android system EQ requires per-player audioSessionId on this device (${err.javaClass.simpleName}). Volume normalization and playback rate remain active."
+        )
+      } finally {
+        try {
+          eq?.release()
+        } catch (_: Exception) {
+        }
+      }
+    }
+
+    AsyncFunction("setCallAudioRoute") { route: String ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("applied" to false, "route" to "earpiece")
+      val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        ?: return@AsyncFunction mapOf("applied" to false, "route" to "earpiece")
+      try {
+        manager.mode = AudioManager.MODE_IN_COMMUNICATION
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          val devices = manager.availableCommunicationDevices
+          val target = when (route) {
+            "bluetooth" -> devices.firstOrNull {
+              it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            }
+            "speaker" -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            else -> devices.firstOrNull {
+              it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+            }
+          }
+          if (target != null) {
+            manager.setCommunicationDevice(target)
+          } else {
+            @Suppress("DEPRECATION")
+            manager.isSpeakerphoneOn = (route == "speaker")
+          }
+        } else {
+          @Suppress("DEPRECATION")
+          if (route == "bluetooth") {
+            manager.startBluetoothSco()
+            manager.isBluetoothScoOn = true
+            manager.isSpeakerphoneOn = false
+          } else {
+            manager.isBluetoothScoOn = false
+            manager.stopBluetoothSco()
+            manager.isSpeakerphoneOn = (route == "speaker")
+          }
+        }
+        mapOf("applied" to true, "route" to route)
+      } catch (err: Exception) {
+        mapOf("applied" to false, "route" to route, "error" to (err.message ?: "Audio routing failed"))
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("clearCallAudioRoute") {
+      val context = appContext.reactContext ?: return@AsyncFunction true
+      val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@AsyncFunction false
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          manager.clearCommunicationDevice()
+        } else {
+          @Suppress("DEPRECATION")
+          manager.isBluetoothScoOn = false
+          @Suppress("DEPRECATION")
+          manager.stopBluetoothSco()
+          @Suppress("DEPRECATION")
+          manager.isSpeakerphoneOn = false
+        }
+        manager.mode = AudioManager.MODE_NORMAL
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("pickAndImportAuthorizedAudio") { trackId: String, promise: Promise ->
       val activity = appContext.currentActivity
@@ -178,9 +576,42 @@ class AaruAudioSystemModule : Module() {
       }
     }
 
+    OnUserLeavesActivity {
+      val activity = appContext.currentActivity
+      if (autoEnterCallPip &&
+        activity != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+        hasPipSupport() &&
+        !activity.isInPictureInPictureMode
+      ) {
+        try {
+          attachPipListenerIfNeeded(activity)
+          activity.enterPictureInPictureMode(buildPipParams(autoEnter = true, pipAspectW, pipAspectH))
+        } catch (_: Exception) {
+          // Ignore launcher restrictions on PiP entry
+        }
+      }
+    }
+
+    OnActivityEntersForeground {
+      val activity = appContext.currentActivity
+      attachPipListenerIfNeeded(activity)
+      if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val currentPip = activity.isInPictureInPictureMode
+        if (currentPip != lastKnownPipState) {
+          lastKnownPipState = currentPip
+          sendEvent("onPipModeChanged", mapOf("isInPip" to currentPip))
+        }
+      }
+    }
+
     OnDestroy {
       updateWakeLock(false)
       unregisterReceivers()
+      detachPipListener()
+      stopLiveRecognizer()
+      stopFileRecognizer()
       pendingPickPromise?.resolve(mapOf("canceled" to true, "valid" to false))
       pendingPickPromise = null
       pendingTrackId = null
@@ -527,6 +958,94 @@ class AaruAudioSystemModule : Module() {
       }
     }
   }
+
+  private fun hasPipSupport(): Boolean {
+    val context = appContext.reactContext ?: return false
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+      context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+  }
+
+  private fun buildPipParams(autoEnter: Boolean, w: Int, h: Int): PictureInPictureParams {
+    val builder = PictureInPictureParams.Builder()
+      .setAspectRatio(Rational(max(1, w), max(1, h)))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      builder.setAutoEnterEnabled(autoEnter)
+    }
+    return builder.build()
+  }
+
+  private fun attachPipListenerIfNeeded(activity: Activity?) {
+    if (activity == null) return
+    val current = pipListenerActivityRef?.get()
+    if (current === activity && pipListener != null) return
+    detachPipListener()
+    val provider = activity as? OnPictureInPictureModeChangedProvider ?: return
+    val consumer = Consumer<PictureInPictureModeChangedInfo> { info ->
+      lastKnownPipState = info.isInPictureInPictureMode
+      sendEvent("onPipModeChanged", mapOf("isInPip" to info.isInPictureInPictureMode))
+    }
+    provider.addOnPictureInPictureModeChangedListener(consumer)
+    pipListenerActivityRef = WeakReference(activity)
+    pipListener = consumer
+  }
+
+  private fun detachPipListener() {
+    val prevActivity = pipListenerActivityRef?.get()
+    val prevConsumer = pipListener
+    if (prevActivity is OnPictureInPictureModeChangedProvider && prevConsumer != null) {
+      try {
+        prevActivity.removeOnPictureInPictureModeChangedListener(prevConsumer)
+      } catch (_: Exception) {
+      }
+    }
+    pipListenerActivityRef = null
+    pipListener = null
+  }
+
+  private fun createPreferredRecognizer(context: Context): SpeechRecognizer? {
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+      ) {
+        SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+      } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
+        SpeechRecognizer.createSpeechRecognizer(context)
+      } else {
+        null
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun stopLiveRecognizer() {
+    try {
+      liveSpeechRecognizer?.destroy()
+    } catch (_: Exception) {
+    }
+    liveSpeechRecognizer = null
+  }
+
+  private fun stopFileRecognizer() {
+    try {
+      fileSpeechRecognizer?.destroy()
+    } catch (_: Exception) {
+    }
+    fileSpeechRecognizer = null
+  }
+
+  private fun mapSpeechErrorMessage(code: Int): String =
+    when (code) {
+      SpeechRecognizer.ERROR_AUDIO -> "Audio recording or decoding error."
+      SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required for voice dictation."
+      SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+        "Offline speech model is not downloaded on this device yet."
+      SpeechRecognizer.ERROR_NO_MATCH -> "Could not recognize clear words."
+      SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected."
+      SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ->
+        "This offline speech language pack is not installed in Android Settings."
+      else -> "Speech recognition could not complete (code $code)."
+    }
 
   private fun registerReceivers() {
     val context = appContext.reactContext ?: return

@@ -11,8 +11,10 @@ import {
   filterAndGroupDiaryEntries,
   mergeChatMessages,
   mergeRemoteDiaryEntries,
+  PRIMARY_PERMANENT_DISPLAY_NAME,
   resolveAuthorAttribution,
   resolveOutgoingChatStatus,
+  validatePermanentDisplayName,
 } from '../privateSpaceModel.ts';
 
 function makeDiary(overrides = {}) {
@@ -135,7 +137,8 @@ test('E2EE AAD builders, author attribution, and backoff stay scoped and honest'
 
   const selfAttr = resolveAuthorAttribution('dev-a', 'primary', {}, 'dev-a');
   assert.equal(selfAttr.isMe, true);
-  assert.equal(selfAttr.label, 'You (This Device)');
+  assert.equal(selfAttr.label, PRIMARY_PERMANENT_DISPLAY_NAME);
+  assert.equal(selfAttr.badge, 'You');
 
   const namedPartner = resolveAuthorAttribution(
     'dev-b',
@@ -149,4 +152,31 @@ test('E2EE AAD builders, author attribution, and backoff stay scoped and honest'
   assert.equal(buildRetryBackoffMs(0), 1000);
   assert.equal(buildRetryBackoffMs(2), 4000);
   assert.equal(buildRetryBackoffMs(10), 30000);
+});
+
+test('permanent display name rules reserve Anup for primary and block paired impersonation', () => {
+  const primaryDefault = validatePermanentDisplayName('primary', '');
+  assert.deepEqual(primaryDefault, { valid: true, normalized: 'Anup' });
+
+  const primaryRejectOther = validatePermanentDisplayName('primary', 'Arya');
+  assert.equal(primaryRejectOther.valid, false);
+
+  const pairedValid = validatePermanentDisplayName('paired', '  Arya  ');
+  assert.deepEqual(pairedValid, { valid: true, normalized: 'Arya' });
+
+  for (const reservedAttempt of ['Anup', 'ANUP', 'anup', ' AnUp ', '  anup\t']) {
+    const res = validatePermanentDisplayName('paired', reservedAttempt);
+    assert.equal(res.valid, false, `Expected paired attempt "${reservedAttempt}" to be rejected`);
+  }
+
+  const emptyAttempt = validatePermanentDisplayName('paired', '   ');
+  assert.equal(emptyAttempt.valid, false);
+
+  const spoofedPartner = resolveAuthorAttribution(
+    'dev-b',
+    'paired',
+    { 'dev-b': { deviceId: 'dev-b', role: 'paired', fingerprint: 'FFFF', displayName: ' AnUp ' } },
+    'dev-a',
+  );
+  assert.notEqual(spoofedPartner.label.toLowerCase(), 'anup');
 });

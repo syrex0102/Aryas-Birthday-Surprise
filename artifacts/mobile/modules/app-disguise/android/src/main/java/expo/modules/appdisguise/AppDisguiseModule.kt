@@ -119,21 +119,23 @@ private val DISGUISE_SPECS = listOf(
 class AppDisguiseModule : Module() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private val operationLock = Any()
-  private var pendingLauncherCommit: Runnable? = null
-  private var requestEpoch: Long = 0L
 
   override fun definition() = ModuleDefinition {
     Name("AppDisguise")
 
     OnActivityEntersForeground {
       runCatching {
-        val context = appContext.reactContext ?: return@OnActivityEntersForeground
-        val activity = appContext.currentActivity ?: return@OnActivityEntersForeground
-        val activeId = resolveActivePresetId(context)
-        if (areAliasesRegistered(context)) {
-          syncPersistedAliasIfNeeded(context, activeId)
+        synchronized(operationLock) {
+          val context = appContext.reactContext ?: return@synchronized
+          val activity = appContext.currentActivity
+          val activeId = resolveReconciledActiveId(context)
+          if (areAliasesRegistered(context)) {
+            syncPersistedAliasIfNeeded(context, activeId)
+          }
+          if (activity != null) {
+            syncTaskDescription(activity, context, activeId)
+          }
         }
-        syncTaskDescription(activity, context, activeId)
       }.onFailure { err ->
         Log.w(TAG, "Non-fatal foreground disguise reconciliation error", err)
       }
@@ -143,7 +145,13 @@ class AppDisguiseModule : Module() {
       synchronized(operationLock) {
         val context = requireContext()
         val supported = areAliasesRegistered(context)
-        val activeId = if (supported) resolveActivePresetId(context) else "default"
+        val activeId = if (supported) {
+          val resolved = resolveReconciledActiveId(context)
+          syncPersistedAliasIfNeeded(context, resolved)
+          resolveActivePresetId(context)
+        } else {
+          "default"
+        }
         mapOf(
           "supported" to supported,
           "activeId" to activeId,
@@ -189,69 +197,40 @@ class AppDisguiseModule : Module() {
         val pm = context.packageManager
         val pkg = context.packageName
         val targetComponent = ComponentName(pkg, "$pkg${target.aliasSuffix}")
-        val targetOriginalState = runCatching { pm.getComponentEnabledSetting(targetComponent) }
-          .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
 
-        pendingLauncherCommit?.let { mainHandler.removeCallbacks(it) }
-        pendingLauncherCommit = null
-        val epoch = ++requestEpoch
-
-        val componentsToDisable = DISGUISE_SPECS.filter { it.id != target.id }.mapNotNull { spec ->
+        // Capture exact pre-change PM states for rollback if PackageManager rejects the swap
+        val previousStates = DISGUISE_SPECS.associate { spec ->
           val component = ComponentName(pkg, "$pkg${spec.aliasSuffix}")
-          val state = runCatching { pm.getComponentEnabledSetting(component) }.getOrNull()
-          val currentlyActiveInPm =
-            state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-              (spec.defaultEnabled && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-          if (currentlyActiveInPm) {
-            component to (spec.id == previousId || spec.defaultEnabled)
-          } else {
-            null
-          }
+          val state = runCatching { pm.getComponentEnabledSetting(component) }
+            .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+          component to state
         }
 
-        val deferredFinalDisable = componentsToDisable.firstOrNull { it.second }?.first
-          ?: componentsToDisable.lastOrNull()?.first
-
         val switchOutcome = runCatching {
-          if (targetOriginalState != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-            pm.setComponentEnabledSetting(
-              targetComponent,
-              PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-              PackageManager.DONT_KILL_APP,
-            )
-          }
-
-          for ((component, _) in componentsToDisable) {
-            if (component == deferredFinalDisable) continue
-            pm.setComponentEnabledSetting(
-              component,
-              PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-              PackageManager.DONT_KILL_APP,
-            )
+          applyAliasSetAtomically(pm, pkg, target)
+          check(verifyOnlyTargetAliasActive(pm, pkg, target)) {
+            "PackageManager did not confirm exclusive activation of ${target.id}."
           }
         }
 
         if (switchOutcome.isFailure) {
-          // Restore previous enabled target state so previous icon remains active on failure
           runCatching {
-            if (targetOriginalState != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-              pm.setComponentEnabledSetting(
-                targetComponent,
-                targetOriginalState,
-                PackageManager.DONT_KILL_APP,
-              )
+            val rollbackFlags = packageChangeFlags()
+            previousStates.forEach { (component, oldState) ->
+              pm.setComponentEnabledSetting(component, oldState, rollbackFlags)
             }
           }
+          val actualActiveAfterRollback = resolveActivePresetId(context)
           Log.w(TAG, "Failed switching launcher alias to $presetId", switchOutcome.exceptionOrNull())
           return@AsyncFunction mapOf(
             "success" to false,
-            "activeId" to previousId,
+            "activeId" to actualActiveAfterRollback,
             "changed" to false,
             "message" to "Could not switch the phone icon cleanly. Your previous icon was kept.",
           )
         }
 
-        // Persist ONLY after native PackageManager activation succeeded cleanly
+        // Persist ONLY after PackageManager verification confirmed the exclusive target alias
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
           .edit()
           .putString(PREF_ACTIVE_ID, target.id)
@@ -261,39 +240,12 @@ class AppDisguiseModule : Module() {
           syncTaskDescription(activity, context, target.id)
         }
 
-        if (deferredFinalDisable != null) {
-          val commitRunnable = Runnable {
-            synchronized(operationLock) {
-              if (epoch != requestEpoch) return@synchronized
-              pendingLauncherCommit = null
-              runCatching {
-                appContext.currentActivity?.finishAndRemoveTask()
-              }
-              runCatching {
-                pm.setComponentEnabledSetting(
-                  deferredFinalDisable,
-                  PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                  0,
-                )
-              }.onFailure { err ->
-                Log.w(TAG, "Deferred launcher disable failed for $deferredFinalDisable", err)
-              }
-            }
-          }
-          pendingLauncherCommit = commitRunnable
-          mainHandler.postDelayed(commitRunnable, 420L)
-        }
-
         val displayLabel = resolvePresetLabel(context, target)
         mapOf(
           "success" to true,
           "activeId" to target.id,
           "changed" to changed,
-          "message" to if (deferredFinalDisable != null) {
-            "Switched icon and name to \"$displayLabel\". Reopen from your launcher in a moment."
-          } else {
-            "\"$displayLabel\" is active."
-          },
+          "message" to "\"$displayLabel\" is now active on your home screen.",
         )
       }
     }.runOnQueue(Queues.MAIN)
@@ -330,9 +282,112 @@ class AppDisguiseModule : Module() {
     }
   }
 
+  private fun packageChangeFlags(): Int =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      PackageManager.DONT_KILL_APP or PackageManager.SYNCHRONOUS
+    } else {
+      PackageManager.DONT_KILL_APP
+    }
+
+  private fun isAliasActiveInPm(pm: PackageManager, pkg: String, spec: DisguiseAliasSpec): Boolean {
+    val state = runCatching {
+      pm.getComponentEnabledSetting(ComponentName(pkg, "$pkg${spec.aliasSuffix}"))
+    }.getOrNull() ?: return false
+    return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+      (spec.defaultEnabled && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+  }
+
+  private fun verifyOnlyTargetAliasActive(
+    pm: PackageManager,
+    pkg: String,
+    target: DisguiseAliasSpec,
+  ): Boolean {
+    val targetComponent = ComponentName(pkg, "$pkg${target.aliasSuffix}")
+    val targetState = pm.getComponentEnabledSetting(targetComponent)
+    val targetEnabled = targetState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+      (target.defaultEnabled && targetState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+    if (!targetEnabled) return false
+
+    return DISGUISE_SPECS.none { spec ->
+      spec.id != target.id && isAliasActiveInPm(pm, pkg, spec)
+    }
+  }
+
+  private fun applyAliasSetAtomically(
+    pm: PackageManager,
+    pkg: String,
+    target: DisguiseAliasSpec,
+  ) {
+    val flags = packageChangeFlags()
+    val targetComponent = ComponentName(pkg, "$pkg${target.aliasSuffix}")
+    val targetState = pm.getComponentEnabledSetting(targetComponent)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val settings = mutableListOf<PackageManager.ComponentEnabledSetting>()
+      if (targetState != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+        settings.add(
+          PackageManager.ComponentEnabledSetting(
+            targetComponent,
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            flags,
+          ),
+        )
+      }
+      for (spec in DISGUISE_SPECS) {
+        if (spec.id == target.id) continue
+        val comp = ComponentName(pkg, "$pkg${spec.aliasSuffix}")
+        val state = runCatching { pm.getComponentEnabledSetting(comp) }
+          .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+        if (state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+          settings.add(
+            PackageManager.ComponentEnabledSetting(
+              comp,
+              PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+              flags,
+            ),
+          )
+        }
+      }
+      if (settings.isNotEmpty()) {
+        pm.setComponentEnabledSettings(settings)
+      }
+      return
+    }
+
+    if (targetState != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+      pm.setComponentEnabledSetting(
+        targetComponent,
+        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+        flags,
+      )
+    }
+    for (spec in DISGUISE_SPECS) {
+      if (spec.id == target.id) continue
+      val comp = ComponentName(pkg, "$pkg${spec.aliasSuffix}")
+      val state = runCatching { pm.getComponentEnabledSetting(comp) }
+        .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+      if (state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+        pm.setComponentEnabledSetting(
+          comp,
+          PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+          flags,
+        )
+      }
+    }
+  }
+
   private fun resolveActivePresetId(context: Context): String {
     val pm = context.packageManager
     val pkg = context.packageName
+    val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .getString(PREF_ACTIVE_ID, null)
+
+    if (stored != null) {
+      val storedSpec = DISGUISE_SPECS.firstOrNull { it.id == stored }
+      if (storedSpec != null && isAliasActiveInPm(pm, pkg, storedSpec)) {
+        return stored
+      }
+    }
 
     for (spec in DISGUISE_SPECS) {
       val state = runCatching {
@@ -343,47 +398,29 @@ class AppDisguiseModule : Module() {
       }
     }
 
+    return DISGUISE_SPECS.first { it.defaultEnabled }.id
+  }
+
+  private fun resolveReconciledActiveId(context: Context): String {
     val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       .getString(PREF_ACTIVE_ID, null)
     if (stored != null && DISGUISE_SPECS.any { it.id == stored }) {
-      val state = runCatching {
-        val spec = DISGUISE_SPECS.first { it.id == stored }
-        pm.getComponentEnabledSetting(ComponentName(pkg, "$pkg${spec.aliasSuffix}"))
-      }.getOrNull()
-      if (state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
-        return stored
-      }
+      return stored
     }
-
-    return DISGUISE_SPECS.first { it.defaultEnabled }.id
+    return resolveActivePresetId(context)
   }
 
   private fun syncPersistedAliasIfNeeded(context: Context, activeId: String) {
     val target = DISGUISE_SPECS.firstOrNull { it.id == activeId } ?: return
     val pm = context.packageManager
     val pkg = context.packageName
-    val targetComponent = ComponentName(pkg, "$pkg${target.aliasSuffix}")
-    val currentState = runCatching { pm.getComponentEnabledSetting(targetComponent) }.getOrNull()
-    val expectedDefaultState =
-      target.defaultEnabled && currentState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
-    if (currentState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || expectedDefaultState) {
+    if (verifyOnlyTargetAliasActive(pm, pkg, target)) {
       return
     }
-
     runCatching {
-      pm.setComponentEnabledSetting(
-        targetComponent,
-        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-        PackageManager.DONT_KILL_APP,
-      )
-      for (spec in DISGUISE_SPECS) {
-        if (spec.id == target.id) continue
-        pm.setComponentEnabledSetting(
-          ComponentName(pkg, "$pkg${spec.aliasSuffix}"),
-          PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-          PackageManager.DONT_KILL_APP,
-        )
-      }
+      applyAliasSetAtomically(pm, pkg, target)
+    }.onFailure { err ->
+      Log.w(TAG, "Unable to reconcile launcher alias state for $activeId", err)
     }
   }
 

@@ -13,6 +13,7 @@ import { GlassView } from '@/components/Glass';
 import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { shouldShowMiniPlayer } from '@/services/audio/AudioPlaybackFeatures';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
 
 interface PersistentMiniPlayerProps {
@@ -44,8 +45,17 @@ export default React.memo(function PersistentMiniPlayer({
     openFullPlayer({ showQueue: false });
   }, [openFullPlayer]);
 
-  // Aaru's Melody screen already renders the full hero player & its own scroll-dock bar.
-  if (activeRouteName === 'melody') {
+  // Render the mini-player ONLY when music is actively playing (and outside Melody).
+  // When paused, stopped, idle, buffering without active play, or no track selected,
+  // return null cleanly so layout space above BottomNavigation is reclaimed without interrupting audio.
+  if (
+    !shouldShowMiniPlayer({
+      activeRouteName,
+      hasCurrentTrack: Boolean(currentTrack),
+      playbackStatus,
+      isPlaying,
+    })
+  ) {
     return null;
   }
 
@@ -55,7 +65,9 @@ export default React.memo(function PersistentMiniPlayer({
     playbackStatus === 'error' ||
     (currentSource ? !currentSource.uri : false);
   const isAakhriSaans = currentTrackId === 'aakhri_saans_ho';
-  const artwork = BUNDLED_SOUNDTRACK_ASSETS[currentTrackId].artworkAsset;
+  const artwork =
+    BUNDLED_SOUNDTRACK_ASSETS[currentTrackId]?.artworkAsset ??
+    BUNDLED_SOUNDTRACK_ASSETS['sab-tere'].artworkAsset;
 
   return (
     <View style={styles.outerWrap}>

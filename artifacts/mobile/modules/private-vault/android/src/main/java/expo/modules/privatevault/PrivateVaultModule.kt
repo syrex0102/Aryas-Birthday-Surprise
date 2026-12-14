@@ -89,6 +89,11 @@ class PrivateVaultModule : Module() {
   @Volatile private var sessionContentKey: ByteArray? = null
   @Volatile private var sessionRole: String? = null
   @Volatile private var sessionSigningKeyset: KeysetHandle? = null
+  @Volatile private var sessionVaultId: String? = null
+  @Volatile private var sessionDeviceId: String? = null
+  @Volatile private var sessionHpkePublicKeyset: String? = null
+  @Volatile private var sessionHpkePrivateKeyset: String? = null
+  @Volatile private var sessionSignalStoreKey: ByteArray? = null
   @Volatile private var pendingMasterKey: ByteArray? = null
 
   override fun definition() = ModuleDefinition {
@@ -636,6 +641,7 @@ class PrivateVaultModule : Module() {
         remove(WRAPPED_PENDING_IDENTITY)
         remove(PUBLIC_IDENTITY)
       }
+      appContext.reactContext?.let { runCatching { SignalVaultManager.wipeAllSignalState(it) } }
       loadKeyStore().deleteEntry(KEY_ALIAS)
       appContext.currentActivity?.let { activity ->
         if (!activity.isFinishing && !activity.isDestroyed) setWindowSecure(activity, false)
@@ -767,6 +773,294 @@ class PrivateVaultModule : Module() {
       generateQrPngBase64(content, sizePx ?: 1024)
     }.runOnQueue(Queues.DEFAULT)
 
+    AsyncFunction("ensureSignalIdentity") { replenishTargetCount: Int?, forceRotateSignedPreKeys: Boolean? ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.ensureIdentityAndPreKeys(
+          context = context,
+          vaultId = secrets.vaultId,
+          deviceId = secrets.deviceId,
+          storeKey = secrets.storeKey,
+          replenishTargetCount = replenishTargetCount ?: 25,
+          forceRotateSignedPreKeys = forceRotateSignedPreKeys ?: false,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("hasSignalSession") { targetDeviceId: String ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.hasSessionForDevice(
+          context = context,
+          vaultId = secrets.vaultId,
+          deviceId = secrets.deviceId,
+          storeKey = secrets.storeKey,
+          targetDeviceId = targetDeviceId,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("checkSignalRemoteIdentity") { remoteDeviceId: String, remoteIdentityKeyBase64: String ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.checkRemoteIdentityStatus(
+          context = context,
+          vaultId = secrets.vaultId,
+          deviceId = secrets.deviceId,
+          storeKey = secrets.storeKey,
+          remoteDeviceId = remoteDeviceId,
+          remoteIdentityKeyBase64 = remoteIdentityKeyBase64,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("trustChangedSignalIdentity") { remoteDeviceId: String, remoteIdentityKeyBase64: String ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.trustChangedIdentity(
+          context = context,
+          vaultId = secrets.vaultId,
+          deviceId = secrets.deviceId,
+          storeKey = secrets.storeKey,
+          remoteDeviceId = remoteDeviceId,
+          remoteIdentityKeyBase64 = remoteIdentityKeyBase64,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("deleteSignalDeviceSession") { targetDeviceId: String ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.deleteDeviceSessions(
+          context = context,
+          vaultId = secrets.vaultId,
+          selfDeviceId = secrets.deviceId,
+          storeKey = secrets.storeKey,
+          targetDeviceId = targetDeviceId,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("derivePassphraseBackupKey") { passphrase: String, salt: String, iterations: Int? ->
+      requireSignalSession().let { Arrays.fill(it.storeKey, 0) }
+      val derived = SignalEnvelopePolicy.deriveBackupKeyPbkdf2(
+        passphrase = passphrase,
+        salt = salt,
+        iterations = iterations ?: 120_000,
+      )
+      try {
+        Base64.encodeToString(derived, Base64.NO_WRAP)
+      } finally {
+        Arrays.fill(derived, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("encryptSignalPayloadForDevices") {
+        plaintextBase64: String,
+        associatedData: String,
+        recipients: List<Map<String, Any?>>,
+      ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.encryptForDevices(
+          context = context,
+          vaultId = secrets.vaultId,
+          selfDeviceId = secrets.deviceId,
+          selfHpkePublicKeyset = secrets.hpkePublicKeyset,
+          storeKey = secrets.storeKey,
+          plaintextBase64 = plaintextBase64,
+          associatedData = associatedData,
+          recipients = recipients,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("decryptSignalEnvelope") {
+        senderDeviceId: String,
+        ciphertextType: Int,
+        ciphertextBase64: String,
+        associatedData: String,
+      ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.decryptEnvelope(
+          context = context,
+          vaultId = secrets.vaultId,
+          selfDeviceId = secrets.deviceId,
+          selfHpkePrivateKeyset = secrets.hpkePrivateKeyset,
+          storeKey = secrets.storeKey,
+          senderDeviceId = senderDeviceId,
+          ciphertextType = ciphertextType,
+          ciphertextBase64 = ciphertextBase64,
+          associatedData = associatedData,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("getSignalSafetyNumber") { remoteDeviceId: String, remoteIdentityKeyBase64: String ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.computeSafetyNumber(
+          context = context,
+          vaultId = secrets.vaultId,
+          selfDeviceId = secrets.deviceId,
+          storeKey = secrets.storeKey,
+          remoteDeviceId = remoteDeviceId,
+          remoteIdentityKeyBase64 = remoteIdentityKeyBase64,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("verifySignalSafetyNumberQr") {
+        remoteDeviceId: String,
+        remoteIdentityKeyBase64: String,
+        scannedScannableBase64: String,
+      ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.verifySafetyNumberQr(
+          context = context,
+          vaultId = secrets.vaultId,
+          selfDeviceId = secrets.deviceId,
+          storeKey = secrets.storeKey,
+          remoteDeviceId = remoteDeviceId,
+          remoteIdentityKeyBase64 = remoteIdentityKeyBase64,
+          scannedScannableBase64 = scannedScannableBase64,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("encryptAttachmentFile") { attachmentId: String, sourceUri: String, isImage: Boolean? ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.encryptAttachmentFile(
+          context = context,
+          vaultId = secrets.vaultId,
+          attachmentId = attachmentId,
+          sourceUri = sourceUri,
+          isImage = isImage ?: false,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("decryptAttachmentToPrivateFile") {
+        attachmentId: String,
+        attachmentKeyBase64: String,
+        ciphertextBase64: String,
+        expectedCiphertextSha256: String,
+        expectedPlaintextSha256: String?,
+        fileExtension: String,
+      ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.decryptAttachmentToPrivateFile(
+          context = context,
+          vaultId = secrets.vaultId,
+          attachmentId = attachmentId,
+          attachmentKeyBase64 = attachmentKeyBase64,
+          ciphertextBase64 = ciphertextBase64,
+          expectedCiphertextSha256 = expectedCiphertextSha256,
+          expectedPlaintextSha256 = expectedPlaintextSha256,
+          fileExtension = fileExtension,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("wipePrivateMessengerMedia") {
+      appContext.reactContext?.let { SignalVaultManager.wipePrivateMessengerMedia(it) }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("generateRandomKeyBase64") {
+      requireSignalSession().let { Arrays.fill(it.storeKey, 0) }
+      val keyBytes = ByteArray(SignalEnvelopePolicy.STORE_KEY_BYTES)
+      SecureRandom().nextBytes(keyBytes)
+      try {
+        Base64.encodeToString(keyBytes, Base64.NO_WRAP)
+      } finally {
+        Arrays.fill(keyBytes, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("encryptTextWithKey") { plaintext: String, keyBase64: String, associatedData: String ->
+      requireSignalSession().let { Arrays.fill(it.storeKey, 0) }
+      val keyBytes = Base64.decode(keyBase64, Base64.NO_WRAP)
+      val plaintextBytes = plaintext.toByteArray(Charsets.UTF_8)
+      try {
+        val encrypted = SignalEnvelopePolicy.encryptAesGcm(
+          key = keyBytes,
+          plaintext = plaintextBytes,
+          associatedData = associatedData.toByteArray(Charsets.UTF_8),
+        )
+        Base64.encodeToString(encrypted.ivPlusCiphertext, Base64.NO_WRAP)
+      } finally {
+        Arrays.fill(keyBytes, 0)
+        Arrays.fill(plaintextBytes, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("decryptTextWithKey") { ciphertextBase64: String, keyBase64: String, associatedData: String ->
+      requireSignalSession().let { Arrays.fill(it.storeKey, 0) }
+      val keyBytes = Base64.decode(keyBase64, Base64.NO_WRAP)
+      val cipherBytes = Base64.decode(ciphertextBase64, Base64.NO_WRAP)
+      var plainBytes: ByteArray? = null
+      try {
+        plainBytes = SignalEnvelopePolicy.decryptAesGcm(
+          key = keyBytes,
+          ivPlusCiphertext = cipherBytes,
+          associatedData = associatedData.toByteArray(Charsets.UTF_8),
+        )
+        String(plainBytes, Charsets.UTF_8)
+      } finally {
+        Arrays.fill(keyBytes, 0)
+        Arrays.fill(cipherBytes, 0)
+        plainBytes?.let { Arrays.fill(it, 0) }
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
     OnDestroy {
       biometricAuthInFlight = false
       mainHandler.removeCallbacksAndMessages(null)
@@ -802,6 +1096,10 @@ class PrivateVaultModule : Module() {
       .put("fingerprint", fingerprint(hpkePublic, signingPublic))
     if (contentKey != null) {
       identity.put("contentKeyBase64", Base64.encodeToString(contentKey, Base64.NO_WRAP))
+      val signalStoreKey = ByteArray(SignalEnvelopePolicy.STORE_KEY_BYTES)
+      SecureRandom().nextBytes(signalStoreKey)
+      identity.put("signalStoreKeyBase64", Base64.encodeToString(signalStoreKey, Base64.NO_WRAP))
+      Arrays.fill(signalStoreKey, 0)
     }
     return identity
   }
@@ -1041,10 +1339,14 @@ class PrivateVaultModule : Module() {
       )
       validateContentKey(contentKey!!)
 
+      val pairedSignalStoreKey = ByteArray(SignalEnvelopePolicy.STORE_KEY_BYTES)
+      SecureRandom().nextBytes(pairedSignalStoreKey)
       val paired = JSONObject(pending.toString())
         .put("vaultId", normalizedVaultId)
         .put("role", "paired")
         .put("contentKeyBase64", Base64.encodeToString(contentKey, Base64.NO_WRAP))
+        .put("signalStoreKeyBase64", Base64.encodeToString(pairedSignalStoreKey, Base64.NO_WRAP))
+      Arrays.fill(pairedSignalStoreKey, 0)
       pairedPlaintext = paired.toString().toByteArray(Charsets.UTF_8)
       val wrappedVaultSerialized = encryptWithMasterKey(
         masterKey,
@@ -1129,13 +1431,62 @@ class PrivateVaultModule : Module() {
     }
   }
 
+  private data class SignalSessionSecrets(
+    val vaultId: String,
+    val deviceId: String,
+    val hpkePublicKeyset: String,
+    val hpkePrivateKeyset: String,
+    val storeKey: ByteArray,
+  )
+
+  private fun requireSignalSession(): SignalSessionSecrets =
+    synchronized(sessionLock) {
+      val vaultId = sessionVaultId
+      val deviceId = sessionDeviceId
+      val hpkePub = sessionHpkePublicKeyset
+      val hpkePriv = sessionHpkePrivateKeyset
+      val storeKey = sessionSignalStoreKey
+      if (vaultId.isNullOrBlank() || deviceId.isNullOrBlank() || hpkePub.isNullOrBlank() || hpkePriv.isNullOrBlank() || storeKey == null) {
+        throw IllegalStateException("Unlock private access before using encrypted messaging.")
+      }
+      SignalSessionSecrets(
+        vaultId = vaultId,
+        deviceId = deviceId,
+        hpkePublicKeyset = hpkePub,
+        hpkePrivateKeyset = hpkePriv,
+        storeKey = storeKey.copyOf(),
+      )
+    }
+
   private fun replaceSession(bundle: JSONObject, contentKey: ByteArray) {
     val signing = readPrivateKeyset(bundle.getString("signingPrivateKeyset"))
+    val vaultId = bundle.optString("vaultId")
+    val deviceId = bundle.optString("deviceId")
+    val hpkePub = bundle.optString("hpkePublicKeyset")
+    val hpkePriv = bundle.optString("hpkePrivateKeyset")
+    val signingPriv = bundle.optString("signingPrivateKeyset")
+    val rawStoreKeyBase64 = bundle.optString("signalStoreKeyBase64")
+    val storeKey = if (rawStoreKeyBase64.isNotBlank()) {
+      Base64.decode(rawStoreKeyBase64, Base64.NO_WRAP).also {
+        require(it.size == SignalEnvelopePolicy.STORE_KEY_BYTES) { "Invalid Signal store key size." }
+      }
+    } else if (vaultId.isNotBlank() && deviceId.isNotBlank() && hpkePriv.isNotBlank() && signingPriv.isNotBlank()) {
+      SignalEnvelopePolicy.deriveDeviceLocalStoreKey(hpkePriv, signingPriv, vaultId, deviceId)
+    } else {
+      null
+    }
+
     synchronized(sessionLock) {
       sessionContentKey?.let { Arrays.fill(it, 0) }
       sessionContentKey = contentKey
       sessionRole = bundle.optString("role")
       sessionSigningKeyset = signing
+      sessionVaultId = vaultId.lowercase().takeIf { it.isNotBlank() }
+      sessionDeviceId = deviceId.lowercase().takeIf { it.isNotBlank() }
+      sessionHpkePublicKeyset = hpkePub.takeIf { it.isNotBlank() }
+      sessionHpkePrivateKeyset = hpkePriv.takeIf { it.isNotBlank() }
+      sessionSignalStoreKey?.let { Arrays.fill(it, 0) }
+      sessionSignalStoreKey = storeKey
     }
   }
 
@@ -1466,9 +1817,16 @@ class PrivateVaultModule : Module() {
       sessionContentKey = null
       sessionRole = null
       sessionSigningKeyset = null
+      sessionVaultId = null
+      sessionDeviceId = null
+      sessionHpkePublicKeyset = null
+      sessionHpkePrivateKeyset = null
+      sessionSignalStoreKey?.let { Arrays.fill(it, 0) }
+      sessionSignalStoreKey = null
       pendingMasterKey?.let { Arrays.fill(it, 0) }
       pendingMasterKey = null
     }
+    appContext.reactContext?.let { runCatching { SignalVaultManager.wipePrivateMessengerMedia(it) } }
   }
 
   private fun setWindowSecure(activity: Activity, @Suppress("UNUSED_PARAMETER") enabled: Boolean) {
@@ -1878,6 +2236,7 @@ class PrivateVaultModule : Module() {
         remove(WRAPPED_PENDING_IDENTITY)
         remove(PUBLIC_IDENTITY)
       }
+      appContext.reactContext?.let { runCatching { SignalVaultManager.wipeAllSignalState(it) } }
       loadKeyStore().deleteEntry(KEY_ALIAS)
       promise.reject(
         "BIOMETRIC_ENROLLMENT_CHANGED",

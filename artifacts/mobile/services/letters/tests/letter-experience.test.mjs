@@ -7,9 +7,15 @@ import { fileURLToPath } from 'node:url';
 
 import {
   createEmptyLetterExperienceState,
+  formatReadingProgressSummary,
   LETTER_THEME_IDS,
   MAX_RECENTLY_OPENED_LETTERS,
+  MAX_UNIQUE_LETTERS,
+  MAX_UNIQUE_SHAYARI,
+  mergeRemoteReadingProgressInState,
   parseLetterExperienceState,
+  recordOpenedLetterIdInState,
+  recordOpenedShayariIdInState,
   recordRecentlyOpenedInState,
   resetReadingProgressInState,
   setLetterThemeInState,
@@ -78,4 +84,34 @@ test('parseLetterExperienceState validates persisted payloads and drops malforme
     completed: true,
     updatedAt: 20,
   });
+});
+
+test('unique opened Letters and Shayari counts stay isolated, deduplicated, bounded 1..1550, and merge cleanly', () => {
+  let state = createEmptyLetterExperienceState();
+  state = recordOpenedLetterIdInState(state, 1);
+  state = recordOpenedLetterIdInState(state, 1);
+  state = recordOpenedLetterIdInState(state, 0);
+  state = recordOpenedLetterIdInState(state, MAX_UNIQUE_LETTERS + 1);
+  state = recordOpenedLetterIdInState(state, 1550);
+
+  state = recordOpenedShayariIdInState(state, 7);
+  state = recordOpenedShayariIdInState(state, 7);
+  state = recordOpenedShayariIdInState(state, -3);
+  state = recordOpenedShayariIdInState(state, MAX_UNIQUE_SHAYARI + 5);
+
+  assert.deepEqual(state.openedLetterIds, [1, 1550]);
+  assert.deepEqual(state.openedShayariIds, [7]);
+  assert.deepEqual(state.pendingLetterSyncIds, [1, 1550]);
+  assert.deepEqual(state.pendingShayariSyncIds, [7]);
+
+  state = mergeRemoteReadingProgressInState(state, [1, 42, 1550], [7, 88], true);
+  assert.deepEqual(state.openedLetterIds, [1, 42, 1550]);
+  assert.deepEqual(state.openedShayariIds, [7, 88]);
+  assert.deepEqual(state.pendingLetterSyncIds, []);
+  assert.deepEqual(state.pendingShayariSyncIds, []);
+
+  const letterSummary = formatReadingProgressSummary(state.openedLetterIds.length, MAX_UNIQUE_LETTERS, 'Letters');
+  const shayariSummary = formatReadingProgressSummary(state.openedShayariIds.length, MAX_UNIQUE_SHAYARI, 'Shayari');
+  assert.equal(letterSummary.label, '3 / 1,550 Letters opened');
+  assert.equal(shayariSummary.label, '2 / 1,550 Shayari opened');
 });

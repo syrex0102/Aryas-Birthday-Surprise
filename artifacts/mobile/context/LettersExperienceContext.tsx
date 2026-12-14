@@ -1,7 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { PrivateVault } from '@/modules/private-vault/src';
+import {
+  fetchReadingProgress,
+  isVaultSyncConfigured,
+  markReadingProgress,
+} from '@/modules/private-vault/VaultSyncService';
 import {
   createEmptyLetterExperienceState,
+  mergeRemoteReadingProgressInState,
+  recordOpenedLetterIdInState,
+  recordOpenedShayariIdInState,
   recordRecentlyOpenedInState,
   resetReadingProgressInState,
   setLetterThemeInState,
@@ -21,10 +31,15 @@ interface LettersExperienceContextValue {
   recentlyOpened: RecentlyOpenedLetter[];
   themesByLetterId: Record<string, LetterThemeId>;
   readingProgress: Record<string, LetterReadingProgress>;
+  openedLetterIds: number[];
+  openedShayariIds: number[];
   getLetterTheme: (letterId: number) => LetterThemeId;
   getLetterProgress: (letterId: number) => LetterReadingProgress | undefined;
   setLetterTheme: (letterId: number, themeId: LetterThemeId) => void;
   recordLetterOpened: (letterId: number) => void;
+  recordLetterContentDisplayed: (letterId: number) => void;
+  recordShayariContentDisplayed: (shayariId: number) => void;
+  refreshRemoteReadingProgress: () => Promise<void>;
   saveReadingProgress: (letterId: number, offset: number, ratio: number, flush?: boolean) => void;
   resetReadingProgress: (letterId: number) => void;
 }
@@ -164,16 +179,124 @@ export function LettersExperienceProvider({ children }: { children: React.ReactN
     [applyUpdate],
   );
 
+  const syncProgressWithBackend = useCallback(async () => {
+    if (!unlockedRef.current || !loadedRef.current || !isVaultSyncConfigured()) return;
+    try {
+      const identity = await PrivateVault.getDeviceIdentity();
+      if (!identity || identity.role === 'pending') return;
+
+      const currentSnap = stateRef.current;
+      if (currentSnap.pendingLetterSyncIds.length > 0) {
+        const res = await markReadingProgress(
+          identity.vaultId,
+          identity.deviceId,
+          'letter',
+          currentSnap.pendingLetterSyncIds,
+        );
+        applyUpdate(
+          (prev) => mergeRemoteReadingProgressInState(prev, res.itemIds, prev.openedShayariIds, true),
+          true,
+        );
+      }
+      if (stateRef.current.pendingShayariSyncIds.length > 0) {
+        const res = await markReadingProgress(
+          identity.vaultId,
+          identity.deviceId,
+          'shayari',
+          stateRef.current.pendingShayariSyncIds,
+        );
+        applyUpdate(
+          (prev) => mergeRemoteReadingProgressInState(prev, prev.openedLetterIds, res.itemIds, true),
+          true,
+        );
+      }
+
+      const remote = await fetchReadingProgress(identity.vaultId, identity.deviceId);
+      applyUpdate(
+        (prev) => mergeRemoteReadingProgressInState(prev, remote.letterIds, remote.shayariIds, true),
+        true,
+      );
+    } catch {
+      // Offline or device pending authorization; retry cleanly later
+    }
+  }, [applyUpdate]);
+
+  useEffect(() => {
+    if (!unlocked || !isLoaded) return;
+    void syncProgressWithBackend();
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void syncProgressWithBackend();
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [isLoaded, syncProgressWithBackend, unlocked]);
+
+  const recordLetterContentDisplayed = useCallback(
+    (letterId: number) => {
+      if (!unlockedRef.current || !loadedRef.current) return;
+      if (stateRef.current.openedLetterIds.includes(letterId)) return;
+      applyUpdate((prev) => recordOpenedLetterIdInState(prev, letterId), true);
+      if (isVaultSyncConfigured()) {
+        void (async () => {
+          try {
+            const identity = await PrivateVault.getDeviceIdentity();
+            if (!identity || identity.role === 'pending') return;
+            const res = await markReadingProgress(identity.vaultId, identity.deviceId, 'letter', [letterId]);
+            applyUpdate(
+              (prev) => mergeRemoteReadingProgressInState(prev, res.itemIds, prev.openedShayariIds, true),
+              true,
+            );
+          } catch {
+            // Kept in pendingLetterSyncIds for offline retry
+          }
+        })();
+      }
+    },
+    [applyUpdate],
+  );
+
+  const recordShayariContentDisplayed = useCallback(
+    (shayariId: number) => {
+      if (!unlockedRef.current || !loadedRef.current) return;
+      if (stateRef.current.openedShayariIds.includes(shayariId)) return;
+      applyUpdate((prev) => recordOpenedShayariIdInState(prev, shayariId), true);
+      if (isVaultSyncConfigured()) {
+        void (async () => {
+          try {
+            const identity = await PrivateVault.getDeviceIdentity();
+            if (!identity || identity.role === 'pending') return;
+            const res = await markReadingProgress(identity.vaultId, identity.deviceId, 'shayari', [shayariId]);
+            applyUpdate(
+              (prev) => mergeRemoteReadingProgressInState(prev, prev.openedLetterIds, res.itemIds, true),
+              true,
+            );
+          } catch {
+            // Kept in pendingShayariSyncIds for offline retry
+          }
+        })();
+      }
+    },
+    [applyUpdate],
+  );
+
   const value = useMemo<LettersExperienceContextValue>(
     () => ({
       isLoaded,
       recentlyOpened: state.recentlyOpened,
       themesByLetterId: state.themesByLetterId,
       readingProgress: state.readingProgress,
+      openedLetterIds: state.openedLetterIds,
+      openedShayariIds: state.openedShayariIds,
       getLetterTheme,
       getLetterProgress,
       setLetterTheme,
       recordLetterOpened,
+      recordLetterContentDisplayed,
+      recordShayariContentDisplayed,
+      refreshRemoteReadingProgress: syncProgressWithBackend,
       saveReadingProgress,
       resetReadingProgress,
     }),
@@ -181,13 +304,18 @@ export function LettersExperienceProvider({ children }: { children: React.ReactN
       getLetterProgress,
       getLetterTheme,
       isLoaded,
+      recordLetterContentDisplayed,
       recordLetterOpened,
+      recordShayariContentDisplayed,
       resetReadingProgress,
       saveReadingProgress,
       setLetterTheme,
+      state.openedLetterIds,
+      state.openedShayariIds,
       state.readingProgress,
       state.recentlyOpened,
       state.themesByLetterId,
+      syncProgressWithBackend,
     ],
   );
 

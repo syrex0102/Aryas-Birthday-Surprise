@@ -11,11 +11,97 @@ export const DIARY_MOODS = [
 
 export type DiaryMoodId = (typeof DIARY_MOODS)[number]['id'];
 
+export interface ChatAttachmentMeta {
+  attachmentId: string;
+  fileName: string;
+  mimeType: string;
+  fileExtension: string;
+  sizeBytes: number;
+  width?: number;
+  height?: number;
+  attachmentKeyBase64: string;
+  ciphertextSha256: string;
+  plaintextSha256: string;
+  localUri?: string | null;
+}
+
+export type ChatMessageKind =
+  | 'text'
+  | 'media'
+  | 'file'
+  | 'system'
+  | 'voice'
+  | 'video'
+  | 'poll'
+  | 'contact'
+  | 'postcard'
+  | 'sticker'
+  | 'capsule';
+
+export type DiaryVisibility = 'private' | 'shared';
+
+export interface DiaryVersionSnapshot {
+  version: number;
+  title: string;
+  body: string;
+  savedAt: string;
+  editorName: string;
+}
+
+export interface DiaryVoiceNoteMeta {
+  id: string;
+  localUri?: string | null;
+  durationSec: number;
+  createdAt: string;
+  encryptedAttachment?: ChatAttachmentMeta | null;
+}
+
+export interface DiaryMediaAttachmentMeta {
+  id: string;
+  kind: 'photo' | 'video' | 'handwriting';
+  localUri?: string | null;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  encryptedAttachment?: ChatAttachmentMeta | null;
+}
+
+export interface DiaryPartnerAddition {
+  authorName: string;
+  authorRole: PairRole;
+  body: string;
+  updatedAt: string;
+}
+
+export interface DiaryCommentItem {
+  id: string;
+  authorName: string;
+  authorRole: PairRole;
+  text: string;
+  createdAt: string;
+}
+
+export interface DiaryLocationTag {
+  label: string;
+  latitude?: number;
+  longitude?: number;
+}
+
 export interface DiaryPlaintextPayload {
   title: string;
   body: string;
   mood: DiaryMoodId | null;
   entryDate: string;
+  visibility?: DiaryVisibility;
+  tags?: string[];
+  templateId?: string | null;
+  coverId?: string | null;
+  versions?: DiaryVersionSnapshot[];
+  voiceNotes?: DiaryVoiceNoteMeta[];
+  mediaAttachments?: DiaryMediaAttachmentMeta[];
+  partnerAddition?: DiaryPartnerAddition | null;
+  comments?: DiaryCommentItem[];
+  locationTag?: DiaryLocationTag | null;
 }
 
 export type DiarySyncStatus = 'local' | 'pending' | 'syncing' | 'synced' | 'conflict' | 'failed';
@@ -28,6 +114,22 @@ export interface LocalDiaryEntry {
   title: string;
   body: string;
   mood: DiaryMoodId | null;
+  visibility?: DiaryVisibility;
+  tags?: string[];
+  templateId?: string | null;
+  coverId?: string | null;
+  versions?: DiaryVersionSnapshot[];
+  voiceNotes?: DiaryVoiceNoteMeta[];
+  mediaAttachments?: DiaryMediaAttachmentMeta[];
+  partnerAddition?: DiaryPartnerAddition | null;
+  comments?: DiaryCommentItem[];
+  locationTag?: DiaryLocationTag | null;
+  keyVersion?: 1 | 2;
+  dekBase64?: string | null;
+  sharedDeviceIds?: string[];
+  isBookmarked?: boolean;
+  lastOpenedAt?: string | null;
+  readingProgress?: number;
   version: number;
   deletedAt: string | null;
   createdAt: string;
@@ -38,10 +140,45 @@ export interface LocalDiaryEntry {
 
 export type ChatDeliveryStatus = 'pending' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
 
+export interface ChatSystemEventPayload {
+  systemType: 'reaction';
+  targetMessageId: string;
+  emoji: string;
+  action: 'add' | 'remove';
+}
+
+export interface ChatPollPayload {
+  id: string;
+  question: string;
+  options: string[];
+  allowMultiple: boolean;
+  closedAt?: string | null;
+}
+
+export interface ChatContactCardPayload {
+  name: string;
+  phone?: string;
+  note?: string;
+}
+
+export interface ChatPostcardPayload {
+  templateId: string;
+  title: string;
+  body: string;
+  attachmentId?: string;
+}
+
 export interface ChatPlaintextPayload {
   text: string;
   replyToId?: string | null;
   replyToExcerpt?: string | null;
+  attachment?: ChatAttachmentMeta | null;
+  systemEvent?: ChatSystemEventPayload | null;
+  forwardedFrom?: { senderName: string; originalDate: string } | null;
+  poll?: ChatPollPayload | null;
+  contactCard?: ChatContactCardPayload | null;
+  postcard?: ChatPostcardPayload | null;
+  capsuleUnlockAt?: string | null;
 }
 
 export interface LocalChatMessage {
@@ -50,9 +187,22 @@ export interface LocalChatMessage {
   senderDeviceId: string;
   senderRole: PairRole;
   clientCreatedAt: string;
+  protocolVersion?: 1 | 2;
+  messageKind?: ChatMessageKind;
   text: string;
   replyToId: string | null;
   replyToExcerpt: string | null;
+  attachment?: ChatAttachmentMeta | null;
+  systemEvent?: ChatSystemEventPayload | null;
+  forwardedFrom?: { senderName: string; originalDate: string } | null;
+  poll?: ChatPollPayload | null;
+  contactCard?: ChatContactCardPayload | null;
+  postcard?: ChatPostcardPayload | null;
+  capsuleUnlockAt?: string | null;
+  reactions?: Record<string, string[]>;
+  pinnedAt?: string | null;
+  editedAt?: string | null;
+  decryptionError?: string | null;
   deliveredTo: Record<string, string>;
   readBy: Record<string, string>;
   deletedAt: string | null;
@@ -67,10 +217,40 @@ export interface PairAuthorInfo {
   role: PairRole;
   fingerprint: string;
   displayName: string | null;
+  signalIdentityKey?: string | null;
+  signalFingerprint?: string | null;
+  signalLastSeenAt?: string | null;
+  identityChanged?: boolean;
+}
+
+export type NotificationPrivacyMode = 'generic' | 'sender_only' | 'preview';
+
+export interface DraftAttachmentItem {
+  id: string;
+  uri: string;
+  fileName: string;
+  mimeType: string;
+  isImage: boolean;
+  messageKind: 'media' | 'video' | 'file' | 'voice' | 'sticker';
+  width?: number;
+  height?: number;
+}
+
+export function sanitizeDraftAttachments(raw: unknown): DraftAttachmentItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is DraftAttachmentItem =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof (item as DraftAttachmentItem).id === 'string' &&
+      typeof (item as DraftAttachmentItem).uri === 'string' &&
+      typeof (item as DraftAttachmentItem).fileName === 'string' &&
+      typeof (item as DraftAttachmentItem).mimeType === 'string',
+  );
 }
 
 export interface PrivateSpaceLocalSnapshot {
-  version: 1;
+  version: 2;
   diaryEntries: LocalDiaryEntry[];
   diaryOutboxIds: string[];
   diaryLastSyncAt: string | null;
@@ -84,13 +264,31 @@ export interface PrivateSpaceLocalSnapshot {
   chatMessages: LocalChatMessage[];
   chatOutboxIds: string[];
   chatLastSyncAt: string | null;
+  chatDraft: string;
+  chatDraftAttachments: DraftAttachmentItem[];
+  conversationMuted: boolean;
+  conversationPinned: boolean;
+  conversationArchived: boolean;
+  notificationPrivacyMode: NotificationPrivacyMode;
   hideHomePreview: boolean;
   myDisplayName: string | null;
+  myPermanentNameLocked?: boolean;
+  savedMessageIds?: string[];
+  chatWallpaperId?: string;
+  customWallpaperUri?: string | null;
+  notificationSoundId?: string;
+  sendConfirmationEnabled?: boolean;
+  presenceVisible?: boolean;
+  readReceiptsEnabled?: boolean;
+  quietHours?: { enabled: boolean; startHour: number; endHour: number };
+  momentsHidden?: boolean;
+  personalStickers?: Array<{ id: string; uri: string; createdAt: string }>;
+  verifiedSafetyNumbers: Record<string, string>;
 }
 
 export function createEmptyPrivateSpaceSnapshot(): PrivateSpaceLocalSnapshot {
   return {
-    version: 1,
+    version: 2,
     diaryEntries: [],
     diaryOutboxIds: [],
     diaryLastSyncAt: null,
@@ -98,9 +296,60 @@ export function createEmptyPrivateSpaceSnapshot(): PrivateSpaceLocalSnapshot {
     chatMessages: [],
     chatOutboxIds: [],
     chatLastSyncAt: null,
+    chatDraft: '',
+    chatDraftAttachments: [],
+    conversationMuted: false,
+    conversationPinned: true,
+    conversationArchived: false,
+    notificationPrivacyMode: 'generic',
     hideHomePreview: false,
     myDisplayName: null,
+    myPermanentNameLocked: false,
+    savedMessageIds: [],
+    chatWallpaperId: 'midnight-velvet',
+    customWallpaperUri: null,
+    notificationSoundId: 'chime-soft',
+    sendConfirmationEnabled: false,
+    presenceVisible: true,
+    readReceiptsEnabled: true,
+    quietHours: { enabled: false, startHour: 23, endHour: 7 },
+    momentsHidden: false,
+    personalStickers: [],
+    verifiedSafetyNumbers: {},
   };
+}
+
+export const PRIMARY_PERMANENT_DISPLAY_NAME = 'Anup';
+
+/**
+ * Validates one-time permanent display name rules:
+ * - Primary device is always assigned permanent 'Anup' and cannot change it.
+ * - Paired device enters once and can never claim any whitespace/case variation of 'anup'.
+ */
+export function validatePermanentDisplayName(
+  role: PairRole,
+  rawName: string,
+): { valid: true; normalized: string } | { valid: false; error: string } {
+  const trimmed = typeof rawName === 'string' ? rawName.trim().slice(0, 32) : '';
+  if (role === 'primary') {
+    if (trimmed && trimmed.toLowerCase() !== 'anup') {
+      return {
+        valid: false,
+        error: 'The primary device display name is permanently reserved as Anup.',
+      };
+    }
+    return { valid: true, normalized: PRIMARY_PERMANENT_DISPLAY_NAME };
+  }
+  if (!trimmed) {
+    return { valid: false, error: 'Please enter a personal display name.' };
+  }
+  if (trimmed.toLowerCase() === 'anup') {
+    return {
+      valid: false,
+      error: 'The display name "Anup" is reserved for the primary device. Please choose your own name (for example, Arya).',
+    };
+  }
+  return { valid: true, normalized: trimmed };
 }
 
 export function formatIsoDateYmd(date = new Date()): string {
@@ -117,14 +366,22 @@ export function resolveAuthorAttribution(
   myDeviceId: string | null,
 ): { label: string; badge: string; isMe: boolean } {
   const isMe = Boolean(myDeviceId && deviceId === myDeviceId);
+  if (role === 'primary') {
+    return {
+      label: PRIMARY_PERMANENT_DISPLAY_NAME,
+      badge: isMe ? 'You' : 'Primary',
+      isMe,
+    };
+  }
   const customName = authors[deviceId]?.displayName?.trim();
-  const badge = role === 'primary' ? 'Primary' : 'Paired';
-  if (customName) {
-    return { label: customName, badge: isMe ? 'You' : badge, isMe };
+  const safePaired =
+    customName && customName.toLowerCase() !== 'anup' ? customName : null;
+  if (safePaired) {
+    return { label: safePaired, badge: isMe ? 'You' : 'Paired', isMe };
   }
   return {
-    label: isMe ? 'You (This Device)' : role === 'primary' ? 'Primary Partner' : 'Paired Partner',
-    badge,
+    label: isMe ? 'You (Paired)' : 'Paired Partner',
+    badge: 'Paired',
     isMe,
   };
 }
@@ -139,6 +396,25 @@ export function buildChatAad(vaultId: string, messageId: string): string {
 
 export function buildProfileAad(vaultId: string, deviceId: string): string {
   return `arya-private-profile-v1:${vaultId.toLowerCase()}:${deviceId.toLowerCase()}`;
+}
+
+function preserveDiaryAttachmentUris<
+  T extends { id: string; localUri?: string | null; encryptedAttachment?: ChatAttachmentMeta | null },
+>(remoteList: T[] | undefined, localList: T[] | undefined): T[] | undefined {
+  if (!remoteList) return localList;
+  const localById = new Map<string, T>();
+  for (const item of localList ?? []) {
+    localById.set(item.id, item);
+  }
+  return remoteList.map((item) => {
+    const prev = localById.get(item.id);
+    const sameCipher =
+      prev?.encryptedAttachment?.attachmentId &&
+      item.encryptedAttachment?.attachmentId &&
+      prev.encryptedAttachment.attachmentId === item.encryptedAttachment.attachmentId;
+    const cachedUri = item.localUri ?? (sameCipher || !item.encryptedAttachment ? prev?.localUri : undefined);
+    return cachedUri ? { ...item, localUri: cachedUri } : item;
+  });
 }
 
 export function mergeRemoteDiaryEntries(
@@ -164,7 +440,17 @@ export function mergeRemoteDiaryEntries(
       continue;
     }
     if (!existing || remote.version >= existing.version || existing.syncStatus === 'synced') {
-      merged.set(remote.id, { ...remote, syncStatus: 'synced', lastError: undefined });
+      merged.set(remote.id, {
+        ...remote,
+        isBookmarked: existing?.isBookmarked ?? remote.isBookmarked ?? false,
+        lastOpenedAt: existing?.lastOpenedAt ?? remote.lastOpenedAt ?? null,
+        readingProgress: existing?.readingProgress ?? remote.readingProgress ?? 0,
+        dekBase64: remote.dekBase64 ?? existing?.dekBase64 ?? null,
+        voiceNotes: preserveDiaryAttachmentUris(remote.voiceNotes, existing?.voiceNotes),
+        mediaAttachments: preserveDiaryAttachmentUris(remote.mediaAttachments, existing?.mediaAttachments),
+        syncStatus: 'synced',
+        lastError: undefined,
+      });
     }
   }
   return Array.from(merged.values()).sort((a, b) => {
@@ -247,21 +533,69 @@ export function mergeChatMessages(
   }
   for (const remote of incoming) {
     const prev = byId.get(remote.id);
+    const localUri =
+      remote.attachment?.localUri ??
+      (prev?.attachment &&
+      remote.attachment &&
+      prev.attachment.attachmentId === remote.attachment.attachmentId
+        ? prev.attachment.localUri
+        : undefined);
+    const mergedAttachment = remote.attachment
+      ? { ...remote.attachment, ...(localUri ? { localUri } : {}) }
+      : prev?.attachment ?? null;
+
     const merged: LocalChatMessage = {
       ...remote,
       text: remote.text || prev?.text || '',
+      replyToId: remote.replyToId ?? prev?.replyToId ?? null,
+      replyToExcerpt: remote.replyToExcerpt ?? prev?.replyToExcerpt ?? null,
+      attachment: mergedAttachment,
+      systemEvent: remote.systemEvent ?? prev?.systemEvent ?? null,
+      reactions: prev?.reactions ?? remote.reactions,
       localStatus: resolveOutgoingChatStatus(remote, myDeviceId),
       lastError: undefined,
     };
     byId.set(remote.id, merged);
   }
-  return Array.from(byId.values()).sort((a, b) => {
+
+  const ordered = Array.from(byId.values()).sort((a, b) => {
     if (a.seq !== null && b.seq !== null && a.seq !== b.seq) {
       return a.seq - b.seq;
     }
     const timeDiff = Date.parse(a.clientCreatedAt) - Date.parse(b.clientCreatedAt);
     if (Number.isFinite(timeDiff) && timeDiff !== 0) return timeDiff;
     return a.id.localeCompare(b.id);
+  });
+
+  // Fold encrypted system reaction events deterministically into target messages
+  const reactionMap = new Map<string, Record<string, Set<string>>>();
+  for (const msg of ordered) {
+    if (msg.deletedAt || msg.messageKind !== 'system' || msg.systemEvent?.systemType !== 'reaction') {
+      continue;
+    }
+    const { targetMessageId, emoji, action } = msg.systemEvent;
+    if (!targetMessageId || !emoji) continue;
+    let byEmoji = reactionMap.get(targetMessageId);
+    if (!byEmoji) {
+      byEmoji = {};
+      reactionMap.set(targetMessageId, byEmoji);
+    }
+    if (!byEmoji[emoji]) byEmoji[emoji] = new Set<string>();
+    if (action === 'add') {
+      byEmoji[emoji].add(msg.senderDeviceId);
+    } else {
+      byEmoji[emoji].delete(msg.senderDeviceId);
+    }
+  }
+
+  return ordered.map((msg) => {
+    const targetReactions = reactionMap.get(msg.id);
+    if (!targetReactions) return msg;
+    const record: Record<string, string[]> = {};
+    for (const [emoji, senders] of Object.entries(targetReactions)) {
+      if (senders.size > 0) record[emoji] = Array.from(senders);
+    }
+    return { ...msg, reactions: record };
   });
 }
 
@@ -273,12 +607,62 @@ export function computeUnreadChatCount(
   let unread = 0;
   for (const msg of messages) {
     if (msg.deletedAt) continue;
+    if (msg.messageKind === 'system' || msg.systemEvent) continue;
     if (msg.senderDeviceId === myDeviceId) continue;
     if (!(myDeviceId in msg.readBy)) {
       unread += 1;
     }
   }
   return unread;
+}
+
+export function estimateReadingMinutes(text: string): number {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.ceil(words / 180));
+}
+
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const hasB1 = i + 1 < bytes.length;
+    const hasB2 = i + 2 < bytes.length;
+    const b1 = hasB1 ? bytes[i + 1] : 0;
+    const b2 = hasB2 ? bytes[i + 2] : 0;
+    out += BASE64_CHARS[b0 >> 2];
+    out += BASE64_CHARS[((b0 & 3) << 4) | (b1 >> 4)];
+    out += hasB1 ? BASE64_CHARS[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+    out += hasB2 ? BASE64_CHARS[b2 & 63] : '=';
+  }
+  return out;
+}
+
+export function base64ToBytes(b64: string): Uint8Array {
+  const clean = b64.replace(/[\r\n\s]/g, '');
+  const padLen = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const byteLen = (clean.length * 3) / 4 - padLen;
+  const bytes = new Uint8Array(byteLen);
+  let p = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = BASE64_CHARS.indexOf(clean[i]);
+    const c1 = BASE64_CHARS.indexOf(clean[i + 1]);
+    const c2 = clean[i + 2] === '=' ? 0 : BASE64_CHARS.indexOf(clean[i + 2]);
+    const c3 = clean[i + 3] === '=' ? 0 : BASE64_CHARS.indexOf(clean[i + 3]);
+    bytes[p++] = (c0 << 2) | (c1 >> 4);
+    if (clean[i + 2] !== '=') bytes[p++] = ((c1 & 15) << 4) | (c2 >> 2);
+    if (clean[i + 3] !== '=') bytes[p++] = ((c2 & 3) << 6) | c3;
+  }
+  return bytes;
+}
+
+export function utf8ToBase64(text: string): string {
+  return bytesToBase64(new TextEncoder().encode(text));
+}
+
+export function base64ToUtf8(b64: string): string {
+  return new TextDecoder().decode(base64ToBytes(b64));
 }
 
 export function buildRetryBackoffMs(attempt: number): number {

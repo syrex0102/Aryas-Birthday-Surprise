@@ -1,7 +1,11 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
-import type { DeviceIdentity } from './src';
+import type {
+  DeviceIdentity,
+  SignalOneTimePreKey,
+  SignalRemotePreKeyBundle,
+} from './src';
 
 export type VaultSyncRow = { device_id: string; ciphertext: string };
 
@@ -238,7 +242,25 @@ export interface RemotePairProfile {
   device_id: string;
   role: 'primary' | 'paired';
   display_name_ciphertext: string;
+  permanent_name?: string | null;
+  locked_at?: string | null;
   updated_at: string;
+}
+
+export interface RemoteSignalDevice {
+  device_id: string;
+  registration_id: number;
+  identity_key: string;
+  identity_fingerprint: string;
+  device_name_ciphertext: string | null;
+  last_seen_at: string;
+  updated_at: string;
+}
+
+export interface RemoteDiaryEnvelope {
+  sender_device_id: string;
+  ciphertext_type: number;
+  wrapped_key_ciphertext: string;
 }
 
 export interface RemoteDiaryEntryRow {
@@ -247,10 +269,91 @@ export interface RemoteDiaryEntryRow {
   author_role: 'primary' | 'paired';
   entry_date: string;
   ciphertext: string;
+  key_version?: number;
+  visibility?: 'private' | 'shared';
+  envelope?: RemoteDiaryEnvelope | null;
   version: number;
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface RemotePairIdentitySummary {
+  primaryPermanentName: string;
+  pairedPermanentName: string | null;
+  pairedNameLockedAt: string | null;
+}
+
+export interface RemoteCallSessionRow {
+  id: string;
+  vault_id: string;
+  caller_device_id: string;
+  caller_role: 'primary' | 'paired';
+  callee_device_id: string | null;
+  callee_role: 'primary' | 'paired' | null;
+  call_type: 'voice' | 'video';
+  status: 'ringing' | 'connecting' | 'connected' | 'ended' | 'missed' | 'rejected' | 'failed' | 'cancelled';
+  end_reason: string | null;
+  started_at: string;
+  connected_at: string | null;
+  ended_at: string | null;
+  duration_seconds: number;
+  duration_uncertain: boolean;
+  updated_at: string;
+}
+
+export interface RemoteCallSignalRow {
+  id: string;
+  call_id: string;
+  vault_id: string;
+  sender_device_id: string;
+  target_device_id: string | null;
+  signal_kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'hangup' | 'busy' | 'connected_ack';
+  payload_ciphertext: string;
+  created_at: string;
+}
+
+export interface RemoteCallStats {
+  voiceTotalSec: number;
+  voiceCount: number;
+  videoTotalSec: number;
+  videoCount: number;
+  combinedTotalSec: number;
+  mostRecentCall: RemoteCallSessionRow | null;
+}
+
+export type SharedRecordType =
+  | 'milestone'
+  | 'open_when'
+  | 'mood_status'
+  | 'scheduled_message'
+  | 'memory_moment'
+  | 'poll'
+  | 'listening_state'
+  | 'song_memory'
+  | 'time_capsule'
+  | 'diary_meta'
+  | 'messenger_reaction'
+  | 'messenger_reminder';
+
+export interface RemoteSharedRecordRow {
+  record_type: SharedRecordType;
+  id: string;
+  owner_device_id: string;
+  owner_role: 'primary' | 'paired';
+  ciphertext: string | null;
+  timeLocked?: boolean;
+  unlock_at: string | null;
+  version: number;
+  deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RemoteChatEnvelope {
+  sender_device_id: string;
+  ciphertext_type: number;
+  ciphertext: string;
 }
 
 export interface RemoteChatMessageRow {
@@ -260,6 +363,22 @@ export interface RemoteChatMessageRow {
   sender_role: 'primary' | 'paired';
   client_created_at: string;
   ciphertext: string;
+  protocol_version?: number;
+  message_kind?:
+    | 'text'
+    | 'media'
+    | 'file'
+    | 'system'
+    | 'voice'
+    | 'video'
+    | 'poll'
+    | 'contact'
+    | 'postcard'
+    | 'sticker'
+    | 'capsule';
+  pinned_at?: string | null;
+  edited_at?: string | null;
+  envelope?: RemoteChatEnvelope | null;
   delivered_to: Record<string, string>;
   read_by: Record<string, string>;
   deleted_at: string | null;
@@ -268,21 +387,66 @@ export interface RemoteChatMessageRow {
 }
 
 export async function fetchPairProfiles(vaultId: string, deviceId: string) {
-  return invokeFunction<{ devices: RemotePairDevice[]; profiles: RemotePairProfile[] }>(
-    'profile-list',
-    { vaultId, deviceId },
-  );
+  return invokeFunction<{
+    devices: RemotePairDevice[];
+    profiles: RemotePairProfile[];
+    signalDevices: RemoteSignalDevice[];
+    pairIdentity?: RemotePairIdentitySummary;
+  }>('profile-list', { vaultId, deviceId });
+}
+
+export async function registerSignalDeviceKeys(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    registrationId: number;
+    identityKey: string;
+    identityFingerprint: string;
+    signedPreKeyId: number;
+    signedPreKeyPublic: string;
+    signedPreKeySignature: string;
+    kyberPreKeyId: number;
+    kyberPreKeyPublic: string;
+    kyberPreKeySignature: string;
+    oneTimePreKeys?: SignalOneTimePreKey[];
+    deviceNameCiphertext?: string | null;
+  },
+) {
+  return invokeFunction<{ registered: true; remainingPreKeys: number }>('signal-register', {
+    vaultId,
+    deviceId,
+    ...params,
+  });
+}
+
+export async function fetchSignalPreKeyBundle(
+  vaultId: string,
+  deviceId: string,
+  targetDeviceId: string,
+) {
+  return invokeFunction<{ bundle: SignalRemotePreKeyBundle }>('signal-prekey-bundle', {
+    vaultId,
+    deviceId,
+    targetDeviceId,
+  });
 }
 
 export async function updatePairProfile(
   vaultId: string,
   deviceId: string,
   displayNameCiphertext: string,
+  permanentName?: string,
 ) {
-  return invokeFunction<{ saved: true; updatedAt: string }>('profile-update', {
+  return invokeFunction<{
+    saved: true;
+    permanentName?: string;
+    alreadyLocked?: boolean;
+    updatedAt: string;
+  }>('profile-update', {
     vaultId,
     deviceId,
     displayNameCiphertext,
+    ...(permanentName !== undefined ? { permanentName } : {}),
   });
 }
 
@@ -306,6 +470,13 @@ export async function upsertDiaryEntry(
     entryDate: string;
     ciphertext: string;
     expectedVersion: number;
+    keyVersion?: 1 | 2;
+    visibility?: 'private' | 'shared';
+    envelopes?: Array<{
+      recipientDeviceId: string;
+      ciphertextType: number;
+      wrappedKeyCiphertext: string;
+    }>;
   },
 ) {
   return invokeFunction<
@@ -315,6 +486,24 @@ export async function upsertDiaryEntry(
     vaultId,
     deviceId,
     ...params,
+  });
+}
+
+export async function shareDiaryEntryEnvelopes(
+  vaultId: string,
+  deviceId: string,
+  entryId: string,
+  envelopes: Array<{
+    recipientDeviceId: string;
+    ciphertextType: number;
+    wrappedKeyCiphertext: string;
+  }>,
+) {
+  return invokeFunction<{ shared: number }>('diary-share-envelopes', {
+    vaultId,
+    deviceId,
+    entryId,
+    envelopes,
   });
 }
 
@@ -364,13 +553,98 @@ export async function sendEncryptedChatMessage(
   params: {
     messageId: string;
     clientCreatedAt: string;
-    ciphertext: string;
+    protocolVersion: 2;
+    messageKind:
+      | 'text'
+      | 'media'
+      | 'file'
+      | 'system'
+      | 'voice'
+      | 'video'
+      | 'poll'
+      | 'contact'
+      | 'postcard'
+      | 'sticker'
+      | 'capsule';
+    envelopes: Array<{
+      recipientDeviceId: string;
+      ciphertextType: number;
+      ciphertext: string;
+    }>;
   },
 ) {
   return invokeFunction<{ duplicate: boolean; message: RemoteChatMessageRow }>('chat-send', {
     vaultId,
     deviceId,
     ...params,
+  });
+}
+
+export async function editEncryptedChatMessage(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    messageId: string;
+    envelopes: Array<{
+      recipientDeviceId: string;
+      ciphertextType: number;
+      ciphertext: string;
+    }>;
+  },
+) {
+  return invokeFunction<{ edited: boolean; message: RemoteChatMessageRow }>('chat-edit', {
+    vaultId,
+    deviceId,
+    ...params,
+  });
+}
+
+export async function pinEncryptedChatMessage(
+  vaultId: string,
+  deviceId: string,
+  messageId: string,
+  pinned: boolean,
+) {
+  return invokeFunction<{ pinned: boolean; pinnedAt: string | null }>('chat-pin', {
+    vaultId,
+    deviceId,
+    messageId,
+    pinned,
+  });
+}
+
+export async function uploadEncryptedChatAttachment(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    attachmentId: string;
+    ciphertextBase64: string;
+    ciphertextSha256: string;
+  },
+) {
+  return invokeFunction<{ uploaded: true; attachmentId: string; sizeBytes: number }>(
+    'attachment-upload',
+    {
+      vaultId,
+      deviceId,
+      ...params,
+    },
+  );
+}
+
+export async function downloadEncryptedChatAttachment(
+  vaultId: string,
+  deviceId: string,
+  attachmentId: string,
+) {
+  return invokeFunction<{
+    ciphertextBase64: string;
+    ciphertextSha256: string;
+    sizeBytes: number;
+  }>('attachment-download', {
+    vaultId,
+    deviceId,
+    attachmentId,
   });
 }
 
@@ -454,4 +728,166 @@ export async function subscribePrivateSpaceChannel(
       void supabase.removeChannel(channel).catch(() => undefined);
     },
   };
+}
+
+export async function fetchReadingProgress(vaultId: string, deviceId: string) {
+  return invokeFunction<{
+    letterIds: number[];
+    shayariIds: number[];
+    counts: { letter: number; shayari: number };
+  }>('progress-list', { vaultId, deviceId });
+}
+
+export async function markReadingProgress(
+  vaultId: string,
+  deviceId: string,
+  category: 'letter' | 'shayari',
+  itemIds: number[],
+) {
+  return invokeFunction<{
+    category: 'letter' | 'shayari';
+    itemIds: number[];
+    count: number;
+  }>('progress-mark', { vaultId, deviceId, category, itemIds });
+}
+
+export async function fetchCallIceConfig(vaultId: string, deviceId: string) {
+  return invokeFunction<{
+    iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }>;
+    turnConfigured: boolean;
+    ttlSeconds: number;
+    note: string;
+  }>('call-ice-config', { vaultId, deviceId });
+}
+
+export async function initiateRemoteCall(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    callId: string;
+    callType: 'voice' | 'video';
+    offerCiphertext?: string;
+  },
+) {
+  return invokeFunction<{ duplicate: boolean; call: RemoteCallSessionRow }>('call-initiate', {
+    vaultId,
+    deviceId,
+    ...params,
+  });
+}
+
+export async function answerRemoteCall(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    callId: string;
+    decision: 'accept' | 'reject' | 'cancel' | 'missed';
+    answerCiphertext?: string;
+  },
+) {
+  return invokeFunction<{ call: RemoteCallSessionRow }>('call-answer', {
+    vaultId,
+    deviceId,
+    ...params,
+  });
+}
+
+export async function sendRemoteCallSignal(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    callId: string;
+    signalKind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'hangup' | 'busy' | 'connected_ack';
+    payloadCiphertext: string;
+    targetDeviceId?: string | null;
+  },
+) {
+  return invokeFunction<{ signal: RemoteCallSignalRow }>('call-signal', {
+    vaultId,
+    deviceId,
+    ...params,
+  });
+}
+
+export async function listRemoteCallSignals(
+  vaultId: string,
+  deviceId: string,
+  params: { callId?: string; since?: string } = {},
+) {
+  return invokeFunction<{
+    call: RemoteCallSessionRow | null;
+    signals: RemoteCallSignalRow[];
+    activeCalls: RemoteCallSessionRow[];
+    serverTime: string;
+  }>('call-signals-list', {
+    vaultId,
+    deviceId,
+    ...params,
+  });
+}
+
+export async function updateRemoteCallState(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    callId: string;
+    status: 'connected' | 'ended' | 'failed';
+    endReason?: string;
+    durationUncertain?: boolean;
+  },
+) {
+  return invokeFunction<{ call: RemoteCallSessionRow }>('call-update', {
+    vaultId,
+    deviceId,
+    ...params,
+  });
+}
+
+export async function fetchCallHistory(vaultId: string, deviceId: string) {
+  return invokeFunction<{
+    calls: RemoteCallSessionRow[];
+    stats: RemoteCallStats;
+  }>('call-list', { vaultId, deviceId });
+}
+
+export async function listSharedRecords(
+  vaultId: string,
+  deviceId: string,
+  params: { recordType?: SharedRecordType; sinceUpdatedAt?: string } = {},
+) {
+  return invokeFunction<{
+    records: RemoteSharedRecordRow[];
+    serverTime: string;
+  }>('shared-list', { vaultId, deviceId, ...params });
+}
+
+export async function upsertSharedRecord(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    recordType: SharedRecordType;
+    id: string;
+    ciphertext: string;
+    unlockAt?: string | null;
+  },
+) {
+  return invokeFunction<{ record: RemoteSharedRecordRow }>('shared-upsert', {
+    vaultId,
+    deviceId,
+    ...params,
+  });
+}
+
+export async function deleteSharedRecord(
+  vaultId: string,
+  deviceId: string,
+  recordType: SharedRecordType,
+  id: string,
+) {
+  return invokeFunction<{ deleted: true; record: RemoteSharedRecordRow | null }>('shared-delete', {
+    vaultId,
+    deviceId,
+    recordType,
+    id,
+  });
 }
