@@ -52,6 +52,8 @@ interface MessengerInboxViewProps {
   onOpenWorld?: () => void;
   onOpenCalls?: () => void;
   onOpenExtraPanel?: () => void;
+  onStartVoiceCall?: () => void;
+  onStartVideoCall?: () => void;
   onSaveMyName: (name: string) => Promise<{ ok: boolean; error?: string }>;
   onRetrySync: () => Promise<void>;
   onToggleArchived: (archived: boolean) => void;
@@ -104,6 +106,8 @@ export function MessengerInboxView({
   onOpenWorld,
   onOpenCalls,
   onOpenExtraPanel,
+  onStartVoiceCall,
+  onStartVideoCall,
   onSaveMyName,
   onRetrySync,
   onToggleArchived,
@@ -405,87 +409,131 @@ export function MessengerInboxView({
                 <Text style={styles.emptyText}>Decrypting private vault inbox…</Text>
               </View>
             ) : !searchQuery.trim() && showConversationCard ? (
-              <TouchableOpacity
-                activeOpacity={0.88}
-                onPress={() => onOpenChat()}
-                style={styles.chatCard}
-                accessibilityRole="button"
-                accessibilityLabel={`Open conversation with ${partnerName}`}
+              <LinearGradient
+                colors={['#250E40', '#18082C', '#120420']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.chatCardGradient}
               >
-                <View style={styles.avatarWrap}>
-                  <LinearGradient
-                    colors={['#FF5FA5', '#9333EA']}
-                    style={styles.avatarCircle}
-                  >
-                    <Text style={styles.avatarText}>{partnerInitials}</Text>
-                  </LinearGradient>
-                  <View
-                    style={[
-                      styles.presenceDot,
-                      { backgroundColor: onlineNow ? '#5EEAD4' : '#7E5A82' },
-                    ]}
-                  />
-                </View>
-
-                <View style={styles.chatCardBody}>
-                  <View style={styles.cardTopRow}>
-                    <View style={styles.nameBadgeRow}>
-                      <Text numberOfLines={1} style={styles.partnerName}>
-                        {partnerName}
-                      </Text>
-                      {conversationPinned ? (
-                        <Ionicons name="pin" size={12} color="#FDE68A" />
-                      ) : null}
-                      {conversationMuted ? (
-                        <Ionicons name="notifications-off-outline" size={12} color="#A67FA2" />
-                      ) : null}
+                <TouchableOpacity
+                  activeOpacity={0.88}
+                  onPress={() => onOpenChat()}
+                  style={styles.chatCard}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open conversation with ${partnerName}`}
+                >
+                  <View style={styles.avatarWrap}>
+                    <View style={[styles.avatarRing, onlineNow && styles.avatarRingOnline]}>
+                      <LinearGradient
+                        colors={['#FF4B9E', '#A855F7']}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={styles.avatarCircle}
+                      >
+                        <Text style={styles.avatarText}>{partnerInitials}</Text>
+                      </LinearGradient>
                     </View>
-                    <Text style={styles.timestampText}>
-                      {latestMessage ? formatInboxTime(latestMessage.clientCreatedAt) : 'New'}
-                    </Text>
+                    <View
+                      style={[
+                        styles.presenceDot,
+                        { backgroundColor: onlineNow ? '#5EEAD4' : '#7E5A82' },
+                      ]}
+                    />
                   </View>
 
-                  <View style={styles.cardBottomRow}>
-                    <Text numberOfLines={2} style={styles.previewText}>
-                      {previewLine.isDraft ? (
-                        <Text style={styles.draftTag}>{previewLine.prefix}</Text>
-                      ) : previewLine.prefix ? (
-                        <Text style={styles.youTag}>{previewLine.prefix}</Text>
-                      ) : null}
-                      {previewLine.text}
-                    </Text>
-                    {unreadCount > 0 ? (
-                      <View
-                        style={[
-                          styles.unreadBadge,
-                          conversationMuted && { backgroundColor: '#5B3D6B' },
-                        ]}
-                      >
-                        <Text style={styles.unreadText}>
-                          {unreadCount > 99 ? '99+' : unreadCount}
+                  <View style={styles.chatCardBody}>
+                    <View style={styles.cardTopRow}>
+                      <View style={styles.nameBadgeRow}>
+                        <Text numberOfLines={1} style={styles.partnerName}>
+                          {partnerName}
                         </Text>
+                        {conversationPinned ? (
+                          <Ionicons name="pin" size={12} color="#FDE68A" />
+                        ) : null}
+                        {conversationMuted ? (
+                          <Ionicons name="notifications-off-outline" size={12} color="#A67FA2" />
+                        ) : null}
                       </View>
-                    ) : null}
-                  </View>
-
-                  <View style={styles.cardFooterRow}>
-                    <View style={styles.e2eeTag}>
-                      <Ionicons name="lock-closed" size={10} color="#5EEAD4" />
-                      <Text style={styles.e2eeTagText}>PQXDH Signal E2EE</Text>
+                      <Text style={styles.timestampText}>
+                        {latestMessage ? formatInboxTime(latestMessage.clientCreatedAt) : 'New'}
+                      </Text>
                     </View>
-                    {conversationArchived ? (
-                      <TouchableOpacity
-                        onPress={() => onToggleArchived(false)}
-                        style={styles.unarchiveLink}
-                      >
-                        <Text style={styles.unarchiveText}>Unarchive</Text>
-                      </TouchableOpacity>
-                    ) : resolvedMyName ? (
-                      <Text style={styles.signedInAs}>You: {resolvedMyName}</Text>
-                    ) : null}
+
+                    <View style={styles.cardBottomRow}>
+                      <Text numberOfLines={2} style={styles.previewText}>
+                        {previewLine.isDraft ? (
+                          <Text style={styles.draftTag}>{previewLine.prefix}</Text>
+                        ) : previewLine.prefix ? (
+                          <Text style={styles.youTag}>{previewLine.prefix}</Text>
+                        ) : null}
+                        {previewLine.text}
+                      </Text>
+                      {unreadCount > 0 ? (
+                        <View
+                          style={[
+                            styles.unreadBadge,
+                            conversationMuted && { backgroundColor: '#5B3D6B' },
+                          ]}
+                        >
+                          <Text style={styles.unreadText}>
+                            {unreadCount > 99 ? '99+' : unreadCount}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    <View style={styles.cardFooterRow}>
+                      <View style={styles.e2eeTag}>
+                        <Ionicons name="lock-closed" size={10} color="#5EEAD4" />
+                        <Text style={styles.e2eeTagText}>PQXDH Signal E2EE</Text>
+                      </View>
+                      <View style={styles.cardActionsRow}>
+                        {onStartVoiceCall ? (
+                          <TouchableOpacity
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              onStartVoiceCall();
+                            }}
+                            style={styles.quickCallBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Voice call ${partnerName}`}
+                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                          >
+                            <Ionicons name="call" size={13} color="#5EEAD4" />
+                          </TouchableOpacity>
+                        ) : null}
+                        {onStartVideoCall ? (
+                          <TouchableOpacity
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              onStartVideoCall();
+                            }}
+                            style={styles.quickCallBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Video call ${partnerName}`}
+                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                          >
+                            <Ionicons name="videocam" size={13} color="#FF9CD0" />
+                          </TouchableOpacity>
+                        ) : null}
+                        {conversationArchived ? (
+                          <TouchableOpacity
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              onToggleArchived(false);
+                            }}
+                            style={styles.unarchiveLink}
+                          >
+                            <Text style={styles.unarchiveText}>Unarchive</Text>
+                          </TouchableOpacity>
+                        ) : resolvedMyName ? (
+                          <Text style={styles.signedInAs}>You: {resolvedMyName}</Text>
+                        ) : null}
+                      </View>
+                    </View>
                   </View>
-                </View>
-              </TouchableOpacity>
+                </TouchableOpacity>
+              </LinearGradient>
             ) : !searchQuery.trim() ? (
               <View style={styles.emptyCard}>
                 <Ionicons
@@ -736,18 +784,33 @@ const styles = StyleSheet.create({
     color: '#FDE68A',
     fontWeight: '600',
   },
+  chatCardGradient: {
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(244, 114, 182, 0.34)',
+    shadowColor: '#D92D8A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
+    elevation: 4,
+  },
   chatCard: {
     flexDirection: 'row',
     gap: 14,
-    backgroundColor: '#1B092E',
-    borderRadius: 22,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.25)',
+    padding: 16,
   },
   avatarWrap: {
     position: 'relative',
     alignSelf: 'flex-start',
+  },
+  avatarRing: {
+    padding: 2,
+    borderRadius: 30,
+    borderWidth: 1.5,
+    borderColor: 'rgba(244, 114, 182, 0.4)',
+  },
+  avatarRingOnline: {
+    borderColor: 'rgba(94, 234, 212, 0.72)',
   },
   avatarCircle: {
     width: 54,
@@ -835,7 +898,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 2,
+    marginTop: 4,
+    gap: 8,
+  },
+  cardActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  quickCallBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 114, 182, 0.24)',
   },
   e2eeTag: {
     flexDirection: 'row',

@@ -167,3 +167,22 @@ export function AdaptivePerformanceProvider({
 export function useAdaptivePerformance(): AdaptiveAnimationProfile {
   return useContext(AdaptivePerformanceContext);
 }
+
+export async function getDeviceMemoryInfo(): Promise<{
+  deviceMemoryMb: number | null;
+  thermalStatus: string | null;
+}> {
+  if (!nativeModule || typeof nativeModule.getSnapshot !== 'function') {
+    return { deviceMemoryMb: null, thermalStatus: null };
+  }
+  try {
+    const raw = (await nativeModule.getSnapshot()) as Partial<AdaptivePerformanceSample> | null;
+    const mem = typeof raw?.deviceMemoryMb === 'number' && Number.isFinite(raw.deviceMemoryMb)
+      ? raw.deviceMemoryMb
+      : null;
+    const thermal = typeof raw?.thermalStatus === 'string' ? raw.thermalStatus : null;
+    return { deviceMemoryMb: mem, thermalStatus: thermal };
+  } catch {
+    return { deviceMemoryMb: null, thermalStatus: null };
+  }
+}

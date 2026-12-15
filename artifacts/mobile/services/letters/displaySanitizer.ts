@@ -1,32 +1,65 @@
 import type { PrivateContentData } from '../../modules/private-vault/types';
 
 const PATH_OR_URL_TOKEN =
-  /^(?:https?:\/\/|mailto:|file:\/\/|asset:|www\.|[a-z0-9_.-]+\.[a-z]{2,5}(?:[/?#]|$)|.*[\\/])/i;
-const WORD_JOINED_UNDERSCORE =
-  /(?<=[A-Za-z0-9\u0900-\u097F])_+(?=[A-Za-z0-9\u0900-\u097F])/g;
+  /^(?:https?:\/\/|mailto:|file:\/\/|asset:|www\.|[a-z0-9_.-]+\.(?:com|org|net|io|app|dev|png|jpg|jpeg|webp|gif|mp3|m4a|wav|pdf|txt|json|ts|tsx|js|kt)(?:[/?#]|$)|.*[\\/])/i;
+
+const WORD_JOIN_PAIR = /([A-Za-z0-9\u0900-\u097F’'])_+([A-Za-z0-9\u0900-\u097F])/g;
 
 /**
- * Replaces word-joining underscores in human-facing titles/verses/letters
- * (e.g. "You_Hold_My_Heart" -> "You Hold My Heart",
- * "Teri_aankhon_mein_jo_roshan_hai" -> "Teri aankhon mein jo roshan hai")
- * without mutating stored originals, IDs, filenames, URLs, or Markdown emphasis.
+ * Removes unintended underscore formatting artifacts from human-facing
+ * Letters, Shayari, and Home titles/previews/body lines without changing
+ * any original wording, spelling, punctuation, Hindi/Marathi/English letters,
+ * emojis, line breaks, or legitimate URLs/file paths.
  */
 export function sanitizeDisplayText(text: string): string {
   if (!text || !text.includes('_')) return text;
 
-  const segments = text.split(/(\s+)/);
-  let changed = false;
+  const lines = text.split('\n');
+  let anyChanged = false;
 
-  const mapped = segments.map((seg) => {
-    if (!seg || /^\s+$/.test(seg) || !seg.includes('_')) return seg;
-    if (PATH_OR_URL_TOKEN.test(seg)) return seg;
-    if (/^_+[^_]+_+$/.test(seg)) return seg;
-    const cleaned = seg.replace(WORD_JOINED_UNDERSCORE, ' ');
-    if (cleaned !== seg) changed = true;
-    return cleaned;
+  const cleanedLines = lines.map((line) => {
+    if (!line.includes('_')) return line;
+    const tokens = line.split(/(\s+)/);
+    let lineChanged = false;
+
+    const cleanedTokens = tokens.map((token) => {
+      if (!token || /^\s+$/.test(token) || !token.includes('_')) return token;
+      if (PATH_OR_URL_TOKEN.test(token)) return token;
+
+      let next = token;
+
+      // Replace repeated or word-joining underscores between letters/digits/apostrophes
+      let prev: string;
+      do {
+        prev = next;
+        next = next.replace(WORD_JOIN_PAIR, '$1 $2');
+      } while (next !== prev);
+
+      // Strip pure underscore divider tokens (e.g. "___")
+      if (/^_+$/.test(next)) {
+        next = '';
+      } else {
+        // Strip leading or trailing formatting/Markdown underscores around words or punctuation
+        next = next.replace(/^_+/, '').replace(/_+$/, '');
+        // Catch underscores right before trailing punctuation or right after opening punctuation
+        next = next
+          .replace(/^([("'“‘\[])_+/, '$1')
+          .replace(/_+([)"'”’.,!?;:।॥\]])+$/, '$1')
+          .replace(/_+/g, ' ');
+      }
+
+      if (next !== token) lineChanged = true;
+      return next;
+    });
+
+    if (!lineChanged) return line;
+    anyChanged = true;
+    const leadingIndent = /^(\s*)/.exec(line)?.[1] ?? '';
+    const joined = cleanedTokens.join('').replace(/ {2,}/g, ' ').trim();
+    return joined ? `${leadingIndent}${joined}` : '';
   });
 
-  return changed ? mapped.join('') : text;
+  return anyChanged ? cleanedLines.join('\n') : text;
 }
 
 export function sanitizePrivateContentForDisplay(

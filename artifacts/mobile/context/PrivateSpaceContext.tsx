@@ -9,7 +9,11 @@ import React, {
 } from 'react';
 import { AppState } from 'react-native';
 import * as Crypto from 'expo-crypto';
-import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import * as SecureStore from 'expo-secure-store';
+import {
+  PENDING_PAIRED_DISPLAY_NAME_KEY,
+  usePrivateAccess,
+} from '@/modules/private-vault/PrivateAccessContext';
 import {
   PrivateVault,
   type DeviceIdentity,
@@ -358,10 +362,19 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   const pendingAttachmentCipherRef = useRef<Map<string, PendingAttachmentCipher>>(new Map());
   const messengerActiveRef = useRef(false);
   const syncingRef = useRef(false);
+  const syncQueuedRef = useRef(false);
+  const mountedRef = useRef(true);
   const retryAttemptsRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const channelRef = useRef<{ sendTyping: (deviceId: string, typing: boolean) => void; unsubscribe: () => void } | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const persistSnapshot = useCallback((next: PrivateSpaceLocalSnapshot, vaultId?: string) => {
     const vid = vaultId ?? identityRef.current?.vaultId;
@@ -397,7 +410,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     ) => {
       let devices = activeDevicesRef.current;
       let sigMap = signalDevicesRef.current;
-      if (devices.length === 0) {
+      const missingAnySig = devices.some((d) => d.device_id !== selfDeviceId && !sigMap.has(d.device_id));
+      if (devices.length <= 1 || missingAnySig) {
         const fetched = await fetchPairProfiles(vaultId, selfDeviceId);
         devices = fetched.devices;
         sigMap = new Map(fetched.signalDevices.map((s) => [s.device_id, s]));
@@ -760,9 +774,27 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       }
       if (!isVaultSyncConfigured()) {
         setConnectionState('local-only');
+        if (snapshotRef.current.chatOutboxIds.length > 0) {
+          const outboxSet = new Set(snapshotRef.current.chatOutboxIds);
+          updateSnapshot((prev) => ({
+            ...prev,
+            chatMessages: prev.chatMessages.map((m) =>
+              outboxSet.has(m.id) && (m.localStatus === 'sending' || m.localStatus === 'pending')
+                ? {
+                    ...m,
+                    localStatus: 'failed',
+                    lastError: 'Private sync service is not configured for this build.',
+                  }
+                : m,
+            ),
+          }));
+        }
         return;
       }
-      if (syncingRef.current) return;
+      if (syncingRef.current) {
+        syncQueuedRef.current = true;
+        return;
+      }
       syncingRef.current = true;
       if (!options?.silent) {
         setConnectionState('syncing');
@@ -818,7 +850,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         }
 
         const canonicalPrimaryName = remotePairIdentity?.primaryPermanentName || PRIMARY_PERMANENT_DISPLAY_NAME;
-        const canonicalPairedName = remotePairIdentity?.pairedPermanentName || null;
+        let canonicalPairedName = remotePairIdentity?.pairedPermanentName || null;
         setPairIdentity({
           primaryPermanentName: canonicalPrimaryName,
           pairedPermanentName: canonicalPairedName,
@@ -846,6 +878,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             await updatePairProfile(id.vaultId, id.deviceId, ct, canonicalPrimaryName).catch(() => undefined);
           }
         } else if (id.role === 'paired' && canonicalPairedName) {
+          await SecureStore.deleteItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY).catch(() => undefined);
           if (
             snapshotRef.current.myDisplayName !== canonicalPairedName ||
             !snapshotRef.current.myPermanentNameLocked
@@ -862,6 +895,38 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
               buildProfileAad(id.vaultId, id.deviceId),
             );
             await updatePairProfile(id.vaultId, id.deviceId, ct, canonicalPairedName).catch(() => undefined);
+          }
+        } else if (id.role === 'paired' && !canonicalPairedName) {
+          const savedPendingName = await SecureStore.getItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY).catch(() => null);
+          const candidateName =
+            savedPendingName?.trim() ||
+            (!snapshotRef.current.myPermanentNameLocked && snapshotRef.current.myDisplayName?.trim()) ||
+            '';
+          if (candidateName) {
+            const nameCheck = validatePermanentDisplayName('paired', candidateName);
+            if (nameCheck.valid) {
+              try {
+                const ct = await PrivateVault.encryptText(
+                  JSON.stringify({ displayName: nameCheck.normalized }),
+                  buildProfileAad(id.vaultId, id.deviceId),
+                );
+                const reg = await updatePairProfile(id.vaultId, id.deviceId, ct, nameCheck.normalized);
+                const resolvedCanonical = reg.permanentName || nameCheck.normalized;
+                canonicalPairedName = resolvedCanonical;
+                setPairIdentity({
+                  primaryPermanentName: canonicalPrimaryName,
+                  pairedPermanentName: resolvedCanonical,
+                });
+                await SecureStore.deleteItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY).catch(() => undefined);
+                updateSnapshot((prev) => ({
+                  ...prev,
+                  myDisplayName: resolvedCanonical,
+                  myPermanentNameLocked: true,
+                }));
+              } catch {
+                // Retry automatically on next sync
+              }
+            }
           }
         }
 
@@ -1356,22 +1421,54 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         }
 
         retryAttemptsRef.current = 0;
-        setConnectionState('synced');
+        if (snapshotRef.current.chatOutboxIds.length > 0) {
+          setConnectionState('offline');
+          const retryDelay = buildRetryBackoffMs(retryAttemptsRef.current);
+          if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = setTimeout(() => {
+            if (mountedRef.current) void syncNow({ silent: true });
+          }, retryDelay);
+        } else {
+          setConnectionState('synced');
+        }
       } catch (err) {
         if (isRevokedError(err)) {
           setConnectionState('revoked');
           void handleRemoteDeviceRevoked();
         } else {
+          const errMessage =
+            err instanceof Error && err.message.trim()
+              ? err.message
+              : 'Network unavailable. Message queued for delivery.';
+          if (snapshotRef.current.chatOutboxIds.length > 0) {
+            const outboxSet = new Set(snapshotRef.current.chatOutboxIds);
+            updateSnapshot((prev) => ({
+              ...prev,
+              chatMessages: prev.chatMessages.map((item) =>
+                outboxSet.has(item.id) && item.localStatus === 'sending'
+                  ? {
+                      ...item,
+                      localStatus: 'pending',
+                      lastError: errMessage,
+                    }
+                  : item,
+              ),
+            }));
+          }
           setConnectionState('offline');
           const delay = buildRetryBackoffMs(retryAttemptsRef.current);
           retryAttemptsRef.current += 1;
           if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
           retryTimerRef.current = setTimeout(() => {
-            void syncNow({ silent: true });
+            if (mountedRef.current) void syncNow({ silent: true });
           }, delay);
         }
       } finally {
         syncingRef.current = false;
+        if (syncQueuedRef.current && mountedRef.current && unlocked) {
+          syncQueuedRef.current = false;
+          void syncNow({ silent: true });
+        }
       }
     },
     [
@@ -1464,6 +1561,25 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       }
     });
     return () => sub.remove();
+  }, [syncNow, unlocked]);
+
+  // Backup catch-up poll ensures real-time delivery + Delivered/Seen status updates even behind strict carrier NATs
+  useEffect(() => {
+    if (!unlocked || !isVaultSyncConfigured()) return;
+    let active = true;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    const tick = () => {
+      if (!active) return;
+      if (AppState.currentState === 'active') {
+        void syncNow({ silent: true });
+      }
+      pollTimer = setTimeout(tick, messengerActiveRef.current ? 9_000 : 24_000);
+    };
+    pollTimer = setTimeout(tick, 12_000);
+    return () => {
+      active = false;
+      if (pollTimer) clearTimeout(pollTimer);
+    };
   }, [syncNow, unlocked]);
 
   const saveDiaryEntry = useCallback(

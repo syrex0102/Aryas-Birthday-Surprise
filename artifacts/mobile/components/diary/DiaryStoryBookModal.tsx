@@ -15,6 +15,7 @@ import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { Ionicons } from '@expo/vector-icons';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { PrivateVault } from '@/modules/private-vault/src';
 import { bytesToBase64, type LocalDiaryEntry } from '@/services/sync/privateSpaceModel';
 
@@ -53,6 +54,7 @@ export function DiaryStoryBookModal({
   entries,
   resolveAuthorLabel,
 }: DiaryStoryBookModalProps) {
+  const { runWithExternalActivity } = usePrivateAccess();
   const [sharedOnly, setSharedOnly] = useState(true);
   const [passphrase, setPassphrase] = useState('');
   const [exporting, setExporting] = useState(false);
@@ -96,10 +98,12 @@ export function DiaryStoryBookModal({
         fileUri,
         JSON.stringify({ format: 'arya-storybook-encrypted-v1', vaultId, salt, ciphertext }),
       );
-      await Sharing.shareAsync(fileUri, {
-        mimeType: 'application/json',
-        dialogTitle: 'Export Encrypted Story Book',
-      });
+      await runWithExternalActivity('share', () =>
+        Sharing.shareAsync(fileUri, {
+          mimeType: 'application/json',
+          dialogTitle: 'Export Encrypted Story Book',
+        }),
+      );
       setPassphrase('');
     } catch (err) {
       Alert.alert('Export Error', err instanceof Error ? err.message : 'Could not export Story Book.');

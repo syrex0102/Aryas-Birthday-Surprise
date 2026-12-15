@@ -199,7 +199,15 @@ export function CallOverlay() {
         <View style={styles.securityPill}>
           <Ionicons name="shield-checkmark" size={14} color="#5EEAD4" />
           <Text style={styles.securityText}>
-            {callState.turnConfigured ? 'DTLS-SRTP + E2EE Signaling · TURN' : 'DTLS-SRTP + E2EE Signaling · P2P'}
+            {callState.diagnostics.pathType === 'turn_relay'
+              ? `DTLS-SRTP + E2EE · TURN${callState.diagnostics.relayProtocol ? ` (${callState.diagnostics.relayProtocol.toUpperCase()})` : ''}`
+              : callState.diagnostics.pathType === 'direct_stun'
+                ? 'DTLS-SRTP + E2EE · STUN P2P'
+                : callState.diagnostics.pathType === 'direct_host'
+                  ? 'DTLS-SRTP + E2EE · Direct LAN'
+                  : callState.turnConfigured
+                    ? 'DTLS-SRTP + E2EE · STUN/TURN'
+                    : 'DTLS-SRTP + E2EE · STUN P2P'}
           </Text>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -243,6 +251,11 @@ export function CallOverlay() {
             {callState.diagnostics.available ? (
               <View style={styles.diagPill}>
                 <Text style={styles.diagText}>
+                  {callState.diagnostics.pathType === 'turn_relay'
+                    ? 'Relay · '
+                    : callState.diagnostics.pathType === 'direct_stun' || callState.diagnostics.pathType === 'direct_host'
+                      ? 'Direct · '
+                      : ''}
                   {callState.diagnostics.roundTripMs !== null ? `RTT ${callState.diagnostics.roundTripMs}ms · ` : ''}
                   {callState.diagnostics.jitterMs !== null ? `Jitter ${callState.diagnostics.jitterMs}ms` : 'Live RTCStats'}
                   {callState.diagnostics.packetLossPct !== null

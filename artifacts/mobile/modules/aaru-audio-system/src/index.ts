@@ -30,6 +30,13 @@ export interface AudioWaveformResult {
   durationSec?: number;
 }
 
+export interface NetworkRouteChangeEvent {
+  transport: string;
+  validated: boolean;
+  changed: boolean;
+  timestampMs: number;
+}
+
 interface NativeAaruAudioSystem {
   addListener?: (eventName: string, listener: (event: Record<string, unknown>) => void) => { remove: () => void };
   startSystemAudioMonitoring(): Promise<SystemAudioCapabilities>;
@@ -42,6 +49,8 @@ interface NativeAaruAudioSystem {
   probeNativeEqualizerSupport?: () => Promise<{ supported: boolean; bandCount: number; reason: string }>;
   setCallAudioRoute?: (route: 'earpiece' | 'speaker' | 'bluetooth') => Promise<{ applied: boolean; route: string; error?: string }>;
   clearCallAudioRoute?: () => Promise<boolean>;
+  startNetworkMonitoring?: () => Promise<boolean>;
+  stopNetworkMonitoring?: () => Promise<boolean>;
   isPipSupported?: () => Promise<boolean>;
   setAutoEnterCallPip?: (enabled: boolean, isVideo: boolean) => Promise<boolean>;
   enterCallPipMode?: (aspectW: number, aspectH: number) => Promise<{ supported: boolean; entered: boolean }>;
@@ -269,6 +278,31 @@ export const AaruAudioSystem = {
       try {
         sub.remove();
       } catch {
+      }
+    };
+  },
+
+  subscribeNetworkRouteChanges(listener: (event: NetworkRouteChangeEvent) => void): () => void {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.addListener !== 'function') return () => {};
+    const sub = mod.addListener('onNetworkRouteChanged', (event) => {
+      listener({
+        transport: typeof event?.transport === 'string' ? event.transport : 'unknown',
+        validated: Boolean(event?.validated),
+        changed: Boolean(event?.changed),
+        timestampMs: typeof event?.timestampMs === 'number' ? event.timestampMs : Date.now(),
+      });
+    });
+    if (typeof mod.startNetworkMonitoring === 'function') {
+      void mod.startNetworkMonitoring().catch(() => undefined);
+    }
+    return () => {
+      try {
+        sub.remove();
+      } catch {
+      }
+      if (typeof mod.stopNetworkMonitoring === 'function') {
+        void mod.stopNetworkMonitoring().catch(() => undefined);
       }
     };
   },

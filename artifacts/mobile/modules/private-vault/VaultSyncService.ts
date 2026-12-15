@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import type {
@@ -34,6 +35,7 @@ export type VaultDevice = {
   fingerprint: string;
   createdAt: string;
   active: boolean;
+  displayName?: string | null;
 };
 
 export type PairingResult =
@@ -45,13 +47,24 @@ type FunctionEnvelope<T> = { result?: T; error?: string };
 let client: SupabaseClient | null = null;
 let sessionReady: Promise<void> | null = null;
 
+function resolveSupabaseConfig(): { url: string; anonKey: string } {
+  const extra = (Constants?.expoConfig?.extra ?? {}) as Record<string, unknown>;
+  const url =
+    process.env.EXPO_PUBLIC_SUPABASE_URL?.trim() ||
+    (typeof extra.supabaseUrl === 'string' ? extra.supabaseUrl.trim() : '');
+  const anonKey =
+    process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+    (typeof extra.supabaseAnonKey === 'string' ? extra.supabaseAnonKey.trim() : '');
+  return { url, anonKey };
+}
+
 export function isVaultSyncConfigured() {
-  return Boolean(process.env.EXPO_PUBLIC_SUPABASE_URL && process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+  const { url, anonKey } = resolveSupabaseConfig();
+  return Boolean(url && anonKey);
 }
 
 function getClient() {
-  const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  const { url, anonKey } = resolveSupabaseConfig();
   if (!url || !anonKey) throw new Error('Secure pairing and sync are not configured for this build.');
   if (!client) {
     client = createClient(url, anonKey, {
@@ -118,9 +131,24 @@ async function extractInvokeErrorMessage(error: unknown): Promise<string> {
 async function invokeFunction<T>(action: string, values: Record<string, unknown> = {}): Promise<T> {
   const supabase = getClient();
   await ensureAnonymousSession(supabase);
-  const { data, error } = await supabase.functions.invoke<FunctionEnvelope<T>>('private-vault', {
-    body: { action, ...values },
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new Error('Sync request timed out. Check your network connection and retry.'));
+    }, 18_000);
   });
+  let response: Awaited<ReturnType<typeof supabase.functions.invoke<FunctionEnvelope<T>>>>;
+  try {
+    response = await Promise.race([
+      supabase.functions.invoke<FunctionEnvelope<T>>('private-vault', {
+        body: { action, ...values },
+      }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+  const { data, error } = response;
   if (error) throw new Error(await extractInvokeErrorMessage(error));
   if (!data) throw new Error('The private-vault service returned an invalid response.');
   if (typeof data.error === 'string') throw new Error(data.error);
@@ -754,8 +782,13 @@ export async function markReadingProgress(
 export async function fetchCallIceConfig(vaultId: string, deviceId: string) {
   return invokeFunction<{
     iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }>;
+    iceTransportPolicy?: 'all' | 'relay';
     turnConfigured: boolean;
     ttlSeconds: number;
+    expiresAtIso?: string | null;
+    stunCount?: number;
+    turnCount?: number;
+    hasTlsOrPort443Fallback?: boolean;
     note: string;
   }>('call-ice-config', { vaultId, deviceId });
 }

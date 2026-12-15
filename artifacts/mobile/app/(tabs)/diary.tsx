@@ -31,6 +31,7 @@ import AppIcon from '@/components/AppIcon';
 import TabScene, { useScreenFocused } from '@/components/TabScene';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { usePrivateSpace } from '@/context/PrivateSpaceContext';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import { DiaryEntryCard } from '@/components/diary/DiaryEntryCard';
 import { DiaryReaderModal } from '@/components/diary/DiaryReaderModal';
@@ -78,6 +79,7 @@ function formatMonthLabel(ym: string): string {
 function DiaryJournalContent() {
   const insets = useSafeAreaInsets();
   const isFocused = useScreenFocused();
+  const { runWithExternalActivity } = usePrivateAccess();
   const { setActiveSection } = useMusicPlayer();
   const {
     isLoaded,
@@ -943,7 +945,7 @@ function DiaryJournalContent() {
                       }
                     });
                   } else {
-                    void requestRecordingPermissionsAsync().then((perm) => {
+                    void runWithExternalActivity('permission', () => requestRecordingPermissionsAsync()).then((perm) => {
                       if (!perm.granted) {
                         Alert.alert('Microphone Needed', 'Allow mic access to attach a voice reflection.');
                         return;
@@ -981,7 +983,8 @@ function DiaryJournalContent() {
 
               <TouchableOpacity
                 onPress={() => {
-                  void ImagePicker.requestMediaLibraryPermissionsAsync().then(async (perm) => {
+                  void runWithExternalActivity('picker', async () => {
+                    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
                     if (!perm.granted) return;
                     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
                     if (res.canceled || !res.assets?.[0]?.uri) return;
@@ -1000,7 +1003,8 @@ function DiaryJournalContent() {
 
               <TouchableOpacity
                 onPress={() => {
-                  void ImagePicker.requestMediaLibraryPermissionsAsync().then(async (perm) => {
+                  void runWithExternalActivity('picker', async () => {
+                    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
                     if (!perm.granted) return;
                     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], quality: 0.7 });
                     if (res.canceled || !res.assets?.[0]?.uri) return;
@@ -1029,7 +1033,7 @@ function DiaryJournalContent() {
                     setDictating(false);
                     return;
                   }
-                  void requestRecordingPermissionsAsync().then(async (perm) => {
+                  void runWithExternalActivity('permission', () => requestRecordingPermissionsAsync()).then(async (perm) => {
                     if (!perm.granted) {
                       Alert.alert('Microphone Needed', 'Allow mic access to use voice dictation.');
                       return;

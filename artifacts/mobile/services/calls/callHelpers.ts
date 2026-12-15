@@ -2,6 +2,11 @@ import type { PairAuthorInfo, PairRole } from '../sync/privateSpaceModel';
 
 const PRIMARY_NAME = 'Anup';
 
+export const DEFAULT_STUN_URLS = [
+  'stun:stun.l.google.com:19302',
+  'stun:stun1.l.google.com:19302',
+] as const;
+
 export type CallPhase =
   | 'idle'
   | 'initiating'
@@ -15,12 +20,58 @@ export type CallPhase =
 
 export type CallAudioRoute = 'earpiece' | 'speaker' | 'bluetooth';
 
+export type IceCandidateKind = 'host' | 'srflx' | 'prflx' | 'relay' | 'unknown';
+
+export type IcePathType = 'direct_host' | 'direct_stun' | 'turn_relay' | 'unknown';
+
+export interface IceServerEntry {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+export interface NormalizedRtcConfiguration {
+  iceServers: IceServerEntry[];
+  iceTransportPolicy: 'all' | 'relay';
+  bundlePolicy: 'max-bundle';
+  rtcpMuxPolicy: 'require';
+  iceCandidatePoolSize: number;
+}
+
+export interface RtcConfigurationBuildOptions {
+  extraStunUrls?: unknown;
+  forceRelay?: boolean;
+  iceCandidatePoolSize?: number;
+}
+
 export interface CallNetworkDiagnostics {
   available: boolean;
   bitrateKbps: number | null;
   jitterMs: number | null;
   packetLossPct: number | null;
   roundTripMs: number | null;
+  pathType?: IcePathType;
+  localCandidateType?: IceCandidateKind | null;
+  remoteCandidateType?: IceCandidateKind | null;
+  localProtocol?: string | null;
+  relayProtocol?: string | null;
+}
+
+export interface ParsedIceCandidateInfo {
+  kind: IceCandidateKind;
+  protocol: string | null;
+  addressType: 'ipv4' | 'ipv6' | 'unknown';
+  relayProtocol: string | null;
+}
+
+export interface CallMediaProfile {
+  ramTier: '3gb' | '4gb' | '6gb' | '8gb';
+  width: number;
+  height: number;
+  frameRate: number;
+  maxVideoBitrateBps: number;
+  maxAudioBitrateBps: number;
+  statsIntervalMs: number;
 }
 
 export function buildCallSignalAad(
@@ -79,6 +130,332 @@ export function resolveCallParticipantName(
   return 'Paired Partner';
 }
 
+export function normalizeStunUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!/^stun:[a-z0-9.\[\]:-]+$/i.test(trimmed)) return null;
+  return trimmed;
+}
+
+export function normalizeTurnUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.includes('@')) return null;
+  if (!/^(turn|turns):[a-z0-9.\[\]:-]+(\?transport=(udp|tcp))?$/i.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function buildRtcConfiguration(
+  serverIceServers: IceServerEntry[] | null | undefined,
+  options?: RtcConfigurationBuildOptions,
+): NormalizedRtcConfiguration {
+  const stunSet = new Set<string>(DEFAULT_STUN_URLS);
+  const turnEntries: IceServerEntry[] = [];
+
+  const appendExtraStun = (candidate: unknown) => {
+    const valid = normalizeStunUrl(candidate);
+    if (valid) stunSet.add(valid);
+  };
+
+  if (Array.isArray(options?.extraStunUrls)) {
+    for (const item of options.extraStunUrls) appendExtraStun(item);
+  } else if (typeof options?.extraStunUrls === 'string') {
+    for (const item of options.extraStunUrls.split(',')) appendExtraStun(item);
+  }
+
+  for (const entry of serverIceServers ?? []) {
+    if (!entry || !entry.urls) continue;
+    const rawUrls = Array.isArray(entry.urls) ? entry.urls : [entry.urls];
+    const validTurns: string[] = [];
+    for (const url of rawUrls) {
+      const stun = normalizeStunUrl(url);
+      if (stun) {
+        stunSet.add(stun);
+        continue;
+      }
+      const turn = normalizeTurnUrl(url);
+      if (turn) validTurns.push(turn);
+    }
+
+    if (
+      validTurns.length > 0 &&
+      typeof entry.username === 'string' &&
+      entry.username.length > 0 &&
+      typeof entry.credential === 'string' &&
+      entry.credential.length > 0
+    ) {
+      turnEntries.push({
+        urls: validTurns.length === 1 ? validTurns[0] : validTurns,
+        username: entry.username,
+        credential: entry.credential,
+      });
+    }
+  }
+
+  const iceServers: IceServerEntry[] = [
+    ...Array.from(stunSet).map((url) => ({ urls: url })),
+    ...turnEntries,
+  ];
+
+  const poolSize =
+    typeof options?.iceCandidatePoolSize === 'number' && Number.isFinite(options.iceCandidatePoolSize)
+      ? Math.min(8, Math.max(0, Math.floor(options.iceCandidatePoolSize)))
+      : 2;
+
+  return {
+    iceServers,
+    iceTransportPolicy: options?.forceRelay ? 'relay' : 'all',
+    bundlePolicy: 'max-bundle',
+    rtcpMuxPolicy: 'require',
+    iceCandidatePoolSize: poolSize,
+  };
+}
+
+export function buildCoturnTimeLimitedUsername(expiryEpochSec: number, deviceId: string): string {
+  const safeEpoch = Math.max(0, Math.floor(expiryEpochSec));
+  return `${safeEpoch}:${deviceId.trim()}`;
+}
+
+export function parseTurnCredentialUsername(
+  username: string | null | undefined,
+): { expiryEpoch: number; deviceId: string } | null {
+  if (typeof username !== 'string') return null;
+  const idx = username.indexOf(':');
+  if (idx <= 0 || idx === username.length - 1) return null;
+  const epochStr = username.slice(0, idx);
+  if (!/^\d+$/.test(epochStr)) return null;
+  const expiryEpoch = Number(epochStr);
+  const deviceId = username.slice(idx + 1).trim();
+  if (!Number.isSafeInteger(expiryEpoch) || deviceId.length === 0) return null;
+  return { expiryEpoch, deviceId };
+}
+
+export function isTurnUsernameExpired(
+  username: string | null | undefined,
+  nowEpochSec = Math.floor(Date.now() / 1000),
+): boolean {
+  const parsed = parseTurnCredentialUsername(username);
+  if (!parsed) return true;
+  return parsed.expiryEpoch <= nowEpochSec;
+}
+
+export function constantTimeBase64Equal(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export function isTurnCredentialExpiringSoon(
+  expiresAtIso: string | null | undefined,
+  nowMs = Date.now(),
+  bufferMs = 120_000,
+): boolean {
+  if (!expiresAtIso) return false;
+  const expMs = Date.parse(expiresAtIso);
+  if (!Number.isFinite(expMs)) return true;
+  return expMs - nowMs <= bufferMs;
+}
+
+export function classifyIceCandidateString(
+  candidateStr: string | null | undefined,
+): ParsedIceCandidateInfo {
+  if (typeof candidateStr !== 'string' || !candidateStr.trim()) {
+    return { kind: 'unknown', protocol: null, addressType: 'unknown', relayProtocol: null };
+  }
+  const typeMatch = /\btyp\s+(host|srflx|prflx|relay)\b/i.exec(candidateStr);
+  const kind = (typeMatch?.[1]?.toLowerCase() as IceCandidateKind | undefined) ?? 'unknown';
+
+  const parts = candidateStr.replace(/^candidate:/i, '').trim().split(/\s+/);
+  const protocol = parts[2] ? parts[2].toLowerCase() : null;
+  const ip = parts[4] ?? '';
+  const addressType: 'ipv4' | 'ipv6' | 'unknown' = ip.includes(':')
+    ? 'ipv6'
+    : /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)
+      ? 'ipv4'
+      : 'unknown';
+
+  const relayMatch = /\brelayproto\s+(udp|tcp|tls|dtls)\b/i.exec(candidateStr);
+  const relayProtocol = relayMatch ? relayMatch[1].toLowerCase() : null;
+
+  return { kind, protocol, addressType, relayProtocol };
+}
+
+export function summarizeIceCandidates(
+  candidates: Array<{ kind: IceCandidateKind; protocol?: string | null; relayProtocol?: string | null }>,
+): {
+  hostCount: number;
+  srflxCount: number;
+  prflxCount: number;
+  relayCount: number;
+  relayProtocols: string[];
+} {
+  let hostCount = 0;
+  let srflxCount = 0;
+  let prflxCount = 0;
+  let relayCount = 0;
+  const relayProtos = new Set<string>();
+
+  for (const item of candidates) {
+    if (item.kind === 'host') hostCount += 1;
+    else if (item.kind === 'srflx') srflxCount += 1;
+    else if (item.kind === 'prflx') prflxCount += 1;
+    else if (item.kind === 'relay') {
+      relayCount += 1;
+      const proto = item.relayProtocol ?? item.protocol;
+      if (proto) relayProtos.add(proto.toLowerCase());
+    }
+  }
+
+  return {
+    hostCount,
+    srflxCount,
+    prflxCount,
+    relayCount,
+    relayProtocols: Array.from(relayProtos),
+  };
+}
+
+function normalizeCandidateKind(value: unknown): IceCandidateKind {
+  const s = typeof value === 'string' ? value.toLowerCase() : '';
+  if (s === 'host' || s === 'srflx' || s === 'prflx' || s === 'relay') return s;
+  return 'unknown';
+}
+
+export function resolvePathTypeFromCandidates(
+  localKind: IceCandidateKind | null,
+  remoteKind: IceCandidateKind | null,
+): IcePathType {
+  if (localKind === 'relay' || remoteKind === 'relay') return 'turn_relay';
+  if (localKind === 'srflx' || remoteKind === 'srflx' || localKind === 'prflx' || remoteKind === 'prflx') {
+    return 'direct_stun';
+  }
+  if (localKind === 'host' && (remoteKind === 'host' || remoteKind === null)) {
+    return 'direct_host';
+  }
+  return 'unknown';
+}
+
+export function shouldAttemptIceRestart(params: {
+  phase: CallPhase;
+  attemptCount: number;
+  lastRestartAtMs: number;
+  nowMs?: number;
+  turnConfigured: boolean;
+  isCaller: boolean;
+}): {
+  allow: boolean;
+  waitMs: number;
+  sendOffer: boolean;
+  preferRelayFallback: boolean;
+} {
+  const nowMs = params.nowMs ?? Date.now();
+  const activePhase =
+    params.phase === 'connecting' ||
+    params.phase === 'connected' ||
+    params.phase === 'reconnecting';
+  if (!activePhase || params.attemptCount >= 3) {
+    return { allow: false, waitMs: 0, sendOffer: false, preferRelayFallback: false };
+  }
+  const cooldownMs = 5000;
+  const elapsed = nowMs - params.lastRestartAtMs;
+  if (params.lastRestartAtMs > 0 && elapsed < cooldownMs) {
+    return {
+      allow: false,
+      waitMs: cooldownMs - elapsed,
+      sendOffer: false,
+      preferRelayFallback: false,
+    };
+  }
+  return {
+    allow: true,
+    waitMs: 0,
+    sendOffer: params.isCaller || params.attemptCount >= 1,
+    preferRelayFallback: params.turnConfigured && params.attemptCount >= 1,
+  };
+}
+
+export function selectAdaptiveCallMediaProfile(params: {
+  totalRamMb: number | null | undefined;
+  thermalStatus?: string | null;
+  usingRelay?: boolean;
+}): CallMediaProfile {
+  const ram = typeof params.totalRamMb === 'number' && Number.isFinite(params.totalRamMb)
+    ? params.totalRamMb
+    : 4096;
+
+  let base: CallMediaProfile;
+  if (ram <= 3500) {
+    base = {
+      ramTier: '3gb',
+      width: 480,
+      height: 360,
+      frameRate: 18,
+      maxVideoBitrateBps: 380_000,
+      maxAudioBitrateBps: 24_000,
+      statsIntervalMs: 3500,
+    };
+  } else if (ram <= 4600) {
+    base = {
+      ramTier: '4gb',
+      width: 640,
+      height: 480,
+      frameRate: 24,
+      maxVideoBitrateBps: 650_000,
+      maxAudioBitrateBps: 32_000,
+      statsIntervalMs: 2800,
+    };
+  } else if (ram <= 6600) {
+    base = {
+      ramTier: '6gb',
+      width: 960,
+      height: 720,
+      frameRate: 24,
+      maxVideoBitrateBps: 1_100_000,
+      maxAudioBitrateBps: 40_000,
+      statsIntervalMs: 2400,
+    };
+  } else {
+    base = {
+      ramTier: '8gb',
+      width: 1280,
+      height: 720,
+      frameRate: 30,
+      maxVideoBitrateBps: 1_650_000,
+      maxAudioBitrateBps: 48_000,
+      statsIntervalMs: 2200,
+    };
+  }
+
+  const thermal = (params.thermalStatus ?? '').toLowerCase();
+  if (thermal === 'severe' || thermal === 'critical' || thermal === 'emergency' || thermal === 'shutdown') {
+    return {
+      ...base,
+      width: Math.min(base.width, 480),
+      height: Math.min(base.height, 360),
+      frameRate: Math.min(base.frameRate, 18),
+      maxVideoBitrateBps: Math.min(base.maxVideoBitrateBps, 380_000),
+      statsIntervalMs: Math.max(base.statsIntervalMs, 3500),
+    };
+  }
+
+  if (thermal === 'moderate' || params.usingRelay) {
+    return {
+      ...base,
+      width: Math.min(base.width, 640),
+      height: Math.min(base.height, 480),
+      frameRate: Math.min(base.frameRate, 24),
+      maxVideoBitrateBps: Math.min(base.maxVideoBitrateBps, 800_000),
+    };
+  }
+
+  return base;
+}
+
 export function parseRtcStatsSummary(statsReport: unknown): CallNetworkDiagnostics {
   if (!statsReport || typeof statsReport !== 'object') {
     return {
@@ -87,6 +464,11 @@ export function parseRtcStatsSummary(statsReport: unknown): CallNetworkDiagnosti
       jitterMs: null,
       packetLossPct: null,
       roundTripMs: null,
+      pathType: 'unknown',
+      localCandidateType: null,
+      remoteCandidateType: null,
+      localProtocol: null,
+      relayProtocol: null,
     };
   }
   let packetsLost = 0;
@@ -103,10 +485,21 @@ export function parseRtcStatsSummary(statsReport: unknown): CallNetworkDiagnosti
         ? statsReport
         : [];
 
+  const byId = new Map<string, Record<string, unknown>>();
+  let transportSelectedPairId: string | null = null;
+  const candidatePairs: Array<Record<string, unknown>> = [];
+
   for (const item of entries) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
-    if (rec.type === 'inbound-rtp') {
+    if (typeof rec.id === 'string') {
+      byId.set(rec.id, rec);
+    }
+    if (rec.type === 'transport' && typeof rec.selectedCandidatePairId === 'string') {
+      transportSelectedPairId = rec.selectedCandidatePairId;
+    } else if (rec.type === 'candidate-pair') {
+      candidatePairs.push(rec);
+    } else if (rec.type === 'inbound-rtp') {
       foundRtp = true;
       if (typeof rec.packetsLost === 'number' && Number.isFinite(rec.packetsLost)) {
         packetsLost += Math.max(0, rec.packetsLost);
@@ -120,16 +513,47 @@ export function parseRtcStatsSummary(statsReport: unknown): CallNetworkDiagnosti
       if (typeof rec.jitter === 'number' && Number.isFinite(rec.jitter)) {
         jitterMs = Math.round(rec.jitter * 1000 * 10) / 10;
       }
-    } else if (
-      rec.type === 'candidate-pair' &&
-      rec.state === 'succeeded' &&
-      typeof rec.currentRoundTripTime === 'number' &&
-      Number.isFinite(rec.currentRoundTripTime)
-    ) {
-      roundTripMs = Math.round(rec.currentRoundTripTime * 1000);
     }
   }
 
+  const activePair =
+    (transportSelectedPairId ? byId.get(transportSelectedPairId) : undefined) ??
+    candidatePairs.find((p) => p.nominated === true && p.state === 'succeeded') ??
+    candidatePairs.find((p) => p.state === 'succeeded') ??
+    null;
+
+  let localCandidateType: IceCandidateKind | null = null;
+  let remoteCandidateType: IceCandidateKind | null = null;
+  let localProtocol: string | null = null;
+  let relayProtocol: string | null = null;
+
+  if (activePair) {
+    if (
+      typeof activePair.currentRoundTripTime === 'number' &&
+      Number.isFinite(activePair.currentRoundTripTime)
+    ) {
+      roundTripMs = Math.round(activePair.currentRoundTripTime * 1000);
+    }
+    const localRec =
+      typeof activePair.localCandidateId === 'string'
+        ? byId.get(activePair.localCandidateId)
+        : undefined;
+    const remoteRec =
+      typeof activePair.remoteCandidateId === 'string'
+        ? byId.get(activePair.remoteCandidateId)
+        : undefined;
+    if (localRec) {
+      localCandidateType = normalizeCandidateKind(localRec.candidateType);
+      localProtocol = typeof localRec.protocol === 'string' ? localRec.protocol.toLowerCase() : null;
+      relayProtocol =
+        typeof localRec.relayProtocol === 'string' ? localRec.relayProtocol.toLowerCase() : null;
+    }
+    if (remoteRec) {
+      remoteCandidateType = normalizeCandidateKind(remoteRec.candidateType);
+    }
+  }
+
+  const pathType = resolvePathTypeFromCandidates(localCandidateType, remoteCandidateType);
   const totalPkts = packetsLost + packetsReceived;
   const packetLossPct =
     foundRtp && totalPkts > 0 ? Math.round((packetsLost / totalPkts) * 1000) / 10 : null;
@@ -137,11 +561,16 @@ export function parseRtcStatsSummary(statsReport: unknown): CallNetworkDiagnosti
     foundRtp && totalBytesReceived > 0 ? Math.round((totalBytesReceived * 8) / 1000) : null;
 
   return {
-    available: foundRtp || roundTripMs !== null,
+    available: foundRtp || roundTripMs !== null || pathType !== 'unknown',
     bitrateKbps,
     jitterMs,
     packetLossPct,
     roundTripMs,
+    pathType,
+    localCandidateType,
+    remoteCandidateType,
+    localProtocol,
+    relayProtocol,
   };
 }
 

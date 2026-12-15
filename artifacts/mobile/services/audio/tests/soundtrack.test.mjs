@@ -82,8 +82,8 @@ test('Sab Tere home audio asset is preserved intact alongside original attached 
   });
 });
 
-test('all ten canonical tracks have valid artwork and verified bundled m4a audio assets', () => {
-  assert.equal(SOUNDTRACK_TRACKS.length, 10);
+test('all eleven canonical tracks have valid artwork and verified bundled m4a audio assets', () => {
+  assert.equal(SOUNDTRACK_TRACKS.length, 11);
   assert.equal(OUR_SOUNDTRACK_TRACKS.length, 7);
   assert.deepEqual(
     SPECIAL_SONGS_TRACKS.map((t) => t.id),
@@ -100,7 +100,12 @@ test('all ten canonical tracks have valid artwork and verified bundled m4a audio
     'heeriye',
     'tera_ban_jaunga',
     'aakhri_saans_ho',
+    'alfaaz',
   ]);
+  const alfaazMatches = SOUNDTRACK_TRACKS.filter((t) => t.title === 'Alfaaz');
+  assert.equal(alfaazMatches.length, 1);
+  assert.equal(alfaazMatches[0].id, 'alfaaz');
+  assert.equal(alfaazMatches[0].bundledAudioFilename, 'alfaaz.m4a');
 
   const pngMagic = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -183,13 +188,13 @@ test('switching sections updates recommendation without interrupting active or u
 test('previous, next, shuffle, and repeat modes resolve accurately', () => {
   assert.deepEqual(
     resolveAdjacentTrackId({
-      currentTrackId: 'aakhri_saans_ho',
+      currentTrackId: 'alfaaz',
       shuffle: false,
       repeatMode: 'off',
       direction: 'next',
       autoAdvance: true,
     }),
-    { nextTrackId: 'aakhri_saans_ho', shouldPlay: false },
+    { nextTrackId: 'alfaaz', shouldPlay: false },
   );
 
   // When a track (e.g. unbundled Heeriye) is absent from playableTrackIds, queue resolution skips directly over it
@@ -219,7 +224,7 @@ test('previous, next, shuffle, and repeat modes resolve accurately', () => {
 
   assert.deepEqual(
     resolveAdjacentTrackId({
-      currentTrackId: 'aakhri_saans_ho',
+      currentTrackId: 'alfaaz',
       shuffle: false,
       repeatMode: 'all',
       direction: 'next',
@@ -246,8 +251,19 @@ test('previous, next, shuffle, and repeat modes resolve accurately', () => {
       repeatMode: 'off',
       direction: 'previous',
     }),
-    { nextTrackId: 'aakhri_saans_ho', shouldPlay: true },
+    { nextTrackId: 'alfaaz', shouldPlay: true },
   );
+
+  const restoredAlfaaz = parsePlaybackPersistenceState(
+    serializePlaybackPersistenceState({
+      ...DEFAULT_PERSISTED_PLAYBACK_STATE,
+      currentTrackId: 'alfaaz',
+      positionSec: 42.5,
+      userExplicitlySelectedTrack: true,
+    }),
+  );
+  assert.equal(restoredAlfaaz.currentTrackId, 'alfaaz');
+  assert.equal(restoredAlfaaz.positionSec, 42.5);
 
   const shuffled = resolveAdjacentTrackId({
     currentTrackId: 'sab-tere',

@@ -50,7 +50,12 @@ export function evaluateBackgroundTransition(
     };
   }
 
-  if (input.externalActivity === 'permission' && input.unlocked) {
+  if (
+    input.unlocked &&
+    (input.externalActivity === 'permission' ||
+      input.externalActivity === 'picker' ||
+      (input.externalActivity === 'share' && !input.pairingVisible))
+  ) {
     return {
       preserveUnlockInMemory: true,
       shouldClearPrivateContent: false,

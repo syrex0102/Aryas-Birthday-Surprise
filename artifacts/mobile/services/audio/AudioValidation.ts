@@ -32,6 +32,7 @@ const VALID_TRACK_IDS = new Set<TrackId>([
   'heeriye',
   'tera_ban_jaunga',
   'aakhri_saans_ho',
+  'alfaaz',
 ]);
 
 function isValidTrackId(value: unknown): value is TrackId {

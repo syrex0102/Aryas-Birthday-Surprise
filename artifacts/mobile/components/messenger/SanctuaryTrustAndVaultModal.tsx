@@ -21,6 +21,7 @@ import * as Sharing from 'expo-sharing';
 import { Ionicons } from '@expo/vector-icons';
 import { usePrivateSpace } from '@/context/PrivateSpaceContext';
 import { useLettersExperience } from '@/context/LettersExperienceContext';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { PrivateVault } from '@/modules/private-vault/src';
 import {
   decryptVaultLockerFileToCache,
@@ -55,6 +56,7 @@ export function SanctuaryTrustAndVaultModal({
   initialTab = 'trust',
   onClose,
 }: SanctuaryTrustAndVaultModalProps) {
+  const { runWithExternalActivity } = usePrivateAccess();
   const {
     identity,
     connectionLabel,
@@ -119,13 +121,15 @@ export function SanctuaryTrustAndVaultModal({
 
   const handleAddLockerFile = async () => {
     if (!identity?.vaultId) return;
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Media Access', 'Allow permission to import a private photo into the AES-256-GCM Locker.');
-      return;
-    }
-    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9 });
-    if (picked.canceled || !picked.assets?.[0]?.uri) return;
+    const picked = await runWithExternalActivity('picker', async () => {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Media Access', 'Allow permission to import a private photo into the AES-256-GCM Locker.');
+        return null;
+      }
+      return await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9 });
+    });
+    if (!picked || picked.canceled || !picked.assets?.[0]?.uri) return;
     setBusy(true);
     try {
       const asset = picked.assets[0];
@@ -167,7 +171,9 @@ export function SanctuaryTrustAndVaultModal({
     setBusy(true);
     try {
       const cachePath = await decryptVaultLockerFileToCache(identity.vaultId, item);
-      await Sharing.shareAsync(cachePath, { mimeType: item.mimeType });
+      await runWithExternalActivity('share', () =>
+        Sharing.shareAsync(cachePath, { mimeType: item.mimeType }),
+      );
       await FileSystem.deleteAsync(cachePath, { idempotent: true }).catch(() => undefined);
     } catch (err) {
       Alert.alert('Locker Error', err instanceof Error ? err.message : 'Could not export item.');
@@ -183,7 +189,9 @@ export function SanctuaryTrustAndVaultModal({
         importance: Notifications.AndroidImportance.DEFAULT,
       }).catch(() => undefined);
     }
-    const perm = await Notifications.requestPermissionsAsync();
+    const perm = await runWithExternalActivity('permission', () =>
+      Notifications.requestPermissionsAsync(),
+    );
     if (!perm.granted) {
       Alert.alert('Permission Needed', 'Enable notifications in Android Settings to test private alerts.');
       return;
@@ -228,10 +236,12 @@ export function SanctuaryTrustAndVaultModal({
         fileUri,
         JSON.stringify({ format: 'arya-full-migration-v2', vaultId: identity.vaultId, salt, ciphertext }),
       );
-      await Sharing.shareAsync(fileUri, {
-        mimeType: 'application/json',
-        dialogTitle: 'Export Zero-Loss Encrypted Sanctuary Archive',
-      });
+      await runWithExternalActivity('share', () =>
+        Sharing.shareAsync(fileUri, {
+          mimeType: 'application/json',
+          dialogTitle: 'Export Zero-Loss Encrypted Sanctuary Archive',
+        }),
+      );
       setPassphrase('');
     } catch (err) {
       Alert.alert('Export Error', err instanceof Error ? err.message : 'Migration export failed.');
@@ -246,7 +256,9 @@ export function SanctuaryTrustAndVaultModal({
       Alert.alert('Passphrase Needed', 'Type your archive passphrase before restoring.');
       return;
     }
-    const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+    const picked = await runWithExternalActivity('picker', () =>
+      DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true }),
+    );
     if (picked.canceled || !picked.assets?.[0]?.uri) return;
     setBusy(true);
     try {

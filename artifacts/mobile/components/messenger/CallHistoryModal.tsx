@@ -117,7 +117,11 @@ export function CallHistoryModal({
               </View>
               {iceResult ? (
                 <Text style={styles.iceMeta}>
-                  {iceResult.turnConfigured ? 'TURN Active' : 'STUN-Only'} · host:{iceResult.hostCount} · srflx:{iceResult.srflxCount} · relay:{iceResult.relayCount} ({iceResult.latencyMs}ms){'\n'}
+                  {iceResult.turnConfigured ? 'TURN Active' : 'STUN-Only'} · host:{iceResult.hostCount} · srflx:{iceResult.srflxCount} · relay:{iceResult.relayCount}
+                  {iceResult.relayProtocols && iceResult.relayProtocols.length > 0
+                    ? ` (${iceResult.relayProtocols.join('/')})`
+                    : ''}{' '}
+                  ({iceResult.latencyMs}ms){'\n'}
                   {iceResult.note}
                 </Text>
               ) : (

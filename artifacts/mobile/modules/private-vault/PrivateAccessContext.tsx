@@ -19,6 +19,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { Asset } from 'expo-asset';
@@ -71,6 +72,10 @@ import {
 } from './callBiometricPolicy';
 import type { PrivateContentData } from './types';
 import { sanitizePrivateContentForDisplay } from '@/services/letters/displaySanitizer';
+import {
+  PRIMARY_PERMANENT_DISPLAY_NAME,
+  validatePermanentDisplayName,
+} from '@/services/sync/privateSpaceModel';
 
 type StatusTone = 'info' | 'success' | 'error';
 
@@ -106,6 +111,10 @@ type PrivateAccessContextValue = {
   getCachedPrivateImageUri(assetId: string): string | null;
   registerActiveCallSession(claim: ActiveCallSessionClaim | null): void;
   runWithSystemPermissionPrompt<T>(operation: () => Promise<T>): Promise<T>;
+  runWithExternalActivity<T>(
+    kind: 'picker' | 'share' | 'permission',
+    operation: () => Promise<T>,
+  ): Promise<T>;
 };
 
 const PrivateAccessContext = createContext<PrivateAccessContextValue | null>(null);
@@ -118,6 +127,7 @@ const EMPTY_CONTENT: PrivateContentData = {
 const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
 const PENDING_PAIRING_CONFIRMATION_KEY = 'arya-private-vault-pairing-confirmation-v1';
 const PENDING_PAIRING_STATE_KEY = 'arya-private-vault-pending-state-v1';
+export const PENDING_PAIRED_DISPLAY_NAME_KEY = 'arya-private-vault-pending-display-name-v1';
 
 type PersistedPendingPairingState = {
   deviceId: string;
@@ -198,6 +208,8 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const revokingLocalRef = useRef(false);
   const nativeAuthenticationActive = useRef(false);
   const externalActivityRef = useRef<'picker' | 'share' | 'permission' | null>(null);
+  const externalActivityDepthRef = useRef(0);
+  const externalResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeCallSessionRef = useRef<ActiveCallSessionClaim | null>(null);
   const callBackgroundedAtRef = useRef<number | null>(null);
   const restorePairingOnActiveRef = useRef(false);
@@ -225,16 +237,43 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     }
   }, []);
   const setExternalActivity = useCallback((kind: 'picker' | 'share' | 'permission' | null) => {
+    if (externalResetTimerRef.current) {
+      clearTimeout(externalResetTimerRef.current);
+      externalResetTimerRef.current = null;
+    }
     externalActivityRef.current = kind;
   }, []);
-  const runWithSystemPermissionPrompt = useCallback(async <T,>(operation: () => Promise<T>) => {
-    externalActivityRef.current = 'permission';
-    try {
-      return await operation();
-    } finally {
-      externalActivityRef.current = null;
-    }
-  }, []);
+  const runWithExternalActivity = useCallback(
+    async <T,>(kind: 'picker' | 'share' | 'permission', operation: () => Promise<T>) => {
+      if (externalResetTimerRef.current) {
+        clearTimeout(externalResetTimerRef.current);
+        externalResetTimerRef.current = null;
+      }
+      const prevKind = externalActivityRef.current;
+      externalActivityDepthRef.current += 1;
+      externalActivityRef.current = kind;
+      try {
+        return await operation();
+      } finally {
+        externalActivityDepthRef.current = Math.max(0, externalActivityDepthRef.current - 1);
+        if (externalActivityDepthRef.current === 0) {
+          externalResetTimerRef.current = setTimeout(() => {
+            externalResetTimerRef.current = null;
+            if (externalActivityDepthRef.current === 0) {
+              externalActivityRef.current = null;
+            }
+          }, 650);
+        } else {
+          externalActivityRef.current = prevKind ?? kind;
+        }
+      }
+    },
+    [],
+  );
+  const runWithSystemPermissionPrompt = useCallback(
+    <T,>(operation: () => Promise<T>) => runWithExternalActivity('permission', operation),
+    [runWithExternalActivity],
+  );
   const waitForActiveForeground = useCallback(async () => {
     if (AppState.currentState === 'active') {
       appStateRef.current = 'active';
@@ -627,8 +666,24 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
         }
         return;
       }
+      const preservedAwayAt = callBackgroundedAtRef.current;
       callBackgroundedAtRef.current = null;
-      if (activeCallSessionRef.current && unlockedRef.current) {
+      if (
+        preservedAwayAt !== null &&
+        Date.now() - preservedAwayAt > INACTIVITY_TIMEOUT_MS &&
+        shouldLockOnInactivityTick(activeCallSessionRef.current)
+      ) {
+        lockPrivateSession();
+        setPairingVisible(false);
+        setPairingInvitation(null);
+        setPairingRequests([]);
+        setAuthorizedDevices([]);
+        void PrivateVault.lock().catch(() => undefined);
+        setStatus('Private session expired. Authenticate again to continue.', 'info');
+        void PrivateVault.setScreenSecure(false).catch(() => undefined);
+        return;
+      }
+      if (unlockedRef.current && (activeCallSessionRef.current || preservedAwayAt !== null)) {
         backgroundedAt.current = null;
         resumeSessionAfterBackground.current = false;
         restorePairingOnActiveRef.current = false;
@@ -701,6 +756,10 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
 
     return () => {
       active = false;
+      if (externalResetTimerRef.current) {
+        clearTimeout(externalResetTimerRef.current);
+        externalResetTimerRef.current = null;
+      }
       nativeSubscription.remove();
       appStateSubscription.remove();
     };
@@ -1214,6 +1273,24 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
           pairingInvitation.primarySigningPublicKeyset,
         ),
       );
+      if (isVaultSyncConfigured()) {
+        try {
+          const confirmationSig = await PrivateVault.signPairingConfirmation(
+            pairingRequestId,
+            identity.vaultId,
+            identity.deviceId,
+          );
+          await confirmPairing(
+            pairingRequestId,
+            identity.vaultId,
+            identity.deviceId,
+            confirmationSig,
+          );
+          await SecureStore.deleteItemAsync(PENDING_PAIRING_CONFIRMATION_KEY).catch(() => undefined);
+        } catch {
+          // Keeps PENDING_PAIRING_CONFIRMATION_KEY so confirmPairing retries cleanly once online
+        }
+      }
       setProvisioned(true);
       setDeviceRole(identity.role);
       setPairingIdentity(null);
@@ -1450,6 +1527,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       handleRemoteDeviceRevoked,
       registerActiveCallSession,
       runWithSystemPermissionPrompt,
+      runWithExternalActivity,
     }),
     [
       unlocked,
@@ -1465,6 +1543,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       handleRemoteDeviceRevoked,
       registerActiveCallSession,
       runWithSystemPermissionPrompt,
+      runWithExternalActivity,
     ],
   );
 
@@ -2116,12 +2195,41 @@ function PairingModal({
   const [sharingInvitation, setSharingInvitation] = useState(false);
   const [shareError, setShareError] = useState('');
   const [confirmingRevokeId, setConfirmingRevokeId] = useState<string | null>(null);
+  const [pendingName, setPendingName] = useState('');
+  const [pendingNameError, setPendingNameError] = useState('');
+  const [pendingNameSaved, setPendingNameSaved] = useState(false);
   const isPrimary = role === 'primary';
   const isPendingDevice = role === 'pending';
 
   useEffect(() => {
     if (!visible) setConfirmingRevokeId(null);
   }, [visible]);
+
+  useEffect(() => {
+    if (!visible || !isPendingDevice) return;
+    void SecureStore.getItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY)
+      .then((saved) => {
+        if (saved && saved.trim()) {
+          setPendingName(saved.trim());
+          setPendingNameSaved(true);
+          setPendingNameError('');
+        }
+      })
+      .catch(() => undefined);
+  }, [isPendingDevice, visible]);
+
+  const handleSavePendingDisplayName = () => {
+    const check = validatePermanentDisplayName('paired', pendingName);
+    if (!check.valid) {
+      setPendingNameError(check.error);
+      setPendingNameSaved(false);
+      return;
+    }
+    setPendingNameError('');
+    setPendingName(check.normalized);
+    setPendingNameSaved(true);
+    void SecureStore.setItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY, check.normalized).catch(() => undefined);
+  };
 
   useEffect(() => {
     if (confirmingRevokeId && !devices.some((entry) => entry.deviceId === confirmingRevokeId)) {
@@ -2204,9 +2312,21 @@ function PairingModal({
           <View style={styles.fingerprintCard}>
             <VaultIcon name="phone" size={15} color="#FF96D2" />
             <Text style={styles.fingerprint}>
-              {1 + devices.length} of {MAX_VAULT_DEVICES} devices linked (this primary + {devices.length} paired)
+              {1 + devices.length} of {MAX_VAULT_DEVICES} devices linked ({PRIMARY_PERMANENT_DISPLAY_NAME} primary + {devices.length} paired)
             </Text>
           </View>
+          {!invitation && !hasReachedDeviceLimit(devices) ? (
+            <Pressable
+              disabled={busy}
+              onPress={onRefresh}
+              style={[styles.secondaryAction, busy ? styles.buttonDisabled : null]}
+            >
+              <VaultIcon name="refresh" size={16} color="#FFEBF5" />
+              <Text style={styles.actionText}>
+                {busy ? 'Connecting to Sync…' : 'Create Pairing Invitation'}
+              </Text>
+            </Pressable>
+          ) : null}
           {invitation ? (
             <>
               <View style={styles.guideCard}>
@@ -2264,10 +2384,13 @@ function PairingModal({
           ) : (
             devices.map((device, index) => {
               const isConfirmingRevoke = confirmingRevokeId === device.deviceId;
+              const deviceLabel = device.displayName?.trim()
+                ? `${device.displayName.trim()} (Device #${index + 2})`
+                : `Device #${index + 2}`;
               return (
                 <View key={device.deviceId} style={styles.requestCard}>
                   <Text style={styles.requestTitle}>
-                    Device #{index + 2} • {device.active ? 'Authorized' : 'Pairing not completed'}
+                    {deviceLabel} • {device.active ? 'Authorized' : 'Pairing not completed'}
                   </Text>
                   <Text style={styles.fingerprint}>Fingerprint: {device.fingerprint}</Text>
                   {isConfirmingRevoke ? (
@@ -2373,6 +2496,49 @@ function PairingModal({
           <View style={styles.fingerprintCard}>
             <VaultIcon name="phone" size={15} color="#FF96D2" />
             <Text style={styles.fingerprint}>This phone fingerprint: {identity.fingerprint}</Text>
+          </View>
+          <View style={styles.guideCard}>
+            <Text style={styles.guideHeader}>Choose Your Permanent Display Name</Text>
+            <Text style={styles.guideDesc}>
+              Set your name once for Messenger, Diary, and calls (e.g. Arya). “{PRIMARY_PERMANENT_DISPLAY_NAME}” is reserved for the primary phone.
+            </Text>
+            <View style={styles.buttonRow}>
+              <TextInput
+                value={pendingName}
+                onChangeText={(val) => {
+                  setPendingName(val);
+                  setPendingNameSaved(false);
+                  if (pendingNameError) setPendingNameError('');
+                }}
+                placeholder="Enter your name (e.g. Arya)"
+                placeholderTextColor="#B087A8"
+                maxLength={32}
+                style={{
+                  flex: 1,
+                  minHeight: 42,
+                  borderRadius: 12,
+                  paddingHorizontal: 12,
+                  backgroundColor: 'rgba(9, 2, 18, 0.72)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(255, 160, 212, 0.35)',
+                  color: '#FFF6FA',
+                  fontSize: 14,
+                }}
+              />
+              <Pressable
+                onPress={handleSavePendingDisplayName}
+                style={[styles.secondaryAction, { width: 'auto', minHeight: 42, paddingHorizontal: 14 }]}
+              >
+                <Text style={styles.actionText}>{pendingNameSaved ? 'Saved' : 'Save'}</Text>
+              </Pressable>
+            </View>
+            {pendingNameError ? (
+              <Text style={styles.error}>{pendingNameError}</Text>
+            ) : pendingNameSaved ? (
+              <Text style={styles.successText}>
+                Name “{pendingName}” saved for automatic activation on approval.
+              </Text>
+            ) : null}
           </View>
           {approval?.status === 'approved' ? (
             <Pressable

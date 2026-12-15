@@ -399,12 +399,53 @@ async function hmacSha1Base64(secret: string, message: string): Promise<string> 
   return btoa(bin);
 }
 
-function validateTurnUrls(): string[] {
-  const raw = Deno.env.get('TURN_URLS') ?? '';
-  return raw
+function validateStunUrls(): string[] {
+  const defaults = ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'];
+  const raw = Deno.env.get('STUN_URLS') ?? '';
+  const extra = raw
     .split(',')
     .map((u) => u.trim())
-    .filter((u) => /^(turn|turns):/i.test(u));
+    .filter((u) => /^stun:[a-z0-9.\[\]:-]+$/i.test(u));
+  return Array.from(new Set([...defaults, ...extra]));
+}
+
+function validateTurnUrls(): string[] {
+  const raw = Deno.env.get('TURN_URLS') ?? '';
+  return Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((u) => u.trim())
+        .filter((u) => {
+          if (!/^(turn|turns):[a-z0-9.\[\]:-]+(\?transport=(udp|tcp))?$/i.test(u)) return false;
+          if (u.includes('@')) return false; // Never accept embedded credentials in URLs
+          return true;
+        }),
+    ),
+  );
+}
+
+async function enforceRateLimit(
+  admin: SupabaseClient,
+  bucketKey: string,
+  windowSeconds: number,
+  maxRequests: number,
+  message: string,
+) {
+  const { data, error } = await admin.rpc('check_and_increment_rate_limit', {
+    p_bucket_key: bucketKey,
+    p_window_seconds: windowSeconds,
+    p_max_requests: maxRequests,
+  });
+  if (error) {
+    console.error('Rate-limit RPC failed.', error.message);
+    throw new RequestError('Rate-limit verification is temporarily unavailable.', 503);
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  if (row && row.allowed === false) {
+    const retryAfter = Number(row.retry_after_seconds ?? windowSeconds);
+    throw new RequestError(`${message} Retry in ${Math.max(1, retryAfter)}s.`, 429);
+  }
 }
 
 async function handleAction(
@@ -530,19 +571,46 @@ async function handleAction(
       const vaultId = requireUuid(body.vaultId, 'Vault ID');
       const primaryDeviceId = requireUuid(body.primaryDeviceId, 'Primary device ID');
       await requirePrimary(admin, user, vaultId, primaryDeviceId);
-      const { data, error } = await admin
-        .from('private_vault_devices')
-        .select('device_id,fingerprint,created_at,authorized_at')
-        .eq('vault_id', vaultId)
-        .eq('role', 'paired')
-        .is('revoked_at', null)
-        .order('created_at', { ascending: true });
+      const [
+        { data, error },
+        { data: profiles },
+        { data: identityRow },
+      ] = await Promise.all([
+        admin
+          .from('private_vault_devices')
+          .select('device_id,fingerprint,created_at,authorized_at')
+          .eq('vault_id', vaultId)
+          .eq('role', 'paired')
+          .is('revoked_at', null)
+          .order('created_at', { ascending: true }),
+        admin
+          .from('private_pair_profiles')
+          .select('device_id,permanent_name')
+          .eq('vault_id', vaultId),
+        admin
+          .from('private_vault_identities')
+          .select('paired_permanent_name')
+          .eq('vault_id', vaultId)
+          .maybeSingle(),
+      ]);
       if (error) throwDatabaseError(error, 'Authorized devices could not be loaded.');
+      const nameByDeviceId = new Map<string, string>();
+      for (const row of profiles ?? []) {
+        if (typeof row.permanent_name === 'string' && row.permanent_name.trim()) {
+          nameByDeviceId.set(row.device_id, row.permanent_name.trim());
+        }
+      }
+      const fallbackPairedName =
+        typeof identityRow?.paired_permanent_name === 'string' &&
+        identityRow.paired_permanent_name.trim()
+          ? identityRow.paired_permanent_name.trim()
+          : null;
       return (data ?? []).map((device) => ({
         deviceId: device.device_id,
         fingerprint: device.fingerprint,
         createdAt: device.created_at,
         active: device.authorized_at !== null,
+        displayName: nameByDeviceId.get(device.device_id) ?? fallbackPairedName,
       }));
     }
 
@@ -1777,30 +1845,54 @@ async function handleAction(
       const vaultId = requireUuid(body.vaultId, 'Vault ID');
       const deviceId = requireUuid(body.deviceId, 'Device ID');
       await authorizeDevice(admin, user, vaultId, deviceId);
+      await enforceRateLimit(
+        admin,
+        `turn_cfg:dev:${deviceId}`,
+        300,
+        24,
+        'Too many TURN configuration requests from this device.',
+      );
+      await enforceRateLimit(
+        admin,
+        `turn_cfg:vault:${vaultId}`,
+        300,
+        48,
+        'Too many TURN configuration requests in this private space.',
+      );
 
-      const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-      ];
+      const stunUrls = validateStunUrls();
+      const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = stunUrls.map(
+        (url) => ({ urls: url }),
+      );
       const turnUrls = validateTurnUrls();
-      const turnSecret = Deno.env.get('TURN_SHARED_SECRET');
-      const ttlRaw = Number(Deno.env.get('TURN_USERNAME_TTL_SEC') ?? '3600');
-      const ttl = Number.isFinite(ttlRaw) && ttlRaw >= 60 ? Math.min(86400, Math.floor(ttlRaw)) : 3600;
+      const turnSecret = Deno.env.get('TURN_SHARED_SECRET')?.trim() ?? '';
+      const ttlRaw = Number(Deno.env.get('TURN_USERNAME_TTL_SEC') ?? '1800');
+      const ttl = Number.isFinite(ttlRaw) && ttlRaw >= 120 ? Math.min(7200, Math.floor(ttlRaw)) : 1800;
       let turnConfigured = false;
-      if (turnUrls.length > 0 && turnSecret) {
+      let expiresAtIso: string | null = null;
+      const hasTlsOrPort443Fallback = turnUrls.some(
+        (u) => /^turns:/i.test(u) || /:443(\?|$)/i.test(u),
+      );
+      if (turnUrls.length > 0 && turnSecret.length >= 16) {
         const expiryEpoch = Math.floor(Date.now() / 1000) + ttl;
         const username = `${expiryEpoch}:${deviceId}`;
         const credential = await hmacSha1Base64(turnSecret, username);
         iceServers.push({ urls: turnUrls, username, credential });
         turnConfigured = true;
+        expiresAtIso = new Date(expiryEpoch * 1000).toISOString();
       }
       return {
         iceServers,
+        iceTransportPolicy: 'all',
         turnConfigured,
         ttlSeconds: turnConfigured ? ttl : 0,
+        expiresAtIso,
+        stunCount: stunUrls.length,
+        turnCount: turnConfigured ? turnUrls.length : 0,
+        hasTlsOrPort443Fallback,
         note: turnConfigured
-          ? 'Short-lived HMAC TURN relay credentials active alongside Google STUN.'
-          : 'STUN-only mode active (TURN_URLS and TURN_SHARED_SECRET are not configured in Supabase secrets; restrictive NAT/carrier networks may require a self-hosted coturn TURN server).',
+          ? `Short-lived HMAC TURN relay (${Math.round(ttl / 60)}m TTL) active alongside Google STUN (direct P2P preferred, automatic TURN fallback).`
+          : 'STUN-only mode active (TURN_URLS and TURN_SHARED_SECRET are not configured in Supabase secrets; restrictive NAT/carrier networks require self-hosted coturn).',
       };
     }
 
@@ -1810,6 +1902,13 @@ async function handleAction(
       const callId = requireUuid(body.callId, 'Call ID');
       const callType = body.callType === 'video' ? 'video' : 'voice';
       const device = await authorizeDevice(admin, user, vaultId, deviceId);
+      await enforceRateLimit(
+        admin,
+        `call_init:dev:${deviceId}`,
+        300,
+        15,
+        'Too many call initiation attempts.',
+      );
 
       const { data: existingCall } = await admin
         .from('private_call_sessions')
@@ -1819,6 +1918,33 @@ async function handleAction(
         .maybeSingle();
       if (existingCall) {
         return { duplicate: true, call: existingCall };
+      }
+
+      // Expire any stale unanswered ringing sessions older than 75s before conflict check
+      const staleRingIso = new Date(Date.now() - 75 * 1000).toISOString();
+      await admin
+        .from('private_call_sessions')
+        .update({
+          status: 'missed',
+          end_reason: 'timeout',
+          ended_at: new Date().toISOString(),
+          duration_seconds: 0,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('vault_id', vaultId)
+        .eq('status', 'ringing')
+        .lt('started_at', staleRingIso);
+
+      const activeCutIso = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
+      const { data: concurrent } = await admin
+        .from('private_call_sessions')
+        .select('id,status,caller_device_id')
+        .eq('vault_id', vaultId)
+        .in('status', ['ringing', 'connecting', 'connected'])
+        .gt('started_at', activeCutIso)
+        .limit(1);
+      if (concurrent && concurrent.length > 0) {
+        throw new RequestError('Another call is already active or ringing in this private space.', 409);
       }
 
       const { data: peers, error: peersErr } = await admin
@@ -1966,13 +2092,24 @@ async function handleAction(
       const targetDeviceId = body.targetDeviceId ? requireUuid(body.targetDeviceId, 'Target device ID') : null;
 
       await authorizeDevice(admin, user, vaultId, deviceId);
+      await enforceRateLimit(
+        admin,
+        `call_sig:dev:${deviceId}`,
+        60,
+        180,
+        'Call signaling rate limit exceeded.',
+      );
       const { data: callRow, error: callErr } = await admin
         .from('private_call_sessions')
-        .select('id')
+        .select('id,status')
         .eq('vault_id', vaultId)
         .eq('id', callId)
         .maybeSingle();
       if (callErr || !callRow) throw new RequestError('Call session was not found.', 404);
+      const terminalSignals = new Set(['ended', 'missed', 'rejected', 'failed', 'cancelled']);
+      if (terminalSignals.has(callRow.status) && signalKind !== 'hangup') {
+        throw new RequestError('Call session has already ended.', 409);
+      }
 
       const { data: inserted, error: sigErr } = await admin
         .from('private_call_signals')

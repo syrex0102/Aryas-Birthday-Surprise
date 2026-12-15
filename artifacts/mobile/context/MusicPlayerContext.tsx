@@ -187,7 +187,7 @@ const STATUS_POLL_INTERVAL_MS = 200;
 const PERSIST_POSITION_INTERVAL_MS = 4000;
 
 export function MusicPlayerProvider({ children }: { children: React.ReactNode }) {
-  const { unlocked: vaultUnlocked, audioAuthorized } = usePrivateAccess();
+  const { unlocked: vaultUnlocked, audioAuthorized, runWithExternalActivity } = usePrivateAccess();
   // Keep music alive across temporary background vault UI clears (screen off / app switching);
   // only lock audio before first unlock in this launch or after explicit device revocation/destroy.
   const unlocked = audioAuthorized || vaultUnlocked;
@@ -385,11 +385,11 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         return;
       }
       notificationPermissionAskedRef.current = true;
-      await PermissionsAndroid.request(perm);
+      await runWithExternalActivity('permission', () => PermissionsAndroid.request(perm));
     } catch {
       // Non-fatal: playback still proceeds if system prompt is skipped or declined
     }
-  }, []);
+  }, [runWithExternalActivity]);
 
   const syncLockScreen = useCallback(
     async (player: AudioPlayer, trackId: TrackId) => {

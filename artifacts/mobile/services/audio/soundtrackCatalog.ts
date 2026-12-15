@@ -20,9 +20,10 @@ export type TrackId =
   | 'phir-aur-kya-chahiye'
   | 'heeriye'
   | 'tera_ban_jaunga'
-  | 'aakhri_saans_ho';
+  | 'aakhri_saans_ho'
+  | 'alfaaz';
 
-export type TrackCollectionId = 'soundtrack' | 'special';
+export type TrackCollectionId = 'soundtrack' | 'special' | 'library';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -205,6 +206,21 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
     subtitleQuote: 'Even my last breath would whisper your name. ♡',
     accentColor: '#E84A7F',
     isFeaturedSpecial: true,
+  },
+  {
+    id: 'alfaaz',
+    order: 11,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Alfaaz',
+    artist: 'Hamza Malik & Zain Zohaib',
+    album: 'Alfaaz (Single)',
+    bundledAudioFilename: 'alfaaz.m4a',
+    artworkFilename: 'alfaaz.png',
+    expectedDurationSec: 184.48,
+    dedicatedNote: 'Every unspoken word held gently in this melody. ♡',
+    accentColor: '#F472B6',
   },
 ] as const;
 

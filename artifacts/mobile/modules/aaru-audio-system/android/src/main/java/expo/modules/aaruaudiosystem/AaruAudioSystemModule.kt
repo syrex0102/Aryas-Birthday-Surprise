@@ -15,6 +15,9 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.audiofx.Equalizer
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -65,6 +68,9 @@ class AaruAudioSystemModule : Module() {
   private var pipListener: Consumer<PictureInPictureModeChangedInfo>? = null
   private var liveSpeechRecognizer: SpeechRecognizer? = null
   private var fileSpeechRecognizer: SpeechRecognizer? = null
+  private var connectivityManager: ConnectivityManager? = null
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
+  @Volatile private var lastNetworkRouteSignature: String? = null
 
   private val becomingNoisyReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -101,6 +107,7 @@ class AaruAudioSystemModule : Module() {
       "onAudioBecomingNoisy",
       "onAudioInterruption",
       "onPipModeChanged",
+      "onNetworkRouteChanged",
       "onSpeechDictationResult",
       "onSpeechDictationError",
       "onSpeechDictationEnd",
@@ -507,6 +514,15 @@ class AaruAudioSystemModule : Module() {
       }
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("startNetworkMonitoring") {
+      startNetworkCallback()
+    }
+
+    AsyncFunction("stopNetworkMonitoring") {
+      stopNetworkCallback()
+      true
+    }
+
     AsyncFunction("pickAndImportAuthorizedAudio") { trackId: String, promise: Promise ->
       val activity = appContext.currentActivity
       if (activity == null) {
@@ -609,6 +625,7 @@ class AaruAudioSystemModule : Module() {
     OnDestroy {
       updateWakeLock(false)
       unregisterReceivers()
+      stopNetworkCallback()
       detachPipListener()
       stopLiveRecognizer()
       stopFileRecognizer()
@@ -1098,6 +1115,103 @@ class AaruAudioSystemModule : Module() {
       }
     }
     modeListenerRegistered = false
+  }
+
+  private fun classifyNetworkTransport(caps: NetworkCapabilities?): String {
+    if (caps == null) return "none"
+    return when {
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+      else -> "other"
+    }
+  }
+
+  private fun emitNetworkRoute(transport: String, netId: String, validated: Boolean) {
+    val signature = "$transport:$netId:$validated"
+    val previous = lastNetworkRouteSignature
+    if (signature == previous) return
+    lastNetworkRouteSignature = signature
+    mainHandler.post {
+      if (networkCallback != null) {
+        sendEvent(
+          "onNetworkRouteChanged",
+          mapOf(
+            "transport" to transport,
+            "validated" to validated,
+            "changed" to (previous != null),
+            "timestampMs" to System.currentTimeMillis().toDouble(),
+          ),
+        )
+      }
+    }
+  }
+
+  private fun startNetworkCallback(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+    if (networkCallback != null) return true
+    val context = appContext.reactContext ?: return false
+    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+      ?: return false
+    connectivityManager = manager
+
+    return try {
+      val initialNet = manager.activeNetwork
+      if (initialNet != null) {
+        val initialCaps = manager.getNetworkCapabilities(initialNet)
+        val initialTransport = classifyNetworkTransport(initialCaps)
+        val initialValidated = initialCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        lastNetworkRouteSignature = "$initialTransport:$initialNet:$initialValidated"
+      } else {
+        lastNetworkRouteSignature = "none:none:false"
+      }
+
+      val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+          val caps = manager.getNetworkCapabilities(network)
+          val transport = classifyNetworkTransport(caps)
+          val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+          emitNetworkRoute(transport, network.toString(), validated)
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+          val transport = classifyNetworkTransport(networkCapabilities)
+          val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+          emitNetworkRoute(transport, network.toString(), validated)
+        }
+
+        override fun onLost(network: Network) {
+          val active = manager.activeNetwork
+          if (active == null) {
+            emitNetworkRoute("none", "none", false)
+          } else {
+            val caps = manager.getNetworkCapabilities(active)
+            val transport = classifyNetworkTransport(caps)
+            val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            emitNetworkRoute(transport, active.toString(), validated)
+          }
+        }
+      }
+
+      manager.registerDefaultNetworkCallback(callback)
+      networkCallback = callback
+      true
+    } catch (_: Exception) {
+      networkCallback = null
+      false
+    }
+  }
+
+  private fun stopNetworkCallback() {
+    val cb = networkCallback ?: return
+    networkCallback = null
+    lastNetworkRouteSignature = null
+    try {
+      connectivityManager?.unregisterNetworkCallback(cb)
+    } catch (_: Exception) {
+      // Ignore already-unregistered callback
+    }
   }
 
   private fun updateWakeLock(active: Boolean): Boolean {

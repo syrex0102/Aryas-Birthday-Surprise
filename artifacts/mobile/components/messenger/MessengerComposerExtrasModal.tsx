@@ -23,6 +23,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { formatAudioTime } from '@/services/audio/soundtrackCatalog';
 import type {
   ChatContactCardPayload,
@@ -64,6 +65,7 @@ export function MessengerComposerExtrasModal({
   onDeleteSticker,
   onSendTimeCapsule,
 }: MessengerComposerExtrasModalProps) {
+  const { runWithExternalActivity } = usePrivateAccess();
   const [view, setView] = useState<ToolView>('menu');
 
   // Voice recorder
@@ -101,18 +103,20 @@ export function MessengerComposerExtrasModal({
   }, [recState.isRecording, recorder, visible]);
 
   const pickImagesAndVideos = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Media Access Needed', 'Allow library permission to attach encrypted photos or videos.');
-      return;
-    }
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images', 'videos'],
-      allowsMultipleSelection: true,
-      selectionLimit: 5,
-      quality: 0.85,
+    const res = await runWithExternalActivity('picker', async () => {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Media Access Needed', 'Allow library permission to attach encrypted photos or videos.');
+        return null;
+      }
+      return await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        allowsMultipleSelection: true,
+        selectionLimit: 5,
+        quality: 0.85,
+      });
     });
-    if (res.canceled || !res.assets?.length) return;
+    if (!res || res.canceled || !res.assets?.length) return;
     const staged: StagedAttachmentDraft[] = res.assets.map((a, idx) => {
       const isVideo = a.type === 'video' || (a.mimeType?.startsWith('video/') ?? false);
       return {
@@ -131,13 +135,15 @@ export function MessengerComposerExtrasModal({
   };
 
   const captureCamera = async () => {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Camera Permission Needed', 'Allow camera permission to capture a private photo.');
-      return;
-    }
-    const res = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.85 });
-    if (res.canceled || !res.assets?.[0]) return;
+    const res = await runWithExternalActivity('picker', async () => {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Camera Permission Needed', 'Allow camera permission to capture a private photo.');
+        return null;
+      }
+      return await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.85 });
+    });
+    if (!res || res.canceled || !res.assets?.[0]) return;
     const a = res.assets[0];
     onStageAttachments([
       {
@@ -155,7 +161,9 @@ export function MessengerComposerExtrasModal({
   };
 
   const pickDocumentFile = async () => {
-    const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+    const res = await runWithExternalActivity('picker', () =>
+      DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true }),
+    );
     if (res.canceled || !res.assets?.[0]) return;
     const doc = res.assets[0];
     const mime = doc.mimeType || 'application/octet-stream';
@@ -175,7 +183,7 @@ export function MessengerComposerExtrasModal({
   };
 
   const handleStartVoice = async () => {
-    const perm = await requestRecordingPermissionsAsync();
+    const perm = await runWithExternalActivity('permission', () => requestRecordingPermissionsAsync());
     if (!perm.granted) {
       Alert.alert('Microphone Permission Needed', 'Allow microphone permission to record voice notes.');
       return;
@@ -212,15 +220,17 @@ export function MessengerComposerExtrasModal({
   };
 
   const handleCreateStickerFromPhoto = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.7,
+    const res = await runWithExternalActivity('picker', async () => {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) return null;
+      return await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.7,
+      });
     });
-    if (res.canceled || !res.assets?.[0]?.uri) return;
+    if (!res || res.canceled || !res.assets?.[0]?.uri) return;
     const dir = `${FileSystem.documentDirectory ?? ''}private-stickers/`;
     await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
     const dest = `${dir}sticker-${Date.now()}.jpg`;

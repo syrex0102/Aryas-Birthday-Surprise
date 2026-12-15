@@ -19,6 +19,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
 import { Ionicons } from '@expo/vector-icons';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { PrivateVault } from '@/modules/private-vault/src';
 import { deriveSanctuaryArchiveKey } from '@/services/privacy/SanctuaryVaultAndPrefs';
 import type { LocalChatMessage, NotificationPrivacyMode } from '@/services/sync/privateSpaceModel';
@@ -91,6 +92,7 @@ export function MessengerExtraPanelModal({
   onOpenImagePreview,
   onImportBackupMessages,
 }: MessengerExtraPanelModalProps) {
+  const { runWithExternalActivity } = usePrivateAccess();
   const [tab, setTab] = useState<ExtraTab>(initialTab);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'photos' | 'voice' | 'files' | 'links'>('all');
   const [savedQuery, setSavedQuery] = useState('');
@@ -134,13 +136,15 @@ export function MessengerExtraPanelModal({
   }, [messages, timelineDate]);
 
   const handlePickCustomWallpaper = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Photo Access', 'Allow gallery permission to pick a private chat background.');
-      return;
-    }
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
-    if (res.canceled || !res.assets?.[0]?.uri) return;
+    const res = await runWithExternalActivity('picker', async () => {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Photo Access', 'Allow gallery permission to pick a private chat background.');
+        return null;
+      }
+      return await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    });
+    if (!res || res.canceled || !res.assets?.[0]?.uri) return;
     const targetDir = `${FileSystem.documentDirectory ?? ''}private-chat-wallpaper/`;
     await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
     const dest = `${targetDir}wallpaper-${Date.now()}.jpg`;
@@ -170,10 +174,12 @@ export function MessengerExtraPanelModal({
       const outJson = JSON.stringify({ format: 'arya-e2ee-chat-backup-v2', vaultId, salt, ciphertext });
       const fileUri = `${FileSystem.cacheDirectory ?? ''}arya-encrypted-chat-backup-${Date.now()}.aryabak`;
       await FileSystem.writeAsStringAsync(fileUri, outJson);
-      await Sharing.shareAsync(fileUri, {
-        mimeType: 'application/json',
-        dialogTitle: 'Save Encrypted Chat Backup',
-      });
+      await runWithExternalActivity('share', () =>
+        Sharing.shareAsync(fileUri, {
+          mimeType: 'application/json',
+          dialogTitle: 'Save Encrypted Chat Backup',
+        }),
+      );
       setBackupPassphrase('');
     } catch (err) {
       Alert.alert('Backup Export Failed', err instanceof Error ? err.message : 'Could not seal chat backup.');
@@ -188,7 +194,9 @@ export function MessengerExtraPanelModal({
       Alert.alert('Enter Backup Passphrase', 'Type the recovery passphrase used when creating the backup.');
       return;
     }
-    const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+    const picked = await runWithExternalActivity('picker', () =>
+      DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true }),
+    );
     if (picked.canceled || !picked.assets?.[0]?.uri) return;
     setBackupBusy(true);
     try {

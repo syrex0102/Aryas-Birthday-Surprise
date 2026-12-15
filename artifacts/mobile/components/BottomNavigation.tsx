@@ -19,10 +19,10 @@ import Animated, {
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 type TabBarIconRenderer = NonNullable<TabBarProps['descriptors'][string]['options']['tabBarIcon']>;
 
-const ACTIVE_COLOR = '#FFB6D9';
-const INACTIVE_COLOR = '#CEBBD4';
+const ACTIVE_COLOR = '#FFF1F8';
+const INACTIVE_COLOR = 'rgba(220, 198, 232, 0.78)';
 const TAB_ROW_INSET = 4;
-const PILL_TIMING = { duration: 60, easing: Easing.out(Easing.cubic) };
+const PILL_TIMING = { duration: 180, easing: Easing.bezier(0.22, 1, 0.36, 1) };
 const HAPTIC_COOLDOWN_MS = 35;
 
 const BottomTabItem = React.memo(
@@ -57,8 +57,9 @@ const BottomTabItem = React.memo(
         Extrapolation.CLAMP,
       );
       return {
+        opacity: 0.76 + 0.24 * closeness,
         transform: [
-          { translateY: -1.5 * closeness },
+          { translateY: -2 * closeness },
           { scale: 1 + 0.08 * closeness },
         ],
       };
@@ -281,20 +282,26 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
   );
 
   return (
-    <View style={[styles.container, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-      <View style={styles.glass}>
+    <View style={[styles.container, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+      <LinearGradient
+        colors={['rgba(36, 12, 58, 0.96)', 'rgba(18, 5, 34, 0.98)', 'rgba(12, 3, 24, 0.99)']}
+        start={{ x: 0.15, y: 0 }}
+        end={{ x: 0.85, y: 1 }}
+        style={styles.glass}
+      >
         <View pointerEvents="none" style={styles.topHighlight} />
         <GestureDetector gesture={barGesture}>
           <Animated.View style={styles.row} onLayout={handleRowLayout}>
             {pillWidth > 0 && (
               <Animated.View pointerEvents="none" style={[styles.activePill, { width: pillWidth }, pillStyle]}>
                 <LinearGradient
-                  colors={['rgba(255, 118, 190, 0.34)', 'rgba(176, 38, 211, 0.24)', 'rgba(28, 8, 46, 0.62)']}
+                  colors={['rgba(255, 75, 158, 0.44)', 'rgba(168, 85, 247, 0.26)', 'rgba(26, 8, 46, 0.65)']}
                   start={{ x: 0.5, y: 0 }}
                   end={{ x: 0.5, y: 1 }}
                   style={StyleSheet.absoluteFill}
                 />
                 <View pointerEvents="none" style={styles.pillTopSheen} />
+                <View pointerEvents="none" style={styles.pillBottomGlow} />
               </Animated.View>
             )}
             {state.routes.map((route, index) => {
@@ -323,7 +330,7 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
             })}
           </Animated.View>
         </GestureDetector>
-      </View>
+      </LinearGradient>
     </View>
   );
 }
@@ -335,15 +342,19 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   glass: {
-    minHeight: 64,
-    borderRadius: 26,
+    minHeight: 66,
+    borderRadius: 28,
     overflow: 'hidden',
-    backgroundColor: 'rgba(28, 12, 42, 0.94)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 200, 230, 0.34)',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 114, 182, 0.36)',
+    shadowColor: '#D92D8A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 16,
+    elevation: 12,
   },
   row: {
-    minHeight: 62,
+    minHeight: 64,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: TAB_ROW_INSET,
@@ -354,19 +365,29 @@ const styles = StyleSheet.create({
     left: TAB_ROW_INSET,
     top: 4,
     bottom: 4,
-    borderRadius: 21,
+    borderRadius: 22,
     overflow: 'hidden',
     backgroundColor: 'rgba(18, 6, 32, 0.56)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 196, 230, 0.50)',
+    borderColor: 'rgba(255, 166, 214, 0.58)',
   },
   pillTopSheen: {
     position: 'absolute',
     top: 0,
-    left: 14,
-    right: 14,
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.55)',
+    left: 12,
+    right: 12,
+    height: 1.5,
+    borderRadius: 1,
+    backgroundColor: 'rgba(255, 224, 240, 0.78)',
+  },
+  pillBottomGlow: {
+    position: 'absolute',
+    bottom: 2,
+    alignSelf: 'center',
+    width: 14,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: '#FF72B6',
   },
   tab: {
     flex: 1,
@@ -390,9 +411,9 @@ const styles = StyleSheet.create({
   },
   label: {
     maxWidth: '100%',
-    fontSize: 8.6,
+    fontSize: 8.8,
     lineHeight: 11,
-    letterSpacing: -0.2,
+    letterSpacing: -0.15,
     fontWeight: '600',
   },
   labelFocused: {
@@ -401,9 +422,9 @@ const styles = StyleSheet.create({
   topHighlight: {
     position: 'absolute',
     top: 0,
-    left: 22,
-    right: 22,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: 'rgba(255,255,255,0.58)',
+    left: 24,
+    right: 24,
+    height: 1,
+    backgroundColor: 'rgba(255, 226, 242, 0.45)',
   },
 });

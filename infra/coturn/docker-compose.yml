@@ -1,11 +1,30 @@
 services:
   coturn:
     image: coturn/coturn:4.6.2-alpine
-    container_name: project-arya-coturn
-    restart: unless-stopped
+    container_name: arya-coturn
     network_mode: host
-    command:
-      - -c
-      - /etc/coturn/turnserver.conf
+    restart: unless-stopped
+    env_file:
+      - .env
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["sh", "/usr/local/bin/start-coturn.sh"]
     volumes:
       - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ./start-coturn.sh:/usr/local/bin/start-coturn.sh:ro
+      - ${TURN_CERT_DIR:-./certs}:/etc/coturn/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pidof turnserver >/dev/null && nc -z -w 2 127.0.0.1 $${TURN_LISTENING_PORT:-3478}"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

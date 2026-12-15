@@ -8,6 +8,7 @@ import {
   NativeSyntheticEvent,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -658,6 +659,10 @@ function MessengerWorkspace() {
   }, [loadEarlierChat, loadingOlder]);
 
   const activeDeviceCount = Object.keys(authorsByDeviceId).length || 1;
+  const queuedOrFailedCount = useMemo(
+    () => visibleMessages.filter((m) => m.localStatus === 'pending' || m.localStatus === 'failed').length,
+    [visibleMessages],
+  );
   const presenceSubtext = partnerTyping
     ? 'typing securely…'
     : formatLastSeen(partnerAuthor?.signalLastSeenAt) || connectionLabel;
@@ -695,6 +700,8 @@ function MessengerWorkspace() {
           onOpenWorld={() => setWorldModalOpen(true)}
           onOpenCalls={() => setCallHistoryOpen(true)}
           onOpenExtraPanel={() => setExtraPanelOpen(true)}
+          onStartVoiceCall={() => void handleLaunchCall('voice')}
+          onStartVideoCall={() => void handleLaunchCall('video')}
           onSaveMyName={setMyDisplayName}
           onRetrySync={() => syncNow({ silent: false })}
           onToggleArchived={(arch) => setConversationPrefs({ archived: arch })}
@@ -709,123 +716,164 @@ function MessengerWorkspace() {
             />
           ) : null}
           {/* Conversation Header */}
-          <View style={[styles.headerBar, { paddingTop: Math.max(insets.top, 10) + 6 }]}>
-            <TouchableOpacity
-              onPress={() => setViewMode('inbox')}
-              style={styles.headerBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Back to Messenger Inbox"
-            >
-              <Ionicons name="chevron-back" size={22} color="#FFEBF6" />
-            </TouchableOpacity>
+          <LinearGradient
+            colors={['#1E0838', '#150528', '#10031E']}
+            style={[styles.headerContainer, { paddingTop: Math.max(insets.top, 10) + 6 }]}
+          >
+            <View style={styles.headerBar}>
+              <TouchableOpacity
+                onPress={() => setViewMode('inbox')}
+                style={styles.headerBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Back to Messenger Inbox"
+              >
+                <Ionicons name="chevron-back" size={20} color="#FFEBF6" />
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.headerProfile}
-              onPress={() => setSecurityModalOpen(true)}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel={`Chat with ${partnerTitle}, open safety details`}
-            >
-              <View style={styles.headerAvatarWrap}>
-                <LinearGradient colors={['#FF5FA5', '#9333EA']} style={styles.headerAvatar}>
-                  <Text style={styles.headerAvatarText}>
-                    {partnerTitle
-                      .split(/\s+/)
-                      .filter(Boolean)
-                      .slice(0, 2)
-                      .map((s) => s[0]?.toUpperCase() ?? '')
-                      .join('') || 'AA'}
-                  </Text>
-                </LinearGradient>
-                <View
-                  style={[
-                    styles.headerPresenceDot,
-                    {
-                      backgroundColor: isPartnerOnline(partnerAuthor?.signalLastSeenAt)
-                        ? '#5EEAD4'
-                        : '#7E5A82',
-                    },
-                  ]}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text numberOfLines={1} style={styles.headerTitle}>
-                  {partnerTitle}
-                </Text>
-                <View style={styles.headerSubRow}>
-                  <Ionicons
-                    name={connectionState === 'offline' ? 'cloud-offline-outline' : 'lock-closed'}
-                    size={11}
-                    color={partnerTyping ? '#FF9CD0' : '#5EEAD4'}
-                  />
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.headerSubtitle, partnerTyping && { color: '#FF9CD0', fontWeight: '600' }]}
+              <TouchableOpacity
+                style={styles.headerProfile}
+                onPress={() => setSecurityModalOpen(true)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`Chat with ${partnerTitle}, open safety details`}
+              >
+                <View style={styles.headerAvatarWrap}>
+                  <View
+                    style={[
+                      styles.headerAvatarRing,
+                      isPartnerOnline(partnerAuthor?.signalLastSeenAt) && styles.headerAvatarRingOnline,
+                    ]}
                   >
-                    {presenceSubtext}
-                  </Text>
+                    <LinearGradient colors={['#FF4B9E', '#9333EA']} style={styles.headerAvatar}>
+                      <Text style={styles.headerAvatarText}>
+                        {partnerTitle
+                          .split(/\s+/)
+                          .filter(Boolean)
+                          .slice(0, 2)
+                          .map((s) => s[0]?.toUpperCase() ?? '')
+                          .join('') || 'AA'}
+                      </Text>
+                    </LinearGradient>
+                  </View>
+                  <View
+                    style={[
+                      styles.headerPresenceDot,
+                      {
+                        backgroundColor: isPartnerOnline(partnerAuthor?.signalLastSeenAt)
+                          ? '#5EEAD4'
+                          : '#7E5A82',
+                      },
+                    ]}
+                  />
                 </View>
-              </View>
-            </TouchableOpacity>
+                <View style={styles.headerIdentityCol}>
+                  <Text numberOfLines={1} ellipsizeMode="tail" style={styles.headerTitle}>
+                    {partnerTitle}
+                  </Text>
+                  <View style={styles.headerSubRow}>
+                    <Ionicons
+                      name={connectionState === 'offline' ? 'cloud-offline-outline' : 'lock-closed'}
+                      size={11}
+                      color={
+                        connectionState === 'offline'
+                          ? '#FDE68A'
+                          : partnerTyping
+                            ? '#FF9CD0'
+                            : '#5EEAD4'
+                      }
+                      style={{ flexShrink: 0 }}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      style={[
+                        styles.headerSubtitle,
+                        connectionState === 'offline' && { color: '#FDE68A' },
+                        partnerTyping && { color: '#FF9CD0', fontWeight: '600' },
+                      ]}
+                    >
+                      {presenceSubtext}
+                    </Text>
+                  </View>
+                </View>
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              onPress={() => void handleLaunchCall('voice')}
-              style={styles.headerBtn}
-              accessibilityRole="button"
-              accessibilityLabel={`Start private voice call with ${partnerTitle}`}
-            >
-              <Ionicons name="call" size={18} color="#FF9CD0" />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => void handleLaunchCall('video')}
-              style={styles.headerBtn}
-              accessibilityRole="button"
-              accessibilityLabel={`Start private video call with ${partnerTitle}`}
-            >
-              <Ionicons name="videocam" size={19} color="#FF9CD0" />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setWorldModalOpen(true)}
-              style={styles.headerBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Open Our Little World hub"
-            >
-              <Ionicons name="sparkles-outline" size={18} color="#FDE68A" />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setExtraPanelOpen(true)}
-              style={styles.headerBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Open Shared Gallery, Saved Messages & Backup"
-            >
-              <Ionicons name="grid-outline" size={18} color="#FF9CD0" />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                setSearchOpen((prev) => !prev);
-                setInChatQuery('');
-                setSearchFilterKind('all');
-              }}
-              style={styles.headerBtn}
-              accessibilityLabel="Search conversation locally"
-            >
-              <Ionicons name={searchOpen ? 'close' : 'search'} size={18} color="#FF9CD0" />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setSecurityModalOpen(true)}
-              style={[
-                styles.headerBtn,
-                changedIdentityDevices.length > 0 && styles.warnBtn,
-              ]}
-              accessibilityLabel="Signal E2EE safety info and linked devices"
-            >
-              <Ionicons
-                name={changedIdentityDevices.length > 0 ? 'warning' : 'shield-checkmark'}
-                size={18}
-                color={changedIdentityDevices.length > 0 ? '#FCD34D' : '#5EEAD4'}
-              />
-            </TouchableOpacity>
-          </View>
+              <TouchableOpacity
+                onPress={() => void handleLaunchCall('voice')}
+                style={[styles.headerBtn, styles.headerCallBtn]}
+                accessibilityRole="button"
+                accessibilityLabel={`Start private voice call with ${partnerTitle}`}
+              >
+                <Ionicons name="call" size={16} color="#5EEAD4" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => void handleLaunchCall('video')}
+                style={[styles.headerBtn, styles.headerVideoBtn]}
+                accessibilityRole="button"
+                accessibilityLabel={`Start private video call with ${partnerTitle}`}
+              >
+                <Ionicons name="videocam" size={17} color="#FF9CD0" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setSecurityModalOpen(true)}
+                style={[
+                  styles.headerBtn,
+                  changedIdentityDevices.length > 0 && styles.warnBtn,
+                ]}
+                accessibilityLabel="Signal E2EE safety info and linked devices"
+              >
+                <Ionicons
+                  name={changedIdentityDevices.length > 0 ? 'warning' : 'shield-checkmark'}
+                  size={16}
+                  color={changedIdentityDevices.length > 0 ? '#FCD34D' : '#5EEAD4'}
+                />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.utilityRow}>
+              <TouchableOpacity
+                onPress={() => setWorldModalOpen(true)}
+                style={styles.utilityPill}
+                accessibilityRole="button"
+                accessibilityLabel="Open Our Little World hub"
+              >
+                <Ionicons name="sparkles-outline" size={13} color="#FDE68A" style={{ flexShrink: 0 }} />
+                <Text numberOfLines={1} style={styles.utilityPillText}>World</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setExtraPanelOpen(true)}
+                style={styles.utilityPill}
+                accessibilityRole="button"
+                accessibilityLabel="Open Shared Gallery, Saved Messages & Backup"
+              >
+                <Ionicons name="images-outline" size={13} color="#FF9CD0" style={{ flexShrink: 0 }} />
+                <Text numberOfLines={1} style={styles.utilityPillText}>Media</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setSearchOpen((prev) => !prev);
+                  setInChatQuery('');
+                  setSearchFilterKind('all');
+                }}
+                style={[styles.utilityPill, searchOpen && styles.utilityPillActive]}
+                accessibilityLabel="Search conversation locally"
+              >
+                <Ionicons name={searchOpen ? 'close' : 'search'} size={13} color="#FF9CD0" style={{ flexShrink: 0 }} />
+                <Text numberOfLines={1} style={styles.utilityPillText}>{searchOpen ? 'Close' : 'Search'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setCallHistoryOpen(true)}
+                style={styles.utilityPill}
+                accessibilityRole="button"
+                accessibilityLabel="Open call history"
+              >
+                <Ionicons name="time-outline" size={13} color="#5EEAD4" style={{ flexShrink: 0 }} />
+                <Text numberOfLines={1} style={styles.utilityPillText}>
+                  Calls{callHistory.length > 0 ? ` (${callHistory.length})` : ''}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </LinearGradient>
 
           <CallStatsBar stats={callStats} onOpenHistory={() => setCallHistoryOpen(true)} />
           {callState.phase === 'idle' && callState.rejoinCandidate ? (
@@ -987,8 +1035,26 @@ function MessengerWorkspace() {
             </View>
           ) : null}
 
+          {/* Offline / Queued Delivery Status Strip */}
+          {connectionState === 'offline' || queuedOrFailedCount > 0 ? (
+            <TouchableOpacity
+              onPress={() => void syncNow({ silent: false })}
+              style={styles.syncStatusStrip}
+              accessibilityRole="button"
+              accessibilityLabel="Retry synchronizing queued messages"
+            >
+              <Ionicons name="cloud-upload-outline" size={15} color="#FDE68A" />
+              <Text style={styles.syncStatusText} numberOfLines={2}>
+                {queuedOrFailedCount > 0
+                  ? `${queuedOrFailedCount} encrypted message${queuedOrFailedCount === 1 ? '' : 's'} waiting to deliver · Tap to retry now`
+                  : 'Connection paused · Messages queue safely offline · Tap to reconnect'}
+              </Text>
+              <Ionicons name="refresh" size={14} color="#FDE68A" />
+            </TouchableOpacity>
+          ) : null}
+
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            behavior="padding"
             keyboardVerticalOffset={Platform.OS === 'ios' ? 4 : 0}
             style={{ flex: 1 }}
           >
@@ -1003,6 +1069,8 @@ function MessengerWorkspace() {
                 maxToRenderPerBatch={14}
                 initialNumToRender={18}
                 removeClippedSubviews={Platform.OS === 'android'}
+                keyboardDismissMode="interactive"
+                keyboardShouldPersistTaps="handled"
                 contentContainerStyle={[
                   styles.listContent,
                   rows.length === 0 && { flexGrow: 1, justifyContent: 'center' },
@@ -1030,21 +1098,41 @@ function MessengerWorkspace() {
                 }
                 ListEmptyComponent={
                   <View style={styles.emptyThread}>
-                    <View style={styles.emptyIconCircle}>
-                      <Ionicons
-                        name={searchOpen ? 'search-outline' : 'lock-closed-outline'}
-                        size={28}
-                        color="#FF8EC9"
-                      />
-                    </View>
-                    <Text style={styles.emptyThreadTitle}>
-                      {searchOpen ? 'No Matches Here' : 'Signal PQXDH Sanctuary'}
-                    </Text>
-                    <Text style={styles.emptyThreadBody}>
-                      {searchOpen
-                        ? 'Try another word or clear the local filter.'
-                        : 'Messages & photos are encrypted on your device with Signal keys before crossing the network.'}
-                    </Text>
+                    <LinearGradient
+                      colors={['rgba(44, 15, 76, 0.72)', 'rgba(20, 6, 36, 0.92)']}
+                      style={styles.emptyThreadCard}
+                    >
+                      <LinearGradient
+                        colors={['#FF4B9E', '#9333EA']}
+                        style={styles.emptyIconCircle}
+                      >
+                        <Ionicons
+                          name={searchOpen ? 'search-outline' : 'lock-closed'}
+                          size={26}
+                          color="#FFFFFF"
+                        />
+                      </LinearGradient>
+                      <Text style={styles.emptyThreadTitle}>
+                        {searchOpen ? 'No Matches Here' : 'Signal PQXDH Sanctuary'}
+                      </Text>
+                      <Text style={styles.emptyThreadBody}>
+                        {searchOpen
+                          ? 'Try another word or clear the local filter.'
+                          : 'Messages, voice notes & photos are encrypted right on your device with Signal keys before crossing the network.'}
+                      </Text>
+                      {!searchOpen ? (
+                        <View style={styles.emptyTrustRow}>
+                          <View style={styles.emptyTrustPill}>
+                            <Ionicons name="shield-checkmark" size={12} color="#5EEAD4" />
+                            <Text style={styles.emptyTrustText}>Double Ratchet E2EE</Text>
+                          </View>
+                          <View style={styles.emptyTrustPill}>
+                            <Ionicons name="heart" size={12} color="#FF9CD0" />
+                            <Text style={styles.emptyTrustText}>Private to Linked Phones</Text>
+                          </View>
+                        </View>
+                      ) : null}
+                    </LinearGradient>
                   </View>
                 }
                 renderItem={({ item }) => {
@@ -1204,13 +1292,13 @@ function MessengerWorkspace() {
                 {sendingAttachment ? (
                   <ActivityIndicator size="small" color="#FF8EC9" />
                 ) : (
-                  <Ionicons name="add" size={23} color="#FFB2DA" />
+                  <Ionicons name="add" size={22} color="#FFB2DA" />
                 )}
               </TouchableOpacity>
 
               <TouchableOpacity
                 onPress={() => setEmojiStripOpen((v) => !v)}
-                style={[styles.attachBtn, { width: 34, height: 34 }]}
+                style={styles.attachBtn}
                 accessibilityLabel="Quick emojis"
               >
                 <Ionicons name="happy-outline" size={20} color="#FF9CD0" />
@@ -1220,8 +1308,7 @@ function MessengerWorkspace() {
                 onPress={() => void handleToggleDictation()}
                 style={[
                   styles.attachBtn,
-                  { width: 34, height: 34 },
-                  dictating && { backgroundColor: '#D92D8A' },
+                  dictating && { backgroundColor: '#D92D8A', borderColor: '#FF8EC9' },
                 ]}
                 accessibilityLabel={dictating ? 'Stop voice dictation' : 'Dictate text hands-free'}
               >
@@ -1240,7 +1327,7 @@ function MessengerWorkspace() {
                     ? 'Edit message…'
                     : changedIdentityDevices.length > 0
                       ? 'Verify safety number before sending…'
-                      : 'Write (**bold**, _italic_)…'
+                      : 'Write a private message…'
                 }
                 placeholderTextColor="#956F92"
                 multiline
@@ -1697,23 +1784,34 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#090212',
   },
+  headerContainer: {
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(244, 114, 182, 0.16)',
+  },
   headerBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingBottom: 10,
-    gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(244, 114, 182, 0.14)',
-    backgroundColor: '#10031D',
+    paddingHorizontal: 10,
+    paddingBottom: 8,
+    gap: 6,
   },
   headerBtn: {
-    width: 39,
-    height: 39,
-    borderRadius: 20,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 114, 182, 0.2)',
+  },
+  headerCallBtn: {
+    backgroundColor: 'rgba(94, 234, 212, 0.11)',
+    borderColor: 'rgba(94, 234, 212, 0.3)',
+  },
+  headerVideoBtn: {
+    backgroundColor: 'rgba(255, 75, 158, 0.15)',
+    borderColor: 'rgba(255, 114, 182, 0.34)',
   },
   warnBtn: {
     backgroundColor: 'rgba(245, 158, 11, 0.18)',
@@ -1722,19 +1820,81 @@ const styles = StyleSheet.create({
   },
   headerProfile: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
+  },
+  headerIdentityCol: {
+    flex: 1,
+    minWidth: 0,
   },
   headerAvatarWrap: {
     position: 'relative',
+    flexShrink: 0,
+  },
+  headerAvatarRing: {
+    padding: 1.5,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: 'rgba(244, 114, 182, 0.45)',
+  },
+  headerAvatarRingOnline: {
+    borderColor: 'rgba(94, 234, 212, 0.78)',
   },
   headerAvatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 35,
+    height: 35,
+    borderRadius: 17.5,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  utilityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingBottom: 9,
+    gap: 6,
+  },
+  utilityPill: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 114, 182, 0.18)',
+  },
+  utilityPillActive: {
+    backgroundColor: 'rgba(217, 45, 138, 0.28)',
+    borderColor: '#FF72B6',
+  },
+  utilityPillText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#F5DCF2',
+    flexShrink: 1,
+  },
+  syncStatusStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(251, 191, 36, 0.3)',
+  },
+  syncStatusText: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#FDE68A',
   },
   headerAvatarText: {
     fontFamily: SERIF,
@@ -1754,7 +1914,7 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontFamily: SERIF,
-    fontSize: 16.5,
+    fontSize: 15.5,
     fontWeight: '700',
     color: '#FFF5FA',
   },
@@ -1763,10 +1923,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     marginTop: 1,
+    minWidth: 0,
   },
   headerSubtitle: {
     fontSize: 11,
     color: '#8AF0D8',
+    flexShrink: 1,
   },
   inChatSearchBar: {
     flexDirection: 'row',
@@ -1846,8 +2008,23 @@ const styles = StyleSheet.create({
   },
   emptyThread: {
     alignItems: 'center',
-    paddingHorizontal: 32,
-    gap: 10,
+    paddingHorizontal: 22,
+  },
+  emptyThreadCard: {
+    width: '100%',
+    maxWidth: 360,
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 26,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(244, 114, 182, 0.28)',
+    gap: 11,
+    shadowColor: '#D92D8A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.22,
+    shadowRadius: 18,
+    elevation: 6,
   },
   emptyIconCircle: {
     width: 60,
@@ -1855,21 +2032,47 @@ const styles = StyleSheet.create({
     borderRadius: 30,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 114, 182, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 114, 182, 0.3)',
+    shadowColor: '#FF4B9E',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 5,
   },
   emptyThreadTitle: {
     fontFamily: SERIF,
-    fontSize: 18,
+    fontSize: 18.5,
     fontWeight: '700',
     color: '#FFF3FA',
+    textAlign: 'center',
   },
   emptyThreadBody: {
     fontSize: 13.5,
     lineHeight: 20,
     textAlign: 'center',
-    color: '#C7A3C4',
+    color: '#CEACC9',
+  },
+  emptyTrustRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  emptyTrustPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  emptyTrustText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#EBD4E8',
   },
   dayDivider: {
     flexDirection: 'row',
@@ -1945,37 +2148,41 @@ const styles = StyleSheet.create({
   composerBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 8,
+    gap: 6,
     paddingHorizontal: 10,
-    paddingTop: 8,
-    backgroundColor: '#11041F',
+    paddingTop: 10,
+    backgroundColor: 'rgba(18, 5, 34, 0.96)',
     borderTopWidth: 1,
-    borderTopColor: 'rgba(244, 114, 182, 0.16)',
+    borderTopColor: 'rgba(244, 114, 182, 0.22)',
   },
   attachBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255, 114, 182, 0.12)',
-    marginBottom: 2,
+    borderWidth: 1,
+    borderColor: 'rgba(244, 114, 182, 0.22)',
+    marginBottom: 3,
   },
   composerInput: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 42,
     maxHeight: 120,
-    backgroundColor: '#1C0B30',
-    borderRadius: 20,
+    backgroundColor: '#1E0B34',
+    borderRadius: 21,
     paddingHorizontal: 15,
     paddingVertical: 10,
     color: '#FFFFFF',
     fontSize: 15,
+    lineHeight: 20,
+    textAlignVertical: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.22)',
+    borderColor: 'rgba(244, 114, 182, 0.28)',
   },
   sendBtn: {
-    marginBottom: 2,
+    marginBottom: 1,
   },
   sendBtnDisabled: {
     opacity: 0.7,

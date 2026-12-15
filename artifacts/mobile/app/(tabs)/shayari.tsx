@@ -30,6 +30,7 @@ import type { Shayari } from '@/modules/private-vault/types';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import { useLettersExperience } from '@/context/LettersExperienceContext';
 import { formatReadingProgressSummary } from '@/services/letters/letterExperienceModel';
+import { getShayariSignature } from '@/services/letters/shayariSignatures';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
@@ -195,7 +196,7 @@ function ShayariModal({
               <Text style={styles.quoteBottom}>"</Text>
             </LinearGradient>
 
-            <Text style={styles.modalSignature}>— Tere Liye, Hamesha</Text>
+            <Text style={styles.modalSignature}>{getShayariSignature(item.id)}</Text>
           </ScrollView>
         </LinearGradient>
       </Animated.View>

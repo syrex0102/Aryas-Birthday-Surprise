@@ -16,6 +16,7 @@ import * as Sharing from 'expo-sharing';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import type { ChatDeliveryStatus, LocalChatMessage } from '@/services/sync/privateSpaceModel';
 import { isCapsuleUnlockedForViewer, parseFormattedSegments } from './MessengerHelpers';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
@@ -181,6 +182,7 @@ function MessengerBubbleInner({
   onReactQuick,
   onVotePoll,
 }: MessengerBubbleProps) {
+  const { runWithExternalActivity } = usePrivateAccess();
   const [downloadingMedia, setDownloadingMedia] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
 
@@ -236,7 +238,9 @@ function MessengerBubbleInner({
     } else if (isVideoAttachment && onOpenVideoPreview) {
       onOpenVideoPreview(uri, message.text);
     } else {
-      await Sharing.shareAsync(uri, { mimeType: attachment.mimeType }).catch(() => {
+      await runWithExternalActivity('share', () =>
+        Sharing.shareAsync(uri, { mimeType: attachment.mimeType }),
+      ).catch(() => {
         Alert.alert('Encrypted File Ready', `Decrypted privately (${attachment.fileName}).`);
       });
     }
@@ -491,9 +495,17 @@ function MessengerBubbleInner({
         )}
       </View>
 
-      {isMe && message.localStatus === 'failed' && message.lastError ? (
-        <TouchableOpacity onPress={() => onRetry(message.id)} style={styles.retryBanner}>
-          <Text style={styles.retryBannerText}>{message.lastError}</Text>
+      {isMe && message.localStatus === 'failed' ? (
+        <TouchableOpacity
+          onPress={() => onRetry(message.id)}
+          style={[styles.retryBanner, { flexDirection: 'row', alignItems: 'center', gap: 5 }]}
+          accessibilityRole="button"
+          accessibilityLabel="Retry sending message"
+        >
+          <Ionicons name="refresh-circle" size={14} color="#FDE68A" />
+          <Text style={styles.retryBannerText}>
+            {message.lastError ? `${message.lastError} · Tap to retry` : 'Failed to send · Tap to retry'}
+          </Text>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -529,7 +541,8 @@ function MessengerBubbleInner({
             <View style={{ padding: 4 }}>{innerContent}</View>
           ) : isMe ? (
             <LinearGradient
-              colors={['#CF2B86', '#8E175E']}
+              colors={['#E11D74', '#A2166E', '#6E146B']}
+              locations={[0, 0.55, 1]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.gradientFill}
@@ -537,7 +550,14 @@ function MessengerBubbleInner({
               {innerContent}
             </LinearGradient>
           ) : (
-            <View style={styles.partnerSurface}>{innerContent}</View>
+            <LinearGradient
+              colors={['#251042', '#17092B']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.partnerSurface}
+            >
+              {innerContent}
+            </LinearGradient>
           )}
         </Pressable>
 
@@ -578,26 +598,32 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   bubbleShell: {
-    maxWidth: '83%',
-    borderRadius: 20,
+    maxWidth: '84%',
+    borderRadius: 22,
     overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 3,
   },
   bubbleShellMe: {
     borderBottomRightRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 219, 0.24)',
   },
   bubbleShellPartner: {
     borderBottomLeftRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.2)',
+    borderColor: 'rgba(244, 114, 182, 0.26)',
   },
   gradientFill: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
   },
   partnerSurface: {
-    backgroundColor: '#1C0D30',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
   },
   bubbleInner: {
     gap: 5,

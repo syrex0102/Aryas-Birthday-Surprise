@@ -24,6 +24,7 @@ import { useLikes } from '@/context/LikesContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
+import { getShayariSignature } from '@/services/letters/shayariSignatures';
 import type { GalleryItem, LoveLetter, Shayari } from '@/modules/private-vault/types';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
@@ -92,7 +93,7 @@ function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void })
               ))}
               <Text style={styles.quoteBottom}>"</Text>
             </LinearGradient>
-            <Text style={styles.signature}>— Tere Liye, Hamesha</Text>
+            <Text style={styles.signature}>{getShayariSignature(item.id)}</Text>
           </ScrollView>
         </LinearGradient>
       </View>

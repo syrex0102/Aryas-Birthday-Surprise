@@ -12,6 +12,7 @@ import { useBookmarks, BookmarkKind } from '@/context/BookmarksContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
+import { getShayariSignature } from '@/services/letters/shayariSignatures';
 import type { LoveLetter, Shayari } from '@/modules/private-vault/types';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
@@ -63,7 +64,7 @@ function ReaderModal({ saved, onClose }: { saved: SavedItem; onClose: () => void
                 <LinearGradient colors={colors} style={styles.poemBox}>
                   {(saved.item as Shayari).lines.map((line, index) => <Text key={index} style={styles.poemLine}>{line}</Text>)}
                 </LinearGradient>
-                <Text style={styles.signature}>— Tere Liye, Hamesha</Text>
+                <Text style={styles.signature}>{getShayariSignature(saved.item.id)}</Text>
               </>
             )}
           </ScrollView>

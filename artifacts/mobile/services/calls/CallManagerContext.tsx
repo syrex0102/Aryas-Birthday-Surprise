@@ -8,10 +8,12 @@ import React, {
   useState,
 } from 'react';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
+import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { usePrivateSpace } from '@/context/PrivateSpaceContext';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
+import { getDeviceMemoryInfo } from '@/modules/adaptive-performance/src';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { PrivateVault } from '@/modules/private-vault/src';
 import { base64ToUtf8, utf8ToBase64 } from '@/services/sync/privateSpaceModel';
@@ -26,13 +28,22 @@ import {
 } from '@/modules/private-vault/VaultSyncService';
 import {
   buildCallSignalAad,
+  buildRtcConfiguration,
+  classifyIceCandidateString,
   computeConnectedElapsedSec,
   createCallUuid,
+  isTurnCredentialExpiringSoon,
   parseRtcStatsSummary,
   resolveCallParticipantName,
+  selectAdaptiveCallMediaProfile,
+  shouldAttemptIceRestart,
+  summarizeIceCandidates,
   type CallAudioRoute,
+  type CallMediaProfile,
   type CallNetworkDiagnostics,
   type CallPhase,
+  type IceServerEntry,
+  type ParsedIceCandidateInfo,
 } from './callHelpers';
 
 type WebRtcRuntime = typeof import('react-native-webrtc');
@@ -99,12 +110,43 @@ export interface ActiveCallUiState {
   isInPipMode: boolean;
 }
 
+function getConfiguredExtraStunUrls(): unknown {
+  const extra = Constants.expoConfig?.extra as Record<string, unknown> | undefined;
+  return extra?.extraStunUrls;
+}
+
+async function applyAdaptiveSenderBitrate(
+  pc: InstanceType<WebRtcRuntime['RTCPeerConnection']>,
+  profile: CallMediaProfile,
+) {
+  if (typeof pc.getSenders !== 'function') return;
+  try {
+    const senders = pc.getSenders();
+    for (const sender of senders) {
+      const kind = sender.track?.kind;
+      if (kind !== 'video' && kind !== 'audio') continue;
+      const params = sender.getParameters();
+      if (!params || !Array.isArray(params.encodings) || params.encodings.length === 0) continue;
+      for (const enc of params.encodings) {
+        enc.maxBitrate = kind === 'video' ? profile.maxVideoBitrateBps : profile.maxAudioBitrateBps;
+        if (kind === 'video') {
+          enc.maxFramerate = profile.frameRate;
+        }
+      }
+      await sender.setParameters(params).catch(() => undefined);
+    }
+  } catch {
+    // Some Android OEM encoders reject dynamic RTCRtpSender caps
+  }
+}
+
 export interface IceReachabilityResult {
   ok: boolean;
   turnConfigured: boolean;
   hostCount: number;
   srflxCount: number;
   relayCount: number;
+  relayProtocols?: string[];
   latencyMs: number;
   note: string;
 }
@@ -174,6 +216,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   const [callState, setCallState] = useState<ActiveCallUiState>(INITIAL_CALL_STATE);
   const phaseRef = useRef<CallPhase>('idle');
   const callIdRef = useRef<string | null>(null);
+  const callTypeRef = useRef<'voice' | 'video'>('voice');
   const callKeyRef = useRef<string | null>(null);
   const directionRef = useRef<'outgoing' | 'incoming'>('outgoing');
   const pcRef = useRef<InstanceType<WebRtcRuntime['RTCPeerConnection']> | null>(null);
@@ -188,9 +231,20 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   const ringTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const disconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const turnConfiguredRef = useRef(false);
+  const turnExpiresAtRef = useRef<string | null>(null);
+  const iceRestartAttemptsRef = useRef(0);
+  const lastIceRestartAtRef = useRef(0);
+  const iceRestartInFlightRef = useRef(false);
+  const relayThrottledAppliedRef = useRef(false);
+  const deviceRamMbRef = useRef<number | null>(null);
+  const mediaProfileRef = useRef<CallMediaProfile>(
+    selectAdaptiveCallMediaProfile({ totalRamMb: 4096 }),
+  );
 
   phaseRef.current = callState.phase;
   callIdRef.current = callState.callId;
+  callTypeRef.current = callState.callType;
   directionRef.current = callState.direction;
 
   const stopHardwareAndConnection = useCallback(() => {
@@ -234,6 +288,11 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     }
     if (pcRef.current) {
       try {
+        pcRef.current.onicecandidate = null;
+        pcRef.current.onicecandidateerror = null;
+        pcRef.current.oniceconnectionstatechange = null;
+        pcRef.current.onconnectionstatechange = null;
+        pcRef.current.ontrack = null;
         pcRef.current.close();
       } catch {
         // Ignore peer close error
@@ -242,6 +301,12 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     }
     pendingIceRef.current = [];
     callKeyRef.current = null;
+    turnConfiguredRef.current = false;
+    turnExpiresAtRef.current = null;
+    iceRestartAttemptsRef.current = 0;
+    lastIceRestartAtRef.current = 0;
+    iceRestartInFlightRef.current = false;
+    relayThrottledAppliedRef.current = false;
     void AaruAudioSystem.clearCallAudioRoute();
     void AaruAudioSystem.setAutoEnterCallPip(false, false);
     registerActiveCallSession(null);
@@ -344,9 +409,11 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     return () => clearInterval(id);
   }, [callState.connectedAtIso, callState.phase]);
 
-  // Measure real WebRTC network diagnostics during connected calls
+  // Measure real WebRTC network diagnostics, relay bitrate adaptation, and TURN credential refresh during connected calls
   useEffect(() => {
-    if (callState.phase !== 'connected' || !pcRef.current) return;
+    if (callState.phase !== 'connected' && callState.phase !== 'reconnecting') return;
+    if (!pcRef.current) return;
+    const intervalMs = mediaProfileRef.current.statsIntervalMs;
     const id = setInterval(() => {
       const pc = pcRef.current;
       if (!pc || typeof pc.getStats !== 'function') return;
@@ -355,11 +422,39 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         .then((report) => {
           const parsed = parseRtcStatsSummary(report);
           setCallState((prev) => ({ ...prev, diagnostics: parsed }));
+          if (parsed.pathType === 'turn_relay' && !relayThrottledAppliedRef.current) {
+            relayThrottledAppliedRef.current = true;
+            const relayProfile = selectAdaptiveCallMediaProfile({
+              totalRamMb: deviceRamMbRef.current,
+              usingRelay: true,
+            });
+            mediaProfileRef.current = relayProfile;
+            void applyAdaptiveSenderBitrate(pc, relayProfile);
+          }
         })
         .catch(() => undefined);
-    }, 3500);
+
+      if (
+        turnConfiguredRef.current &&
+        identity &&
+        isTurnCredentialExpiringSoon(turnExpiresAtRef.current)
+      ) {
+        void fetchCallIceConfig(identity.vaultId, identity.deviceId)
+          .then((refreshed) => {
+            turnExpiresAtRef.current = refreshed.expiresAtIso ?? null;
+            if (pcRef.current && typeof pcRef.current.setConfiguration === 'function') {
+              pcRef.current.setConfiguration(
+                buildRtcConfiguration(refreshed.iceServers, {
+                  extraStunUrls: getConfiguredExtraStunUrls(),
+                }),
+              );
+            }
+          })
+          .catch(() => undefined);
+      }
+    }, intervalMs);
     return () => clearInterval(id);
-  }, [callState.phase]);
+  }, [callState.phase, identity]);
 
   const requestRuntimeCallPermissions = useCallback(
     async (callType: 'voice' | 'video'): Promise<{ ok: boolean; error?: string }> => {
@@ -420,16 +515,139 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     [refreshCallHistory, stopHardwareAndConnection],
   );
 
+  const attemptIceRestart = useCallback(
+    async (webrtc: WebRtcRuntime, reason: string) => {
+      const pc = pcRef.current;
+      const callId = callIdRef.current;
+      if (!pc || !identity || !callId || iceRestartInFlightRef.current) return;
+
+      const decision = shouldAttemptIceRestart({
+        phase: phaseRef.current,
+        attemptCount: iceRestartAttemptsRef.current,
+        lastRestartAtMs: lastIceRestartAtRef.current,
+        turnConfigured: turnConfiguredRef.current,
+        isCaller: directionRef.current === 'outgoing',
+      });
+      if (!decision.allow) return;
+
+      iceRestartInFlightRef.current = true;
+      iceRestartAttemptsRef.current += 1;
+      lastIceRestartAtRef.current = Date.now();
+      setCallState((prev) => ({
+        ...prev,
+        phase:
+          prev.phase === 'idle' || prev.phase === 'ended' || prev.phase === 'failed'
+            ? prev.phase
+            : 'reconnecting',
+        iceStatusNote: reason,
+      }));
+
+      try {
+        let nextServers: IceServerEntry[] | null = null;
+        if (decision.preferRelayFallback || isTurnCredentialExpiringSoon(turnExpiresAtRef.current)) {
+          const refreshed = await fetchCallIceConfig(identity.vaultId, identity.deviceId).catch(() => null);
+          if (refreshed) {
+            nextServers = refreshed.iceServers;
+            turnConfiguredRef.current = refreshed.turnConfigured;
+            turnExpiresAtRef.current = refreshed.expiresAtIso ?? null;
+          }
+        }
+        if (nextServers || decision.preferRelayFallback) {
+          const cfg = buildRtcConfiguration(nextServers ?? [], {
+            extraStunUrls: getConfiguredExtraStunUrls(),
+            forceRelay: decision.preferRelayFallback,
+          });
+          if (typeof pc.setConfiguration === 'function') {
+            pc.setConfiguration(cfg);
+          }
+        }
+        if (typeof pc.restartIce === 'function') {
+          pc.restartIce();
+        }
+        if (decision.sendOffer && pc.signalingState === 'stable') {
+          const restartOffer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: callTypeRef.current === 'video',
+            iceRestart: true,
+          });
+          await pc.setLocalDescription(restartOffer);
+          const envelopes = await wrapSignalPayloadForDevices(
+            utf8ToBase64(JSON.stringify({ sdp: restartOffer.sdp, type: restartOffer.type, iceRestart: true })),
+            buildCallSignalAad(identity.vaultId, callId, 'renegotiate'),
+          );
+          await sendRemoteCallSignal(identity.vaultId, identity.deviceId, {
+            callId,
+            signalKind: 'renegotiate',
+            payloadCiphertext: JSON.stringify({ v: 2, senderDeviceId: identity.deviceId, envelopes }),
+          });
+        }
+      } catch {
+        // Watchdog timer handles persistent unrecoverable failure cleanly
+      } finally {
+        iceRestartInFlightRef.current = false;
+      }
+    },
+    [identity, wrapSignalPayloadForDevices],
+  );
+
+  // Observe Android Wi-Fi <-> Cellular network transitions during live calls and trigger ICE recovery
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !unlocked) return;
+    if (
+      callState.phase !== 'connecting' &&
+      callState.phase !== 'connected' &&
+      callState.phase !== 'reconnecting'
+    ) {
+      return;
+    }
+    const webrtc = tryLoadWebRtc();
+    if (!webrtc) return;
+    return AaruAudioSystem.subscribeNetworkRouteChanges((event) => {
+      if (!event.changed) return;
+      if (event.transport === 'none') {
+        setCallState((prev) =>
+          prev.phase === 'connected' || prev.phase === 'connecting'
+            ? {
+                ...prev,
+                phase: 'reconnecting',
+                iceStatusNote: 'Network connection interrupted — waiting to reconnect...',
+              }
+            : prev,
+        );
+        return;
+      }
+      if (event.validated) {
+        void attemptIceRestart(
+          webrtc,
+          `Network switched to ${event.transport} — re-establishing encrypted call path...`,
+        );
+      }
+    });
+  }, [attemptIceRestart, callState.phase, unlocked]);
+
   const setupPeerConnection = useCallback(
     (
       webrtc: WebRtcRuntime,
-      iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }>,
+      iceServers: IceServerEntry[],
       callId: string,
       callType: 'voice' | 'video',
     ) => {
       if (!identity) throw new Error('Vault identity unavailable.');
-      const pc = new webrtc.RTCPeerConnection({ iceServers });
+      const rtcConfig = buildRtcConfiguration(iceServers, {
+        extraStunUrls: getConfiguredExtraStunUrls(),
+      });
+      const pc = new webrtc.RTCPeerConnection(rtcConfig as never);
       pcRef.current = pc;
+
+      pc.onicecandidateerror = (evt: unknown) => {
+        const errEvt = evt as { errorCode?: number; errorText?: string } | null;
+        if (errEvt?.errorCode === 401 || errEvt?.errorCode === 438) {
+          setCallState((prev) => ({
+            ...prev,
+            iceStatusNote: 'TURN authentication rejected — attempting credential refresh.',
+          }));
+        }
+      };
 
       pc.onicecandidate = (event: unknown) => {
         const cand = (event as unknown as { candidate?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null } | null }).candidate;
@@ -483,6 +701,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
             clearTimeout(disconnectTimeoutRef.current);
             disconnectTimeoutRef.current = null;
           }
+          iceRestartAttemptsRef.current = 0;
           if (phaseRef.current !== 'connected') {
             void updateRemoteCallState(identity.vaultId, identity.deviceId, {
               callId,
@@ -511,6 +730,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           setCallState((prev) =>
             prev.phase === 'connected' ? { ...prev, phase: 'reconnecting' } : prev,
           );
+          void attemptIceRestart(webrtc, 'Connection interrupted — attempting automatic ICE recovery...');
           if (!disconnectTimeoutRef.current) {
             disconnectTimeoutRef.current = setTimeout(() => {
               void updateRemoteCallState(identity.vaultId, identity.deviceId, {
@@ -520,9 +740,36 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
                 durationUncertain: true,
               }).catch(() => undefined);
               finalizeCallUi('failed', 'Connection lost during call.');
-            }, 22_000);
+            }, 25_000);
           }
         } else if (iceState === 'failed' || connState === 'failed') {
+          if (iceRestartAttemptsRef.current < 2) {
+            void attemptIceRestart(
+              webrtc,
+              turnConfiguredRef.current
+                ? 'Direct path failed — switching to TURN relay...'
+                : 'Connection failed — retrying STUN negotiation...',
+            );
+            if (!disconnectTimeoutRef.current) {
+              disconnectTimeoutRef.current = setTimeout(() => {
+                if (phaseRef.current !== 'connected') {
+                  void updateRemoteCallState(identity.vaultId, identity.deviceId, {
+                    callId,
+                    status: 'failed',
+                    endReason: 'ice_failed',
+                    durationUncertain: false,
+                  }).catch(() => undefined);
+                  finalizeCallUi(
+                    'failed',
+                    callType === 'video'
+                      ? 'Could not establish encrypted video connection (TURN relay may be needed on strict networks).'
+                      : 'Could not establish encrypted audio connection across current network.',
+                  );
+                }
+              }, 14_000);
+            }
+            return;
+          }
           void updateRemoteCallState(identity.vaultId, identity.deviceId, {
             callId,
             status: 'failed',
@@ -542,7 +789,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       pc.onconnectionstatechange = handleConnectionProgress;
       return pc;
     },
-    [finalizeCallUi, identity],
+    [attemptIceRestart, finalizeCallUi, identity],
   );
 
   const flushPendingRemoteIce = useCallback(
@@ -614,16 +861,32 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       });
 
       try {
+        const memInfo = await getDeviceMemoryInfo();
+        deviceRamMbRef.current = memInfo.deviceMemoryMb;
+        const adaptiveProfile = selectAdaptiveCallMediaProfile({
+          totalRamMb: memInfo.deviceMemoryMb,
+          thermalStatus: memInfo.thermalStatus,
+        });
+        mediaProfileRef.current = adaptiveProfile;
+
         const [iceConfig, localStream] = await Promise.all([
           fetchCallIceConfig(identity.vaultId, identity.deviceId),
           webrtc.mediaDevices.getUserMedia({
             audio: true,
             video:
               callType === 'video'
-                ? { facingMode: 'user', frameRate: 24, width: 640, height: 480 }
+                ? {
+                    facingMode: 'user',
+                    frameRate: adaptiveProfile.frameRate,
+                    width: adaptiveProfile.width,
+                    height: adaptiveProfile.height,
+                  }
                 : false,
           }),
         ]);
+
+        turnConfiguredRef.current = iceConfig.turnConfigured;
+        turnExpiresAtRef.current = iceConfig.expiresAtIso ?? null;
 
         const callKeyBase64 = await PrivateVault.generateRandomKeyBase64();
         callKeyRef.current = callKeyBase64;
@@ -634,6 +897,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         for (const track of localStream.getTracks()) {
           pc.addTrack(track, localStream);
         }
+        await applyAdaptiveSenderBitrate(pc, adaptiveProfile);
 
         const offer = await pc.createOffer({
           offerToReceiveAudio: true,
@@ -727,6 +991,14 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     }));
 
     try {
+      const memInfo = await getDeviceMemoryInfo();
+      deviceRamMbRef.current = memInfo.deviceMemoryMb;
+      const adaptiveProfile = selectAdaptiveCallMediaProfile({
+        totalRamMb: memInfo.deviceMemoryMb,
+        thermalStatus: memInfo.thermalStatus,
+      });
+      mediaProfileRef.current = adaptiveProfile;
+
       const [iceConfig, signalBatch, localStream] = await Promise.all([
         fetchCallIceConfig(identity.vaultId, identity.deviceId),
         listRemoteCallSignals(identity.vaultId, identity.deviceId, {
@@ -736,10 +1008,18 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           audio: true,
           video:
             callType === 'video'
-              ? { facingMode: 'user', frameRate: 24, width: 640, height: 480 }
+              ? {
+                  facingMode: 'user',
+                  frameRate: adaptiveProfile.frameRate,
+                  width: adaptiveProfile.width,
+                  height: adaptiveProfile.height,
+                }
               : false,
         }),
       ]);
+
+      turnConfiguredRef.current = iceConfig.turnConfigured;
+      turnExpiresAtRef.current = iceConfig.expiresAtIso ?? null;
 
       const offerSignal = signalBatch.signals.find((s) => s.signal_kind === 'offer');
       if (!offerSignal) {
@@ -772,6 +1052,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       for (const track of localStream.getTracks()) {
         pc.addTrack(track, localStream);
       }
+      await applyAdaptiveSenderBitrate(pc, adaptiveProfile);
 
       await pc.setRemoteDescription(new webrtc.RTCSessionDescription({ sdp: offerJson.sdp, type: offerJson.type } as never));
 
@@ -826,6 +1107,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     requestRuntimeCallPermissions,
     setupPeerConnection,
     unlocked,
+    wrapSignalPayloadForDevices,
   ]);
 
   const declineIncomingCall = useCallback(async () => {
@@ -948,7 +1230,15 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
                 finalizeCallUi('ended', 'Partner ended the call.');
                 return;
               }
-              if (sig.signal_kind === 'answer' && !pcRef.current.remoteDescription) {
+              if (sig.signal_kind === 'busy') {
+                activeCallRowRef.current = null;
+                finalizeCallUi('ended', 'Partner is currently on another call.');
+                return;
+              }
+              if (
+                sig.signal_kind === 'answer' &&
+                (!pcRef.current.remoteDescription || pcRef.current.signalingState === 'have-local-offer')
+              ) {
                 try {
                   const ansJson = await openCallSignalEnvelope<{ sdp: string; type: string }>(
                     sig.payload_ciphertext,
@@ -968,6 +1258,42 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
                   await flushPendingRemoteIce(webrtc);
                 } catch {
                   // Ignore tampered or unauthorized remote SDP answer
+                }
+              } else if (sig.signal_kind === 'renegotiate') {
+                try {
+                  // Glare guard: caller (impolite) keeps its own local offer when colliding
+                  if (
+                    pcRef.current.signalingState === 'have-local-offer' &&
+                    directionRef.current === 'outgoing'
+                  ) {
+                    continue;
+                  }
+                  const renJson = await openCallSignalEnvelope<{ sdp: string; type: string }>(
+                    sig.payload_ciphertext,
+                    identity.deviceId,
+                    buildCallSignalAad(identity.vaultId, activeCallId, 'renegotiate'),
+                  );
+                  await pcRef.current.setRemoteDescription(
+                    new webrtc.RTCSessionDescription({ sdp: renJson.sdp, type: renJson.type } as never),
+                  );
+                  await flushPendingRemoteIce(webrtc);
+                  const renAnswer = await pcRef.current.createAnswer();
+                  await pcRef.current.setLocalDescription(renAnswer);
+                  const ansEnvelopes = await wrapSignalPayloadForDevices(
+                    utf8ToBase64(JSON.stringify({ sdp: renAnswer.sdp, type: renAnswer.type })),
+                    buildCallSignalAad(identity.vaultId, activeCallId, 'answer'),
+                  );
+                  await sendRemoteCallSignal(identity.vaultId, identity.deviceId, {
+                    callId: activeCallId,
+                    signalKind: 'answer',
+                    payloadCiphertext: JSON.stringify({
+                      v: 2,
+                      senderDeviceId: identity.deviceId,
+                      envelopes: ansEnvelopes,
+                    }),
+                  });
+                } catch {
+                  // Ignore invalid/colliding ICE restart offer
                 }
               } else if (sig.signal_kind === 'ice') {
                 try {
@@ -1076,6 +1402,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     notificationPrivacyMode,
     pairIdentity,
     unlocked,
+    wrapSignalPayloadForDevices,
   ]);
 
   const toggleMuteMic = useCallback(() => {
@@ -1172,10 +1499,11 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           note: `${cfg.note} (WebRTC ICE probe requires an installed Android APK build.)`,
         };
       }
-      let hostCount = 0;
-      let srflxCount = 0;
-      let relayCount = 0;
-      const pc = new webrtc.RTCPeerConnection({ iceServers: cfg.iceServers });
+      const gathered: ParsedIceCandidateInfo[] = [];
+      const rtcConfig = buildRtcConfiguration(cfg.iceServers, {
+        extraStunUrls: getConfiguredExtraStunUrls(),
+      });
+      const pc = new webrtc.RTCPeerConnection(rtcConfig as never);
       try {
         await new Promise<void>((resolve) => {
           let done = false;
@@ -1185,7 +1513,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
               resolve();
             }
           };
-          const timer = setTimeout(finish, 3400);
+          const timer = setTimeout(finish, 3600);
           pc.onicecandidate = (evt: unknown) => {
             const candStr = (evt as { candidate?: { candidate?: string } | null })?.candidate?.candidate;
             if (!candStr) {
@@ -1193,9 +1521,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
               finish();
               return;
             }
-            if (candStr.includes(' typ relay')) relayCount += 1;
-            else if (candStr.includes(' typ srflx')) srflxCount += 1;
-            else if (candStr.includes(' typ host')) hostCount += 1;
+            gathered.push(classifyIceCandidateString(candStr));
           };
           try {
             pc.createDataChannel('ice-probe');
@@ -1212,16 +1538,19 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         });
       } finally {
         try {
+          pc.onicecandidate = null;
           pc.close();
         } catch {
         }
       }
+      const summary = summarizeIceCandidates(gathered);
       return {
-        ok: srflxCount > 0 || relayCount > 0 || hostCount > 0,
+        ok: summary.srflxCount > 0 || summary.relayCount > 0 || summary.hostCount > 0,
         turnConfigured: cfg.turnConfigured,
-        hostCount,
-        srflxCount,
-        relayCount,
+        hostCount: summary.hostCount,
+        srflxCount: summary.srflxCount,
+        relayCount: summary.relayCount,
+        relayProtocols: summary.relayProtocols,
         latencyMs: Date.now() - started,
         note: cfg.note,
       };

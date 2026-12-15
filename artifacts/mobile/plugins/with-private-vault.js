@@ -38,12 +38,15 @@ module.exports = function withPrivateVault(config) {
   let next = withAndroidManifest(config, (modConfig) => {
     const manifest = modConfig.modResults;
     const permissions = manifest.manifest['uses-permission'] ?? [];
-    const permissionName = 'android.permission.USE_BIOMETRIC';
-
-    if (!permissions.some((permission) => permission.$['android:name'] === permissionName)) {
-      permissions.push({ $: { 'android:name': permissionName } });
-      manifest.manifest['uses-permission'] = permissions;
+    for (const permissionName of [
+      'android.permission.USE_BIOMETRIC',
+      'android.permission.ACCESS_NETWORK_STATE',
+    ]) {
+      if (!permissions.some((permission) => permission.$['android:name'] === permissionName)) {
+        permissions.push({ $: { 'android:name': permissionName } });
+      }
     }
+    manifest.manifest['uses-permission'] = permissions;
 
     // Android 11+ visibility for offline/system speech recognition services
     const queries = manifest.manifest.queries ?? [];

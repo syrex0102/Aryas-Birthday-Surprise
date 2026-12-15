@@ -48,6 +48,10 @@ export const BUNDLED_SOUNDTRACK_ASSETS: Record<TrackId, BundledTrackAssets> = {
     audioAsset: require('../../assets/audio/aakhri_saans_ho.m4a'),
     artworkAsset: require('../../assets/artwork/aakhri-saans-ho.png'),
   },
+  alfaaz: {
+    audioAsset: require('../../assets/audio/alfaaz.m4a'),
+    artworkAsset: require('../../assets/artwork/alfaaz.png'),
+  },
 };
 
 export const CELEBRATION_PIANO_ASSET: number = require('../../assets/audio/happy-birthday-piano.wav');
