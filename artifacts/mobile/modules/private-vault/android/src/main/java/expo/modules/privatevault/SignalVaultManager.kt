@@ -489,7 +489,7 @@ internal object SignalVaultManager {
     return@synchronized mapOf(
       "registrationId" to store.registrationId,
       "identityKey" to Base64.encodeToString(identityPub.serialize(), Base64.NO_WRAP),
-      "identityFingerprint" to identityPub.fingerprint,
+      "identityFingerprint" to SignalEnvelopePolicy.formatIdentityFingerprint(identityPub.serialize()),
       "signedPreKeyId" to activeSpk.id,
       "signedPreKeyPublic" to Base64.encodeToString(activeSpk.keyPair.publicKey.serialize(), Base64.NO_WRAP),
       "signedPreKeySignature" to Base64.encodeToString(activeSpk.signature, Base64.NO_WRAP),
@@ -754,8 +754,8 @@ internal object SignalVaultManager {
     return@synchronized mapOf(
       "displayNumber" to SignalEnvelopePolicy.formatSafetyNumber60(fingerprint.displayableFingerprint.displayText),
       "scannableFingerprintBase64" to Base64.encodeToString(fingerprint.scannableFingerprint.serialized, Base64.NO_WRAP),
-      "localFingerprint" to localIdentity.fingerprint,
-      "remoteFingerprint" to remoteIdentity.fingerprint,
+      "localFingerprint" to SignalEnvelopePolicy.formatIdentityFingerprint(localIdentity.serialize()),
+      "remoteFingerprint" to SignalEnvelopePolicy.formatIdentityFingerprint(remoteIdentity.serialize()),
       "identityChanged" to (checkRemoteIdentityStatus(
         context,
         vaultId,

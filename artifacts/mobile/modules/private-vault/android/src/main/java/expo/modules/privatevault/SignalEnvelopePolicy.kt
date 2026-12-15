@@ -142,6 +142,9 @@ internal object SignalEnvelopePolicy {
     return clean.chunked(5).joinToString(" ")
   }
 
+  fun formatIdentityFingerprint(identityKeySerialized: ByteArray): String =
+    sha256Hex(identityKeySerialized).uppercase()
+
   /** NIST SP 800-132 PBKDF2-HMAC-SHA256 backup key derivation (256-bit key). */
   fun deriveBackupKeyPbkdf2(
     passphrase: String,

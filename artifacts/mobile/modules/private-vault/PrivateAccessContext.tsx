@@ -37,6 +37,8 @@ import {
   checkDeviceAccessStatus,
   confirmPairing,
   createPairingInvitation,
+  createSessionRecoveryNonce,
+  getCurrentSyncAuthUserId,
   getPairingResult,
   isVaultSyncConfigured,
   listPairingRequests,
@@ -44,7 +46,9 @@ import {
   PairingInvitation,
   PairingRequest,
   PairingResult,
+  rebindDeviceSession,
   registerPrimaryDevice,
+  registerSessionRecoveryHandler,
   rejectPairingRequest,
   revokeVaultDevice,
   requestPairing,
@@ -822,7 +826,15 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   }, [assertActiveSession, setStatus]);
 
   const openDeviceManagement = useCallback(async () => {
-    if (!ready || !unlockedRef.current || deviceRole !== 'primary') return;
+    if (!ready || !unlockedRef.current) return;
+    if (deviceRole === 'paired') {
+      Alert.alert(
+        '5-Device Vault Security',
+        'This phone is permanently paired. Only the primary phone (Anup) can generate pairing invitations or revoke linked devices.',
+      );
+      return;
+    }
+    if (deviceRole !== 'primary') return;
     try {
       await startPairing();
     } catch (error) {
@@ -1418,6 +1430,50 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     };
   }, [acceptPairingApproval, pairingInvitation, pairingRequestId, pairingVisible, setStatus]);
 
+  const recoverDeviceSyncSession = useCallback(async (): Promise<boolean> => {
+    if (!unlockedRef.current || !isVaultSyncConfigured()) return false;
+    try {
+      const identity = await PrivateVault.getDeviceIdentity();
+      if (identity.role !== 'primary' && identity.role !== 'paired') return false;
+      const authUserId = await getCurrentSyncAuthUserId();
+      if (!authUserId) return false;
+      const nonce = createSessionRecoveryNonce();
+      const signature = await PrivateVault.signDeviceSessionRebind(
+        identity.vaultId,
+        identity.deviceId,
+        authUserId,
+        nonce,
+      );
+      try {
+        await rebindDeviceSession(identity.vaultId, identity.deviceId, signature, nonce);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : '';
+        if (msg.includes('device_revoked')) {
+          void handleRemoteDeviceRevoked();
+          return false;
+        }
+        if (identity.role === 'primary' && msg.includes('not authorized for the vault')) {
+          const verifier = await PrivateVault.getPrimaryVerifier().catch(() => null);
+          await registerPrimaryDevice(identity, verifier);
+          return true;
+        }
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }, [handleRemoteDeviceRevoked]);
+
+  useEffect(() => {
+    if (unlocked && (deviceRole === 'primary' || deviceRole === 'paired') && isVaultSyncConfigured()) {
+      registerSessionRecoveryHandler(recoverDeviceSyncSession);
+      return () => registerSessionRecoveryHandler(null);
+    }
+    registerSessionRecoveryHandler(null);
+    return undefined;
+  }, [deviceRole, recoverDeviceSyncSession, unlocked]);
+
   useEffect(() => {
     if (!unlocked || deviceRole !== 'paired' || !isVaultSyncConfigured()) return;
     let active = true;
@@ -1433,7 +1489,13 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       }
 
       const requestId = await SecureStore.getItemAsync(PENDING_PAIRING_CONFIRMATION_KEY);
-      if (!requestId || !active) return;
+      if (!requestId) {
+        if (access?.status === 'unknown') {
+          await recoverDeviceSyncSession();
+        }
+        return;
+      }
+      if (!active) return;
       const signature = await PrivateVault.signPairingConfirmation(
         requestId,
         identity.vaultId,
@@ -1456,7 +1518,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     return () => {
       active = false;
     };
-  }, [deviceRole, handleRemoteDeviceRevoked, setStatus, unlocked]);
+  }, [deviceRole, handleRemoteDeviceRevoked, recoverDeviceSyncSession, setStatus, unlocked]);
 
   const closeProvisioning = useCallback(() => {
     setProvisioningVisible(false);

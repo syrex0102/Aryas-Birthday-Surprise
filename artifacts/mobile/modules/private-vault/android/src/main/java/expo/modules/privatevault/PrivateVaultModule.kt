@@ -700,6 +700,40 @@ class PrivateVaultModule : Module() {
       Base64.encodeToString(signature, Base64.NO_WRAP)
     }.runOnQueue(Queues.DEFAULT)
 
+    AsyncFunction("signDeviceSessionRebind") {
+        vaultId: String,
+        deviceId: String,
+        authUserId: String,
+        nonce: String,
+      ->
+      val normalizedVaultId = vaultId.trim().lowercase()
+      val normalizedDeviceId = deviceId.trim().lowercase()
+      val normalizedAuthUserId = authUserId.trim().lowercase()
+      val normalizedNonce = nonce.trim()
+      requireValidUuid(normalizedVaultId, "vaultId")
+      requireValidUuid(normalizedDeviceId, "deviceId")
+      requireValidUuid(normalizedAuthUserId, "authUserId")
+      require(
+        normalizedNonce.length in 16..128 &&
+          normalizedNonce.all {
+            it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_'
+          }
+      ) {
+        "The session recovery nonce must be a valid 16 to 128 character token."
+      }
+      val signer = requireSessionSigningKeyset()
+        .getPrimitive(RegistryConfiguration.get(), PublicKeySign::class.java)
+      val signature = signer.sign(
+        PrivateVaultSecurityPolicy.deviceSessionRebindPayload(
+          normalizedVaultId,
+          normalizedDeviceId,
+          normalizedAuthUserId,
+          normalizedNonce,
+        )
+      )
+      Base64.encodeToString(signature, Base64.NO_WRAP)
+    }.runOnQueue(Queues.DEFAULT)
+
     AsyncFunction("encryptData") { plaintextBase64: String, associatedData: String ->
       val key = requireSessionKey()
       val plaintext = Base64.decode(plaintextBase64, Base64.NO_WRAP)

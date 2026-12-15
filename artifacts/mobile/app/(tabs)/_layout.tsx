@@ -206,7 +206,7 @@ export default function TabLayout() {
       <AmbientBackdrop />
       <FullScreenPlayerModal />
       <Tabs
-        detachInactiveScreens
+        detachInactiveScreens={false}
         tabBar={renderTabBar}
         screenOptions={{
           headerShown: false,

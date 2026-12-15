@@ -139,18 +139,18 @@ function ed25519PublicKeyBytes(serializedKeyset: string) {
   throw new RequestError('The signing key is invalid.', 400);
 }
 
-async function verifyPairingCompletion(
+async function verifyEd25519Signature(
   serializedKeyset: string,
-  requestId: string,
-  vaultId: string,
-  deviceId: string,
+  payloadString: string,
   encodedSignature: string,
+  formatInvalidMessage: string,
+  verifyFailedMessage: string,
 ) {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encodedSignature)) {
-    throw new RequestError('The pairing confirmation signature is invalid.', 400);
+    throw new RequestError(formatInvalidMessage, 400);
   }
   const signature = decodeBase64(encodedSignature);
-  if (signature.length !== 64) throw new RequestError('The pairing confirmation signature is invalid.', 400);
+  if (signature.length !== 64) throw new RequestError(formatInvalidMessage, 400);
   const key = await crypto.subtle.importKey(
     'raw',
     ed25519PublicKeyBytes(serializedKeyset),
@@ -158,11 +158,25 @@ async function verifyPairingCompletion(
     false,
     ['verify'],
   );
-  const payload = new TextEncoder().encode(
-    `arya-vault-pairing-complete-v1:${requestId}:${vaultId}:${deviceId}`,
-  );
+  const payload = new TextEncoder().encode(payloadString);
   const valid = await crypto.subtle.verify('Ed25519', key, signature, payload);
-  if (!valid) throw new RequestError('The pairing confirmation could not be verified.', 403);
+  if (!valid) throw new RequestError(verifyFailedMessage, 403);
+}
+
+async function verifyPairingCompletion(
+  serializedKeyset: string,
+  requestId: string,
+  vaultId: string,
+  deviceId: string,
+  encodedSignature: string,
+) {
+  return verifyEd25519Signature(
+    serializedKeyset,
+    `arya-vault-pairing-complete-v1:${requestId}:${vaultId}:${deviceId}`,
+    encodedSignature,
+    'The pairing confirmation signature is invalid.',
+    'The pairing confirmation could not be verified.',
+  );
 }
 
 const corsHeaders = {
@@ -713,6 +727,95 @@ async function handleAction(
       if (data && data.revoked_at !== null) return { status: 'revoked' };
       if (data && data.authorized_at !== null) return { status: 'authorized' };
       return { status: 'unknown' };
+    }
+
+    case 'rebind-device-session': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const nonce = requireString(body.nonce, 'Session recovery nonce', 128).trim();
+      if (!/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) {
+        throw new RequestError('Session recovery nonce is invalid.', 400);
+      }
+      const signature = requireString(body.signature, 'Session recovery signature', 128);
+
+      await enforceRateLimit(
+        admin,
+        `rebind:dev:${vaultId}:${deviceId}`,
+        300,
+        12,
+        'Too many session recovery attempts for this device.',
+      );
+      await enforceRateLimit(
+        admin,
+        `rebind:usr:${user.id}`,
+        300,
+        12,
+        'Too many session recovery attempts from this session.',
+      );
+
+      const { data: device, error: deviceError } = await admin
+        .from('private_vault_devices')
+        .select('vault_id,device_id,role,auth_user_id,authorized_at,revoked_at,signing_public_keyset')
+        .eq('vault_id', vaultId)
+        .eq('device_id', deviceId)
+        .maybeSingle();
+      if (deviceError) throwDatabaseError(deviceError, 'Device registration could not be loaded.');
+      if (device && device.revoked_at !== null) {
+        throw new RequestError('device_revoked', 403);
+      }
+      if (!device || device.authorized_at === null) {
+        throw new RequestError('This device is not authorized for the vault.', 403);
+      }
+
+      await verifyEd25519Signature(
+        device.signing_public_keyset,
+        `arya-vault-rebind-v1:${vaultId}:${deviceId}:${user.id}:${nonce}`,
+        signature,
+        'The session recovery signature is invalid.',
+        'The session recovery proof could not be verified.',
+      );
+
+      const nonceHash = await sha256Hex(nonce);
+      await enforceRateLimit(
+        admin,
+        `rebind_nonce:${vaultId}:${deviceId}:${nonceHash}`,
+        3600,
+        1,
+        'This session recovery proof was already used.',
+      );
+
+      if (device.auth_user_id !== user.id) {
+        const { data: conflicting, error: conflictError } = await admin
+          .from('private_vault_devices')
+          .select('vault_id,device_id,revoked_at')
+          .eq('auth_user_id', user.id)
+          .maybeSingle();
+        if (conflictError) throwDatabaseError(conflictError, 'Session ownership could not be verified.');
+        if (
+          conflicting &&
+          conflicting.revoked_at === null &&
+          (conflicting.vault_id !== vaultId || conflicting.device_id !== deviceId)
+        ) {
+          throw new RequestError('This authentication session is already linked to another device.', 409);
+        }
+        if (conflicting && conflicting.revoked_at !== null) {
+          throw new RequestError('device_revoked', 403);
+        }
+
+        const { error: updateError } = await admin
+          .from('private_vault_devices')
+          .update({ auth_user_id: user.id })
+          .eq('vault_id', vaultId)
+          .eq('device_id', deviceId)
+          .is('revoked_at', null);
+        if (updateError) throwDatabaseError(updateError, 'The device session could not be rebound.');
+      }
+
+      return {
+        rebound: true,
+        role: device.role,
+        deviceId,
+      };
     }
 
     case 'revoke-device': {
@@ -2442,7 +2545,10 @@ Deno.serve(async (request) => {
     const result = await handleAction(admin, user, action, body);
     return response({ result });
   } catch (error) {
-    if (error instanceof RequestError) return response({ error: error.message }, error.status);
+    if (error instanceof RequestError) {
+      console.warn(`Private-vault ${error.status}:`, error.message);
+      return response({ error: error.message }, error.status);
+    }
     console.error('Private-vault request failed.', error);
     return response({ error: 'The private-vault request could not be completed.' }, 500);
   }

@@ -76,6 +76,14 @@ internal object PrivateVaultSecurityPolicy {
   fun pairingCompletionPayload(requestId: String, vaultId: String, deviceId: String): ByteArray =
     "arya-vault-pairing-complete-v1:$requestId:$vaultId:$deviceId".toByteArray(Charsets.UTF_8)
 
+  fun deviceSessionRebindPayload(
+    vaultId: String,
+    deviceId: String,
+    authUserId: String,
+    nonce: String,
+  ): ByteArray =
+    "arya-vault-rebind-v1:$vaultId:$deviceId:$authUserId:$nonce".toByteArray(Charsets.UTF_8)
+
   fun mapBiometricManagerResult(result: Int): Pair<Boolean, String?> =
     when (result) {
       BiometricManager.BIOMETRIC_SUCCESS -> Pair(true, null)

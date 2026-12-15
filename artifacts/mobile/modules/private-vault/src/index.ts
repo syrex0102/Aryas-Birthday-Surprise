@@ -112,6 +112,12 @@ export interface PrivateVaultNativeModule {
   ): Promise<string>;
   signPairingEnvelope(vaultId: string, recipientDeviceId: string, envelopeBase64: string): Promise<string>;
   signPairingConfirmation(requestId: string, vaultId: string, deviceId: string): Promise<string>;
+  signDeviceSessionRebind(
+    vaultId: string,
+    deviceId: string,
+    authUserId: string,
+    nonce: string,
+  ): Promise<string>;
   encryptData(plaintextBase64: string, associatedData: string): Promise<string>;
   decryptData(ciphertextBase64: string, associatedData: string): Promise<string>;
   decryptText(ciphertextBase64: string, associatedData: string): Promise<string>;
@@ -207,6 +213,9 @@ const unavailable: PrivateVaultNativeModule = {
     throw new Error('The Android private-vault module is unavailable.');
   },
   signPairingConfirmation: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  signDeviceSessionRebind: async () => {
     throw new Error('The Android private-vault module is unavailable.');
   },
   encryptData: async () => {

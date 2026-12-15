@@ -663,6 +663,13 @@ function MessengerWorkspace() {
     () => visibleMessages.filter((m) => m.localStatus === 'pending' || m.localStatus === 'failed').length,
     [visibleMessages],
   );
+  const firstPendingError = useMemo(
+    () =>
+      visibleMessages.find(
+        (m) => (m.localStatus === 'pending' || m.localStatus === 'failed') && Boolean(m.lastError),
+      )?.lastError ?? null,
+    [visibleMessages],
+  );
   const presenceSubtext = partnerTyping
     ? 'typing securely…'
     : formatLastSeen(partnerAuthor?.signalLastSeenAt) || connectionLabel;
@@ -1044,11 +1051,21 @@ function MessengerWorkspace() {
               accessibilityLabel="Retry synchronizing queued messages"
             >
               <Ionicons name="cloud-upload-outline" size={15} color="#FDE68A" />
-              <Text style={styles.syncStatusText} numberOfLines={2}>
-                {queuedOrFailedCount > 0
-                  ? `${queuedOrFailedCount} encrypted message${queuedOrFailedCount === 1 ? '' : 's'} waiting to deliver · Tap to retry now`
-                  : 'Connection paused · Messages queue safely offline · Tap to reconnect'}
-              </Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.syncStatusText} numberOfLines={2}>
+                  {queuedOrFailedCount > 0
+                    ? `${queuedOrFailedCount} encrypted message${queuedOrFailedCount === 1 ? '' : 's'} waiting to deliver · Tap to retry now`
+                    : 'Connection paused · Messages queue safely offline · Tap to reconnect'}
+                </Text>
+                {queuedOrFailedCount > 0 && firstPendingError ? (
+                  <Text
+                    style={{ color: '#FDE68A', opacity: 0.85, fontSize: 11, marginTop: 2 }}
+                    numberOfLines={2}
+                  >
+                    {firstPendingError}
+                  </Text>
+                ) : null}
+              </View>
               <Ionicons name="refresh" size={14} color="#FDE68A" />
             </TouchableOpacity>
           ) : null}

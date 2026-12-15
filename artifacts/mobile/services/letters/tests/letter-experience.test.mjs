@@ -146,6 +146,20 @@ test('sanitizeDisplayText removes unwanted visual underscores while preserving o
         category: 'love',
         song: 'apna-bana-le',
       },
+      {
+        id: 31,
+        title: 'You Are Enough',
+        content: 'You are more than enough — you are everything.',
+        category: 'love',
+        song: 'apna-bana-le',
+      },
+      {
+        id: 100,
+        title: 'Forever and Always — The Last Letter',
+        content: 'It is not perfect — no great story is — but it is ours.',
+        category: 'love',
+        song: 'apna-bana-le',
+      },
     ],
     shayari: [
       {
@@ -162,12 +176,16 @@ test('sanitizeDisplayText removes unwanted visual underscores while preserving o
     },
   };
   const cleaned = sanitizePrivateContentForDisplay(sampleContent);
-  assert.equal(cleaned.letters.length, 1);
+  assert.equal(cleaned.letters.length, 3);
   assert.equal(cleaned.letters[0].id, 82);
   assert.equal(cleaned.letters[0].title, 'You Hold My Heart');
   assert.ok(cleaned.letters[0].content.includes('My darling,'));
-  assert.ok(cleaned.letters[0].content.includes('precious heart — carefully tenderly. ❤️'));
+  assert.ok(cleaned.letters[0].content.includes('precious heart, carefully tenderly. ❤️'));
   assert.ok(!cleaned.letters[0].content.includes('_'));
+  assert.ok(!cleaned.letters[0].content.includes('\u2014'));
+  assert.equal(cleaned.letters[1].content, 'You are more than enough, you are everything.');
+  assert.equal(cleaned.letters[2].title, 'Forever and Always, The Last Letter');
+  assert.equal(cleaned.letters[2].content, 'It is not perfect, no great story is, but it is ours.');
   assert.equal(cleaned.shayari[0].title, 'Aankhon Ki Baat');
   assert.equal(cleaned.shayari[0].lines[0], 'Teri aankhon mein जो roshan hai ✨');
   assert.equal(cleaned.homeMessage.title, 'To My Dearest Arya');

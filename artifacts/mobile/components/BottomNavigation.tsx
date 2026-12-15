@@ -22,7 +22,7 @@ type TabBarIconRenderer = NonNullable<TabBarProps['descriptors'][string]['option
 const ACTIVE_COLOR = '#FFF1F8';
 const INACTIVE_COLOR = 'rgba(220, 198, 232, 0.78)';
 const TAB_ROW_INSET = 4;
-const PILL_TIMING = { duration: 180, easing: Easing.bezier(0.22, 1, 0.36, 1) };
+const PILL_TIMING = { duration: 115, easing: Easing.bezier(0.2, 0.9, 0.3, 1) };
 const HAPTIC_COOLDOWN_MS = 35;
 
 const BottomTabItem = React.memo(

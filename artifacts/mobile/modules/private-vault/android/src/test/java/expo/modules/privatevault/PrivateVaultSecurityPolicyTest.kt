@@ -106,6 +106,13 @@ class PrivateVaultSecurityPolicyTest {
       "arya-vault-pairing-complete-v1:r1:v1:d1",
       String(PrivateVaultSecurityPolicy.pairingCompletionPayload("r1", "v1", "d1"), Charsets.UTF_8),
     )
+    assertEquals(
+      "arya-vault-rebind-v1:v1:d1:u1:n1",
+      String(PrivateVaultSecurityPolicy.deviceSessionRebindPayload("v1", "d1", "u1", "n1"), Charsets.UTF_8),
+    )
+    val fp = SignalEnvelopePolicy.formatIdentityFingerprint(ByteArray(33) { 5 })
+    assertEquals(64, fp.length)
+    assertTrue(fp.matches(Regex("^[0-9A-F]{64}$")))
   }
 
   @Test

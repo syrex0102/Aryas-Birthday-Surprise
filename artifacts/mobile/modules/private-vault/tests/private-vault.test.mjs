@@ -52,6 +52,25 @@ test('parseBootstrapCode parses valid bootstrap v2 QR payloads and rejects inval
   assert.equal(parseBootstrapCode(`arya-vault-bootstrap:v2:${VALID_UUID_1}:short`), null);
 });
 
+test('Primary Bootstrap QR remains valid for a lifetime while shared invitations expire after 5 minutes', () => {
+  const validBootstrap = `arya-vault-bootstrap:v2:${VALID_UUID_1}:${VALID_CONTENT_KEY}`;
+  assert.deepEqual(parseProvisioningOrPairingCode(validBootstrap, Date.parse('2035-01-01T00:00:00Z')), {
+    kind: 'bootstrap',
+    data: validBootstrap,
+    vaultId: VALID_UUID_1,
+    contentKeyBase64: VALID_CONTENT_KEY,
+  });
+
+  const fiveMinLater = 1_750_000_000_000 + 5 * 60_000;
+  const expiredInvite = encodePairingCode(
+    makeValidInvitation({ expiresAt: new Date(fiveMinLater - 1).toISOString() }),
+  );
+  assert.throws(
+    () => parseProvisioningOrPairingCode(expiredInvite, fiveMinLater),
+    /expired/,
+  );
+});
+
 test('parsePairingCode accepts valid invitations and rejects malformed or expired QRs with clear errors', () => {
   const now = 1_750_000_000_000;
   const invitation = makeValidInvitation({

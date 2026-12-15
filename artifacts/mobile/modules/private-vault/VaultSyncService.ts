@@ -46,6 +46,88 @@ type FunctionEnvelope<T> = { result?: T; error?: string };
 
 let client: SupabaseClient | null = null;
 let sessionReady: Promise<void> | null = null;
+let sessionRecoveryHandler: (() => Promise<boolean>) | null = null;
+let activeRecoveryPromise: Promise<boolean> | null = null;
+
+const SECURE_STORE_CHUNK_SIZE = 1600;
+const CHUNK_COUNT_SUFFIX = '__chunks';
+const CHUNK_ITEM_SUFFIX = '__chunk_';
+
+function sanitizeSecureKey(key: string): string {
+  const cleaned = key.replace(/[^a-zA-Z0-9._-]/g, '_');
+  return cleaned || 'vault_auth';
+}
+
+function createChunkedSecureStorage() {
+  return {
+    async getItem(key: string): Promise<string | null> {
+      const safeKey = sanitizeSecureKey(key);
+      const countRaw = await SecureStore.getItemAsync(`${safeKey}${CHUNK_COUNT_SUFFIX}`).catch(() => null);
+      if (countRaw) {
+        const count = Number.parseInt(countRaw, 10);
+        if (Number.isFinite(count) && count > 0 && count <= 32) {
+          const parts: string[] = [];
+          for (let i = 0; i < count; i += 1) {
+            const chunk = await SecureStore.getItemAsync(`${safeKey}${CHUNK_ITEM_SUFFIX}${i}`).catch(() => null);
+            if (typeof chunk !== 'string') return null;
+            parts.push(chunk);
+          }
+          return parts.join('');
+        }
+      }
+      return SecureStore.getItemAsync(safeKey).catch(() => null);
+    },
+    async setItem(key: string, value: string): Promise<void> {
+      const safeKey = sanitizeSecureKey(key);
+      const prevCountRaw = await SecureStore.getItemAsync(`${safeKey}${CHUNK_COUNT_SUFFIX}`).catch(() => null);
+      const prevCount = prevCountRaw ? Number.parseInt(prevCountRaw, 10) : 0;
+
+      if (value.length <= SECURE_STORE_CHUNK_SIZE) {
+        await SecureStore.setItemAsync(safeKey, value);
+        if (prevCountRaw) {
+          await SecureStore.deleteItemAsync(`${safeKey}${CHUNK_COUNT_SUFFIX}`).catch(() => undefined);
+          for (let i = 0; i < (Number.isFinite(prevCount) ? prevCount : 0); i += 1) {
+            await SecureStore.deleteItemAsync(`${safeKey}${CHUNK_ITEM_SUFFIX}${i}`).catch(() => undefined);
+          }
+        }
+        return;
+      }
+
+      const chunks: string[] = [];
+      for (let offset = 0; offset < value.length; offset += SECURE_STORE_CHUNK_SIZE) {
+        chunks.push(value.slice(offset, offset + SECURE_STORE_CHUNK_SIZE));
+      }
+      for (let i = 0; i < chunks.length; i += 1) {
+        await SecureStore.setItemAsync(`${safeKey}${CHUNK_ITEM_SUFFIX}${i}`, chunks[i]);
+      }
+      await SecureStore.setItemAsync(`${safeKey}${CHUNK_COUNT_SUFFIX}`, String(chunks.length));
+      await SecureStore.deleteItemAsync(safeKey).catch(() => undefined);
+      if (Number.isFinite(prevCount) && prevCount > chunks.length) {
+        for (let i = chunks.length; i < prevCount; i += 1) {
+          await SecureStore.deleteItemAsync(`${safeKey}${CHUNK_ITEM_SUFFIX}${i}`).catch(() => undefined);
+        }
+      }
+    },
+    async removeItem(key: string): Promise<void> {
+      const safeKey = sanitizeSecureKey(key);
+      const countRaw = await SecureStore.getItemAsync(`${safeKey}${CHUNK_COUNT_SUFFIX}`).catch(() => null);
+      const count = countRaw ? Number.parseInt(countRaw, 10) : 0;
+      await SecureStore.deleteItemAsync(safeKey).catch(() => undefined);
+      await SecureStore.deleteItemAsync(`${safeKey}${CHUNK_COUNT_SUFFIX}`).catch(() => undefined);
+      for (let i = 0; i < (Number.isFinite(count) && count > 0 ? Math.min(count, 32) : 0); i += 1) {
+        await SecureStore.deleteItemAsync(`${safeKey}${CHUNK_ITEM_SUFFIX}${i}`).catch(() => undefined);
+      }
+    },
+  };
+}
+
+export function registerSessionRecoveryHandler(handler: (() => Promise<boolean>) | null) {
+  sessionRecoveryHandler = handler;
+}
+
+export function createSessionRecoveryNonce(): string {
+  return `${Crypto.randomUUID().replace(/-/g, '')}${Crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+}
 
 function resolveSupabaseConfig(): { url: string; anonKey: string } {
   const extra = (Constants?.expoConfig?.extra ?? {}) as Record<string, unknown>;
@@ -69,11 +151,7 @@ function getClient() {
   if (!client) {
     client = createClient(url, anonKey, {
       auth: {
-        storage: {
-          getItem: (key) => SecureStore.getItemAsync(key),
-          setItem: (key, value) => SecureStore.setItemAsync(key, value),
-          removeItem: (key) => SecureStore.deleteItemAsync(key),
-        },
+        storage: createChunkedSecureStorage(),
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: false,
@@ -87,8 +165,10 @@ async function ensureAnonymousSession(supabase: SupabaseClient) {
   if (!sessionReady) {
     sessionReady = (async () => {
       const { data, error } = await supabase.auth.getSession();
-      if (error) throw new Error(`Could not restore the device sync session: ${error.message}`);
-      if (data.session) return;
+      if (!error && data.session) return;
+      if (error) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      }
 
       const result = await supabase.auth.signInAnonymously();
       if (result.error) {
@@ -105,19 +185,32 @@ async function ensureAnonymousSession(supabase: SupabaseClient) {
   await sessionReady;
 }
 
-async function extractInvokeErrorMessage(error: unknown): Promise<string> {
+export async function getCurrentSyncAuthUserId(): Promise<string | null> {
+  if (!isVaultSyncConfigured()) return null;
+  const supabase = getClient();
+  await ensureAnonymousSession(supabase);
+  const { data } = await supabase.auth.getSession();
+  return data.session?.user?.id ?? null;
+}
+
+async function extractInvokeErrorInfo(error: unknown): Promise<{ message: string; status: number | null }> {
   const context = (
     error as {
-      context?: { clone?: () => { json?: () => Promise<unknown> }; json?: () => Promise<unknown> };
+      context?: {
+        status?: number;
+        clone?: () => { json?: () => Promise<unknown> };
+        json?: () => Promise<unknown>;
+      };
     } | null
   )?.context;
+  const status = typeof context?.status === 'number' ? context.status : null;
   if (context && typeof context.json === 'function') {
     try {
       const target = typeof context.clone === 'function' ? context.clone() : context;
       if (target && typeof target.json === 'function') {
         const payload = (await target.json()) as { error?: unknown } | null;
         if (payload && typeof payload.error === 'string' && payload.error.trim().length > 0) {
-          return payload.error;
+          return { message: payload.error, status };
         }
       }
     } catch {
@@ -125,21 +218,79 @@ async function extractInvokeErrorMessage(error: unknown): Promise<string> {
     }
   }
   const message = error instanceof Error ? error.message : 'Unknown error';
-  return `Private-vault service request failed: ${message}`;
+  return { message: `Private-vault service request failed: ${message}`, status };
 }
 
-async function invokeFunction<T>(action: string, values: Record<string, unknown> = {}): Promise<T> {
-  const supabase = getClient();
-  await ensureAnonymousSession(supabase);
+function isRecoverableAuthFailure(action: string, message: string, status: number | null): boolean {
+  const lower = message.toLowerCase();
+  if (lower.includes('device_revoked')) return false;
+  if (
+    status === 401 ||
+    lower.includes('authentication is required') ||
+    lower.includes('authentication is invalid') ||
+    lower.includes('invalid refresh token') ||
+    lower.includes('jwt expired') ||
+    lower.includes('invalid jwt')
+  ) {
+    return true;
+  }
+  return (
+    action !== 'rebind-device-session' &&
+    action !== 'register-primary' &&
+    action !== 'request-pairing' &&
+    (status === 403 || lower.includes('not authorized for the vault')) &&
+    lower.includes('this device is not authorized for the vault')
+  );
+}
+
+async function attemptSessionRecovery(supabase: SupabaseClient, forceNewAnonSession: boolean): Promise<boolean> {
+  if (!activeRecoveryPromise) {
+    activeRecoveryPromise = (async () => {
+      try {
+        sessionReady = null;
+        if (forceNewAnonSession) {
+          const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession().catch(() => ({
+            data: { session: null },
+            error: new Error('Session refresh failed.'),
+          }));
+          if (refreshErr || !refreshed?.session) {
+            await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+            await ensureAnonymousSession(supabase);
+          }
+        } else {
+          await ensureAnonymousSession(supabase);
+        }
+        const { data: activeSess } = await supabase.auth.getSession();
+        if (activeSess.session?.access_token) {
+          await supabase.realtime.setAuth(activeSess.session.access_token).catch(() => undefined);
+        }
+        if (sessionRecoveryHandler) {
+          return await sessionRecoveryHandler();
+        }
+        return Boolean(activeSess.session);
+      } catch {
+        return false;
+      } finally {
+        activeRecoveryPromise = null;
+      }
+    })();
+  }
+  return activeRecoveryPromise;
+}
+
+async function callEdgeAction<T>(
+  supabase: SupabaseClient,
+  action: string,
+  values: Record<string, unknown>,
+) {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeoutId = setTimeout(() => {
       reject(new Error('Sync request timed out. Check your network connection and retry.'));
     }, 18_000);
   });
-  let response: Awaited<ReturnType<typeof supabase.functions.invoke<FunctionEnvelope<T>>>>;
   try {
-    response = await Promise.race([
+    return await Promise.race([
       supabase.functions.invoke<FunctionEnvelope<T>>('private-vault', {
         body: { action, ...values },
       }),
@@ -148,8 +299,33 @@ async function invokeFunction<T>(action: string, values: Record<string, unknown>
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
   }
-  const { data, error } = response;
-  if (error) throw new Error(await extractInvokeErrorMessage(error));
+}
+
+async function invokeFunction<T>(
+  action: string,
+  values: Record<string, unknown> = {},
+  options: { allowSessionRecovery?: boolean } = {},
+): Promise<T> {
+  const supabase = getClient();
+  await ensureAnonymousSession(supabase);
+  let { data, error } = await callEdgeAction<T>(supabase, action, values);
+
+  if (error && options.allowSessionRecovery !== false) {
+    const info = await extractInvokeErrorInfo(error);
+    if (isRecoverableAuthFailure(action, info.message, info.status)) {
+      const recovered = await attemptSessionRecovery(supabase, info.status === 401);
+      if (recovered) {
+        const retried = await callEdgeAction<T>(supabase, action, values);
+        data = retried.data;
+        error = retried.error;
+      }
+    }
+  }
+
+  if (error) {
+    const finalInfo = await extractInvokeErrorInfo(error);
+    throw new Error(finalInfo.message);
+  }
   if (!data) throw new Error('The private-vault service returned an invalid response.');
   if (typeof data.error === 'string') throw new Error(data.error);
   if (data.result === undefined) throw new Error('The private-vault service returned an invalid response.');
@@ -240,6 +416,19 @@ export async function checkDeviceAccessStatus(vaultId: string, deviceId: string)
     vaultId,
     deviceId,
   });
+}
+
+export async function rebindDeviceSession(
+  vaultId: string,
+  deviceId: string,
+  signature: string,
+  nonce: string,
+) {
+  return invokeFunction<{ rebound: true; role: 'primary' | 'paired'; deviceId: string }>(
+    'rebind-device-session',
+    { vaultId, deviceId, signature, nonce },
+    { allowSessionRecovery: false },
+  );
 }
 
 export async function revokeVaultDevice(vaultId: string, primaryDeviceId: string, deviceId: string) {
@@ -740,7 +929,15 @@ export async function subscribePrivateSpaceChannel(
     }
   });
 
-  channel.subscribe();
+  let subscribedOnce = false;
+  channel.subscribe((status) => {
+    if (status === 'SUBSCRIBED') {
+      if (subscribedOnce) {
+        handlers.onSpaceUpdate('private_chat_messages');
+      }
+      subscribedOnce = true;
+    }
+  });
 
   return {
     sendTyping: (deviceId: string, typing: boolean) => {
