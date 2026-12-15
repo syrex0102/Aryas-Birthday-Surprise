@@ -65,6 +65,7 @@ module.exports = function withPrivateVault(config) {
     const application = manifest.manifest.application?.[0];
     if (application) {
       application.$['android:allowBackup'] = 'false';
+      application.$['android:largeHeap'] = 'true';
       const activities = application.activity ?? [];
       for (const act of activities) {
         const name = act.$?.['android:name'] ?? '';

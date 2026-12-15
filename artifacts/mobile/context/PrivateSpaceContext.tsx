@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { AppState } from 'react-native';
 import * as Crypto from 'expo-crypto';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import {
   PENDING_PAIRED_DISPLAY_NAME_KEY,
@@ -35,6 +36,7 @@ import {
   isVaultSyncConfigured,
   listSharedRecords,
   pinEncryptedChatMessage,
+  pingPresence,
   registerSignalDeviceKeys,
   sendEncryptedChatMessage,
   shareDiaryEntryEnvelopes,
@@ -61,6 +63,7 @@ import {
   createConflictCopyFromLocal,
   createEmptyPrivateSpaceSnapshot,
   filterAndGroupDiaryEntries,
+  isTransientSyncError,
   mergeChatMessages,
   mergeRemoteDiaryEntries,
   PRIMARY_PERMANENT_DISPLAY_NAME,
@@ -120,6 +123,20 @@ export interface DecryptedSharedFeatureRecord<T = Record<string, unknown>> {
   deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface LiveListenSyncPayload {
+  sessionId: string;
+  seq: number;
+  trackId: string;
+  trackTitle: string;
+  isPlaying: boolean;
+  positionSec: number;
+  senderName: string;
+  senderDeviceId: string;
+  senderRole: PairRole;
+  sentAtMs: number;
+  active: boolean;
 }
 
 interface PrivateSpaceContextValue {
@@ -263,6 +280,9 @@ interface PrivateSpaceContextValue {
     associatedData: string,
     onlyRole?: PairRole,
   ) => Promise<Array<{ recipientDeviceId: string; ciphertextType: number; ciphertext: string }>>;
+  registerCallSignalListener: (listener: () => void) => () => void;
+  registerListenSyncListener: (listener: (payload: LiveListenSyncPayload) => void) => () => void;
+  broadcastListenSync: (payload: LiveListenSyncPayload, persist?: boolean) => Promise<void>;
 }
 
 const PrivateSpaceContext = createContext<PrivateSpaceContextValue | undefined>(undefined);
@@ -276,6 +296,107 @@ function extractExtension(fileName: string, mimeType: string): string {
   if (mimeType.includes('pdf')) return 'pdf';
   if (mimeType.includes('audio') || mimeType.includes('m4a')) return 'm4a';
   return 'bin';
+}
+
+function getPendingAttachmentDir(): string {
+  return `${FileSystem.documentDirectory ?? ''}vault-pending-attachments/`;
+}
+
+async function persistPendingAttachmentCipher(
+  messageId: string,
+  item: { attachmentId: string; ciphertextBase64: string; ciphertextSha256: string },
+): Promise<void> {
+  if (!FileSystem.documentDirectory) return;
+  try {
+    const dir = getPendingAttachmentDir();
+    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+    await FileSystem.writeAsStringAsync(`${dir}${messageId}.json`, JSON.stringify(item));
+  } catch {
+    // RAM map still holds the cipher for the current session
+  }
+}
+
+async function loadPendingAttachmentCipher(
+  messageId: string,
+): Promise<{ attachmentId: string; ciphertextBase64: string; ciphertextSha256: string } | null> {
+  if (!FileSystem.documentDirectory) return null;
+  try {
+    const path = `${getPendingAttachmentDir()}${messageId}.json`;
+    const info = await FileSystem.getInfoAsync(path);
+    if (!info.exists) return null;
+    const raw = await FileSystem.readAsStringAsync(path);
+    const parsed = JSON.parse(raw) as {
+      attachmentId?: string;
+      ciphertextBase64?: string;
+      ciphertextSha256?: string;
+    };
+    if (parsed.attachmentId && parsed.ciphertextBase64 && parsed.ciphertextSha256) {
+      return {
+        attachmentId: parsed.attachmentId,
+        ciphertextBase64: parsed.ciphertextBase64,
+        ciphertextSha256: parsed.ciphertextSha256,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function deletePendingAttachmentCipher(messageId: string): Promise<void> {
+  if (!FileSystem.documentDirectory) return;
+  try {
+    await FileSystem.deleteAsync(`${getPendingAttachmentDir()}${messageId}.json`, { idempotent: true });
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+async function decryptV2OrLegacySharedPayload(
+  rawCiphertext: string,
+  myDeviceId: string,
+  aad: string,
+): Promise<string> {
+  const trimmed = rawCiphertext.trim();
+  const tryParseJsonWrapper = async (jsonStr: string): Promise<string | null> => {
+    if (!jsonStr.trim().startsWith('{')) return null;
+    const wrapped = JSON.parse(jsonStr) as {
+      v?: number;
+      senderDeviceId?: string;
+      ct?: string;
+      envelopes?: Array<{ recipientDeviceId: string; ciphertextType: number; ciphertext: string }>;
+    };
+    if (wrapped.v === 2 && wrapped.ct && wrapped.senderDeviceId && Array.isArray(wrapped.envelopes)) {
+      const myEnv = wrapped.envelopes.find(
+        (e) => e.recipientDeviceId.toLowerCase() === myDeviceId.toLowerCase(),
+      );
+      if (!myEnv) throw new Error('Shared record not addressed to this device.');
+      const dekBase64 = await PrivateVault.decryptSignalEnvelope(
+        wrapped.senderDeviceId,
+        myEnv.ciphertextType,
+        myEnv.ciphertext,
+        aad,
+      );
+      return await PrivateVault.decryptTextWithKey(wrapped.ct, dekBase64, aad);
+    }
+    return null;
+  };
+
+  if (trimmed.startsWith('{')) {
+    const parsed = await tryParseJsonWrapper(trimmed);
+    if (parsed !== null) return parsed;
+  } else {
+    try {
+      const decoded = base64ToUtf8(trimmed);
+      if (decoded.trim().startsWith('{')) {
+        const parsed = await tryParseJsonWrapper(decoded);
+        if (parsed !== null) return parsed;
+      }
+    } catch {
+      // Fall through to legacy vault AES decryption
+    }
+  }
+  return await PrivateVault.decryptText(rawCiphertext, aad);
 }
 
 async function decryptAndCacheVaultAttachment(
@@ -350,6 +471,9 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     mostRecentCall: null,
   });
   const [sharedRecords, setSharedRecords] = useState<DecryptedSharedFeatureRecord[]>([]);
+  const [livePresenceByDeviceId, setLivePresenceByDeviceId] = useState<
+    Record<string, { online: boolean; atMs: number; iso: string }>
+  >({});
 
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -371,8 +495,15 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   const mountedRef = useRef(true);
   const retryAttemptsRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const channelRef = useRef<{ sendTyping: (deviceId: string, typing: boolean) => void; unsubscribe: () => void } | null>(null);
+  const channelRef = useRef<{
+    sendTyping: (deviceId: string, typing: boolean) => void;
+    sendPresence: (deviceId: string, online: boolean) => void;
+    sendListenSync: (payloadCiphertext: string) => void;
+    unsubscribe: () => void;
+  } | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const callSignalListenersRef = useRef<Set<() => void>>(new Set());
+  const listenSyncListenersRef = useRef<Set<(payload: LiveListenSyncPayload) => void>>(new Set());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -732,7 +863,11 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         if (!(deviceId in m.deliveredTo)) {
           deliveredIds.push(m.id);
         }
-        if (messengerActiveRef.current && !(deviceId in m.readBy)) {
+        if (
+          messengerActiveRef.current &&
+          snapshotRef.current.readReceiptsEnabled !== false &&
+          !(deviceId in m.readBy)
+        ) {
           readIds.push(m.id);
         }
       }
@@ -791,10 +926,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
               continue;
             }
             try {
-              const pendingAtt = pendingAttachmentCipherRef.current.get(chatId);
+              const pendingAtt =
+                pendingAttachmentCipherRef.current.get(chatId) ??
+                (await loadPendingAttachmentCipher(chatId));
               if (pendingAtt) {
                 await uploadEncryptedChatAttachment(vaultId, deviceId, pendingAtt);
                 pendingAttachmentCipherRef.current.delete(chatId);
+                void deletePendingAttachmentCipher(chatId);
               }
 
               const serializedAttachment = msg.attachment
@@ -847,13 +985,14 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
               }));
             } catch (chatErr) {
               if (isRevokedError(chatErr)) throw chatErr;
+              const isTransient = isTransientSyncError(chatErr);
               updateSnapshot((prev) => ({
                 ...prev,
                 chatMessages: prev.chatMessages.map((item) =>
                   item.id === chatId
                     ? {
                         ...item,
-                        localStatus: 'failed',
+                        localStatus: isTransient ? 'pending' : 'failed',
                         lastError:
                           chatErr instanceof Error ? chatErr.message : 'Message encrypted delivery failed.',
                       }
@@ -1341,13 +1480,14 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             }
           } catch (itemErr) {
             if (isRevokedError(itemErr)) throw itemErr;
+            const isTransient = isTransientSyncError(itemErr);
             updateSnapshot((prev) => ({
               ...prev,
               diaryEntries: prev.diaryEntries.map((item) =>
                 item.id === outboxId
                   ? {
                       ...item,
-                      syncStatus: 'failed',
+                      syncStatus: isTransient ? 'pending' : 'failed',
                       lastError: itemErr instanceof Error ? itemErr.message : 'Sync paused.',
                     }
                   : item,
@@ -1442,32 +1582,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             if (row.ciphertext && !row.timeLocked) {
               try {
                 const aad = `arya-shared-rec:${id.vaultId.toLowerCase()}:${row.record_type}:${row.id}`;
-                let rawJson: string;
-                if (row.ciphertext.trim().startsWith('{')) {
-                  const wrapped = JSON.parse(row.ciphertext) as {
-                    v?: number;
-                    senderDeviceId?: string;
-                    ct?: string;
-                    envelopes?: Array<{ recipientDeviceId: string; ciphertextType: number; ciphertext: string }>;
-                  };
-                  if (wrapped.v === 2 && wrapped.ct && wrapped.senderDeviceId && Array.isArray(wrapped.envelopes)) {
-                    const myEnv = wrapped.envelopes.find(
-                      (e) => e.recipientDeviceId.toLowerCase() === id.deviceId.toLowerCase(),
-                    );
-                    if (!myEnv) throw new Error('Shared record not addressed to this device.');
-                    const dekBase64 = await PrivateVault.decryptSignalEnvelope(
-                      wrapped.senderDeviceId,
-                      myEnv.ciphertextType,
-                      myEnv.ciphertext,
-                      aad,
-                    );
-                    rawJson = await PrivateVault.decryptTextWithKey(wrapped.ct, dekBase64, aad);
-                  } else {
-                    rawJson = await PrivateVault.decryptText(row.ciphertext, aad);
-                  }
-                } else {
-                  rawJson = await PrivateVault.decryptText(row.ciphertext, aad);
-                }
+                const rawJson = await decryptV2OrLegacySharedPayload(row.ciphertext, id.deviceId, aad);
                 decData = JSON.parse(rawJson) as Record<string, unknown>;
               } catch {
                 decData = null;
@@ -1487,6 +1602,36 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             });
           }
           setSharedRecords(parsedRecords);
+          const remoteListen = parsedRecords
+            .filter(
+              (r) =>
+                r.recordType === 'listening_state' &&
+                !r.deletedAt &&
+                r.ownerDeviceId.toLowerCase() !== id.deviceId.toLowerCase() &&
+                r.data &&
+                typeof r.data.trackId === 'string',
+            )
+            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+          if (remoteListen?.data) {
+            const payload = remoteListen.data as unknown as Partial<LiveListenSyncPayload>;
+            if (typeof payload.trackId === 'string' && typeof payload.sentAtMs === 'number') {
+              listenSyncListenersRef.current.forEach((cb) => {
+                cb({
+                  sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : remoteListen.id,
+                  seq: typeof payload.seq === 'number' ? payload.seq : 0,
+                  trackId: payload.trackId!,
+                  trackTitle: typeof payload.trackTitle === 'string' ? payload.trackTitle : '',
+                  isPlaying: Boolean(payload.isPlaying),
+                  positionSec: typeof payload.positionSec === 'number' ? payload.positionSec : 0,
+                  senderName: typeof payload.senderName === 'string' ? payload.senderName : 'Partner',
+                  senderDeviceId: remoteListen.ownerDeviceId,
+                  senderRole: remoteListen.ownerRole,
+                  sentAtMs: payload.sentAtMs!,
+                  active: payload.active !== false,
+                });
+              });
+            }
+          }
           setCallHistory(callRes.calls);
           setCallStats(callRes.stats);
         } catch {
@@ -1561,23 +1706,25 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       retryTimerRef.current = null;
     }
 
-    if (!unlocked) {
-      setIdentity(null);
-      setIsLoaded(false);
-      signalReadyRef.current = false;
-      setSignalReady(false);
-      activeDevicesRef.current = [];
-      signalDevicesRef.current = new Map();
-      pendingAttachmentCipherRef.current.clear();
-      setSnapshot(createEmptyPrivateSpaceSnapshot());
-      setAuthorsByDeviceId({});
-      setConnectionState('local-only');
-      channelRef.current?.unsubscribe();
-      channelRef.current = null;
-      return () => {
-        cancelled = true;
-      };
-    }
+      if (!unlocked) {
+        channelRef.current?.sendPresence(identityRef.current?.deviceId ?? '', false);
+        setIdentity(null);
+        setIsLoaded(false);
+        signalReadyRef.current = false;
+        setSignalReady(false);
+        activeDevicesRef.current = [];
+        signalDevicesRef.current = new Map();
+        pendingAttachmentCipherRef.current.clear();
+        setSnapshot(createEmptyPrivateSpaceSnapshot());
+        setAuthorsByDeviceId({});
+        setLivePresenceByDeviceId({});
+        setConnectionState('local-only');
+        channelRef.current?.unsubscribe();
+        channelRef.current = null;
+        return () => {
+          cancelled = true;
+        };
+      }
 
     void (async () => {
       const devIdentity = await PrivateVault.getDeviceIdentity().catch(() => null);
@@ -1598,7 +1745,17 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         return;
       }
       const sub = await subscribePrivateSpaceChannel(devIdentity.vaultId, {
+        onConnected: () => {
+          if (snapshotRef.current.presenceVisible !== false && AppState.currentState === 'active') {
+            sub?.sendPresence(devIdentity.deviceId, true);
+            void pingPresence(devIdentity.vaultId, devIdentity.deviceId).catch(() => undefined);
+          }
+        },
         onSpaceUpdate: (table) => {
+          if (table === 'private_call_sessions' || table === 'private_call_signals') {
+            callSignalListenersRef.current.forEach((cb) => cb());
+            return;
+          }
           if (table === 'private_chat_messages' && signalReadyRef.current) {
             void pullChatDeltas(devIdentity.vaultId, devIdentity.deviceId).catch((err) => {
               if (isRevokedError(err)) {
@@ -1620,12 +1777,51 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             typingTimeoutRef.current = setTimeout(() => setPartnerTyping(false), 4000);
           }
         },
+        onPresence: (senderDeviceId, online, lastSeenAt) => {
+          if (senderDeviceId.toLowerCase() === devIdentity.deviceId.toLowerCase()) return;
+          setLivePresenceByDeviceId((prev) => ({
+            ...prev,
+            [senderDeviceId.toLowerCase()]: { online, atMs: Date.now(), iso: lastSeenAt },
+          }));
+        },
+        onListenSync: (payloadCiphertext) => {
+          const aad = `arya-listen-sync:${devIdentity.vaultId.toLowerCase()}`;
+          void decryptV2OrLegacySharedPayload(payloadCiphertext, devIdentity.deviceId, aad)
+            .then((rawJson) => {
+              const parsed = JSON.parse(rawJson) as Partial<LiveListenSyncPayload>;
+              if (
+                typeof parsed.trackId === 'string' &&
+                typeof parsed.sentAtMs === 'number' &&
+                parsed.senderDeviceId?.toLowerCase() !== devIdentity.deviceId.toLowerCase()
+              ) {
+                listenSyncListenersRef.current.forEach((cb) => {
+                  cb({
+                    sessionId: parsed.sessionId || 'live',
+                    seq: typeof parsed.seq === 'number' ? parsed.seq : 0,
+                    trackId: parsed.trackId!,
+                    trackTitle: parsed.trackTitle || '',
+                    isPlaying: Boolean(parsed.isPlaying),
+                    positionSec: typeof parsed.positionSec === 'number' ? parsed.positionSec : 0,
+                    senderName: parsed.senderName || 'Partner',
+                    senderDeviceId: parsed.senderDeviceId || '',
+                    senderRole: parsed.senderRole === 'primary' ? 'primary' : 'paired',
+                    sentAtMs: parsed.sentAtMs!,
+                    active: parsed.active !== false,
+                  });
+                });
+              }
+            })
+            .catch(() => undefined);
+        },
       }).catch(() => null);
       if (cancelled) {
         sub?.unsubscribe();
         return;
       }
       channelRef.current = sub;
+      if (snapshotRef.current.presenceVisible !== false && AppState.currentState === 'active') {
+        sub?.sendPresence(devIdentity.deviceId, true);
+      }
       await syncTask;
     })();
 
@@ -1633,6 +1829,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       cancelled = true;
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      channelRef.current?.sendPresence(identityRef.current?.deviceId ?? '', false);
       channelRef.current?.unsubscribe();
       channelRef.current = null;
     };
@@ -1641,12 +1838,37 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     if (!unlocked) return;
     const sub = AppState.addEventListener('change', (nextAppState) => {
+      const id = identityRef.current;
+      if (!id) return;
       if (nextAppState === 'active') {
+        if (snapshotRef.current.presenceVisible !== false) {
+          channelRef.current?.sendPresence(id.deviceId, true);
+          void pingPresence(id.vaultId, id.deviceId).catch(() => undefined);
+        }
         void syncNow({ silent: true });
+      } else if (nextAppState === 'background' || nextAppState === 'inactive') {
+        channelRef.current?.sendPresence(id.deviceId, false);
       }
     });
     return () => sub.remove();
   }, [syncNow, unlocked]);
+
+  // Keep presence alive while app is actively open in foreground
+  useEffect(() => {
+    if (!unlocked || !isVaultSyncConfigured()) return;
+    let tickCount = 0;
+    const timer = setInterval(() => {
+      const id = identityRef.current;
+      if (!id || AppState.currentState !== 'active') return;
+      if (snapshotRef.current.presenceVisible === false) return;
+      channelRef.current?.sendPresence(id.deviceId, true);
+      tickCount += 1;
+      if (tickCount % 2 === 1) {
+        void pingPresence(id.vaultId, id.deviceId).catch(() => undefined);
+      }
+    }, 24_000);
+    return () => clearInterval(timer);
+  }, [unlocked]);
 
   // Backup catch-up poll ensures real-time delivery + Delivered/Seen status updates even behind strict carrier NATs
   useEffect(() => {
@@ -2072,11 +2294,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         params.isImage,
       );
 
-      pendingAttachmentCipherRef.current.set(messageId, {
+      const attEntry = {
         attachmentId: encrypted.attachmentId,
         ciphertextBase64: encrypted.ciphertextBase64,
         ciphertextSha256: encrypted.ciphertextSha256,
-      });
+      };
+      pendingAttachmentCipherRef.current.set(messageId, attEntry);
+      void persistPendingAttachmentCipher(messageId, attEntry);
 
       const attachment: ChatAttachmentMeta = {
         attachmentId: encrypted.attachmentId,
@@ -2335,6 +2559,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
 
       if (msg.seq === null) {
         pendingAttachmentCipherRef.current.delete(messageId);
+        void deletePendingAttachmentCipher(messageId);
         updateSnapshot((prev) => ({
           ...prev,
           chatMessages: prev.chatMessages.filter((m) => m.id !== messageId),
@@ -2459,6 +2684,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   const deleteChatMessageForSelf = useCallback(
     (messageId: string) => {
       pendingAttachmentCipherRef.current.delete(messageId);
+      void deletePendingAttachmentCipher(messageId);
       updateSnapshot((prev) => ({
         ...prev,
         chatMessages: prev.chatMessages.filter((m) => m.id !== messageId),
@@ -2548,6 +2774,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   const setPresenceVisible = useCallback(
     (visible: boolean) => {
       updateSnapshot((prev) => ({ ...prev, presenceVisible: visible }));
+      const id = identityRef.current;
+      if (id) {
+        channelRef.current?.sendPresence(id.deviceId, visible);
+        if (visible) {
+          void pingPresence(id.vaultId, id.deviceId).catch(() => undefined);
+        }
+      }
     },
     [updateSnapshot],
   );
@@ -2607,12 +2840,14 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       const dekBase64 = await PrivateVault.generateRandomKeyBase64();
       const ct = await PrivateVault.encryptTextWithKey(JSON.stringify(payload), dekBase64, aad);
       const envelopes = await buildSignalEnvelopes(devId.vaultId, devId.deviceId, dekBase64, aad);
-      const ciphertext = JSON.stringify({
-        v: 2,
-        senderDeviceId: devId.deviceId,
-        ct,
-        envelopes,
-      });
+      const ciphertext = utf8ToBase64(
+        JSON.stringify({
+          v: 2,
+          senderDeviceId: devId.deviceId,
+          ct,
+          envelopes,
+        }),
+      );
       await upsertSharedRecord(devId.vaultId, devId.deviceId, {
         recordType,
         id,
@@ -2622,6 +2857,71 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       await syncNow({ silent: true });
     },
     [buildSignalEnvelopes, syncNow],
+  );
+
+  const registerCallSignalListener = useCallback((listener: () => void) => {
+    callSignalListenersRef.current.add(listener);
+    return () => {
+      callSignalListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const registerListenSyncListener = useCallback(
+    (listener: (payload: LiveListenSyncPayload) => void) => {
+      listenSyncListenersRef.current.add(listener);
+      return () => {
+        listenSyncListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  const broadcastListenSync = useCallback(
+    async (payload: LiveListenSyncPayload, persist = true) => {
+      const devId = identityRef.current;
+      if (!devId || !isVaultSyncConfigured() || !unlocked) return;
+      const broadcastAad = `arya-listen-sync:${devId.vaultId.toLowerCase()}`;
+      const dek = await PrivateVault.generateRandomKeyBase64();
+      const jsonStr = JSON.stringify(payload);
+      const ctBroadcast = await PrivateVault.encryptTextWithKey(jsonStr, dek, broadcastAad);
+      const envBroadcast = await buildSignalEnvelopes(devId.vaultId, devId.deviceId, dek, broadcastAad);
+      const encodedBroadcast = utf8ToBase64(
+        JSON.stringify({
+          v: 2,
+          senderDeviceId: devId.deviceId,
+          ct: ctBroadcast,
+          envelopes: envBroadcast,
+        }),
+      );
+      channelRef.current?.sendListenSync(encodedBroadcast);
+
+      if (persist) {
+        if (!payload.active) {
+          await deleteSharedRecord(devId.vaultId, devId.deviceId, 'listening_state', 'shared-session').catch(() => undefined);
+          await deleteSharedRecord(devId.vaultId, devId.deviceId, 'listening_state', `listen-${payload.senderRole}`).catch(() => undefined);
+        } else {
+          const recId = 'shared-session';
+          const recAad = `arya-shared-rec:${devId.vaultId.toLowerCase()}:listening_state:${recId}`;
+          const ctRec = await PrivateVault.encryptTextWithKey(jsonStr, dek, recAad);
+          const envRec = await buildSignalEnvelopes(devId.vaultId, devId.deviceId, dek, recAad);
+          const encodedRec = utf8ToBase64(
+            JSON.stringify({
+              v: 2,
+              senderDeviceId: devId.deviceId,
+              ct: ctRec,
+              envelopes: envRec,
+            }),
+          );
+          await upsertSharedRecord(devId.vaultId, devId.deviceId, {
+            recordType: 'listening_state',
+            id: recId,
+            ciphertext: encodedRec,
+            unlockAt: null,
+          });
+        }
+      }
+    },
+    [buildSignalEnvelopes, unlocked],
   );
 
   const deleteSharedFeature = useCallback(
@@ -2789,6 +3089,9 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     if (!id) return;
     await clearPrivateSpaceSnapshot(id.vaultId);
     await PrivateVault.wipePrivateMessengerMedia().catch(() => undefined);
+    if (FileSystem.documentDirectory) {
+      await FileSystem.deleteAsync(getPendingAttachmentDir(), { idempotent: true }).catch(() => undefined);
+    }
     const fresh: PrivateSpaceLocalSnapshot = {
       ...createEmptyPrivateSpaceSnapshot(),
       hideHomePreview: snapshotRef.current.hideHomePreview,
@@ -2800,10 +3103,38 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     void syncNow({ silent: true });
   }, [syncNow]);
 
+  const effectiveAuthorsByDeviceId = useMemo(() => {
+    const now = Date.now();
+    const merged: Record<string, PairAuthorInfo> = {};
+    for (const [idKey, author] of Object.entries(authorsByDeviceId)) {
+      const live =
+        livePresenceByDeviceId[idKey.toLowerCase()] ?? livePresenceByDeviceId[idKey];
+      const dbMs = author.signalLastSeenAt ? Date.parse(author.signalLastSeenAt) : NaN;
+      const liveMs = live ? Date.parse(live.iso) : NaN;
+      const newestIso =
+        live && Number.isFinite(liveMs) && (!Number.isFinite(dbMs) || liveMs >= dbMs)
+          ? live.iso
+          : author.signalLastSeenAt ?? live?.iso ?? null;
+      const isLiveOnline = Boolean(live && live.online && now - live.atMs <= 75_000);
+      const isDbFresh = Boolean(Number.isFinite(dbMs) && now - dbMs <= 75_000);
+      const explicitlyOffline = Boolean(
+        live && !live.online && (!Number.isFinite(dbMs) || liveMs >= dbMs),
+      );
+      merged[idKey] = {
+        ...author,
+        signalLastSeenAt: newestIso,
+        liveLastSeenAt: live?.iso ?? null,
+        isOnline: explicitlyOffline ? false : isLiveOnline || isDbFresh,
+      };
+    }
+    authorsRef.current = merged;
+    return merged;
+  }, [authorsByDeviceId, livePresenceByDeviceId]);
+
   const getAuthorInfo = useCallback(
     (deviceId: string, role: PairRole) =>
-      resolveAuthorAttribution(deviceId, role, authorsByDeviceId, identity?.deviceId ?? null),
-    [authorsByDeviceId, identity?.deviceId],
+      resolveAuthorAttribution(deviceId, role, effectiveAuthorsByDeviceId, identity?.deviceId ?? null),
+    [effectiveAuthorsByDeviceId, identity?.deviceId],
   );
 
   const visibleDiaryEntries = useMemo(
@@ -2812,8 +3143,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   );
 
   const changedIdentityDevices = useMemo(
-    () => Object.values(authorsByDeviceId).filter((a) => Boolean(a.identityChanged)),
-    [authorsByDeviceId],
+    () => Object.values(effectiveAuthorsByDeviceId).filter((a) => Boolean(a.identityChanged)),
+    [effectiveAuthorsByDeviceId],
   );
 
   const unreadChatCount = useMemo(
@@ -2825,14 +3156,14 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     if (connectionState === 'revoked') return 'Access revoked';
     if (connectionState === 'syncing') return 'Syncing Signal E2EE…';
     if (connectionState === 'synced') {
-      const hasPartnerSignal = Object.values(authorsByDeviceId).some(
+      const hasPartnerSignal = Object.values(effectiveAuthorsByDeviceId).some(
         (a) => a.deviceId !== identity?.deviceId && Boolean(a.signalIdentityKey),
       );
       return hasPartnerSignal ? 'Signal PQXDH E2EE Active' : 'Signal E2EE · Ready to Pair';
     }
     if (connectionState === 'offline') return 'Offline · Queued Safely';
     return 'Local E2EE Vault';
-  }, [authorsByDeviceId, connectionState, identity?.deviceId]);
+  }, [connectionState, effectiveAuthorsByDeviceId, identity?.deviceId]);
 
   const value = useMemo<PrivateSpaceContextValue>(
     () => ({
@@ -2854,7 +3185,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       conversationPinned: snapshot.conversationPinned,
       conversationArchived: snapshot.conversationArchived,
       notificationPrivacyMode: snapshot.notificationPrivacyMode,
-      authorsByDeviceId,
+      authorsByDeviceId: effectiveAuthorsByDeviceId,
       myDisplayName: snapshot.myDisplayName,
       myPermanentNameLocked: Boolean(snapshot.myPermanentNameLocked),
       pairIdentity,
@@ -2925,12 +3256,14 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       trustChangedDeviceIdentity,
       rotateSignalPreKeys,
       wrapSignalPayloadForDevices,
+      registerCallSignalListener,
+      registerListenSyncListener,
+      broadcastListenSync,
     }),
     [
       addDiaryComment,
       addDiaryPartnerAddition,
-      authorsByDeviceId,
-      buildSignalEnvelopes,
+      broadcastListenSync,
       callHistory,
       callStats,
       changedIdentityDevices,
@@ -2945,6 +3278,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       downloadAttachmentMedia,
       downloadDiaryMediaAttachment,
       editChatMessage,
+      effectiveAuthorsByDeviceId,
       getAuthorInfo,
       getSafetyNumberForDevice,
       hasMoreOlderChat,
@@ -2960,6 +3294,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       partnerTyping,
       pinChatMessage,
       refreshCallHistory,
+      registerCallSignalListener,
+      registerListenSyncListener,
       resolveDiaryConflictKeepBoth,
       restoreDiaryVersion,
       retryChatMessage,

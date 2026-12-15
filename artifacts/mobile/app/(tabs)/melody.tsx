@@ -431,6 +431,10 @@ export default function AarusMelodyScreen() {
     toggleShuffle,
     setBackgroundPlaybackEnabled,
     openFullPlayer,
+    listeningTogetherOn,
+    syncingTogether,
+    listenTogetherPartner,
+    toggleListeningTogether,
   } = useMusicPlayer();
 
   const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>('all');
@@ -438,14 +442,25 @@ export default function AarusMelodyScreen() {
   const [showAudioSettingsDrawer, setShowAudioSettingsDrawer] = useState(false);
   const [showDockedPlayer, setShowDockedPlayer] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState('');
-  const [listeningTogetherOn, setListeningTogetherOn] = useState(false);
-  const [syncingTogether, setSyncingTogether] = useState(false);
   const [bgFeedbackHighlighted, setBgFeedbackHighlighted] = useState(false);
   const bgFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isCurrentFavorite = isFavoriteTrack(currentTrackId);
   const privateSpace = useOptionalPrivateSpace();
 
   const partnerListening = useMemo(() => {
+    if (listenTogetherPartner) {
+      const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === listenTogetherPartner.trackId);
+      if (track) {
+        const ageSec = Math.max(0, (Date.now() - listenTogetherPartner.sentAtMs) / 1000);
+        return {
+          track,
+          playing: listenTogetherPartner.isPlaying,
+          estimatedPos: listenTogetherPartner.estimatedPos,
+          senderName: listenTogetherPartner.senderName,
+          stale: ageSec > 1800,
+        };
+      }
+    }
     if (!privateSpace?.identity || !privateSpace.sharedRecords?.length) return null;
     const myRole = privateSpace.identity.role;
     const match = privateSpace.sharedRecords
@@ -456,7 +471,7 @@ export default function AarusMelodyScreen() {
           rec.ownerRole !== myRole,
       )
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
-    if (!match || !match.data) return null;
+    if (!match || !match.data || match.data.active === false) return null;
     const rawTrackId = typeof match.data.trackId === 'string' ? match.data.trackId : '';
     const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === rawTrackId);
     if (!track) return null;
@@ -485,7 +500,7 @@ export default function AarusMelodyScreen() {
       senderName,
       stale,
     };
-  }, [privateSpace?.identity, privateSpace?.pairIdentity?.pairedPermanentName, privateSpace?.sharedRecords]);
+  }, [listenTogetherPartner, privateSpace?.identity, privateSpace?.pairIdentity?.pairedPermanentName, privateSpace?.sharedRecords]);
 
   const partnerTrackMemory = useMemo(() => {
     if (!privateSpace?.sharedRecords?.length) return null;
@@ -501,58 +516,9 @@ export default function AarusMelodyScreen() {
     return { note, author };
   }, [currentTrackId, privateSpace?.sharedRecords]);
 
-  useEffect(() => {
-    if (!listeningTogetherOn || !privateSpace?.identity) return;
-    const myRole = privateSpace.identity.role;
-    const senderName =
-      myRole === 'primary'
-        ? 'Anup'
-        : privateSpace.myDisplayName?.trim() || 'Arya';
-    const snap = PlaybackProgressStore.getSnapshot();
-    void privateSpace.upsertSharedFeature('listening_state', `listen-${myRole}`, {
-      trackId: currentTrackId,
-      trackTitle: currentTrack.title,
-      isPlaying,
-      positionSec: snap.currentTime,
-      senderName,
-      updatedAtIso: new Date().toISOString(),
-    });
-  }, [
-    currentTrack.title,
-    currentTrackId,
-    isPlaying,
-    listeningTogetherOn,
-    privateSpace?.identity,
-    privateSpace?.myDisplayName,
-    privateSpace?.upsertSharedFeature,
-  ]);
-
   const handleToggleListeningTogether = useCallback(async () => {
-    if (!privateSpace?.identity) return;
-    const myRole = privateSpace.identity.role;
-    const nextOn = !listeningTogetherOn;
-    setListeningTogetherOn(nextOn);
-    setSyncingTogether(true);
-    try {
-      if (!nextOn) {
-        await privateSpace.deleteSharedFeature('listening_state', `listen-${myRole}`);
-      } else {
-        const snap = PlaybackProgressStore.getSnapshot();
-        await privateSpace.upsertSharedFeature('listening_state', `listen-${myRole}`, {
-          trackId: currentTrackId,
-          trackTitle: currentTrack.title,
-          isPlaying,
-          positionSec: snap.currentTime,
-          senderName:
-            myRole === 'primary' ? 'Anup' : privateSpace.myDisplayName?.trim() || 'Arya',
-          updatedAtIso: new Date().toISOString(),
-        });
-        await privateSpace.syncNow({ silent: true });
-      }
-    } finally {
-      setSyncingTogether(false);
-    }
-  }, [currentTrack.title, currentTrackId, isPlaying, listeningTogetherOn, privateSpace]);
+    await toggleListeningTogether();
+  }, [toggleListeningTogether]);
 
   const handleJoinPartnerTrack = useCallback(async () => {
     if (!partnerListening) return;
@@ -1489,8 +1455,10 @@ export default function AarusMelodyScreen() {
                   <Text style={styles.memoryLabel}>Listen Together (Pair Sync)</Text>
                   <Text style={{ color: '#C99EC0', fontSize: 11.5 }}>
                     {privateSpace?.identity
-                      ? 'Syncs your bundled track ID and position over E2EE without copying audio files.'
-                      : 'Pair both devices in Messenger/Diary to share what track you are playing.'}
+                      ? listeningTogetherOn
+                        ? 'Synced live on both paired phones. Pausing, seeking, or skipping updates both devices automatically.'
+                        : 'Plays and syncs your song, position, and play/pause automatically on both linked phones.'
+                      : 'Pair both devices in Messenger/Diary to play music together on both phones.'}
                   </Text>
                 </View>
                 {privateSpace?.identity ? (

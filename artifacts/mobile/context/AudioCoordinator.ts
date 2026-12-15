@@ -6,6 +6,7 @@ type BackgroundMusicControls = {
 
 let backgroundControls: BackgroundMusicControls | null = null;
 let foregroundStopper: (() => void) | null = null;
+let activeForegroundPause: (() => void) | null = null;
 let resumeBackgroundAfterForegroundAudio = false;
 const activeForegroundTokens = new Set<symbol>();
 
@@ -26,7 +27,28 @@ export function registerForegroundAudioStopper(stop: () => void): () => void {
 export function stopForegroundAudio(): void {
   resumeBackgroundAfterForegroundAudio = false;
   activeForegroundTokens.clear();
+  try {
+    activeForegroundPause?.();
+  } catch {
+    // Ignore pause cleanup errors
+  }
+  activeForegroundPause = null;
   foregroundStopper?.();
+}
+
+/**
+ * Pauses any active foreground voice/video player and background music before
+ * capturing voice audio or switching exclusive playback surfaces.
+ */
+export function pauseActiveForegroundAudio(): void {
+  if (backgroundControls?.isPlaying()) {
+    try {
+      backgroundControls.pause();
+    } catch {
+      // Ignore background pause errors
+    }
+  }
+  stopForegroundAudio();
 }
 
 /**
@@ -48,10 +70,35 @@ export function clearPendingBackgroundResume(): void {
 }
 
 /**
- * Pauses active background music while a short celebration cue plays and returns
- * a cleanup callback that resumes background playback if appropriate.
+ * Pauses active background music while a short celebration cue or foreground media plays.
+ * Optionally accepts an `onPause` handler so subsequent foreground audio/recording cues
+ * can yield playback cleanly.
  */
-export function beginForegroundAudio(): () => void {
+export function beginForegroundAudio(onPause?: () => void): () => void {
+  if (onPause) {
+    if (activeForegroundPause && activeForegroundPause !== onPause) {
+      try {
+        activeForegroundPause();
+      } catch {
+        // Ignore prior foreground pause errors
+      }
+    }
+    activeForegroundPause = onPause;
+    if (backgroundControls?.isPlaying()) {
+      resumeBackgroundAfterForegroundAudio = false;
+      try {
+        backgroundControls.pause();
+      } catch {
+        // Ignore background pause errors
+      }
+    }
+    return () => {
+      if (activeForegroundPause === onPause) {
+        activeForegroundPause = null;
+      }
+    };
+  }
+
   const token = Symbol('foreground-audio');
   activeForegroundTokens.add(token);
 

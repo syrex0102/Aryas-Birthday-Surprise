@@ -912,13 +912,14 @@ class PrivateVaultModule : Module() {
     AsyncFunction("encryptSignalPayloadForDevices") {
         plaintextBase64: String,
         associatedData: String,
-        recipients: List<Map<String, Any?>>,
+        recipientsJson: String,
       ->
       val context = appContext.reactContext
         ?: throw IllegalStateException("Application storage is unavailable.")
+      val recipients = SignalVaultManager.parseRecipientTargetsJson(recipientsJson)
       val secrets = requireSignalSession()
       try {
-        SignalVaultManager.encryptForDevices(
+        val envelopes = SignalVaultManager.encryptForDevices(
           context = context,
           vaultId = secrets.vaultId,
           selfDeviceId = secrets.deviceId,
@@ -928,6 +929,7 @@ class PrivateVaultModule : Module() {
           associatedData = associatedData,
           recipients = recipients,
         )
+        SignalVaultManager.encodeEnvelopesJson(envelopes)
       } finally {
         Arrays.fill(secrets.storeKey, 0)
       }

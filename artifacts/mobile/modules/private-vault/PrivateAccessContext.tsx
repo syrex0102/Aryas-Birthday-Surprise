@@ -1621,7 +1621,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
             setupSaved={setupSaved}
             statusMessage={statusMessage}
             statusTone={statusTone}
-            onRequestPermission={() => void requestCameraPermission()}
+            onRequestPermission={() => void runWithExternalActivity('permission', () => requestCameraPermission())}
             onCameraReady={() => setCameraReady(true)}
             onExternalPickerChange={(active) => setExternalActivity(active ? 'picker' : null)}
             onCode={handleProvisioningCode}

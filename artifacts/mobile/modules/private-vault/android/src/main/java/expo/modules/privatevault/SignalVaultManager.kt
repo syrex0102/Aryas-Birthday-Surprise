@@ -552,6 +552,58 @@ internal object SignalVaultManager {
     return@synchronized true
   }
 
+  fun parseRecipientTargetsJson(recipientsJson: String): List<Map<String, Any?>> {
+    val arr = JSONArray(recipientsJson)
+    val result = ArrayList<Map<String, Any?>>(arr.length())
+    for (i in 0 until arr.length()) {
+      val item = arr.getJSONObject(i)
+      val deviceId = item.optString("deviceId", "")
+      val bundleObj = item.optJSONObject("bundle")
+      val bundleMap: Map<String, Any?>? = if (bundleObj != null) {
+        val m = HashMap<String, Any?>()
+        m["deviceId"] = bundleObj.optString("deviceId", deviceId)
+        m["registrationId"] = bundleObj.optInt("registrationId", 0)
+        m["identityKey"] = bundleObj.optString("identityKey", "")
+        m["identityFingerprint"] = bundleObj.optString("identityFingerprint", "")
+        m["signedPreKeyId"] = bundleObj.optInt("signedPreKeyId", 0)
+        m["signedPreKeyPublic"] = bundleObj.optString("signedPreKeyPublic", "")
+        m["signedPreKeySignature"] = bundleObj.optString("signedPreKeySignature", "")
+        m["kyberPreKeyId"] = bundleObj.optInt("kyberPreKeyId", 0)
+        m["kyberPreKeyPublic"] = bundleObj.optString("kyberPreKeyPublic", "")
+        m["kyberPreKeySignature"] = bundleObj.optString("kyberPreKeySignature", "")
+        if (!bundleObj.isNull("preKeyId")) {
+          m["preKeyId"] = bundleObj.optInt("preKeyId")
+        }
+        if (!bundleObj.isNull("preKeyPublic")) {
+          val pub = bundleObj.optString("preKeyPublic", "")
+          if (pub.isNotBlank()) m["preKeyPublic"] = pub
+        }
+        m
+      } else {
+        null
+      }
+      result.add(
+        mapOf(
+          "deviceId" to deviceId,
+          "bundle" to bundleMap,
+        ),
+      )
+    }
+    return result
+  }
+
+  fun encodeEnvelopesJson(envelopes: List<Map<String, Any>>): String {
+    val arr = JSONArray()
+    for (env in envelopes) {
+      val obj = JSONObject()
+      obj.put("recipientDeviceId", env["recipientDeviceId"]?.toString() ?: "")
+      obj.put("ciphertextType", (env["ciphertextType"] as? Number)?.toInt() ?: 0)
+      obj.put("ciphertext", env["ciphertext"]?.toString() ?: "")
+      arr.put(obj)
+    }
+    return arr.toString()
+  }
+
   fun encryptForDevices(
     context: Context,
     vaultId: String,

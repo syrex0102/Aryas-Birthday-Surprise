@@ -41,6 +41,9 @@ interface MessengerSecurityModalProps {
   conversationPinned: boolean;
   conversationArchived: boolean;
   notificationPrivacyMode: NotificationPrivacyMode;
+  sendConfirmationEnabled?: boolean;
+  presenceVisible?: boolean;
+  readReceiptsEnabled?: boolean;
   signalReady: boolean;
   onSaveDisplayName: (name: string) => Promise<{ ok: boolean; error?: string }>;
   onGetSafetyNumber: (remoteDeviceId: string) => Promise<SignalSafetyNumber | null>;
@@ -54,6 +57,9 @@ interface MessengerSecurityModalProps {
     archived?: boolean;
   }) => void;
   onUpdateNotificationMode: (mode: NotificationPrivacyMode) => void;
+  onToggleSendConfirmation?: (enabled: boolean) => void;
+  onTogglePresenceVisible?: (visible: boolean) => void;
+  onToggleReadReceipts?: (enabled: boolean) => void;
   onOpenDeviceManagement: () => Promise<void>;
   onClearLocalCache: () => Promise<void>;
   onRotateSignalKeys?: () => Promise<boolean>;
@@ -72,6 +78,9 @@ export function MessengerSecurityModal({
   conversationPinned,
   conversationArchived,
   notificationPrivacyMode,
+  sendConfirmationEnabled = false,
+  presenceVisible = true,
+  readReceiptsEnabled = true,
   signalReady,
   onSaveDisplayName,
   onGetSafetyNumber,
@@ -81,6 +90,9 @@ export function MessengerSecurityModal({
   onToggleHomePreview,
   onUpdateConversationPrefs,
   onUpdateNotificationMode,
+  onToggleSendConfirmation,
+  onTogglePresenceVisible,
+  onToggleReadReceipts,
   onOpenDeviceManagement,
   onClearLocalCache,
   onRotateSignalKeys,
@@ -228,11 +240,11 @@ export function MessengerSecurityModal({
             <View style={styles.headerTitleWrap}>
               <Ionicons name="shield-checkmark" size={20} color="#5EEAD4" />
               <View>
-                <Text style={styles.title}>Security & Safety Info</Text>
+                <Text style={styles.title}>Chat Settings &amp; Security</Text>
                 <Text style={styles.subtitle}>
                   {signalReady
-                    ? 'Signal PQXDH + Kyber-1024 · Double Ratchet Active'
-                    : 'Preparing Signal device identity…'}
+                    ? 'Private End-to-End Encrypted · Only your linked phones can read'
+                    : 'Setting up private encryption keys…'}
                 </Text>
               </View>
             </View>
@@ -448,9 +460,9 @@ export function MessengerSecurityModal({
 
             {/* Linked Devices & Revocation */}
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>Linked Devices (5-Device Maximum)</Text>
+              <Text style={styles.cardTitle}>Linked Phones ({allDevices.length || 1} of 5 Max)</Text>
               <Text style={styles.cardDesc}>
-                Revoking a device invalidates its server authorization and deletes its Signal prekeys and pending envelopes immediately. Revocation cannot erase plaintext already read before revocation.
+                Add a new phone or remove lost/test phones anytime. Removing a phone immediately blocks it from receiving any new messages, calls, or diary updates.
               </Text>
               <TouchableOpacity
                 onPress={() => {
@@ -460,7 +472,7 @@ export function MessengerSecurityModal({
                 style={styles.manageDevicesBtn}
               >
                 <Ionicons name="phone-portrait-outline" size={17} color="#FF9CD0" />
-                <Text style={styles.manageDevicesText}>Open Linked Devices &amp; Pairing</Text>
+                <Text style={styles.manageDevicesText}>Add or Remove Phones ({allDevices.length || 1}/5)</Text>
                 <Ionicons name="chevron-forward" size={17} color="#FF9CD0" />
               </TouchableOpacity>
               {onRotateSignalKeys ? (
@@ -468,17 +480,17 @@ export function MessengerSecurityModal({
                   onPress={() => {
                     void onRotateSignalKeys().then((ok) => {
                       Alert.alert(
-                        ok ? 'Prekeys Rotated' : 'Rotation Skipped',
+                        ok ? 'Encryption Keys Refreshed' : 'Connect Online First',
                         ok
-                          ? 'Generated fresh Signal SignedPreKey, Kyber1024 post-quantum prekey, and one-time prekeys.'
-                          : 'Unlock vault online to publish rotated Signal prekeys.',
+                          ? 'Fresh Signal & post-quantum encryption keys were created and uploaded.'
+                          : 'Unlock while connected to internet to refresh encryption keys.',
                       );
                     });
                   }}
                   style={[styles.manageDevicesBtn, { marginTop: 8 }]}
                 >
                   <Ionicons name="refresh-outline" size={17} color="#5EEAD4" />
-                  <Text style={[styles.manageDevicesText, { color: '#5EEAD4' }]}>Rotate Signal Prekeys Now</Text>
+                  <Text style={[styles.manageDevicesText, { color: '#5EEAD4' }]}>Refresh Security Keys</Text>
                   <Ionicons name="chevron-forward" size={17} color="#5EEAD4" />
                 </TouchableOpacity>
               ) : null}
@@ -486,12 +498,12 @@ export function MessengerSecurityModal({
 
             {/* Privacy & Conversation Controls */}
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>Conversation & Privacy</Text>
+              <Text style={styles.cardTitle}>Chat Preferences</Text>
 
               <View style={styles.toggleRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.toggleLabel}>Hide Preview on Home</Text>
-                  <Text style={styles.toggleSub}>Show generic indicator instead of last message on Home tab</Text>
+                  <Text style={styles.toggleLabel}>Hide Message Preview on Home</Text>
+                  <Text style={styles.toggleSub}>Show “Encrypted message” instead of real text on the Home tab</Text>
                 </View>
                 <Switch
                   value={privacyHideHomePreview}
@@ -501,10 +513,55 @@ export function MessengerSecurityModal({
                 />
               </View>
 
+              {onTogglePresenceVisible ? (
+                <View style={styles.toggleRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.toggleLabel}>Show Online / Active Status</Text>
+                    <Text style={styles.toggleSub}>Let your partner see “Active now” when you are inside the app</Text>
+                  </View>
+                  <Switch
+                    value={presenceVisible}
+                    onValueChange={onTogglePresenceVisible}
+                    thumbColor="#FF72B6"
+                    trackColor={{ false: '#3A1D52', true: '#7A1F5C' }}
+                  />
+                </View>
+              ) : null}
+
+              {onToggleReadReceipts ? (
+                <View style={styles.toggleRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.toggleLabel}>Send Read Receipts (Seen)</Text>
+                    <Text style={styles.toggleSub}>Show “Seen” when you read your partner’s messages</Text>
+                  </View>
+                  <Switch
+                    value={readReceiptsEnabled}
+                    onValueChange={onToggleReadReceipts}
+                    thumbColor="#FF72B6"
+                    trackColor={{ false: '#3A1D52', true: '#7A1F5C' }}
+                  />
+                </View>
+              ) : null}
+
+              {onToggleSendConfirmation ? (
+                <View style={styles.toggleRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.toggleLabel}>Confirm Before Sending</Text>
+                    <Text style={styles.toggleSub}>Ask once before sending a message so nothing goes out by mistake</Text>
+                  </View>
+                  <Switch
+                    value={sendConfirmationEnabled}
+                    onValueChange={onToggleSendConfirmation}
+                    thumbColor="#FF72B6"
+                    trackColor={{ false: '#3A1D52', true: '#7A1F5C' }}
+                  />
+                </View>
+              ) : null}
+
               <View style={styles.toggleRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.toggleLabel}>Pin Sanctuary Chat</Text>
-                  <Text style={styles.toggleSub}>Keep conversation pinned at top of Inbox</Text>
+                  <Text style={styles.toggleLabel}>Pin Chat to Top</Text>
+                  <Text style={styles.toggleSub}>Always keep this conversation pinned at the top of Inbox</Text>
                 </View>
                 <Switch
                   value={conversationPinned}
@@ -516,8 +573,8 @@ export function MessengerSecurityModal({
 
               <View style={styles.toggleRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.toggleLabel}>Mute Alerts</Text>
-                  <Text style={styles.toggleSub}>Silence chime and visual badge emphasis</Text>
+                  <Text style={styles.toggleLabel}>Mute Message Sounds</Text>
+                  <Text style={styles.toggleSub}>Silence notification chimes and unread highlights for this chat</Text>
                 </View>
                 <Switch
                   value={conversationMuted}
@@ -529,8 +586,8 @@ export function MessengerSecurityModal({
 
               <View style={styles.toggleRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.toggleLabel}>Archive Conversation</Text>
-                  <Text style={styles.toggleSub}>Move chat to Archived section in Inbox</Text>
+                  <Text style={styles.toggleLabel}>Hide Chat in Archived</Text>
+                  <Text style={styles.toggleSub}>Move this chat out of the main list (stays encrypted &amp; synced)</Text>
                 </View>
                 <Switch
                   value={conversationArchived}
@@ -541,17 +598,17 @@ export function MessengerSecurityModal({
               </View>
 
               <Text style={[styles.cardTitle, { marginTop: 10, fontSize: 13.5 }]}>
-                Lock-Screen Notification Privacy
+                Notification Privacy on Phone
               </Text>
               <Text style={styles.cardDesc}>
-                Default stays generic ("New message"). Remote push delivery is disabled in this build, so message bodies never transit third-party push servers.
+                Choose what appears in alerts on your lock screen. Alerts stay purely on your phone and never pass through external push servers.
               </Text>
               <View style={styles.modeColumn}>
                 {(
                   [
-                    { id: 'generic', label: 'Generic ("New message") · Recommended' },
-                    { id: 'sender_only', label: 'Sender name only' },
-                    { id: 'preview', label: 'Show on-device decrypted preview' },
+                    { id: 'generic', label: 'Private (“New message”) · Recommended' },
+                    { id: 'sender_only', label: 'Show sender name only' },
+                    { id: 'preview', label: 'Show full message preview' },
                   ] as const
                 ).map((opt) => {
                   const selected = notificationPrivacyMode === opt.id;
@@ -579,7 +636,7 @@ export function MessengerSecurityModal({
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Ionicons name="folder-open-outline" size={18} color="#5EEAD4" />
-                <Text style={styles.modeText}>Trust, Locker, Storage & Migration Center</Text>
+                <Text style={styles.modeText}>Photo Locker, Storage &amp; Encrypted Backups</Text>
               </View>
               <Ionicons name="chevron-forward" size={16} color="#9F789B" />
             </TouchableOpacity>
@@ -587,12 +644,12 @@ export function MessengerSecurityModal({
             <TouchableOpacity
               onPress={() =>
                 Alert.alert(
-                  'Clear Local Encrypted Cache?',
-                  'Clears locally cached chat/diary snapshots and re-syncs available encrypted envelopes from server. Messages sent purely forward-secret on other devices cannot be recovered once wiped locally.',
+                  'Refresh Local Cache?',
+                  'Clears cached offline copies on this phone and re-downloads your encrypted messages & diary from the vault.',
                   [
                     { text: 'Cancel', style: 'cancel' },
                     {
-                      text: 'Clear Local Cache',
+                      text: 'Refresh Cache',
                       style: 'destructive',
                       onPress: () => {
                         void onClearLocalCache();
@@ -605,7 +662,7 @@ export function MessengerSecurityModal({
               style={styles.clearBtn}
             >
               <Ionicons name="trash-outline" size={16} color="#FCA5A5" />
-              <Text style={styles.clearBtnText}>Clear Local Decrypted Cache</Text>
+              <Text style={styles.clearBtnText}>Clear Offline Cache &amp; Re-Sync</Text>
             </TouchableOpacity>
           </ScrollView>
         </View>

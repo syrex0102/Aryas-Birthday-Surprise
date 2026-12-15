@@ -39,6 +39,8 @@ export default React.memo(function PersistentMiniPlayer({
     togglePlayPause,
     next,
     openFullPlayer,
+    listeningTogetherOn,
+    toggleListeningTogether,
   } = useMusicPlayer();
 
   const handleExpand = useCallback(() => {
@@ -116,11 +118,19 @@ export default React.memo(function PersistentMiniPlayer({
                 <Text numberOfLines={1} style={styles.title}>
                   {currentTrack.title}
                 </Text>
-                {isAakhriSaans && (
+                {listeningTogetherOn ? (
+                  <TouchableOpacity
+                    onPress={() => void toggleListeningTogether()}
+                    style={[styles.specialChip, { backgroundColor: 'rgba(94, 234, 212, 0.2)', borderColor: '#5EEAD4', borderWidth: 1 }]}
+                    accessibilityLabel="Synced music active, tap to stop sharing"
+                  >
+                    <Text style={[styles.specialChipText, { color: '#5EEAD4' }]}>2 PHONES</Text>
+                  </TouchableOpacity>
+                ) : isAakhriSaans ? (
                   <View style={styles.specialChip}>
                     <Text style={styles.specialChipText}>SPECIAL</Text>
                   </View>
-                )}
+                ) : null}
               </View>
               <Text numberOfLines={1} style={styles.subtitle}>
                 {isUnavailable

@@ -23,6 +23,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
+import { pauseActiveForegroundAudio } from '@/context/AudioCoordinator';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { formatAudioTime } from '@/services/audio/soundtrackCatalog';
 import type {
@@ -96,7 +97,17 @@ export function MessengerComposerExtrasModal({
   useEffect(() => {
     if (!visible) {
       if (recState.isRecording) {
-        void recorder.stop().catch(() => undefined);
+        void recorder
+          .stop()
+          .catch(() => undefined)
+          .finally(() => {
+            void setAudioModeAsync({
+              allowsRecording: false,
+              playsInSilentMode: true,
+              shouldPlayInBackground: true,
+              interruptionMode: 'doNotMix',
+            }).catch(() => undefined);
+          });
       }
       setView('menu');
     }
@@ -188,6 +199,7 @@ export function MessengerComposerExtrasModal({
       Alert.alert('Microphone Permission Needed', 'Allow microphone permission to record voice notes.');
       return;
     }
+    pauseActiveForegroundAudio();
     await setAudioModeAsync({
       allowsRecording: true,
       playsInSilentMode: true,

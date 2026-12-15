@@ -63,7 +63,18 @@ async function openCallSignalEnvelope<T>(
   myDeviceId: string,
   aad: string,
 ): Promise<T> {
-  const parsedWrap = JSON.parse(rawCiphertext) as {
+  let jsonStr = rawCiphertext.trim();
+  if (!jsonStr.startsWith('{')) {
+    try {
+      const decoded = base64ToUtf8(jsonStr);
+      if (decoded.trim().startsWith('{')) {
+        jsonStr = decoded.trim();
+      }
+    } catch {
+      // Let JSON.parse throw descriptive error below
+    }
+  }
+  const parsedWrap = JSON.parse(jsonStr) as {
     v?: number;
     senderDeviceId?: string;
     envelopes?: Array<{ recipientDeviceId: string; ciphertextType: number; ciphertext: string }>;
@@ -210,6 +221,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     notificationPrivacyMode,
     refreshCallHistory,
     wrapSignalPayloadForDevices,
+    registerCallSignalListener,
   } = usePrivateSpace();
   const { pause: pauseBackgroundMusic } = useMusicPlayer();
 
@@ -223,6 +235,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   const localStreamRef = useRef<InstanceType<WebRtcRuntime['MediaStream']> | null>(null);
   const remoteStreamRef = useRef<InstanceType<WebRtcRuntime['MediaStream']> | null>(null);
   const pendingIceRef = useRef<Array<Record<string, unknown>>>([]);
+  const remoteCallReadyRef = useRef(false);
+  const queuedLocalIceRef = useRef<Array<{ callId: string; payloadCiphertext: string }>>([]);
   const handledSignalIdsRef = useRef(new Set<string>());
   const ignoredCallIdsRef = useRef(new Set<string>());
   const lastSignalCursorRef = useRef<string | null>(null);
@@ -300,6 +314,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       pcRef.current = null;
     }
     pendingIceRef.current = [];
+    remoteCallReadyRef.current = false;
+    queuedLocalIceRef.current = [];
     callKeyRef.current = null;
     turnConfiguredRef.current = false;
     turnExpiresAtRef.current = null;
@@ -467,8 +483,13 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           needed.push(PermissionsAndroid.PERMISSIONS.CAMERA);
         }
         const apiLevel = typeof Platform.Version === 'number' ? Platform.Version : Number(Platform.Version);
-        if (Number.isFinite(apiLevel) && apiLevel >= 31 && PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT) {
-          needed.push(PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT);
+        if (Number.isFinite(apiLevel) && apiLevel >= 31) {
+          if (PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT) {
+            needed.push(PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT);
+          }
+          if (PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN) {
+            needed.push(PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN);
+          }
         }
         const results = await PermissionsAndroid.requestMultiple(needed);
         if (results[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO] !== PermissionsAndroid.RESULTS.GRANTED) {
@@ -578,7 +599,9 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           await sendRemoteCallSignal(identity.vaultId, identity.deviceId, {
             callId,
             signalKind: 'renegotiate',
-            payloadCiphertext: JSON.stringify({ v: 2, senderDeviceId: identity.deviceId, envelopes }),
+            payloadCiphertext: utf8ToBase64(
+              JSON.stringify({ v: 2, senderDeviceId: identity.deviceId, envelopes }),
+            ),
           });
         }
       } catch {
@@ -659,13 +682,17 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           sdpMLineIndex: cand.sdpMLineIndex,
         });
         void PrivateVault.encryptTextWithKey(candJson, activeCallKey, buildCallSignalAad(identity.vaultId, callId, 'ice'))
-          .then((payloadCiphertext) =>
-            sendRemoteCallSignal(identity.vaultId, identity.deviceId, {
+          .then((payloadCiphertext) => {
+            if (!remoteCallReadyRef.current && directionRef.current === 'outgoing') {
+              queuedLocalIceRef.current.push({ callId, payloadCiphertext });
+              return null;
+            }
+            return sendRemoteCallSignal(identity.vaultId, identity.deviceId, {
               callId,
               signalKind: 'ice',
               payloadCiphertext,
-            }),
-          )
+            });
+          })
           .catch(() => undefined);
       };
 
@@ -909,17 +936,32 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           utf8ToBase64(JSON.stringify({ sdp: offer.sdp, type: offer.type, callKeyBase64 })),
           buildCallSignalAad(identity.vaultId, callId, 'offer'),
         );
-        const offerCiphertext = JSON.stringify({
-          v: 2,
-          senderDeviceId: identity.deviceId,
-          envelopes: offerEnvelopes,
-        });
+        const offerCiphertext = utf8ToBase64(
+          JSON.stringify({
+            v: 2,
+            senderDeviceId: identity.deviceId,
+            envelopes: offerEnvelopes,
+          }),
+        );
 
         await initiateRemoteCall(identity.vaultId, identity.deviceId, {
           callId,
           callType,
           offerCiphertext,
         });
+        remoteCallReadyRef.current = true;
+        if (queuedLocalIceRef.current.length > 0) {
+          const buffered = queuedLocalIceRef.current.splice(0, queuedLocalIceRef.current.length);
+          for (const item of buffered) {
+            if (item.callId === callId) {
+              void sendRemoteCallSignal(identity.vaultId, identity.deviceId, {
+                callId,
+                signalKind: 'ice',
+                payloadCiphertext: item.payloadCiphertext,
+              }).catch(() => undefined);
+            }
+          }
+        }
 
         setCallState((prev) => ({
           ...prev,
@@ -1048,6 +1090,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       localStreamRef.current = localStream;
       await AaruAudioSystem.setCallAudioRoute(initialRoute);
 
+      remoteCallReadyRef.current = true;
       const pc = setupPeerConnection(webrtc, iceConfig.iceServers, incomingRow.id, callType);
       for (const track of localStream.getTracks()) {
         pc.addTrack(track, localStream);
@@ -1077,11 +1120,13 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         utf8ToBase64(JSON.stringify({ sdp: answer.sdp, type: answer.type })),
         buildCallSignalAad(identity.vaultId, incomingRow.id, 'answer'),
       );
-      const answerCiphertext = JSON.stringify({
-        v: 2,
-        senderDeviceId: identity.deviceId,
-        envelopes: answerEnvelopes,
-      });
+      const answerCiphertext = utf8ToBase64(
+        JSON.stringify({
+          v: 2,
+          senderDeviceId: identity.deviceId,
+          envelopes: answerEnvelopes,
+        }),
+      );
 
       await answerRemoteCall(identity.vaultId, identity.deviceId, {
         callId: incomingRow.id,
@@ -1169,14 +1214,32 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     [finalizeCallUi, identity],
   );
 
-  // Unified incoming & active call signaling loop
+  // Unified incoming & active call signaling loop + immediate Realtime wakeups
   useEffect(() => {
     if (!unlocked || !identity || identity.role === 'pending') return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let inFlight = false;
+    let rerunQueued = false;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      if (timer) clearTimeout(timer);
+      const fast = phaseRef.current !== 'idle';
+      timer = setTimeout(() => void pollOnce(), fast ? 1100 : 3800);
+    };
 
     const pollOnce = async () => {
       if (cancelled) return;
+      if (inFlight) {
+        rerunQueued = true;
+        return;
+      }
+      inFlight = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       const activeCallId = callIdRef.current;
       const currentPhase = phaseRef.current;
       try {
@@ -1286,11 +1349,13 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
                   await sendRemoteCallSignal(identity.vaultId, identity.deviceId, {
                     callId: activeCallId,
                     signalKind: 'answer',
-                    payloadCiphertext: JSON.stringify({
-                      v: 2,
-                      senderDeviceId: identity.deviceId,
-                      envelopes: ansEnvelopes,
-                    }),
+                    payloadCiphertext: utf8ToBase64(
+                      JSON.stringify({
+                        v: 2,
+                        senderDeviceId: identity.deviceId,
+                        envelopes: ansEnvelopes,
+                      }),
+                    ),
                   });
                 } catch {
                   // Ignore invalid/colliding ICE restart offer
@@ -1382,16 +1447,25 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       } catch {
         // Silent retry next cycle
       } finally {
+        inFlight = false;
         if (!cancelled) {
-          const fast = phaseRef.current !== 'idle';
-          timer = setTimeout(() => void pollOnce(), fast ? 1100 : 3800);
+          if (rerunQueued) {
+            rerunQueued = false;
+            void pollOnce();
+          } else {
+            scheduleNext();
+          }
         }
       }
     };
 
+    const unsubSignal = registerCallSignalListener(() => {
+      void pollOnce();
+    });
     void pollOnce();
     return () => {
       cancelled = true;
+      unsubSignal();
       if (timer) clearTimeout(timer);
     };
   }, [
@@ -1401,6 +1475,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     identity,
     notificationPrivacyMode,
     pairIdentity,
+    registerCallSignalListener,
     unlocked,
     wrapSignalPayloadForDevices,
   ]);

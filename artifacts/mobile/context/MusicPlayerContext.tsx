@@ -113,6 +113,15 @@ function isPlayerReadyStatus(status: {
   return Boolean(status.isLoaded || status.playbackState === 'ready');
 }
 
+export interface ListenTogetherPartnerState {
+  senderName: string;
+  trackId: TrackId;
+  trackTitle: string;
+  isPlaying: boolean;
+  estimatedPos: number;
+  sentAtMs: number;
+}
+
 export interface MusicPlayerContextValue {
   tracks: readonly SoundtrackTrackMetadata[];
   currentTrack: SoundtrackTrackMetadata;
@@ -178,6 +187,15 @@ export interface MusicPlayerContextValue {
   fullPlayerShowQueue: boolean;
   openFullPlayer: (options?: { showQueue?: boolean }) => void;
   closeFullPlayer: () => void;
+  seekRevision: number;
+  listeningTogetherOn: boolean;
+  setListeningTogetherOn: (on: boolean) => void;
+  syncingTogether: boolean;
+  setSyncingTogether: (syncing: boolean) => void;
+  listenTogetherPartner: ListenTogetherPartnerState | null;
+  setListenTogetherPartner: (partner: ListenTogetherPartnerState | null) => void;
+  registerListenTogetherToggleHandler: (handler: (() => Promise<void>) | null) => void;
+  toggleListeningTogether: () => Promise<void>;
 }
 
 const MusicPlayerContext = createContext<MusicPlayerContextValue | undefined>(undefined);
@@ -229,6 +247,11 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const [waveformLoading, setWaveformLoading] = useState<boolean>(false);
   const [isFullPlayerOpen, setIsFullPlayerOpen] = useState<boolean>(false);
   const [fullPlayerShowQueue, setFullPlayerShowQueue] = useState<boolean>(false);
+  const [seekRevision, setSeekRevision] = useState<number>(0);
+  const [listeningTogetherOn, setListeningTogetherOn] = useState<boolean>(false);
+  const [syncingTogether, setSyncingTogether] = useState<boolean>(false);
+  const [listenTogetherPartner, setListenTogetherPartner] = useState<ListenTogetherPartnerState | null>(null);
+  const listenTogetherToggleHandlerRef = useRef<(() => Promise<void>) | null>(null);
 
   const activeSectionRef = useRef<SoundtrackSectionId>('home');
 
@@ -600,7 +623,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       if (!active) return;
       void AaruAudioSystem.setPlaybackWakeLock(false);
     };
-  }, [backgroundPlaybackEnabled, currentTrackId, playbackStatus, unlocked]);
+  }, [backgroundPlaybackEnabled, playbackStatus, unlocked]);
 
   // Configure Expo audio mode whenever background setting or lock changes
   useEffect(() => {
@@ -1677,6 +1700,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       } else {
         pendingSeekSecRef.current = clamped;
       }
+      setSeekRevision((prev) => prev + 1);
       persistCurrentState({ positionSec: clamped });
     },
     [persistCurrentState],
@@ -1998,7 +2022,9 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     }
     if (playerRef.current) {
       playerRef.current.muted = nextMuted;
-      playerRef.current.volume = nextMuted ? 0 : restoredVol;
+      if (!crossfadeIntervalRef.current) {
+        playerRef.current.volume = nextMuted ? 0 : restoredVol;
+      }
     }
     persistCurrentState({ muted: nextMuted, volume: restoredVol });
   }, [persistCurrentState]);
@@ -2093,6 +2119,19 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     setFullPlayerShowQueue(false);
   }, []);
 
+  const registerListenTogetherToggleHandler = useCallback(
+    (handler: (() => Promise<void>) | null) => {
+      listenTogetherToggleHandlerRef.current = handler;
+    },
+    [],
+  );
+
+  const toggleListeningTogether = useCallback(async () => {
+    if (listenTogetherToggleHandlerRef.current) {
+      await listenTogetherToggleHandlerRef.current();
+    }
+  }, []);
+
   const currentTrack = useMemo(() => getTrackById(currentTrackId), [currentTrackId]);
 
   const value = useMemo<MusicPlayerContextValue>(
@@ -2161,6 +2200,15 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       fullPlayerShowQueue,
       openFullPlayer,
       closeFullPlayer,
+      seekRevision,
+      listeningTogetherOn,
+      setListeningTogetherOn,
+      syncingTogether,
+      setSyncingTogether,
+      listenTogetherPartner,
+      setListenTogetherPartner,
+      registerListenTogetherToggleHandler,
+      toggleListeningTogether,
     }),
     [
       currentTrack,
@@ -2224,6 +2272,12 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       fullPlayerShowQueue,
       openFullPlayer,
       closeFullPlayer,
+      seekRevision,
+      listeningTogetherOn,
+      syncingTogether,
+      listenTogetherPartner,
+      registerListenTogetherToggleHandler,
+      toggleListeningTogether,
     ],
   );
 

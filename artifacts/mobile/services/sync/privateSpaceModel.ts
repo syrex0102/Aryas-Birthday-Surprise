@@ -220,7 +220,28 @@ export interface PairAuthorInfo {
   signalIdentityKey?: string | null;
   signalFingerprint?: string | null;
   signalLastSeenAt?: string | null;
+  liveLastSeenAt?: string | null;
+  isOnline?: boolean;
   identityChanged?: boolean;
+}
+
+export function isTransientSyncError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  if (!msg) return false;
+  return (
+    msg.includes('network request failed') ||
+    msg.includes('timed out') ||
+    msg.includes('timeout') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('offline') ||
+    msg.includes('network error') ||
+    msg.includes('econnreset') ||
+    msg.includes('enotfound') ||
+    msg.includes('service unavailable') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('504')
+  );
 }
 
 export type NotificationPrivacyMode = 'generic' | 'sender_only' | 'preview';

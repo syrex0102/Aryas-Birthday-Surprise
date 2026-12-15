@@ -891,14 +891,36 @@ export async function deleteEncryptedChatMessage(
   });
 }
 
+export async function pingPresence(vaultId: string, deviceId: string): Promise<void> {
+  try {
+    await invokeFunction<{ ok: boolean; serverTime?: string }>('presence-ping', {
+      vaultId,
+      deviceId,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (msg.includes('unknown private-vault action')) {
+      // Backward compatibility before Edge Function redeploy: lightweight profile poll updates last_seen_at
+      await fetchPairProfiles(vaultId, deviceId).catch(() => undefined);
+      return;
+    }
+    throw err;
+  }
+}
+
 export async function subscribePrivateSpaceChannel(
   vaultId: string,
   handlers: {
     onSpaceUpdate: (table: string) => void;
     onTyping?: (deviceId: string, typing: boolean) => void;
+    onPresence?: (deviceId: string, online: boolean, lastSeenAt: string) => void;
+    onListenSync?: (payloadCiphertext: string) => void;
+    onConnected?: () => void;
   },
 ): Promise<{
   sendTyping: (deviceId: string, typing: boolean) => void;
+  sendPresence: (deviceId: string, online: boolean) => void;
+  sendListenSync: (payloadCiphertext: string) => void;
   unsubscribe: () => void;
 } | null> {
   if (!isVaultSyncConfigured()) return null;
@@ -929,9 +951,29 @@ export async function subscribePrivateSpaceChannel(
     }
   });
 
+  channel.on('broadcast', { event: 'presence' }, (msg) => {
+    const senderDeviceId = typeof msg?.payload?.deviceId === 'string' ? msg.payload.deviceId : '';
+    const online = Boolean(msg?.payload?.online);
+    const lastSeenAt =
+      typeof msg?.payload?.lastSeenAt === 'string' && msg.payload.lastSeenAt
+        ? msg.payload.lastSeenAt
+        : new Date().toISOString();
+    if (senderDeviceId && handlers.onPresence) {
+      handlers.onPresence(senderDeviceId, online, lastSeenAt);
+    }
+  });
+
+  channel.on('broadcast', { event: 'listen_sync' }, (msg) => {
+    const cipher = typeof msg?.payload?.c === 'string' ? msg.payload.c : '';
+    if (cipher && handlers.onListenSync) {
+      handlers.onListenSync(cipher);
+    }
+  });
+
   let subscribedOnce = false;
   channel.subscribe((status) => {
     if (status === 'SUBSCRIBED') {
+      handlers.onConnected?.();
       if (subscribedOnce) {
         handlers.onSpaceUpdate('private_chat_messages');
       }
@@ -946,6 +988,24 @@ export async function subscribePrivateSpaceChannel(
           type: 'broadcast',
           event: 'typing',
           payload: { deviceId, typing },
+        })
+        .catch(() => undefined);
+    },
+    sendPresence: (deviceId: string, online: boolean) => {
+      void channel
+        .send({
+          type: 'broadcast',
+          event: 'presence',
+          payload: { deviceId, online, lastSeenAt: new Date().toISOString() },
+        })
+        .catch(() => undefined);
+    },
+    sendListenSync: (payloadCiphertext: string) => {
+      void channel
+        .send({
+          type: 'broadcast',
+          event: 'listen_sync',
+          payload: { c: payloadCiphertext },
         })
         .catch(() => undefined);
     },

@@ -30,6 +30,7 @@ interface MessengerInboxViewProps {
   myDisplayName: string | null;
   myPermanentNameLocked?: boolean;
   partnerAuthor: PairAuthorInfo | null;
+  remoteAuthors?: PairAuthorInfo[];
   activeDeviceCount: number;
   unreadCount: number;
   partnerTyping: boolean;
@@ -73,7 +74,7 @@ function isPartnerRecentlyActive(lastSeenIso?: string | null): boolean {
   if (!lastSeenIso) return false;
   const ts = Date.parse(lastSeenIso);
   if (Number.isNaN(ts)) return false;
-  return Date.now() - ts <= 95_000;
+  return Date.now() - ts <= 75_000;
 }
 
 export function MessengerInboxView({
@@ -84,6 +85,7 @@ export function MessengerInboxView({
   myDisplayName,
   myPermanentNameLocked,
   partnerAuthor,
+  remoteAuthors = [],
   activeDeviceCount,
   unreadCount,
   partnerTyping,
@@ -124,6 +126,22 @@ export function MessengerInboxView({
       : partnerAuthor?.displayName?.trim() ||
         (partnerAuthor ? 'Paired Partner' : 'Arya & Anup Sanctuary');
 
+  const extraLinkedCount = Math.max(0, remoteAuthors.length - 1);
+  const partnerSubtitle = useMemo(() => {
+    const anyOnline =
+      Boolean(partnerAuthor?.isOnline) ||
+      isPartnerRecentlyActive(partnerAuthor?.signalLastSeenAt) ||
+      remoteAuthors.some((a) => Boolean(a.isOnline) || isPartnerRecentlyActive(a.signalLastSeenAt));
+    if (anyOnline) return extraLinkedCount > 0 ? `Active now · ${remoteAuthors.length} synced` : 'Active now';
+    if (partnerAuthor?.signalLastSeenAt) {
+      const dt = new Date(partnerAuthor.signalLastSeenAt);
+      if (!Number.isNaN(dt.getTime())) {
+        return `Last active ${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      }
+    }
+    return null;
+  }, [extraLinkedCount, partnerAuthor?.isOnline, partnerAuthor?.signalLastSeenAt, remoteAuthors]);
+
   const resolvedMyName =
     myRole === 'primary'
       ? PRIMARY_PERMANENT_DISPLAY_NAME
@@ -139,7 +157,10 @@ export function MessengerInboxView({
     .map((p) => p[0]?.toUpperCase() ?? '')
     .join('') || 'AA';
 
-  const onlineNow = isPartnerRecentlyActive(partnerAuthor?.signalLastSeenAt);
+  const onlineNow =
+    Boolean(partnerAuthor?.isOnline) ||
+    isPartnerRecentlyActive(partnerAuthor?.signalLastSeenAt) ||
+    remoteAuthors.some((a) => Boolean(a.isOnline) || isPartnerRecentlyActive(a.signalLastSeenAt));
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -447,6 +468,11 @@ export function MessengerInboxView({
                         <Text numberOfLines={1} style={styles.partnerName}>
                           {partnerName}
                         </Text>
+                        {extraLinkedCount > 0 ? (
+                          <View style={[styles.e2eeTag, { paddingHorizontal: 6, paddingVertical: 1 }]}>
+                            <Text style={[styles.e2eeTagText, { fontSize: 10 }]}>+{extraLinkedCount}</Text>
+                          </View>
+                        ) : null}
                         {conversationPinned ? (
                           <Ionicons name="pin" size={12} color="#FDE68A" />
                         ) : null}
@@ -485,7 +511,9 @@ export function MessengerInboxView({
                     <View style={styles.cardFooterRow}>
                       <View style={styles.e2eeTag}>
                         <Ionicons name="lock-closed" size={10} color="#5EEAD4" />
-                        <Text style={styles.e2eeTagText}>PQXDH Signal E2EE</Text>
+                        <Text style={styles.e2eeTagText}>
+                          {partnerSubtitle ?? 'PQXDH Signal E2EE'}
+                        </Text>
                       </View>
                       <View style={styles.cardActionsRow}>
                         {onStartVoiceCall ? (

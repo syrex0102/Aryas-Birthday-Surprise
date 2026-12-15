@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { createAudioPlayer } from 'expo-audio';
 import { Ionicons } from '@expo/vector-icons';
+import { beginForegroundAudio } from '@/context/AudioCoordinator';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { formatAudioTime } from '@/services/audio/soundtrackCatalog';
 
@@ -90,6 +91,13 @@ export function VoiceMessagePlayer({
         // Ignore rate setting failure before buffer load
       }
       playerRef.current = nextPlayer;
+      beginForegroundAudio(() => {
+        try {
+          nextPlayer.pause();
+        } catch {
+          // Ignore pause error on handover
+        }
+      });
       nextPlayer.play();
       return;
     }
@@ -100,7 +108,15 @@ export function VoiceMessagePlayer({
       if (totalSec > 0 && currentSec >= totalSec - 0.2) {
         await playerRef.current.seekTo(0).catch(() => undefined);
       }
-      playerRef.current.play();
+      const cur = playerRef.current;
+      beginForegroundAudio(() => {
+        try {
+          cur.pause();
+        } catch {
+          // Ignore pause error on handover
+        }
+      });
+      cur.play();
     }
   }, [currentSec, messageId, onDecryptAudio, resolvedUri, speedIndex, totalSec]);
 

@@ -273,5 +273,39 @@ const unavailable: PrivateVaultNativeModule = {
   addListener: () => ({ remove: () => undefined }),
 };
 
-export const PrivateVault =
-  requireOptionalNativeModule<PrivateVaultNativeModule>('PrivateVault') ?? unavailable;
+const rawModule =
+  requireOptionalNativeModule<
+    Omit<PrivateVaultNativeModule, 'encryptSignalPayloadForDevices'> & {
+      encryptSignalPayloadForDevices(
+        plaintextBase64: string,
+        associatedData: string,
+        recipientsJson: string,
+      ): Promise<string | SignalEncryptedEnvelope[]>;
+    }
+  >('PrivateVault');
+
+export const PrivateVault: PrivateVaultNativeModule = rawModule
+  ? new Proxy(rawModule as unknown as Record<string, unknown>, {
+      get(target, prop) {
+        if (prop === 'encryptSignalPayloadForDevices') {
+          return async (
+            plaintextBase64: string,
+            associatedData: string,
+            recipients: SignalRecipientTarget[],
+          ): Promise<SignalEncryptedEnvelope[]> => {
+            const res = await rawModule.encryptSignalPayloadForDevices(
+              plaintextBase64,
+              associatedData,
+              JSON.stringify(recipients),
+            );
+            if (typeof res === 'string') {
+              return JSON.parse(res) as SignalEncryptedEnvelope[];
+            }
+            return res;
+          };
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as unknown as PrivateVaultNativeModule
+  : unavailable;

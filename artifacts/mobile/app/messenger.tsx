@@ -48,6 +48,7 @@ import {
   HONEST_TRANSLATION_NOTE,
   type ChatFilterKind,
 } from '@/components/messenger/MessengerHelpers';
+import { beginForegroundAudio } from '@/context/AudioCoordinator';
 import { useCallManager } from '@/services/calls/CallManagerContext';
 import { useSanctuaryPrefs } from '@/services/privacy/SanctuaryVaultAndPrefs';
 import type { LocalChatMessage } from '@/services/sync/privateSpaceModel';
@@ -59,6 +60,13 @@ const FILTER_PILLS: readonly ChatFilterKind[] = ['all', 'media', 'voice', 'files
 
 function PreviewVideoSurface({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri, (p) => {
+    beginForegroundAudio(() => {
+      try {
+        p.pause();
+      } catch {
+        // Ignore pause error on cleanup
+      }
+    });
     p.play();
   });
   return <VideoView player={player} style={{ width: '100%', height: '72%' }} nativeControls />;
@@ -80,17 +88,19 @@ function formatDayLabel(iso: string): string {
   return dt.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function isPartnerOnline(lastSeenIso?: string | null): boolean {
+function isPartnerOnline(lastSeenIso?: string | null, liveOnline?: boolean): boolean {
+  if (liveOnline) return true;
   if (!lastSeenIso) return false;
   const ts = Date.parse(lastSeenIso);
-  return Number.isFinite(ts) && Date.now() - ts <= 95_000;
+  return Number.isFinite(ts) && Date.now() - ts <= 75_000;
 }
 
-function formatLastSeen(lastSeenIso?: string | null): string | null {
+function formatLastSeen(lastSeenIso?: string | null, liveOnline?: boolean): string | null {
+  if (liveOnline) return 'Active now';
   if (!lastSeenIso) return null;
   const dt = new Date(lastSeenIso);
   if (Number.isNaN(dt.getTime())) return null;
-  if (Date.now() - dt.getTime() <= 95_000) return 'Active now';
+  if (Date.now() - dt.getTime() <= 75_000) return 'Active now';
   return `Last active ${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 }
 
@@ -218,6 +228,12 @@ function MessengerWorkspace() {
   const [showJumpBottom, setShowJumpBottom] = useState(false);
   const [newArrivedWhileScrolledUp, setNewArrivedWhileScrolledUp] = useState(0);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [, setPresenceTick] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => setPresenceTick((t) => (t + 1) % 10000), 15_000);
+    return () => clearInterval(id);
+  }, []);
 
   const flatListRef = useRef<FlatList<ChatRowItem>>(null);
   const isNearBottomRef = useRef(true);
@@ -432,11 +448,20 @@ function MessengerWorkspace() {
     return null;
   }, [visibleMessages]);
 
+  const remoteAuthors = useMemo(
+    () =>
+      Object.values(authorsByDeviceId).filter(
+        (a) => a.deviceId.toLowerCase() !== (identity?.deviceId ?? '').toLowerCase(),
+      ),
+    [authorsByDeviceId, identity?.deviceId],
+  );
+
   const partnerAuthor = useMemo(() => {
-    const all = Object.values(authorsByDeviceId);
-    const other = all.find((a) => a.deviceId !== identity?.deviceId);
-    return other ?? null;
-  }, [authorsByDeviceId, identity?.deviceId]);
+    if (identity?.role === 'paired') {
+      return remoteAuthors.find((a) => a.role === 'primary') ?? remoteAuthors[0] ?? null;
+    }
+    return remoteAuthors[0] ?? null;
+  }, [identity?.role, remoteAuthors]);
 
   const partnerTitle =
     partnerAuthor?.role === 'primary'
@@ -670,9 +695,13 @@ function MessengerWorkspace() {
       )?.lastError ?? null,
     [visibleMessages],
   );
+  const partnerOnlineNow =
+    isPartnerOnline(partnerAuthor?.signalLastSeenAt, partnerAuthor?.isOnline) ||
+    remoteAuthors.some((a) => isPartnerOnline(a.signalLastSeenAt, a.isOnline));
+
   const presenceSubtext = partnerTyping
     ? 'typing securely…'
-    : formatLastSeen(partnerAuthor?.signalLastSeenAt) || connectionLabel;
+    : formatLastSeen(partnerAuthor?.signalLastSeenAt, partnerOnlineNow) || connectionLabel;
 
   return (
     <View style={styles.container}>
@@ -685,6 +714,7 @@ function MessengerWorkspace() {
           myDisplayName={myDisplayName}
           myPermanentNameLocked={myPermanentNameLocked}
           partnerAuthor={partnerAuthor}
+          remoteAuthors={remoteAuthors}
           activeDeviceCount={activeDeviceCount}
           unreadCount={unreadChatCount}
           partnerTyping={partnerTyping}
@@ -748,7 +778,7 @@ function MessengerWorkspace() {
                   <View
                     style={[
                       styles.headerAvatarRing,
-                      isPartnerOnline(partnerAuthor?.signalLastSeenAt) && styles.headerAvatarRingOnline,
+                      partnerOnlineNow && styles.headerAvatarRingOnline,
                     ]}
                   >
                     <LinearGradient colors={['#FF4B9E', '#9333EA']} style={styles.headerAvatar}>
@@ -766,9 +796,7 @@ function MessengerWorkspace() {
                     style={[
                       styles.headerPresenceDot,
                       {
-                        backgroundColor: isPartnerOnline(partnerAuthor?.signalLastSeenAt)
-                          ? '#5EEAD4'
-                          : '#7E5A82',
+                        backgroundColor: partnerOnlineNow ? '#5EEAD4' : '#7E5A82',
                       },
                     ]}
                   />
@@ -1701,6 +1729,9 @@ function MessengerWorkspace() {
         conversationPinned={conversationPinned}
         conversationArchived={conversationArchived}
         notificationPrivacyMode={notificationPrivacyMode}
+        sendConfirmationEnabled={sendConfirmationEnabled}
+        presenceVisible={presenceVisible}
+        readReceiptsEnabled={readReceiptsEnabled}
         signalReady={signalReady}
         onSaveDisplayName={setMyDisplayName}
         onGetSafetyNumber={getSafetyNumberForDevice}
@@ -1710,6 +1741,9 @@ function MessengerWorkspace() {
         onToggleHomePreview={setPrivacyHideHomePreview}
         onUpdateConversationPrefs={setConversationPrefs}
         onUpdateNotificationMode={setNotificationPrivacyMode}
+        onToggleSendConfirmation={setSendConfirmationEnabled}
+        onTogglePresenceVisible={setPresenceVisible}
+        onToggleReadReceipts={setReadReceiptsEnabled}
         onOpenDeviceManagement={openDeviceManagement}
         onClearLocalCache={clearLocalSpaceCache}
         onRotateSignalKeys={rotateSignalPreKeys}

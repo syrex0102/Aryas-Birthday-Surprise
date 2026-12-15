@@ -9,6 +9,7 @@ import {
   computeUnreadChatCount,
   createConflictCopyFromLocal,
   filterAndGroupDiaryEntries,
+  isTransientSyncError,
   mergeChatMessages,
   mergeRemoteDiaryEntries,
   PRIMARY_PERMANENT_DISPLAY_NAME,
@@ -179,4 +180,31 @@ test('permanent display name rules reserve Anup for primary and block paired imp
     'dev-a',
   );
   assert.notEqual(spoofedPartner.label.toLowerCase(), 'anup');
+});
+
+test('transient sync errors and live author presence helpers classify cleanly', () => {
+  assert.equal(isTransientSyncError(new Error('Network request failed')), true);
+  assert.equal(isTransientSyncError('Request timed out after 18s'), true);
+  assert.equal(isTransientSyncError('Service unavailable (503)'), true);
+  assert.equal(isTransientSyncError(new Error('[encryptSignalPayloadForDevices] Invalid key')), false);
+  assert.equal(isTransientSyncError(new Error('401 Unauthorized')), false);
+  assert.equal(isTransientSyncError(''), false);
+
+  const onlineAttr = resolveAuthorAttribution(
+    'dev-b',
+    'paired',
+    {
+      'dev-b': {
+        deviceId: 'dev-b',
+        role: 'paired',
+        fingerprint: 'ABCD',
+        displayName: 'Arya',
+        isOnline: true,
+        liveLastSeenAt: '2026-12-15T09:00:00.000Z',
+      },
+    },
+    'dev-a',
+  );
+  assert.equal(onlineAttr.label, 'Arya');
+  assert.equal(onlineAttr.isMe, false);
 });

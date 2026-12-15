@@ -303,4 +303,34 @@ class SignalVaultCryptoTest {
       // Expected
     }
   }
+
+  @Test
+  fun offlinePreKeyBundleWithoutOtpkStillEstablishesPqxdhSession() {
+    val anupStore = InMemoryTestSignalStore("dev-anup")
+    val aryaStore = InMemoryTestSignalStore("dev-arya-offline")
+    val aryaAddr = SignalProtocolAddress("dev-arya-offline", 1)
+
+    val fullBundle = aryaStore.publishPreKeyBundle()
+    val noOtpkBundle = PreKeyBundle(
+      fullBundle.registrationId,
+      fullBundle.deviceId,
+      PreKeyBundle.NULL_PRE_KEY_ID,
+      null,
+      fullBundle.signedPreKeyId,
+      fullBundle.signedPreKey,
+      fullBundle.signedPreKeySignature,
+      fullBundle.identityKey,
+      fullBundle.kyberPreKeyId,
+      fullBundle.kyberPreKeyPublic,
+      fullBundle.kyberPreKeySignature,
+    )
+
+    SessionBuilder(anupStore, aryaAddr).process(noOtpkBundle)
+    val cipher = SessionCipher(anupStore, aryaAddr)
+    val msg = "Queued offline love note".toByteArray(Charsets.UTF_8)
+    val ct = cipher.encrypt(msg)
+    val aryaCipher = SessionCipher(aryaStore, SignalProtocolAddress("dev-anup", 1))
+    val dec = aryaCipher.decrypt(PreKeySignalMessage(ct.serialize()))
+    assertEquals("Queued offline love note", String(dec, Charsets.UTF_8))
+  }
 }

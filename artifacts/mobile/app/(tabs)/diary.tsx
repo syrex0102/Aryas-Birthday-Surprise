@@ -22,10 +22,12 @@ import * as ImagePicker from 'expo-image-picker';
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
+  setAudioModeAsync,
   useAudioRecorder,
   useAudioRecorderState,
 } from 'expo-audio';
 import { Ionicons } from '@expo/vector-icons';
+import { pauseActiveForegroundAudio } from '@/context/AudioCoordinator';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import AppIcon from '@/components/AppIcon';
 import TabScene, { useScreenFocused } from '@/components/TabScene';
@@ -80,7 +82,7 @@ function DiaryJournalContent() {
   const insets = useSafeAreaInsets();
   const isFocused = useScreenFocused();
   const { runWithExternalActivity } = usePrivateAccess();
-  const { setActiveSection } = useMusicPlayer();
+  const { backgroundPlaybackEnabled, setActiveSection } = useMusicPlayer();
   const {
     isLoaded,
     identity,
@@ -217,6 +219,34 @@ function DiaryJournalContent() {
 
   const bookmarkedCount = useMemo(
     () => diaryEntries.filter((e) => e.isBookmarked).length,
+    [diaryEntries],
+  );
+
+  useEffect(() => {
+    if (!composerOpen && (recState.isRecording || voicePaused)) {
+      void recorder
+        .stop()
+        .catch(() => undefined)
+        .finally(() => {
+          setVoicePaused(false);
+          void setAudioModeAsync({
+            allowsRecording: false,
+            playsInSilentMode: true,
+            shouldPlayInBackground: backgroundPlaybackEnabled,
+            interruptionMode: 'doNotMix',
+          }).catch(() => undefined);
+        });
+    }
+  }, [backgroundPlaybackEnabled, composerOpen, recState.isRecording, recorder, voicePaused]);
+
+  const pendingOrFailedCount = useMemo(
+    () => diaryEntries.filter((e) => e.syncStatus === 'pending' || e.syncStatus === 'failed').length,
+    [diaryEntries],
+  );
+  const firstDiarySyncError = useMemo(
+    () =>
+      diaryEntries.find((e) => (e.syncStatus === 'pending' || e.syncStatus === 'failed') && e.lastError)
+        ?.lastError ?? null,
     [diaryEntries],
   );
 
@@ -440,6 +470,29 @@ function DiaryJournalContent() {
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={17} color="#F5D28A" />
+        </TouchableOpacity>
+      ) : null}
+
+      {/* Offline Queue / Sync Error Banner */}
+      {connectionState === 'offline' || pendingOrFailedCount > 0 ? (
+        <TouchableOpacity
+          onPress={() => void syncNow({ silent: false })}
+          style={[styles.draftBanner, { borderColor: 'rgba(253, 230, 138, 0.45)', backgroundColor: 'rgba(253, 230, 138, 0.08)' }]}
+        >
+          <Ionicons name="cloud-upload-outline" size={17} color="#FDE68A" />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.draftBannerTitle, { color: '#FDE68A' }]}>
+              {pendingOrFailedCount > 0
+                ? `${pendingOrFailedCount} page${pendingOrFailedCount === 1 ? '' : 's'} waiting to sync · Tap to retry`
+                : 'Offline mode · Tap to reconnect & sync journal'}
+            </Text>
+            {firstDiarySyncError ? (
+              <Text numberOfLines={2} style={[styles.draftBannerSub, { color: '#FDE68A' }]}>
+                {firstDiarySyncError}
+              </Text>
+            ) : null}
+          </View>
+          <Ionicons name="refresh" size={16} color="#FDE68A" />
         </TouchableOpacity>
       ) : null}
 
@@ -930,28 +983,49 @@ function DiaryJournalContent() {
                 onPress={() => {
                   if (recState.isRecording || voicePaused) {
                     const dur = Math.max(1, Math.round((recState.durationMillis ?? 0) / 1000));
-                    void recorder.stop().then(() => {
-                      setVoicePaused(false);
-                      if (recorder.uri) {
-                        setDraftVoiceNotes((p) => [
-                          ...p,
-                          {
-                            id: `dvn-${Date.now()}`,
-                            localUri: recorder.uri,
-                            durationSec: dur,
-                            createdAt: new Date().toISOString(),
-                          },
-                        ]);
-                      }
-                    });
+                    void recorder
+                      .stop()
+                      .then(() => {
+                        setVoicePaused(false);
+                        if (recorder.uri) {
+                          setDraftVoiceNotes((p) => [
+                            ...p,
+                            {
+                              id: `dvn-${Date.now()}`,
+                              localUri: recorder.uri,
+                              durationSec: dur,
+                              createdAt: new Date().toISOString(),
+                            },
+                          ]);
+                        }
+                      })
+                      .finally(() => {
+                        void setAudioModeAsync({
+                          allowsRecording: false,
+                          playsInSilentMode: true,
+                          shouldPlayInBackground: backgroundPlaybackEnabled,
+                          interruptionMode: 'doNotMix',
+                        }).catch(() => undefined);
+                      });
                   } else {
                     void runWithExternalActivity('permission', () => requestRecordingPermissionsAsync()).then((perm) => {
                       if (!perm.granted) {
                         Alert.alert('Microphone Needed', 'Allow mic access to attach a voice reflection.');
                         return;
                       }
+                      pauseActiveForegroundAudio();
                       setVoicePaused(false);
-                      void recorder.prepareToRecordAsync().then(() => recorder.record());
+                      void setAudioModeAsync({
+                        allowsRecording: true,
+                        playsInSilentMode: true,
+                        shouldPlayInBackground: backgroundPlaybackEnabled,
+                        interruptionMode: 'doNotMix',
+                      })
+                        .then(() => recorder.prepareToRecordAsync())
+                        .then(() => recorder.record())
+                        .catch(() => {
+                          Alert.alert('Recording Unavailable', 'Could not start voice recording.');
+                        });
                     });
                   }
                 }}

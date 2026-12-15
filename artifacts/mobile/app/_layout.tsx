@@ -19,6 +19,7 @@ import { AppDisguise } from '@/modules/app-disguise';
 import { MusicPlayerProvider } from '@/context/MusicPlayerContext';
 import { CallManagerProvider } from '@/services/calls/CallManagerContext';
 import { CallOverlay } from '@/components/messenger/CallOverlay';
+import { SharedMusicSyncCoordinator } from '@/components/audio/SharedMusicSyncCoordinator';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -67,6 +68,7 @@ export default function RootLayout() {
                             <KeyboardProvider>
                               <GalleryViewProvider>
                                 <RootLayoutNav />
+                                <SharedMusicSyncCoordinator />
                                 <CallOverlay />
                               </GalleryViewProvider>
                             </KeyboardProvider>

@@ -18,6 +18,7 @@ import Svg, { Path } from 'react-native-svg';
 import { createAudioPlayer } from 'expo-audio';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
+import { beginForegroundAudio } from '@/context/AudioCoordinator';
 import AppIcon from '@/components/AppIcon';
 import { parseFormattedSegments } from '@/components/messenger/MessengerHelpers';
 import {
@@ -97,6 +98,7 @@ function SketchPreviewCard({ uri }: { uri: string }) {
 
 function DiaryVoiceChip({ uri, durationSec, isIvory }: { uri: string; durationSec: number; isIvory: boolean }) {
   const [playing, setPlaying] = useState(false);
+  const [finished, setFinished] = useState(false);
   const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
   useEffect(() => {
     return () => {
@@ -112,13 +114,40 @@ function DiaryVoiceChip({ uri, durationSec, isIvory }: { uri: string; durationSe
   const toggle = () => {
     if (!playerRef.current) {
       const p = createAudioPlayer(uri);
-      p.addListener('playbackStatusUpdate', (s) => setPlaying(Boolean(s.playing)));
+      p.addListener('playbackStatusUpdate', (s) => {
+        setPlaying(Boolean(s.playing));
+        if (s.didJustFinish) setFinished(true);
+        else if (s.playing) setFinished(false);
+      });
       playerRef.current = p;
+      beginForegroundAudio(() => {
+        try {
+          p.pause();
+        } catch {
+          // Ignore pause error
+        }
+      });
       p.play();
       return;
     }
-    if (playerRef.current.playing) playerRef.current.pause();
-    else playerRef.current.play();
+    const p = playerRef.current;
+    if (p.playing) {
+      p.pause();
+    } else {
+      beginForegroundAudio(() => {
+        try {
+          p.pause();
+        } catch {
+          // Ignore pause error
+        }
+      });
+      if (finished) {
+        setFinished(false);
+        void p.seekTo(0).catch(() => undefined).finally(() => p.play());
+      } else {
+        p.play();
+      }
+    }
   };
   return (
     <TouchableOpacity
@@ -144,6 +173,17 @@ function DiaryVoiceChip({ uri, durationSec, isIvory }: { uri: string; durationSe
 function DiaryVideoCard({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri, (p) => {
     p.loop = false;
+    p.addListener('playingChange', (ev) => {
+      if (ev.isPlaying) {
+        beginForegroundAudio(() => {
+          try {
+            p.pause();
+          } catch {
+            // Ignore pause error
+          }
+        });
+      }
+    });
   });
   return (
     <View style={{ width: '100%', height: 220, borderRadius: 14, overflow: 'hidden', backgroundColor: '#0A0414' }}>
@@ -167,6 +207,14 @@ function EncryptedDiaryMediaLoader({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const triggerDownload = () => {
     if (!onDownload || !hasEncryptedMeta || busy) return;
@@ -174,12 +222,14 @@ function EncryptedDiaryMediaLoader({
     setError(null);
     void onDownload(entryId, kind, itemId)
       .then((res) => {
-        if (!res) setError('Could not decrypt remote attachment.');
+        if (mountedRef.current && !res) setError('Could not decrypt remote attachment.');
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Download failed.');
+        if (mountedRef.current) setError(err instanceof Error ? err.message : 'Download failed.');
       })
-      .finally(() => setBusy(false));
+      .finally(() => {
+        if (mountedRef.current) setBusy(false);
+      });
   };
 
   useEffect(() => {

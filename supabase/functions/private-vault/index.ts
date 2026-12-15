@@ -210,16 +210,69 @@ function requireIsoTimestamp(value: unknown, name: string): string {
   return new Date(Date.parse(iso)).toISOString();
 }
 
+function isValidBase64String(value: string): boolean {
+  return value.length > 0 && value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value);
+}
+
 function requireBase64Ciphertext(value: unknown, name: string, maxBytes: number): string {
   const ciphertext = requireString(value, name, maxBytes);
   if (
-    ciphertext.length % 4 !== 0 ||
-    !/^[A-Za-z0-9+/]+={0,2}$/.test(ciphertext) ||
+    !isValidBase64String(ciphertext) ||
     new TextEncoder().encode(ciphertext).length > maxBytes
   ) {
     throw new RequestError(`${name} is invalid.`, 400);
   }
   return ciphertext;
+}
+
+function requireEncryptedEnvelopePayload(value: unknown, name: string, maxBytes: number): string {
+  const raw = requireString(value, name, maxBytes);
+  if (new TextEncoder().encode(raw).length > maxBytes) {
+    throw new RequestError(`${name} is invalid.`, 400);
+  }
+  if (isValidBase64String(raw)) {
+    return raw;
+  }
+  if (raw.trim().startsWith('{')) {
+    try {
+      const parsed = requireRecord(JSON.parse(raw), name);
+      if (parsed.v === 2 && typeof parsed.senderDeviceId === 'string' && Array.isArray(parsed.envelopes)) {
+        requireUuid(parsed.senderDeviceId, `${name} sender`);
+        if (parsed.ct !== undefined && parsed.ct !== null) {
+          requireBase64Ciphertext(parsed.ct, `${name} ciphertext`, maxBytes);
+        }
+        if (parsed.envelopes.length === 0 || parsed.envelopes.length > 5) {
+          throw new RequestError(`${name} is invalid.`, 400);
+        }
+        for (const item of parsed.envelopes) {
+          const env = requireRecord(item, `${name} envelope`);
+          requireUuid(env.recipientDeviceId, `${name} recipient`);
+          const cType = Number(env.ciphertextType);
+          if (cType !== 2 && cType !== 3 && cType !== 10) {
+            throw new RequestError(`${name} is invalid.`, 400);
+          }
+          requireBase64Ciphertext(env.ciphertext, `${name} key envelope`, 16384);
+        }
+        return raw;
+      }
+    } catch (err) {
+      if (err instanceof RequestError) throw err;
+    }
+  }
+  throw new RequestError(`${name} is invalid.`, 400);
+}
+
+async function touchDeviceLastSeen(
+  admin: SupabaseClient,
+  vaultId: string,
+  deviceId: string,
+  nowIso = new Date().toISOString(),
+) {
+  await admin
+    .from('private_signal_devices')
+    .update({ last_seen_at: nowIso })
+    .eq('vault_id', vaultId)
+    .eq('device_id', deviceId);
 }
 
 function requireUuidArray(value: unknown, name: string, maxItems = 100): string[] {
@@ -876,17 +929,25 @@ async function handleAction(
       return { saved: true };
     }
 
+    case 'presence-ping': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      await authorizeDevice(admin, user, vaultId, deviceId);
+      const nowIso = new Date().toISOString();
+      await touchDeviceLastSeen(admin, vaultId, deviceId, nowIso);
+      return { ok: true, serverTime: nowIso };
+    }
+
     case 'profile-list': {
       const vaultId = requireUuid(body.vaultId, 'Vault ID');
       const deviceId = requireUuid(body.deviceId, 'Device ID');
       await authorizeDevice(admin, user, vaultId, deviceId);
 
-      // Update authenticated device heartbeat for genuine online/last-seen presence
-      void admin
-        .from('private_signal_devices')
-        .update({ last_seen_at: new Date().toISOString() })
-        .eq('vault_id', vaultId)
-        .eq('device_id', deviceId);
+      // Update authenticated device heartbeat before reading signal devices for genuine online/last-seen presence
+      const touchDevice = body.touchPresence !== false;
+      if (touchDevice) {
+        await touchDeviceLastSeen(admin, vaultId, deviceId);
+      }
 
       const [
         { data: devices, error: devicesError },
@@ -1601,21 +1662,27 @@ async function handleAction(
 
       if (insertError) throwDatabaseError(insertError, 'Encrypted message could not be sent.');
 
-      const { error: envInsertError } = await admin.from('private_chat_envelopes').insert(
-        validatedEnvelopes.map((env) => ({
-          message_id: messageId,
-          vault_id: vaultId,
-          recipient_device_id: env.recipientDeviceId,
-          sender_device_id: deviceId,
-          ciphertext_type: env.ciphertextType,
-          ciphertext: env.ciphertext,
-          created_at: nowIso,
-        })),
-      );
-      if (envInsertError) {
-        await admin.from('private_chat_messages').delete().eq('id', messageId);
-        throwDatabaseError(envInsertError, 'Encrypted message envelopes could not be stored.');
-      }
+      const nowIso = new Date().toISOString();
+      await Promise.all([
+        admin.from('private_chat_envelopes').insert(
+          validatedEnvelopes.map((env) => ({
+            message_id: messageId,
+            vault_id: vaultId,
+            recipient_device_id: env.recipientDeviceId,
+            sender_device_id: deviceId,
+            ciphertext_type: env.ciphertextType,
+            ciphertext: env.ciphertext,
+            created_at: nowIso,
+          })),
+        ).then(({ error: envInsertError }) => {
+          if (envInsertError) {
+            return admin.from('private_chat_messages').delete().eq('id', messageId).then(() => {
+              throwDatabaseError(envInsertError, 'Encrypted message envelopes could not be stored.');
+            });
+          }
+        }),
+        touchDeviceLastSeen(admin, vaultId, deviceId, nowIso),
+      ]);
 
       const ownEnv = validatedEnvelopes.find((e) => e.recipientDeviceId === deviceId);
       return {
@@ -2081,7 +2148,7 @@ async function handleAction(
       if (callErr) throwDatabaseError(callErr, 'Call session could not be started.');
 
       if (typeof body.offerCiphertext === 'string') {
-        const offerCipher = requireBase64Ciphertext(body.offerCiphertext, 'Call offer payload', 65536);
+        const offerCipher = requireEncryptedEnvelopePayload(body.offerCiphertext, 'Call offer payload', 65536);
         const { error: sigErr } = await admin.from('private_call_signals').insert({
           call_id: callId,
           vault_id: vaultId,
@@ -2167,7 +2234,7 @@ async function handleAction(
       if (updErr) throwDatabaseError(updErr, 'Call answer state could not be saved.');
 
       if (decision === 'accept' && typeof body.answerCiphertext === 'string') {
-        const ansCipher = requireBase64Ciphertext(body.answerCiphertext, 'Call answer payload', 65536);
+        const ansCipher = requireEncryptedEnvelopePayload(body.answerCiphertext, 'Call answer payload', 65536);
         await admin.from('private_call_signals').insert({
           call_id: callId,
           vault_id: vaultId,
@@ -2191,7 +2258,7 @@ async function handleAction(
         ? body.signalKind
         : '';
       if (!signalKind) throw new RequestError('Call signal type is invalid.', 400);
-      const payloadCiphertext = requireBase64Ciphertext(body.payloadCiphertext, 'Encrypted call signal', 65536);
+      const payloadCiphertext = requireEncryptedEnvelopePayload(body.payloadCiphertext, 'Encrypted call signal', 65536);
       const targetDeviceId = body.targetDeviceId ? requireUuid(body.targetDeviceId, 'Target device ID') : null;
 
       await authorizeDevice(admin, user, vaultId, deviceId);
@@ -2262,7 +2329,7 @@ async function handleAction(
           .order('created_at', { ascending: true })
           .limit(200);
         if (typeof body.since === 'string' && body.since.trim()) {
-          sigQ = sigQ.gt('created_at', requireIsoTimestamp(body.since, 'Signal cursor'));
+          sigQ = sigQ.gte('created_at', requireIsoTimestamp(body.since, 'Signal cursor'));
         }
         const { data: sigData, error: sigErr } = await sigQ;
         if (sigErr) throwDatabaseError(sigErr, 'Call signals could not be loaded.');
@@ -2468,26 +2535,29 @@ async function handleAction(
         : '';
       if (!recordType) throw new RequestError('Shared record type is invalid.', 400);
       const id = requireString(body.id, 'Shared record ID', 128);
-      const ciphertext = requireBase64Ciphertext(body.ciphertext, 'Encrypted shared record', 131072);
+      const ciphertext = requireEncryptedEnvelopePayload(body.ciphertext, 'Encrypted shared record', 131072);
       const unlockAt = body.unlockAt ? requireIsoTimestamp(body.unlockAt, 'Unlock timestamp') : null;
       const device = await authorizeDevice(admin, user, vaultId, deviceId);
 
       const nowIso = new Date().toISOString();
-      const { data: upserted, error } = await admin
-        .from('private_shared_records')
-        .upsert({
-          vault_id: vaultId,
-          record_type: recordType,
-          id,
-          owner_device_id: deviceId,
-          owner_role: device.role,
-          ciphertext,
-          unlock_at: unlockAt,
-          deleted_at: null,
-          updated_at: nowIso,
-        })
-        .select('record_type,id,owner_device_id,owner_role,ciphertext,unlock_at,version,deleted_at,created_at,updated_at')
-        .single();
+      const [{ data: upserted, error }] = await Promise.all([
+        admin
+          .from('private_shared_records')
+          .upsert({
+            vault_id: vaultId,
+            record_type: recordType,
+            id,
+            owner_device_id: deviceId,
+            owner_role: device.role,
+            ciphertext,
+            unlock_at: unlockAt,
+            deleted_at: null,
+            updated_at: nowIso,
+          })
+          .select('record_type,id,owner_device_id,owner_role,ciphertext,unlock_at,version,deleted_at,created_at,updated_at')
+          .single(),
+        touchDeviceLastSeen(admin, vaultId, deviceId, nowIso),
+      ]);
       if (error) throwDatabaseError(error, 'Shared record could not be saved.');
       return { record: upserted };
     }

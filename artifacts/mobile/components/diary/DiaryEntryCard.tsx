@@ -159,8 +159,8 @@ function DiaryEntryCardInner({
                   {entry.syncStatus === 'conflict'
                     ? 'Conflict'
                     : entry.syncStatus === 'failed'
-                      ? 'Offline Queue'
-                      : 'Syncing…'}
+                      ? 'Retry Sync'
+                      : 'Offline Queue'}
                 </Text>
               </View>
             ) : (
