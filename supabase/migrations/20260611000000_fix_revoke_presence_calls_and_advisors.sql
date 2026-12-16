@@ -231,7 +231,7 @@ begin
   returning * into v_row;
 
   if v_row.request_count > p_max_requests then
-    v_elapsed := pg_catalog.greatest(0, pg_catalog.floor(pg_catalog.extract(epoch from (v_now - v_row.window_started_at)))::integer);
+    v_elapsed := pg_catalog.greatest(0, pg_catalog.floor(extract(epoch from (v_now - v_row.window_started_at)))::integer);
     allowed := false;
     remaining := 0;
     retry_after_seconds := pg_catalog.greatest(1, p_window_seconds - v_elapsed);

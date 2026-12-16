@@ -396,16 +396,20 @@ async function authenticatedUser(
   return { id: data.user.id };
 }
 
-function throwDatabaseError(error: { message: string } | null, message: string): void {
+function throwDatabaseError(
+  error: { message: string; code?: string; details?: string; hint?: string } | null,
+  message: string,
+): void {
   if (error) {
-    console.error(message, error.message);
+    console.error(message, error.code, error.message, error.details, error.hint);
     const normalized = error.message.toLowerCase();
     for (const code of KNOWN_RPC_ERRORS) {
       if (normalized.includes(code)) {
         throw new RequestError(code, 409);
       }
     }
-    throw new RequestError(message, 409);
+    const detail = [error.code, error.message].filter(Boolean).join(' ').slice(0, 200);
+    throw new RequestError(`${message} (${detail})`, 409);
   }
 }
 
@@ -1662,7 +1666,6 @@ async function handleAction(
 
       if (insertError) throwDatabaseError(insertError, 'Encrypted message could not be sent.');
 
-      const nowIso = new Date().toISOString();
       await Promise.all([
         admin.from('private_chat_envelopes').insert(
           validatedEnvelopes.map((env) => ({
@@ -1850,6 +1853,130 @@ async function handleAction(
       return { uploaded: true, attachmentId, sizeBytes: bytes.length };
     }
 
+    case 'attachment-chunk-upload': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const attachmentId = requireUuid(body.attachmentId, 'Attachment ID');
+      const chunkIndex = Number(body.chunkIndex);
+      const chunkCount = Number(body.chunkCount);
+      const chunkPlainBytes = Number(body.chunkPlainBytes);
+      if (
+        !Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= 4096 ||
+        !Number.isSafeInteger(chunkCount) || chunkCount < 1 || chunkCount > 4096 ||
+        chunkIndex >= chunkCount ||
+        !Number.isSafeInteger(chunkPlainBytes) || chunkPlainBytes < 1024 || chunkPlainBytes > 8 * 1024 * 1024
+      ) {
+        throw new RequestError('Attachment chunk layout is invalid.', 400);
+      }
+      const ciphertextBase64 = requireBase64Ciphertext(body.ciphertextBase64, 'Encrypted attachment chunk', 12000000);
+      const chunkSha256 = requireString(body.chunkSha256, 'Chunk checksum', 64).toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(chunkSha256)) {
+        throw new RequestError('Chunk checksum is invalid.', 400);
+      }
+
+      await authorizeDevice(admin, user, vaultId, deviceId);
+      const bytes = decodeBase64(ciphertextBase64);
+      const maxChunkCipher = chunkPlainBytes + 1024;
+      if (bytes.length === 0 || bytes.length > maxChunkCipher) {
+        throw new RequestError('Encrypted attachment chunk size is invalid.', 413);
+      }
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const actualHex = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+      if (actualHex !== chunkSha256) {
+        throw new RequestError('Attachment chunk integrity checksum mismatch.', 400);
+      }
+
+      const chunkName = String(chunkIndex).padStart(6, '0');
+      const { error: uploadError } = await admin.storage
+        .from('private-chat-media')
+        .upload(`${vaultId}/${attachmentId}/chunk-${chunkName}.enc`, bytes, {
+          contentType: 'application/octet-stream',
+          upsert: true,
+        });
+      if (uploadError) {
+        console.error('Encrypted attachment chunk upload failed:', uploadError.message);
+        throw new RequestError('Encrypted attachment chunk could not be uploaded.', 500);
+      }
+      return { uploaded: true, chunkIndex };
+    }
+
+    case 'attachment-manifest-upload': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const attachmentId = requireUuid(body.attachmentId, 'Attachment ID');
+      const chunkCount = Number(body.chunkCount);
+      const chunkPlainBytes = Number(body.chunkPlainBytes);
+      const sizeBytes = Number(body.sizeBytes);
+      if (
+        !Number.isSafeInteger(chunkCount) || chunkCount < 1 || chunkCount > 4096 ||
+        !Number.isSafeInteger(chunkPlainBytes) || chunkPlainBytes < 1024 || chunkPlainBytes > 8 * 1024 * 1024 ||
+        !Number.isSafeInteger(sizeBytes) || sizeBytes < 1 || sizeBytes > 5 * 1024 * 1024 * 1024
+      ) {
+        throw new RequestError('Attachment manifest is invalid.', 400);
+      }
+      const ciphertextSha256 = requireString(body.ciphertextSha256, 'Attachment checksum', 64).toLowerCase();
+      const plaintextSha256 = requireString(body.plaintextSha256, 'Attachment plaintext checksum', 64).toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(ciphertextSha256) || !/^[a-f0-9]{64}$/.test(plaintextSha256)) {
+        throw new RequestError('Attachment checksum is invalid.', 400);
+      }
+
+      await authorizeDevice(admin, user, vaultId, deviceId);
+      const { error: metaError } = await admin.from('private_chat_attachments').upsert({
+        id: attachmentId,
+        vault_id: vaultId,
+        uploader_device_id: deviceId,
+        storage_path: `${vaultId}/${attachmentId}/`,
+        ciphertext_sha256: ciphertextSha256,
+        size_bytes: sizeBytes,
+        chunked: true,
+        chunk_count: chunkCount,
+        chunk_plain_bytes: chunkPlainBytes,
+      });
+      if (metaError) throwDatabaseError(metaError, 'Attachment metadata could not be saved.');
+      void plaintextSha256;
+      return { uploaded: true, attachmentId, chunked: true, chunkCount };
+    }
+
+    case 'attachment-chunk-download': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const attachmentId = requireUuid(body.attachmentId, 'Attachment ID');
+      const chunkIndex = Number(body.chunkIndex);
+      if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= 4096) {
+        throw new RequestError('Attachment chunk index is invalid.', 400);
+      }
+      await authorizeDevice(admin, user, vaultId, deviceId);
+
+      const { data: meta, error: metaError } = await admin
+        .from('private_chat_attachments')
+        .select('chunked,chunk_count')
+        .eq('vault_id', vaultId)
+        .eq('id', attachmentId)
+        .maybeSingle();
+      if (metaError) throwDatabaseError(metaError, 'Attachment metadata lookup failed.');
+      if (!meta || meta.chunked !== true) throw new RequestError('Encrypted attachment not found.', 404);
+      if (chunkIndex >= Number(meta.chunk_count)) {
+        throw new RequestError('Attachment chunk index is out of range.', 400);
+      }
+
+      const chunkName = String(chunkIndex).padStart(6, '0');
+      const { data: blob, error: downloadError } = await admin.storage
+        .from('private-chat-media')
+        .download(`${vaultId}/${attachmentId}/chunk-${chunkName}.enc`);
+      if (downloadError || !blob) {
+        throw new RequestError('Encrypted attachment chunk could not be downloaded.', 500);
+      }
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      const step = 0x8000;
+      for (let i = 0; i < bytes.length; i += step) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + step));
+      }
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const chunkSha256 = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+      return { ciphertextBase64: btoa(binary), chunkSha256, sizeBytes: bytes.length };
+    }
+
     case 'attachment-download': {
       const vaultId = requireUuid(body.vaultId, 'Vault ID');
       const deviceId = requireUuid(body.deviceId, 'Device ID');
@@ -1858,12 +1985,22 @@ async function handleAction(
 
       const { data: meta, error: metaError } = await admin
         .from('private_chat_attachments')
-        .select('storage_path,ciphertext_sha256,size_bytes')
+        .select('storage_path,ciphertext_sha256,size_bytes,chunked,chunk_count,chunk_plain_bytes')
         .eq('vault_id', vaultId)
         .eq('id', attachmentId)
         .maybeSingle();
       if (metaError) throwDatabaseError(metaError, 'Attachment metadata lookup failed.');
       if (!meta) throw new RequestError('Encrypted attachment not found.', 404);
+
+      if (meta.chunked === true) {
+        return {
+          chunked: true,
+          chunkCount: Number(meta.chunk_count),
+          chunkPlainBytes: Number(meta.chunk_plain_bytes),
+          ciphertextSha256: meta.ciphertext_sha256,
+          sizeBytes: meta.size_bytes,
+        };
+      }
 
       const { data: blob, error: downloadError } = await admin.storage
         .from('private-chat-media')
@@ -2036,6 +2173,8 @@ async function handleAction(
       );
       const turnUrls = validateTurnUrls();
       const turnSecret = Deno.env.get('TURN_SHARED_SECRET')?.trim() ?? '';
+      const staticTurnUser = Deno.env.get('TURN_STATIC_USERNAME')?.trim() ?? '';
+      const staticTurnPass = Deno.env.get('TURN_STATIC_CREDENTIAL')?.trim() ?? '';
       const ttlRaw = Number(Deno.env.get('TURN_USERNAME_TTL_SEC') ?? '1800');
       const ttl = Number.isFinite(ttlRaw) && ttlRaw >= 120 ? Math.min(7200, Math.floor(ttlRaw)) : 1800;
       let turnConfigured = false;
@@ -2043,7 +2182,13 @@ async function handleAction(
       const hasTlsOrPort443Fallback = turnUrls.some(
         (u) => /^turns:/i.test(u) || /:443(\?|$)/i.test(u),
       );
-      if (turnUrls.length > 0 && turnSecret.length >= 16) {
+      if (turnUrls.length > 0 && staticTurnUser.length > 0 && staticTurnPass.length > 0) {
+        // Static-credential TURN (e.g. free relay services or simple coturn
+        // setups without the REST-secret module).
+        iceServers.push({ urls: turnUrls, username: staticTurnUser, credential: staticTurnPass });
+        turnConfigured = true;
+        expiresAtIso = null;
+      } else if (turnUrls.length > 0 && turnSecret.length >= 16) {
         const expiryEpoch = Math.floor(Date.now() / 1000) + ttl;
         const username = `${expiryEpoch}:${deviceId}`;
         const credential = await hmacSha1Base64(turnSecret, username);
@@ -2061,8 +2206,8 @@ async function handleAction(
         turnCount: turnConfigured ? turnUrls.length : 0,
         hasTlsOrPort443Fallback,
         note: turnConfigured
-          ? `Short-lived HMAC TURN relay (${Math.round(ttl / 60)}m TTL) active alongside Google STUN (direct P2P preferred, automatic TURN fallback).`
-          : 'STUN-only mode active (TURN_URLS and TURN_SHARED_SECRET are not configured in Supabase secrets; restrictive NAT/carrier networks require self-hosted coturn).',
+          ? `${staticTurnUser ? 'TURN relay' : `Short-lived HMAC TURN relay (${Math.round(ttl / 60)}m TTL)`} active alongside Google STUN (direct P2P preferred, automatic TURN fallback).`
+          : 'STUN-only mode active (TURN_URLS and TURN credentials are not configured in Supabase secrets; restrictive NAT/carrier networks require TURN).',
       };
     }
 

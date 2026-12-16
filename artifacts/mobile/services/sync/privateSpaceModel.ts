@@ -23,6 +23,9 @@ export interface ChatAttachmentMeta {
   ciphertextSha256: string;
   plaintextSha256: string;
   localUri?: string | null;
+  chunked?: boolean;
+  chunkCount?: number;
+  chunkPlainBytes?: number;
 }
 
 export type ChatMessageKind =

@@ -11,6 +11,7 @@ import { AppState } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
+import * as Notifications from 'expo-notifications';
 import {
   PENDING_PAIRED_DISPLAY_NAME_KEY,
   usePrivateAccess,
@@ -27,6 +28,7 @@ import {
   deleteEncryptedChatMessage,
   deleteSharedRecord,
   downloadEncryptedChatAttachment,
+  downloadEncryptedChatAttachmentChunk,
   editEncryptedChatMessage,
   fetchCallHistory,
   fetchChatMessages,
@@ -43,6 +45,8 @@ import {
   subscribePrivateSpaceChannel,
   updatePairProfile,
   uploadEncryptedChatAttachment,
+  uploadEncryptedChatAttachmentChunk,
+  uploadEncryptedChatAttachmentManifest,
   upsertDiaryEntry as remoteUpsertDiaryEntry,
   upsertSharedRecord,
   type RemoteCallSessionRow,
@@ -106,11 +110,22 @@ export type SpaceSyncConnectionState =
   | 'offline'
   | 'revoked';
 
-type PendingAttachmentCipher = {
-  attachmentId: string;
-  ciphertextBase64: string;
-  ciphertextSha256: string;
-};
+type PendingAttachmentCipher =
+  | {
+      attachmentId: string;
+      chunked?: undefined;
+      ciphertextBase64: string;
+      ciphertextSha256: string;
+    }
+  | {
+      attachmentId: string;
+      chunked: true;
+      chunkCount: number;
+      chunkPlainBytes: number;
+      ciphertextSha256: string;
+      plaintextSha256: string;
+      sizeBytes: number;
+    };
 
 export interface DecryptedSharedFeatureRecord<T = Record<string, unknown>> {
   id: string;
@@ -304,7 +319,7 @@ function getPendingAttachmentDir(): string {
 
 async function persistPendingAttachmentCipher(
   messageId: string,
-  item: { attachmentId: string; ciphertextBase64: string; ciphertextSha256: string },
+  item: PendingAttachmentCipher,
 ): Promise<void> {
   if (!FileSystem.documentDirectory) return;
   try {
@@ -318,24 +333,33 @@ async function persistPendingAttachmentCipher(
 
 async function loadPendingAttachmentCipher(
   messageId: string,
-): Promise<{ attachmentId: string; ciphertextBase64: string; ciphertextSha256: string } | null> {
+): Promise<PendingAttachmentCipher | null> {
   if (!FileSystem.documentDirectory) return null;
   try {
     const path = `${getPendingAttachmentDir()}${messageId}.json`;
     const info = await FileSystem.getInfoAsync(path);
     if (!info.exists) return null;
     const raw = await FileSystem.readAsStringAsync(path);
-    const parsed = JSON.parse(raw) as {
-      attachmentId?: string;
-      ciphertextBase64?: string;
-      ciphertextSha256?: string;
-    };
-    if (parsed.attachmentId && parsed.ciphertextBase64 && parsed.ciphertextSha256) {
-      return {
-        attachmentId: parsed.attachmentId,
-        ciphertextBase64: parsed.ciphertextBase64,
-        ciphertextSha256: parsed.ciphertextSha256,
-      };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof parsed?.attachmentId === 'string' && parsed.attachmentId) {
+      if (parsed.chunked === true) {
+        return {
+          attachmentId: parsed.attachmentId,
+          chunked: true,
+          chunkCount: Number(parsed.chunkCount),
+          chunkPlainBytes: Number(parsed.chunkPlainBytes),
+          ciphertextSha256: String(parsed.ciphertextSha256 ?? ''),
+          plaintextSha256: String(parsed.plaintextSha256 ?? ''),
+          sizeBytes: Number(parsed.sizeBytes ?? 0),
+        };
+      }
+      if (typeof parsed.ciphertextBase64 === 'string' && typeof parsed.ciphertextSha256 === 'string') {
+        return {
+          attachmentId: parsed.attachmentId,
+          ciphertextBase64: parsed.ciphertextBase64,
+          ciphertextSha256: parsed.ciphertextSha256,
+        };
+      }
     }
   } catch {
     return null;
@@ -343,10 +367,55 @@ async function loadPendingAttachmentCipher(
   return null;
 }
 
+function getChunkProgressPath(messageId: string): string {
+  return `${getPendingAttachmentDir()}${messageId}.progress.json`;
+}
+
+async function loadChunkUploadProgress(
+  messageId: string,
+): Promise<{ uploaded: number[] }> {
+  try {
+    const path = getChunkProgressPath(messageId);
+    const info = await FileSystem.getInfoAsync(path);
+    if (!info.exists) return { uploaded: [] };
+    const raw = await FileSystem.readAsStringAsync(path);
+    const parsed = JSON.parse(raw) as { uploaded?: unknown };
+    const uploaded = Array.isArray(parsed?.uploaded)
+      ? parsed.uploaded.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0)
+      : [];
+    return { uploaded };
+  } catch {
+    return { uploaded: [] };
+  }
+}
+
+async function saveChunkUploadProgress(messageId: string, uploaded: number[]): Promise<void> {
+  try {
+    if (!FileSystem.documentDirectory) return;
+    await FileSystem.writeAsStringAsync(
+      getChunkProgressPath(messageId),
+      JSON.stringify({ uploaded }),
+    );
+  } catch {
+    // Progress file is best-effort; worst case the upload restarts from chunk 0.
+  }
+}
+
+async function deleteChunkUploadProgress(messageId: string): Promise<void> {
+  try {
+    const path = getChunkProgressPath(messageId);
+    const info = await FileSystem.getInfoAsync(path);
+    if (info.exists) await FileSystem.deleteAsync(path, { idempotent: true });
+  } catch {
+    // ignore
+  }
+}
+
 async function deletePendingAttachmentCipher(messageId: string): Promise<void> {
   if (!FileSystem.documentDirectory) return;
   try {
     await FileSystem.deleteAsync(`${getPendingAttachmentDir()}${messageId}.json`, { idempotent: true });
+    await deleteChunkUploadProgress(messageId);
   } catch {
     // Ignore cleanup errors
   }
@@ -404,11 +473,29 @@ async function decryptAndCacheVaultAttachment(
   deviceId: string,
   att: ChatAttachmentMeta,
 ): Promise<string> {
+  if (att.chunked && att.chunkCount && att.chunkPlainBytes) {
+    for (let i = 0; i < att.chunkCount; i++) {
+      const chunk = await downloadEncryptedChatAttachmentChunk(vaultId, deviceId, att.attachmentId, i);
+      await PrivateVault.writeAttachmentChunkFile(att.attachmentId, i, chunk.ciphertextBase64);
+    }
+    return PrivateVault.decryptAttachmentChunkedToPrivateFile(
+      att.attachmentId,
+      att.attachmentKeyBase64,
+      att.chunkPlainBytes,
+      att.chunkCount,
+      att.ciphertextSha256,
+      att.plaintextSha256 ?? null,
+      att.fileExtension || 'bin',
+    );
+  }
   const downloaded = await downloadEncryptedChatAttachment(vaultId, deviceId, att.attachmentId);
+  if (downloaded.chunked) {
+    throw new Error('This attachment requires the chunked downloader.');
+  }
   return PrivateVault.decryptAttachmentToPrivateFile(
     att.attachmentId,
     att.attachmentKeyBase64,
-    downloaded.ciphertextBase64,
+    downloaded.ciphertextBase64 ?? '',
     att.ciphertextSha256,
     att.plaintextSha256 ?? null,
     att.fileExtension || 'bin',
@@ -461,6 +548,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     primaryPermanentName: PRIMARY_PERMANENT_DISPLAY_NAME,
     pairedPermanentName: null,
   });
+  const pairIdentityRef = useRef(pairIdentity);
+  pairIdentityRef.current = pairIdentity;
   const [callHistory, setCallHistory] = useState<RemoteCallSessionRow[]>([]);
   const [callStats, setCallStats] = useState<RemoteCallStats>({
     voiceTotalSec: 0,
@@ -930,7 +1019,44 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                 pendingAttachmentCipherRef.current.get(chatId) ??
                 (await loadPendingAttachmentCipher(chatId));
               if (pendingAtt) {
-                await uploadEncryptedChatAttachment(vaultId, deviceId, pendingAtt);
+                if ('chunked' in pendingAtt && pendingAtt.chunked) {
+                  // Resumable upload: persist which chunk indices already
+                  // reached the server so a retry after app kill / network
+                  // drop skips them instead of re-sending gigabytes.
+                  const progress = await loadChunkUploadProgress(chatId);
+                  const uploaded = new Set(progress.uploaded);
+                  for (let ci = 0; ci < pendingAtt.chunkCount; ci++) {
+                    if (uploaded.has(ci)) continue;
+                    const part = await PrivateVault.exportAttachmentChunkBase64(
+                      pendingAtt.attachmentId,
+                      ci,
+                      pendingAtt.chunkPlainBytes,
+                      pendingAtt.chunkCount,
+                    );
+                    await uploadEncryptedChatAttachmentChunk(vaultId, deviceId, {
+                      attachmentId: pendingAtt.attachmentId,
+                      chunkIndex: ci,
+                      chunkCount: pendingAtt.chunkCount,
+                      chunkPlainBytes: pendingAtt.chunkPlainBytes,
+                      ciphertextBase64: part.ciphertextBase64,
+                      chunkSha256: part.chunkSha256,
+                    });
+                    uploaded.add(ci);
+                    await saveChunkUploadProgress(chatId, [...uploaded]);
+                  }
+                  await uploadEncryptedChatAttachmentManifest(vaultId, deviceId, {
+                    attachmentId: pendingAtt.attachmentId,
+                    chunkCount: pendingAtt.chunkCount,
+                    chunkPlainBytes: pendingAtt.chunkPlainBytes,
+                    ciphertextSha256: pendingAtt.ciphertextSha256,
+                    plaintextSha256: pendingAtt.plaintextSha256,
+                    sizeBytes: pendingAtt.sizeBytes,
+                  });
+                  await deleteChunkUploadProgress(chatId);
+                  void PrivateVault.clearChunkedAttachment(pendingAtt.attachmentId).catch(() => undefined);
+                } else {
+                  await uploadEncryptedChatAttachment(vaultId, deviceId, pendingAtt);
+                }
                 pendingAttachmentCipherRef.current.delete(chatId);
                 void deletePendingAttachmentCipher(chatId);
               }
@@ -1009,6 +1135,59 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     [buildSignalEnvelopes, unlocked, updateSnapshot],
   );
 
+  const notifiedChatIdsRef = useRef<Set<string>>(new Set());
+
+  const notifyIncomingChatMessages = useCallback(
+    (incoming: LocalChatMessage[], deviceId: string) => {
+      try {
+        const fresh = incoming.filter(
+          (msg) =>
+            msg.senderDeviceId.toLowerCase() !== deviceId.toLowerCase() &&
+            !notifiedChatIdsRef.current.has(msg.id) &&
+            msg.deletedAt == null,
+        );
+        if (fresh.length === 0) return;
+        const mode = snapshotRef.current.notificationPrivacyMode ?? 'generic';
+        const pi = pairIdentityRef.current;
+        const selfRole = identityRef.current?.role;
+        const partnerName =
+          (selfRole === 'primary' ? pi?.pairedPermanentName : pi?.primaryPermanentName) ||
+          'Your partner';
+        void (async () => {
+          const perm = await Notifications.requestPermissionsAsync().catch(() => null);
+          if (!perm?.granted) return;
+          for (const msg of fresh.slice(0, 5)) {
+            notifiedChatIdsRef.current.add(msg.id);
+            const excerpt =
+              msg.text?.trim() ||
+              (msg.attachment ? `Sent ${msg.attachment.fileName || 'a file'}` : 'New message');
+            const body =
+              mode === 'preview'
+                ? excerpt.slice(0, 140)
+                : mode === 'sender_only'
+                  ? `New message from ${partnerName}`
+                  : 'You have a new private message';
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title: mode === 'generic' ? 'Private Message' : partnerName,
+                body,
+                sound: true,
+                data: { type: 'chat_message', messageId: msg.id },
+              },
+              trigger: null,
+            }).catch(() => undefined);
+          }
+          if (notifiedChatIdsRef.current.size > 200) {
+            notifiedChatIdsRef.current = new Set([...notifiedChatIdsRef.current].slice(-100));
+          }
+        })();
+      } catch {
+        // Notification failures must never break message sync.
+      }
+    },
+    [],
+  );
+
   const pullChatDeltas = useCallback(
     async (vaultId: string, deviceId: string) => {
       if (!isVaultSyncConfigured()) return;
@@ -1037,6 +1216,9 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           let latestMessages = snapshotRef.current.chatMessages;
           if (decryptedChat.length > 0) {
             latestMessages = mergeChatMessages(snapshotRef.current.chatMessages, decryptedChat, deviceId);
+            if (chatCursor) {
+              notifyIncomingChatMessages(decryptedChat, deviceId);
+            }
             updateSnapshot((prev) => ({
               ...prev,
               chatLastSyncAt: chatResp.serverTime,
@@ -1052,7 +1234,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         chatPullInFlightRef.current = false;
       }
     },
-    [acknowledgeVisibleMessages, decryptChatRow, unlocked, updateSnapshot],
+    [acknowledgeVisibleMessages, decryptChatRow, notifyIncomingChatMessages, unlocked, updateSnapshot],
   );
 
   const syncNow = useCallback(
@@ -2288,33 +2470,95 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       const messageId = Crypto.randomUUID();
       const attachmentId = Crypto.randomUUID();
       const fileExtension = extractExtension(params.fileName, params.mimeType);
-      const encrypted = await PrivateVault.encryptAttachmentFile(
-        attachmentId,
-        params.uri,
-        params.isImage,
-      );
 
-      const attEntry = {
-        attachmentId: encrypted.attachmentId,
-        ciphertextBase64: encrypted.ciphertextBase64,
-        ciphertextSha256: encrypted.ciphertextSha256,
+      let fileSizeBytes = 0;
+      try {
+        const info = await FileSystem.getInfoAsync(params.uri);
+        if (info.exists && typeof info.size === 'number') fileSizeBytes = info.size;
+      } catch {
+        fileSizeBytes = 0;
+      }
+      const useChunked = fileSizeBytes > 4 * 1024 * 1024;
+
+      const buildChunkedAttachment = async (): Promise<{
+        attEntry: PendingAttachmentCipher;
+        attachment: ChatAttachmentMeta;
+      }> => {
+        const encrypted = await PrivateVault.encryptAttachmentFileChunked(
+          attachmentId,
+          params.uri,
+          params.isImage,
+        );
+        return {
+          attEntry: {
+            attachmentId: encrypted.attachmentId,
+            chunked: true,
+            chunkCount: encrypted.chunkCount,
+            chunkPlainBytes: encrypted.chunkPlainBytes,
+            ciphertextSha256: encrypted.ciphertextSha256,
+            plaintextSha256: encrypted.plaintextSha256,
+            sizeBytes: encrypted.sizeBytes,
+          },
+          attachment: {
+            attachmentId: encrypted.attachmentId,
+            fileName: params.fileName,
+            mimeType: params.mimeType,
+            fileExtension,
+            sizeBytes: encrypted.sizeBytes,
+            width: params.width,
+            height: params.height,
+            attachmentKeyBase64: encrypted.attachmentKeyBase64,
+            ciphertextSha256: encrypted.ciphertextSha256,
+            plaintextSha256: encrypted.plaintextSha256,
+            localUri: params.uri,
+            chunked: true,
+            chunkCount: encrypted.chunkCount,
+            chunkPlainBytes: encrypted.chunkPlainBytes,
+          },
+        };
       };
+
+      let attEntry: PendingAttachmentCipher;
+      let attachment: ChatAttachmentMeta;
+      if (useChunked) {
+        ({ attEntry, attachment } = await buildChunkedAttachment());
+      } else {
+        try {
+          const encrypted = await PrivateVault.encryptAttachmentFile(
+            attachmentId,
+            params.uri,
+            params.isImage,
+          );
+          attEntry = {
+            attachmentId: encrypted.attachmentId,
+            ciphertextBase64: encrypted.ciphertextBase64,
+            ciphertextSha256: encrypted.ciphertextSha256,
+          };
+          attachment = {
+            attachmentId: encrypted.attachmentId,
+            fileName: params.fileName,
+            mimeType: params.mimeType,
+            fileExtension,
+            sizeBytes: encrypted.sizeBytes,
+            width: params.width,
+            height: params.height,
+            attachmentKeyBase64: encrypted.attachmentKeyBase64,
+            ciphertextSha256: encrypted.ciphertextSha256,
+            plaintextSha256: encrypted.plaintextSha256,
+            localUri: params.uri,
+          };
+        } catch (legacyErr) {
+          const msg = legacyErr instanceof Error ? legacyErr.message : '';
+          if (/5 MB|exceed|OutOfMemory|allocation|memory/i.test(msg)) {
+            ({ attEntry, attachment } = await buildChunkedAttachment());
+          } else {
+            throw legacyErr;
+          }
+        }
+      }
+
       pendingAttachmentCipherRef.current.set(messageId, attEntry);
       void persistPendingAttachmentCipher(messageId, attEntry);
-
-      const attachment: ChatAttachmentMeta = {
-        attachmentId: encrypted.attachmentId,
-        fileName: params.fileName,
-        mimeType: params.mimeType,
-        fileExtension,
-        sizeBytes: encrypted.sizeBytes,
-        width: params.width,
-        height: params.height,
-        attachmentKeyBase64: encrypted.attachmentKeyBase64,
-        ciphertextSha256: encrypted.ciphertextSha256,
-        plaintextSha256: encrypted.plaintextSha256,
-        localUri: params.uri,
-      };
 
       const nowIso = new Date().toISOString();
       const localMsg: LocalChatMessage = {

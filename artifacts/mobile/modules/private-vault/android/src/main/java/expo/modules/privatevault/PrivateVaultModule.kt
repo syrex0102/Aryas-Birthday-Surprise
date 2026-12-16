@@ -1019,6 +1019,87 @@ class PrivateVaultModule : Module() {
       }
     }.runOnQueue(Queues.DEFAULT)
 
+    AsyncFunction("encryptAttachmentFileChunked") {
+        attachmentId: String,
+        sourceUri: String,
+        isImage: Boolean?,
+      ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.encryptAttachmentFileChunked(
+          context = context,
+          vaultId = secrets.vaultId,
+          attachmentId = attachmentId,
+          sourceUri = sourceUri,
+          isImage = isImage ?: false,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("exportAttachmentChunkBase64") {
+        attachmentId: String,
+        chunkIndex: Int,
+        chunkPlainBytes: Int,
+        chunkCount: Int,
+      ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      SignalVaultManager.exportAttachmentChunkBase64(
+        context,
+        attachmentId,
+        chunkIndex,
+        chunkPlainBytes,
+        chunkCount,
+      )
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("writeAttachmentChunkFile") {
+        attachmentId: String,
+        chunkIndex: Int,
+        ciphertextBase64: String,
+      ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      SignalVaultManager.writeAttachmentChunkFile(context, attachmentId, chunkIndex, ciphertextBase64)
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("decryptAttachmentChunkedToPrivateFile") {
+        attachmentId: String,
+        attachmentKeyBase64: String,
+        chunkPlainBytes: Int,
+        chunkCount: Int,
+        expectedCiphertextSha256: String,
+        expectedPlaintextSha256: String?,
+        fileExtension: String,
+      ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("Application storage is unavailable.")
+      val secrets = requireSignalSession()
+      try {
+        SignalVaultManager.decryptAttachmentChunkedToPrivateFile(
+          context = context,
+          vaultId = secrets.vaultId,
+          attachmentId = attachmentId,
+          attachmentKeyBase64 = attachmentKeyBase64,
+          chunkPlainBytes = chunkPlainBytes,
+          chunkCount = chunkCount,
+          expectedCiphertextSha256 = expectedCiphertextSha256,
+          expectedPlaintextSha256 = expectedPlaintextSha256,
+          fileExtension = fileExtension,
+        )
+      } finally {
+        Arrays.fill(secrets.storeKey, 0)
+      }
+    }.runOnQueue(Queues.DEFAULT)
+
+    AsyncFunction("clearChunkedAttachment") { attachmentId: String ->
+      appContext.reactContext?.let { SignalVaultManager.clearChunkedAttachment(it, attachmentId) }
+    }.runOnQueue(Queues.DEFAULT)
+
     AsyncFunction("decryptAttachmentToPrivateFile") {
         attachmentId: String,
         attachmentKeyBase64: String,

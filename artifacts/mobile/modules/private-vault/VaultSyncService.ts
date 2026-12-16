@@ -849,15 +849,77 @@ export async function uploadEncryptedChatAttachment(
   );
 }
 
+export async function uploadEncryptedChatAttachmentChunk(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    attachmentId: string;
+    chunkIndex: number;
+    chunkCount: number;
+    chunkPlainBytes: number;
+    ciphertextBase64: string;
+    chunkSha256: string;
+  },
+) {
+  return invokeFunction<{ uploaded: true; chunkIndex: number }>('attachment-chunk-upload', {
+    vaultId,
+    deviceId,
+    ...params,
+  });
+}
+
+export async function uploadEncryptedChatAttachmentManifest(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    attachmentId: string;
+    chunkCount: number;
+    chunkPlainBytes: number;
+    ciphertextSha256: string;
+    plaintextSha256: string;
+    sizeBytes: number;
+  },
+) {
+  return invokeFunction<{ uploaded: true; attachmentId: string; chunked: true; chunkCount: number }>(
+    'attachment-manifest-upload',
+    {
+      vaultId,
+      deviceId,
+      ...params,
+    },
+  );
+}
+
+export async function downloadEncryptedChatAttachmentChunk(
+  vaultId: string,
+  deviceId: string,
+  attachmentId: string,
+  chunkIndex: number,
+) {
+  return invokeFunction<{
+    ciphertextBase64: string;
+    chunkSha256: string;
+    sizeBytes: number;
+  }>('attachment-chunk-download', {
+    vaultId,
+    deviceId,
+    attachmentId,
+    chunkIndex,
+  });
+}
+
 export async function downloadEncryptedChatAttachment(
   vaultId: string,
   deviceId: string,
   attachmentId: string,
 ) {
   return invokeFunction<{
-    ciphertextBase64: string;
+    ciphertextBase64?: string;
     ciphertextSha256: string;
     sizeBytes: number;
+    chunked?: boolean;
+    chunkCount?: number;
+    chunkPlainBytes?: number;
   }>('attachment-download', {
     vaultId,
     deviceId,

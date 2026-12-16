@@ -84,6 +84,18 @@ export interface EncryptedAttachmentPayload {
   sizeBytes: number;
 }
 
+export interface ChunkedEncryptedAttachmentPayload {
+  attachmentId: string;
+  attachmentKeyBase64: string;
+  ciphertextSha256: string;
+  plaintextSha256: string;
+  sizeBytes: number;
+  chunked: true;
+  chunkCount: number;
+  chunkPlainBytes: number;
+  encFilePath: string;
+}
+
 export interface PrivateVaultNativeModule {
   getBiometricAvailability(): Promise<BiometricAvailability>;
   hasProvisionedKey(): Promise<boolean>;
@@ -162,6 +174,32 @@ export interface PrivateVaultNativeModule {
     sourceUri: string,
     isImage?: boolean,
   ): Promise<EncryptedAttachmentPayload>;
+  encryptAttachmentFileChunked(
+    attachmentId: string,
+    sourceUri: string,
+    isImage?: boolean,
+  ): Promise<ChunkedEncryptedAttachmentPayload>;
+  exportAttachmentChunkBase64(
+    attachmentId: string,
+    chunkIndex: number,
+    chunkPlainBytes: number,
+    chunkCount: number,
+  ): Promise<{ ciphertextBase64: string; chunkSha256: string; sizeBytes: number }>;
+  writeAttachmentChunkFile(
+    attachmentId: string,
+    chunkIndex: number,
+    ciphertextBase64: string,
+  ): Promise<string>;
+  decryptAttachmentChunkedToPrivateFile(
+    attachmentId: string,
+    attachmentKeyBase64: string,
+    chunkPlainBytes: number,
+    chunkCount: number,
+    expectedCiphertextSha256: string,
+    expectedPlaintextSha256: string | null,
+    fileExtension: string,
+  ): Promise<string>;
+  clearChunkedAttachment(attachmentId: string): Promise<void>;
   decryptAttachmentToPrivateFile(
     attachmentId: string,
     attachmentKeyBase64: string,
@@ -253,6 +291,19 @@ const unavailable: PrivateVaultNativeModule = {
   encryptAttachmentFile: async () => {
     throw new Error('The Android private-vault module is unavailable.');
   },
+  encryptAttachmentFileChunked: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  exportAttachmentChunkBase64: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  writeAttachmentChunkFile: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  decryptAttachmentChunkedToPrivateFile: async () => {
+    throw new Error('The Android private-vault module is unavailable.');
+  },
+  clearChunkedAttachment: async () => undefined,
   decryptAttachmentToPrivateFile: async () => {
     throw new Error('The Android private-vault module is unavailable.');
   },

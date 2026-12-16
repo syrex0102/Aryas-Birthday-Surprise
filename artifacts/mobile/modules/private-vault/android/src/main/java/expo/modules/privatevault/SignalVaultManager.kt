@@ -48,6 +48,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Arrays
 import java.util.UUID
@@ -56,6 +57,11 @@ internal object SignalVaultManager {
   private const val STORE_FILE_NAME = "arya_signal_store_v2.enc"
   private const val MEDIA_DIR_NAME = "private-messenger-media"
   private const val MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
+private const val ATTACHMENT_CHUNKS_DIR_NAME = "private-attachment-chunks"
+private const val CHUNK_PLAIN_BYTES = 4 * 1024 * 1024
+private const val CHUNK_STREAM_BUFFER_BYTES = 1024 * 1024
+private const val MAX_CHUNKED_ATTACHMENT_BYTES = 5L * 1024 * 1024 * 1024
+private const val IMAGE_PRECOMPRESS_MAX_BYTES = 40L * 1024 * 1024
   private const val TARGET_PREKEY_POOL = 50
   private const val FINGERPRINT_ITERATIONS = 5200
   private const val FINGERPRINT_VERSION = 2
@@ -939,6 +945,264 @@ internal object SignalVaultManager {
       Arrays.fill(key, 0)
       plaintext?.let { Arrays.fill(it, 0) }
     }
+  }
+
+  private fun attachmentEncFile(context: Context, attachmentId: String): File {
+    val dir = File(context.filesDir, ATTACHMENT_CHUNKS_DIR_NAME).apply { mkdirs() }
+    val safeId = attachmentId.lowercase().filter { it.isLetterOrDigit() || it == '-' }.ifBlank { "att" }
+    return File(dir, "$safeId.enc")
+  }
+
+  private fun attachmentChunkFile(context: Context, attachmentId: String, chunkIndex: Int): File {
+    val dir = File(context.filesDir, "$ATTACHMENT_CHUNKS_DIR_NAME/dl").apply { mkdirs() }
+    val safeId = attachmentId.lowercase().filter { it.isLetterOrDigit() || it == '-' }.ifBlank { "att" }
+    return File(dir, String.format("%s.%06d.enc", safeId, chunkIndex))
+  }
+
+  /**
+   * Streams a large attachment through AES-256-GCM in fixed-size chunks so files
+   * up to several GB never reside fully in memory. Each chunk is independently
+   * encrypted with a random 96-bit IV (prepended) and an AAD suffixed with the
+   * chunk index; concatenated chunk blobs form the stored ciphertext.
+   */
+  fun encryptAttachmentFileChunked(
+    context: Context,
+    vaultId: String,
+    attachmentId: String,
+    sourceUri: String,
+    isImage: Boolean,
+  ): Map<String, Any> {
+    val preparedBytes: ByteArray? = if (isImage) {
+      val size = queryUriSizeBytes(context, sourceUri)
+      if (size != null && size <= IMAGE_PRECOMPRESS_MAX_BYTES) {
+        val raw = readUriBytes(context, sourceUri)
+        if (raw.isNotEmpty() && raw.size > 1_800_000) {
+          compressImageWithinBudget(raw, maxDimension = 1600, targetMaxBytes = 2_400_000)
+        } else raw
+      } else null
+    } else null
+
+    val attachmentKey = ByteArray(SignalEnvelopePolicy.STORE_KEY_BYTES)
+    secureRandom.nextBytes(attachmentKey)
+    val plainDigest = MessageDigest.getInstance("SHA-256")
+    val cipherDigest = MessageDigest.getInstance("SHA-256")
+    var plainTotal = 0L
+    var chunkCount = 0
+    val outFile = attachmentEncFile(context, attachmentId)
+    return try {
+      FileOutputStream(outFile).use { out ->
+        if (preparedBytes != null) {
+          chunkCount = 1
+          plainDigest.update(preparedBytes)
+          plainTotal = preparedBytes.size.toLong()
+          val aad = "arya-chat-attachment-v1:${vaultId.lowercase()}:${attachmentId.lowercase()}:c0".toByteArray(Charsets.UTF_8)
+          val encrypted = SignalEnvelopePolicy.encryptAesGcm(attachmentKey, preparedBytes, aad, secureRandom)
+          cipherDigest.update(encrypted.ivPlusCiphertext)
+          out.write(encrypted.ivPlusCiphertext)
+          Arrays.fill(preparedBytes, 0)
+        } else {
+          openUriStream(context, sourceUri).use { input ->
+            val buffered = input.buffered(CHUNK_STREAM_BUFFER_BYTES)
+            val chunk = ByteArray(CHUNK_PLAIN_BYTES)
+            while (true) {
+              val read = buffered.read(chunk)
+              if (read <= 0) break
+              val slice = if (read == chunk.size) chunk else chunk.copyOf(read)
+              plainDigest.update(slice)
+              plainTotal += read
+              val aad = "arya-chat-attachment-v1:${vaultId.lowercase()}:${attachmentId.lowercase()}:c$chunkCount".toByteArray(Charsets.UTF_8)
+              val encrypted = SignalEnvelopePolicy.encryptAesGcm(attachmentKey, slice, aad, secureRandom)
+              cipherDigest.update(encrypted.ivPlusCiphertext)
+              out.write(encrypted.ivPlusCiphertext)
+              if (slice !== chunk) Arrays.fill(slice, 0)
+              chunkCount++
+            }
+          }
+        }
+      }
+      if (plainTotal <= 0L) throw IllegalArgumentException("Selected attachment is empty.")
+      if (plainTotal > MAX_CHUNKED_ATTACHMENT_BYTES) {
+        outFile.delete()
+        throw IllegalArgumentException("Encrypted attachments cannot exceed 2 GB.")
+      }
+      mapOf(
+        "attachmentId" to attachmentId.lowercase(),
+        "attachmentKeyBase64" to Base64.encodeToString(attachmentKey, Base64.NO_WRAP),
+        "ciphertextSha256" to cipherDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) },
+        "plaintextSha256" to plainDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) },
+        "sizeBytes" to plainTotal,
+        "chunked" to true,
+        "chunkCount" to chunkCount,
+        "chunkPlainBytes" to CHUNK_PLAIN_BYTES,
+        "encFilePath" to outFile.absolutePath,
+      )
+    } finally {
+      Arrays.fill(attachmentKey, 0)
+    }
+  }
+
+  fun exportAttachmentChunkBase64(
+    context: Context,
+    attachmentId: String,
+    chunkIndex: Int,
+    chunkPlainBytes: Int,
+    chunkCount: Int,
+  ): Map<String, Any> {
+    require(chunkPlainBytes > 0 && chunkCount > 0 && chunkIndex in 0 until chunkCount && chunkCount <= 4096) {
+      "Chunked attachment layout is invalid."
+    }
+    val encFile = attachmentEncFile(context, attachmentId)
+    if (!encFile.exists()) throw IllegalArgumentException("Encrypted attachment file is missing.")
+    // Chunk ciphertext size = 12-byte IV + plaintext + 16-byte GCM tag; only the
+    // final chunk may be smaller. All preceding chunks are exactly chunkPlainBytes+28.
+    val fixedCipher = chunkPlainBytes + 28
+    val offset = chunkIndex.toLong() * fixedCipher
+    val size = if (chunkIndex == chunkCount - 1) {
+      encFile.length() - offset
+    } else fixedCipher.toLong()
+    require(size > 28 && offset + size <= encFile.length()) {
+      "Encrypted attachment chunk bounds are invalid."
+    }
+    val bytes = ByteArray(size.toInt())
+    FileInputStream(encFile).use { input ->
+      input.channel.position(offset)
+      var read = 0
+      while (read < bytes.size) {
+        val n = input.read(bytes, read, bytes.size - read)
+        if (n < 0) break
+        read += n
+      }
+      require(read == bytes.size) { "Encrypted attachment chunk read failed." }
+    }
+    return mapOf(
+      "ciphertextBase64" to Base64.encodeToString(bytes, Base64.NO_WRAP),
+      "chunkSha256" to SignalEnvelopePolicy.sha256Hex(bytes),
+      "sizeBytes" to bytes.size,
+    )
+  }
+
+  fun writeAttachmentChunkFile(
+    context: Context,
+    attachmentId: String,
+    chunkIndex: Int,
+    ciphertextBase64: String,
+  ): String {
+    val bytes = Base64.decode(ciphertextBase64, Base64.NO_WRAP)
+    val file = attachmentChunkFile(context, attachmentId, chunkIndex)
+    FileOutputStream(file).use { it.write(bytes) }
+    return file.absolutePath
+  }
+
+  fun decryptAttachmentChunkedToPrivateFile(
+    context: Context,
+    vaultId: String,
+    attachmentId: String,
+    attachmentKeyBase64: String,
+    chunkPlainBytes: Int,
+    chunkCount: Int,
+    expectedCiphertextSha256: String,
+    expectedPlaintextSha256: String?,
+    fileExtension: String,
+  ): String {
+    require(chunkPlainBytes > 0 && chunkCount > 0 && chunkCount <= 4096) {
+      "Chunked attachment layout is invalid."
+    }
+    val key = Base64.decode(attachmentKeyBase64, Base64.NO_WRAP)
+    val cipherDigest = MessageDigest.getInstance("SHA-256")
+    val plainDigest = MessageDigest.getInstance("SHA-256")
+    var outFile: File? = null
+    return try {
+      // First pass: verify the assembled ciphertext checksum.
+      for (i in 0 until chunkCount) {
+        val chunkFile = attachmentChunkFile(context, attachmentId, i)
+        if (!chunkFile.exists()) throw SecurityException("Encrypted attachment chunk $i is missing.")
+        FileInputStream(chunkFile).use { input ->
+          val buf = ByteArray(1024 * 1024)
+          while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            cipherDigest.update(buf, 0, read)
+          }
+        }
+      }
+      val actualCipherSha = cipherDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+      if (!actualCipherSha.equals(expectedCiphertextSha256.trim(), ignoreCase = true)) {
+        throw SecurityException("Encrypted attachment checksum verification failed.")
+      }
+
+      val mediaDir = File(context.filesDir, MEDIA_DIR_NAME).apply { mkdirs() }
+      val nomedia = File(mediaDir, ".nomedia")
+      if (!nomedia.exists()) runCatching { nomedia.createNewFile() }
+      val safeExt = fileExtension.filter { it.isLetterOrDigit() }.lowercase().ifBlank { "bin" }
+      val safeId = attachmentId.lowercase().filter { it.isLetterOrDigit() || it == '-' }.ifBlank { "att" }
+      val target = File(mediaDir, "$safeId.$safeExt")
+      val atomic = AtomicFile(target)
+      val fileOut = atomic.startWrite()
+      try {
+        for (i in 0 until chunkCount) {
+          val chunkFile = attachmentChunkFile(context, attachmentId, i)
+          val chunkBytes = FileInputStream(chunkFile).use { it.readBytes() }
+          val aad = "arya-chat-attachment-v1:${vaultId.lowercase()}:${attachmentId.lowercase()}:c$i".toByteArray(Charsets.UTF_8)
+          val plain = SignalEnvelopePolicy.decryptAesGcm(key, chunkBytes, aad)
+          plainDigest.update(plain)
+          fileOut.write(plain)
+          Arrays.fill(chunkBytes, 0)
+          Arrays.fill(plain, 0)
+        }
+        fileOut.fd.sync()
+        atomic.finishWrite(fileOut)
+        outFile = target
+      } catch (error: IOException) {
+        atomic.failWrite(fileOut)
+        throw error
+      }
+      if (!expectedPlaintextSha256.isNullOrBlank()) {
+        val actualPlainSha = plainDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        if (!actualPlainSha.equals(expectedPlaintextSha256.trim(), ignoreCase = true)) {
+          target.delete()
+          throw SecurityException("Attachment plaintext checksum verification failed.")
+        }
+      }
+      Uri.fromFile(outFile!!).toString()
+    } finally {
+      Arrays.fill(key, 0)
+      val dlDir = File(context.filesDir, "$ATTACHMENT_CHUNKS_DIR_NAME/dl")
+      dlDir.listFiles()
+        ?.filter { it.name.startsWith("${attachmentId.lowercase().filter { c -> c.isLetterOrDigit() || c == '-' }.ifBlank { "att" }}.") }
+        ?.forEach { it.delete() }
+    }
+  }
+
+  fun clearChunkedAttachment(context: Context, attachmentId: String) {
+    val safeId = attachmentId.lowercase().filter { it.isLetterOrDigit() || it == '-' }.ifBlank { "att" }
+    attachmentEncFile(context, attachmentId).delete()
+    File(context.filesDir, "$ATTACHMENT_CHUNKS_DIR_NAME/dl").listFiles()
+      ?.filter { it.name.startsWith("$safeId.") }
+      ?.forEach { it.delete() }
+  }
+
+  private fun openUriStream(context: Context, rawUri: String): java.io.InputStream {
+    val trimmed = rawUri.trim()
+    val uri = Uri.parse(trimmed)
+    val scheme = uri.scheme?.lowercase()
+    return if (scheme == "content" || scheme == "file") {
+      context.contentResolver.openInputStream(uri)
+        ?: if (scheme == "file" && !uri.path.isNullOrBlank()) FileInputStream(File(uri.path!!)) else null
+        ?: throw IllegalArgumentException("Could not read selected file.")
+    } else {
+      FileInputStream(File(trimmed))
+    }
+  }
+
+  private fun queryUriSizeBytes(context: Context, rawUri: String): Long? {
+    return runCatching {
+      val uri = Uri.parse(rawUri.trim())
+      when (uri.scheme?.lowercase()) {
+        "file" -> uri.path?.let { File(it).length() }?.takeIf { it > 0 }
+        "content" -> context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length.takeIf { l -> l > 0 } }
+        else -> File(rawUri.trim()).length().takeIf { it > 0 }
+      }
+    }.getOrNull()
   }
 
   fun wipePrivateMessengerMedia(context: Context) {
