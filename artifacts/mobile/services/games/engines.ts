@@ -1652,7 +1652,7 @@ const ludo: GameEngine = {
     return {
       headline: state.finished
         ? `${state.winnerIds.map((id) => state.players.find((p) => p.id === id)?.name ?? id).join(' + ')} win${state.winnerIds.length > 1 ? '' : 's'}!`
-        : `${current?.name ?? winnerName ?? ''}${state.dice !== null ? ` rolled ${state.dice}` : "'s turn"}`,
+        : `${current?.name ?? winnerName ?? ''}${state.dice !== null ? ` rolled ${'⚀⚁⚂⚃⚄⚅'[state.dice - 1]}` : "'s turn"}`,
       prompt: state.message,
       scores: scoreRows(state, (p) => `${(state.tokens[p.id] ?? []).filter((v) => v === LUDO_HOME).length}/4 home`),
       board: { cols: 15, cells },
