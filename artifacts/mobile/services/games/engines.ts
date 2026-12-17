@@ -1235,6 +1235,16 @@ function makeQuizEngine(config: {
         info: state.finished
           ? undefined
           : `${state.question.sub ? `${state.question.sub}  ` : ''}${state.question.prompt}`,
+        board: state.finished
+          ? undefined
+          : {
+              cols: 2,
+              cells: state.question.options.map((option) => ({
+                label: option,
+                tone: 'muted',
+                disabled: true,
+              })),
+            },
         choices: state.finished
           ? undefined
           : state.question.options.map((option) => ({
