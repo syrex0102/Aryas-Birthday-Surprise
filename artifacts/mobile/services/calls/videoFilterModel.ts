@@ -18,6 +18,8 @@ export interface VideoFilterDef {
   contrastOpacity: number;
   /** True for monochrome-inspired looks. */
   mono: boolean;
+  /** Optional soft blur strength for beauty-style looks. 0..1 */
+  blurIntensity?: number;
 }
 
 export const VIDEO_FILTERS: VideoFilterDef[] = [
@@ -80,6 +82,7 @@ export const VIDEO_FILTERS: VideoFilterDef[] = [
     glowOpacity: 0.16,
     contrastOpacity: 0,
     mono: false,
+    blurIntensity: 0.12,
   },
   {
     id: 'leica-natural',
@@ -140,6 +143,7 @@ export const VIDEO_FILTERS: VideoFilterDef[] = [
     glowOpacity: 0.18,
     contrastOpacity: 0,
     mono: false,
+    blurIntensity: 0.18,
   },
   {
     id: 'warm-sunset',
@@ -176,6 +180,7 @@ export const VIDEO_FILTERS: VideoFilterDef[] = [
     glowOpacity: 0.08,
     contrastOpacity: 0,
     mono: false,
+    blurIntensity: 0.10,
   },
   {
     id: 'gentle-beauty',
@@ -188,6 +193,7 @@ export const VIDEO_FILTERS: VideoFilterDef[] = [
     glowOpacity: 0.20,
     contrastOpacity: 0,
     mono: false,
+    blurIntensity: 0.22,
   },
 ];
 

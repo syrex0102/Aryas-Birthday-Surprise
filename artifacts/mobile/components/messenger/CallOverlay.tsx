@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PanResponder } from 'react-native';
 import {
   ActivityIndicator,
   BackHandler,
@@ -42,6 +43,73 @@ function getRtcView(): RtcViewComponentType | null {
   } catch {
     return null;
   }
+}
+
+function DraggableSlider({
+  value,
+  onChange,
+  color = '#FF8FC7',
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  color?: string;
+}) {
+  const trackRef = useRef<View>(null);
+  const widthRef = useRef(1);
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (evt) => {
+        const x = evt.nativeEvent.locationX;
+        const w = widthRef.current || 1;
+        onChange(Math.max(0, Math.min(1, x / w)));
+      },
+      onPanResponderMove: (evt) => {
+        const x = evt.nativeEvent.locationX;
+        const w = widthRef.current || 1;
+        onChange(Math.max(0, Math.min(1, x / w)));
+      },
+    }),
+  ).current;
+  return (
+    <View
+      ref={trackRef}
+      onLayout={(e) => {
+        widthRef.current = e.nativeEvent.layout.width || 1;
+      }}
+      {...pan.panHandlers}
+      style={{
+        flex: 1,
+        height: 24,
+        justifyContent: 'center',
+      }}
+    >
+      <View style={{ height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)' }}>
+        <View
+          style={{
+            width: `${Math.round(value * 100)}%`,
+            height: 6,
+            borderRadius: 3,
+            backgroundColor: color,
+          }}
+        />
+      </View>
+      <View
+        style={{
+          position: 'absolute',
+          left: `${Math.round(value * 100)}%`,
+          marginLeft: -9,
+          width: 18,
+          height: 18,
+          borderRadius: 9,
+          backgroundColor: color,
+          borderWidth: 2,
+          borderColor: '#FFFFFF',
+        }}
+      />
+    </View>
+  );
 }
 
 export function CallOverlay() {
@@ -240,9 +308,9 @@ export function CallOverlay() {
               style={[StyleSheet.absoluteFill, { backgroundColor: layer.color, opacity: layer.opacity }]}
             />
           ))}
-          {filterPrefs.beautyIntensity > 0.02 ? (
+          {(filterPrefs.beautyIntensity > 0.02 || (activeFilter.blurIntensity ?? 0) > 0) ? (
             <BlurView
-              intensity={Math.round(filterPrefs.beautyIntensity * 50)}
+              intensity={Math.round((filterPrefs.beautyIntensity * 0.6 + (activeFilter.blurIntensity ?? 0) * filterPrefs.filterIntensity) * 60)}
               tint="light"
               style={StyleSheet.absoluteFill}
               pointerEvents="none"
@@ -402,23 +470,11 @@ export function CallOverlay() {
             ].map((row) => (
               <View key={row.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Text style={{ color: '#D9BFD9', fontSize: 11.5, fontWeight: '700', width: 92 }}>{row.label}</Text>
-                <TouchableOpacity
-                  onPress={() => updateFilterPrefs({ [row.key]: stepIntensity(row.value, -0.1) })}
-                  style={{ width: 30, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)' }}
-                  accessibilityLabel={`Decrease ${row.label}`}
-                >
-                  <Text style={{ color: '#FFF4FA', fontSize: 16, fontWeight: '800' }}>−</Text>
-                </TouchableOpacity>
-                <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)' }}>
-                  <View style={{ width: `${Math.round(row.value * 100)}%`, height: 6, borderRadius: 3, backgroundColor: '#FF8FC7' }} />
-                </View>
-                <TouchableOpacity
-                  onPress={() => updateFilterPrefs({ [row.key]: stepIntensity(row.value, 0.1) })}
-                  style={{ width: 30, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)' }}
-                  accessibilityLabel={`Increase ${row.label}`}
-                >
-                  <Text style={{ color: '#FFF4FA', fontSize: 16, fontWeight: '800' }}>+</Text>
-                </TouchableOpacity>
+                <DraggableSlider
+                  value={row.value}
+                  color={row.key === 'beautyIntensity' ? '#FFB2DA' : '#FF8FC7'}
+                  onChange={(v) => updateFilterPrefs({ [row.key]: v })}
+                />
                 <Text style={{ color: '#FFF4FA', fontSize: 11.5, fontWeight: '700', width: 36, textAlign: 'right' }}>
                   {Math.round(row.value * 100)}%
                 </Text>
