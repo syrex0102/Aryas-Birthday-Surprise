@@ -442,7 +442,6 @@ class AppDisguiseModule : Module() {
     runCatching {
       val intent = Intent(Intent.ACTION_PACKAGE_CHANGED).apply {
         data = Uri.parse("package:$pkg")
-        addFlags(Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND)
       }
       context.sendBroadcast(intent)
     }
