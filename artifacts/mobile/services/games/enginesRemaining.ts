@@ -129,6 +129,14 @@ function makePickEngine(config: {
           winner: state.finished && state.winnerIds.includes(p.id),
         })),
         info: state.prompt,
+        board: {
+          cols: 2,
+          cells: state.options.map((option) => ({
+            label: option,
+            tone: option === state.winning ? 'win' : 'muted',
+            disabled: true,
+          })),
+        },
         choices: state.finished
           ? undefined
           : state.options.map((option) => ({
