@@ -1875,6 +1875,14 @@ const swordDuel: GameEngine = {
       headline: state.finished ? `${winnerName ?? 'Player'} wins the duel!` : current && state.picks[viewerId] === null ? `${current.name}'s turn` : 'Waiting…',
       prompt: state.message,
       scores: scoreRows(state, (p) => `${state.hp[p.id] ?? 0} HP`),
+      board: {
+        cols: 2,
+        cells: state.players.map((p) => ({
+          label: `${state.hp[p.id] ?? 0} HP`,
+          tone: 'accent',
+          disabled: true,
+        })),
+      },
       choices: state.finished
         ? undefined
         : SWORD_MOVES.map((move) => ({
@@ -1947,6 +1955,14 @@ const spinnerWar: GameEngine = {
       headline: state.finished ? `${winnerName ?? 'Player'} wins the spinner battle!` : `${current?.name ?? ''}'s turn`,
       prompt: state.message,
       scores: scoreRows(state, (p) => `${state.energy[p.id] ?? 0} energy`),
+      board: {
+        cols: 2,
+        cells: state.players.map((p) => ({
+          label: `${state.energy[p.id] ?? 0} ⚡`,
+          tone: 'accent',
+          disabled: true,
+        })),
+      },
       buttons: [1, 2, 3, 4].map((power) => ({
         label: `Spin ⚡${power}`,
         action: { type: 'spin', power },
