@@ -747,6 +747,19 @@ function makeBoardRaceEngine(config: BoardRaceConfig): GameEngine {
         prompt: state.message,
         scores: scoreRows(state, (p) => `Square ${state.positions[p.id] ?? 0} / ${config.length}`),
         info: state.lastRoll ? `Last roll: ${state.lastRoll}${state.lastRoll === 6 && config.sixBonus ? ' (extra turn)' : ''}` : 'Tap Roll Dice.',
+        board: {
+          cols: 6,
+          cells: Array.from({ length: config.length }, (_, i) => {
+            const markers = state.players
+              .filter((p) => (state.positions[p.id] ?? 0) === i)
+              .map((p) => (p.id === 'p0' ? '🔴' : p.id === 'p1' ? '🟢' : '🟡'))
+              .join('');
+            let tone = 'hidden';
+            if (config.jumps[i] !== undefined) tone = config.jumps[i]! > i ? 'win' : 'p1';
+            if (markers) tone = 'accent';
+            return { label: markers || (i + 1).toString(), tone: tone as any, disabled: true };
+          }),
+        },
         buttons: [{ label: state.lastRoll ? `Rolled ${'⚀⚁⚂⚃⚄⚅'[state.lastRoll - 1]}` : 'Roll Dice 🎲', action: { type: 'roll' }, disabled: !myTurn }],
       };
     },
