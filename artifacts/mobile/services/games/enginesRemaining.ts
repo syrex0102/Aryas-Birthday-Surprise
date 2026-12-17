@@ -596,6 +596,20 @@ function makeRacingEngine(): GameEngine {
           winner: state.finished && state.winnerIds.includes(p.id),
         })),
         info: 'Throttle +1 to speed up.',
+        board: {
+          cols: 10,
+          cells: Array.from({ length: 30 }, (_, i) => {
+            const c = i % 10; const r = Math.floor(i / 10);
+            let label = '';
+            let tone = 'hidden';
+            for (const p of state.players) {
+              const pos = Math.floor((state.progress[p.id] ?? 0) % 10);
+              if (pos === c && r === 1) { label = '🏎️'; tone = p.id === 'p0' ? 'p0' : 'p1'; }
+            }
+            if (r === 1 && c === 0) tone = 'accent';
+            return { label, tone: tone as any, disabled: true };
+          }),
+        },
         buttons: [
           { label: 'Accelerate', action: { throttle: 1 }, disabled: !myTurn },
           { label: 'Coast', action: { throttle: 0 }, kind: 'secondary', disabled: !myTurn },
