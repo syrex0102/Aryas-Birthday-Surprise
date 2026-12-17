@@ -747,7 +747,7 @@ function makeBoardRaceEngine(config: BoardRaceConfig): GameEngine {
         prompt: state.message,
         scores: scoreRows(state, (p) => `Square ${state.positions[p.id] ?? 0} / ${config.length}`),
         info: state.lastRoll ? `Last roll: ${state.lastRoll}${state.lastRoll === 6 && config.sixBonus ? ' (extra turn)' : ''}` : 'Tap Roll Dice.',
-        buttons: [{ label: 'Roll Dice', action: { type: 'roll' }, disabled: !myTurn }],
+        buttons: [{ label: state.lastRoll ? `Rolled ${'⚀⚁⚂⚃⚄⚅'[state.lastRoll - 1]}` : 'Roll Dice 🎲', action: { type: 'roll' }, disabled: !myTurn }],
       };
     },
   };
@@ -1635,7 +1635,7 @@ const ludo: GameEngine = {
       board: { cols: 15, cells },
       choices: myTurn && state.dice !== null ? moveChoices : undefined,
       info: state.dice === null && !state.finished ? '🔴 You · 🟢 next seat · 🟡 seat 3 · 🔵 seat 4' : undefined,
-      buttons: [{ label: 'Roll Dice', action: { type: 'roll' }, disabled: !myTurn || state.dice !== null }],
+      buttons: [{ label: state.dice !== null ? `Rolled ${'⚀⚁⚂⚃⚄⚅'[state.dice - 1]}` : 'Roll Dice 🎲', action: { type: 'roll' }, disabled: !myTurn || state.dice !== null }],
     };
   },
 };
