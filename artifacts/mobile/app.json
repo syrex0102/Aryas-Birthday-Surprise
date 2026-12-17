@@ -14,7 +14,8 @@
       "backgroundColor": "#0D0018"
     },
     "ios": {
-      "supportsTablet": false
+      "supportsTablet": false,
+      "bitcode": false
     },
     "android": {
       "backgroundColor": "#0D0018",
@@ -28,7 +29,10 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.BLUETOOTH",
         "android.permission.BLUETOOTH_CONNECT",
-        "android.permission.BLUETOOTH_SCAN"
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.INTERNET",
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "web": {
@@ -84,7 +88,10 @@
     "extra": {
       "supabaseUrl": "https://zihqtkwwrehfuxoujzsb.supabase.co",
       "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InppaHF0a3d3cmVoZnV4b3VqenNiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzNTQ0MjgsImV4cCI6MjExMTkzMDQyOH0.SRV569JMgwE0Yc3K_szkkzId2qrdw87LtwuHyVFz3OE",
-      "eas": {}
+      "eas": {
+        "projectId": "ed4e3719-fa13-43ac-99b1-3873189fb1c3"
+      },
+      "router": {}
     }
   }
 }
