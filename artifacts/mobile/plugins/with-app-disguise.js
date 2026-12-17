@@ -518,6 +518,8 @@ function writeDisguiseIconResources(androidRoot) {
   const drawableDir = path.join(resDir, 'drawable');
   const anydpiDir = path.join(resDir, 'mipmap-anydpi-v26');
   const densityDirs = [
+    { dir: path.join(resDir, 'mipmap-mdpi'), size: 48 },
+    { dir: path.join(resDir, 'mipmap-hdpi'), size: 72 },
     { dir: path.join(resDir, 'mipmap-xhdpi'), size: 96 },
     { dir: path.join(resDir, 'mipmap-xxhdpi'), size: 144 },
     { dir: path.join(resDir, 'mipmap-xxxhdpi'), size: 192 },
