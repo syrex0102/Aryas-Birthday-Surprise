@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Build
@@ -239,6 +241,7 @@ class AppDisguiseModule : Module() {
         appContext.currentActivity?.let { activity ->
           syncTaskDescription(activity, context, target.id)
         }
+        notifyLauncherRefresh(context, pkg)
 
         val displayLabel = resolvePresetLabel(context, target)
         mapOf(
@@ -419,6 +422,7 @@ class AppDisguiseModule : Module() {
     }
     runCatching {
       applyAliasSetAtomically(pm, pkg, target)
+      notifyLauncherRefresh(context, pkg)
     }.onFailure { err ->
       Log.w(TAG, "Unable to reconcile launcher alias state for $activeId", err)
     }
@@ -432,6 +436,22 @@ class AppDisguiseModule : Module() {
       }
     }
     return spec.fallbackLabel
+  }
+
+  private fun notifyLauncherRefresh(context: Context, pkg: String) {
+    runCatching {
+      val intent = Intent(Intent.ACTION_PACKAGE_CHANGED).apply {
+        data = Uri.parse("package:$pkg")
+        addFlags(Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND)
+      }
+      context.sendBroadcast(intent)
+    }
+    runCatching {
+      val intent = Intent(Intent.ACTION_PACKAGE_REPLACED).apply {
+        data = Uri.parse("package:$pkg")
+      }
+      context.sendBroadcast(intent)
+    }
   }
 
   private fun syncTaskDescription(activity: Activity, context: Context, activeId: String) {

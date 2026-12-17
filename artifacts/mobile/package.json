@@ -82,6 +82,9 @@
     "expo-sharing": "~14.0.8",
     "expo-video": "~3.0.16",
     "react-native-qrcode-svg": "6.3.59",
-    "react-native-webrtc": "124.0.8"
+    "react-native-webrtc": "124.0.8",
+    "expo": "~54.0.38",
+    "react": "19.1.0",
+    "react-native": "0.81.5"
   }
 }
