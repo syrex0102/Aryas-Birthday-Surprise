@@ -485,6 +485,19 @@ function makeRallyEngine(family: string, target: number, tolerance: number, prom
           winner: state.finished && state.winnerIds.includes(p.id),
         })),
         info: `Ball arrives at position ${Math.round(state.targetY)}`,
+        board: {
+          cols: 10,
+          cells: Array.from({ length: 100 }, (_, i) => {
+            const c = i % 10; const r = Math.floor(i / 10);
+            const y = r * 10 + 5;
+            const target = Math.round(state.targetY / 10);
+            let label = '';
+            let tone = (r === target) ? 'accent' : 'hidden';
+            if (r === 0 || r === 9) tone = 'p0';
+            if (c === 0 || c === 9) tone = 'p1';
+            return { label, tone: tone as any, disabled: true };
+          }),
+        },
         buttons: [
           { label: 'Return High', action: { y: 20 }, disabled: !myTurn },
           { label: 'Return Mid', action: { y: 50 }, disabled: !myTurn },
@@ -773,6 +786,20 @@ function makeMiniGolfEngine(): GameEngine {
           winner: state.finished && state.winnerIds.includes(p.id),
         })),
         info: `Hole ${state.hole + 1} of ${state.holes.length}`,
+        board: {
+          cols: 10,
+          cells: Array.from({ length: 100 }, (_, i) => {
+            const c = i % 10; const r = Math.floor(i / 10);
+            const x = c * 10 + 5; const y = r * 10 + 5;
+            const hole = state.holes[state.hole].hole;
+            const ball = state.balls[Object.keys(state.balls)[0]];
+            let label = '';
+            let tone = 'hidden';
+            if (Math.hypot(x - hole.x, y - hole.y) < 4) { label = '🕳️'; tone = 'win'; }
+            if (ball && Math.hypot(ball.x - x, ball.y - y) < 4) { label = '⚪'; tone = 'accent'; }
+            return { label, tone: tone as any, disabled: true };
+          }),
+        },
         buttons: [
           { label: 'Putt Up', action: { angle: -Math.PI / 2, power: 0.5 }, disabled: !myTurn },
           { label: 'Putt Left', action: { angle: -Math.PI / 2 - 0.5, power: 0.5 }, disabled: !myTurn },
@@ -889,6 +916,19 @@ function makeGolfTargetEngine(): GameEngine {
           winner: state.finished && state.winnerIds.includes(p.id),
         })),
         info: 'Aim at the target.',
+        board: {
+          cols: 10,
+          cells: Array.from({ length: 100 }, (_, i) => {
+            const c = i % 10; const r = Math.floor(i / 10);
+            const x = c * 10 + 5; const y = r * 10 + 5;
+            const target = state.target;
+            let label = '';
+            let tone = 'hidden';
+            if (Math.hypot(x - target.x, y - target.y) < 4) { label = '🎯'; tone = 'win'; }
+            if (Math.hypot(x - 50, y - 80) < 4) { label = '⚪'; tone = 'accent'; }
+            return { label, tone: tone as any, disabled: true };
+          }),
+        },
         buttons: [
           { label: 'Shoot Up', action: { angle: -Math.PI / 2, power: 0.5 }, disabled: !myTurn },
           { label: 'Shoot Left', action: { angle: -Math.PI / 2 - 0.4, power: 0.5 }, disabled: !myTurn },
