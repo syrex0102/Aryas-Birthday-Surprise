@@ -1634,7 +1634,7 @@ const ludo: GameEngine = {
       scores: scoreRows(state, (p) => `${(state.tokens[p.id] ?? []).filter((v) => v === LUDO_HOME).length}/4 home`),
       board: { cols: 15, cells },
       choices: myTurn && state.dice !== null ? moveChoices : undefined,
-      info: state.dice === null && !state.finished ? '🔴 You · 🟢 next seat · 🟡 seat 3 · 🔵 seat 4' : undefined,
+      info: state.dice !== null ? `Rolled ${'⚀⚁⚂⚃⚄⚅'[state.dice - 1]} · 🔴 You · 🟢 next seat · 🟡 seat 3 · 🔵 seat 4` : '🔴 You · 🟢 next seat · 🟡 seat 3 · 🔵 seat 4',
       buttons: [{ label: state.dice !== null ? `Rolled ${'⚀⚁⚂⚃⚄⚅'[state.dice - 1]}` : 'Roll Dice 🎲', action: { type: 'roll' }, disabled: !myTurn || state.dice !== null }],
     };
   },
