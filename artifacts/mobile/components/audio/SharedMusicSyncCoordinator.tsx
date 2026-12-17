@@ -14,6 +14,14 @@ import {
   type TrackId,
 } from '@/services/audio/soundtrackCatalog';
 import { PRIMARY_PERMANENT_DISPLAY_NAME } from '@/services/sync/privateSpaceModel';
+import {
+  MUSIC_PLAYBACK_RECORD_ID,
+  MUSIC_PLAYBACK_RECORD_TYPE,
+  MUSIC_PLAYLIST_RECORD_ID,
+  MUSIC_PLAYLIST_RECORD_TYPE,
+  buildMusicPlaybackPayload,
+  buildMusicPlaylistPayload,
+} from '@/services/audio/sharedMusicModel';
 
 /**
  * Coordinates app-wide real-time & persistent E2EE Listen Together sync across
@@ -37,6 +45,7 @@ export function SharedMusicSyncCoordinator() {
     resume,
     pause,
     seekTo,
+    favoriteTrackIds,
   } = useMusicPlayer();
 
   const stateRef = useRef({
@@ -62,17 +71,22 @@ export function SharedMusicSyncCoordinator() {
   const applyingRemoteUntilRef = useRef(0);
   const userLeftAtRef = useRef(0);
 
+  const resolveSenderName = useCallback(
+    (role: 'primary' | 'paired') =>
+      role === 'primary'
+        ? PRIMARY_PERMANENT_DISPLAY_NAME
+        : privateSpace?.myDisplayName?.trim() ||
+          privateSpace?.pairIdentity?.pairedPermanentName ||
+          'Arya',
+    [privateSpace?.myDisplayName, privateSpace?.pairIdentity?.pairedPermanentName],
+  );
+
   const buildPayload = useCallback(
     (active: boolean): LiveListenSyncPayload | null => {
       const id = privateSpace?.identity;
       if (!id || (id.role !== 'primary' && id.role !== 'paired')) return null;
       const myRole = id.role;
-      const senderName =
-        myRole === 'primary'
-          ? PRIMARY_PERMANENT_DISPLAY_NAME
-          : privateSpace.myDisplayName?.trim() ||
-            privateSpace.pairIdentity?.pairedPermanentName ||
-            'Arya';
+      const senderName = resolveSenderName(myRole);
       outSeqRef.current += 1;
       const snap = PlaybackProgressStore.getSnapshot();
       return {
@@ -89,7 +103,42 @@ export function SharedMusicSyncCoordinator() {
         active,
       };
     },
-    [privateSpace?.identity, privateSpace?.myDisplayName, privateSpace?.pairIdentity?.pairedPermanentName],
+    [privateSpace?.identity, resolveSenderName],
+  );
+
+  // Persist the shared playback and playlist as encrypted shared records so the
+  // partner phone can see and join the last shared song after any restart.
+  const publishSharedMusicRecords = useCallback(
+    async (payload: LiveListenSyncPayload) => {
+      const id = privateSpace?.identity;
+      const upsert = privateSpace?.upsertSharedFeature;
+      if (!id || (id.role !== 'primary' && id.role !== 'paired') || !upsert) return;
+      const playback = buildMusicPlaybackPayload({
+        trackId: payload.trackId,
+        trackTitle: payload.trackTitle,
+        isPlaying: payload.active && payload.isPlaying,
+        positionSec: payload.positionSec,
+        senderName: payload.senderName,
+        senderRole: id.role,
+        senderDeviceId: id.deviceId,
+        updatedAtIso: new Date(payload.sentAtMs).toISOString(),
+      });
+      await upsert(
+        MUSIC_PLAYBACK_RECORD_TYPE,
+        MUSIC_PLAYBACK_RECORD_ID,
+        playback as unknown as Record<string, unknown>,
+      ).catch(() => undefined);
+      const playlist = buildMusicPlaylistPayload({
+        trackIds: favoriteTrackIds,
+        authorName: payload.senderName,
+      });
+      await upsert(
+        MUSIC_PLAYLIST_RECORD_TYPE,
+        MUSIC_PLAYLIST_RECORD_ID,
+        playlist as unknown as Record<string, unknown>,
+      ).catch(() => undefined);
+    },
+    [favoriteTrackIds, privateSpace?.identity, privateSpace?.upsertSharedFeature],
   );
 
   const applyRemoteListenSync = useCallback(
@@ -220,6 +269,7 @@ export function SharedMusicSyncCoordinator() {
           setListenTogetherPartner(null);
         }
         await broadcastListenSync(payload, true);
+        await publishSharedMusicRecords(payload);
         if (nextOn) {
           setListeningTogetherOn(true);
           // Start playing locally too if user turned Share Now while paused
@@ -246,6 +296,7 @@ export function SharedMusicSyncCoordinator() {
     broadcastListenSync,
     buildPayload,
     identity,
+    publishSharedMusicRecords,
     registerListenTogetherToggleHandler,
     resume,
     setListenTogetherPartner,
@@ -260,13 +311,16 @@ export function SharedMusicSyncCoordinator() {
     const payload = buildPayload(true);
     if (!payload) return;
     void broadcastListenSync(payload, true).catch(() => undefined);
+    void publishSharedMusicRecords(payload);
   }, [
     broadcastListenSync,
     buildPayload,
     currentTrackId,
+    favoriteTrackIds,
     identity,
     isPlaying,
     listeningTogetherOn,
+    publishSharedMusicRecords,
     seekRevision,
     unlocked,
   ]);

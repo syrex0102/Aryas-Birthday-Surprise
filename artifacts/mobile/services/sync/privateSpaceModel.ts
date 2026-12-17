@@ -626,6 +626,7 @@ export function mergeChatMessages(
 export function computeUnreadChatCount(
   messages: LocalChatMessage[],
   myDeviceId: string | null,
+  myRole?: PairRole | null,
 ): number {
   if (!myDeviceId) return 0;
   let unread = 0;
@@ -633,11 +634,46 @@ export function computeUnreadChatCount(
     if (msg.deletedAt) continue;
     if (msg.messageKind === 'system' || msg.systemEvent) continue;
     if (msg.senderDeviceId === myDeviceId) continue;
+    // A message from my own other linked phone is not a partner message.
+    if (myRole && msg.senderRole === myRole) continue;
     if (!(myDeviceId in msg.readBy)) {
       unread += 1;
     }
   }
   return unread;
+}
+
+/**
+ * Pick decrypted chat messages that should raise a local notification.
+ * Rules:
+ * - never notify about my own messages (this device or my own other linked phone)
+ * - never notify while I am looking at the open conversation
+ * - never notify twice for the same message id
+ * - never notify about messages I already read (stale rows after restart or ACK updates)
+ * - skip deleted rows and encrypted system events
+ */
+export function selectIncomingChatNotifications(
+  incoming: LocalChatMessage[],
+  opts: {
+    myDeviceId: string | null;
+    myRole?: PairRole | null;
+    alreadyNotified: Set<string> | readonly string[];
+    conversationOpen: boolean;
+  },
+): LocalChatMessage[] {
+  if (!opts.myDeviceId || opts.conversationOpen) return [];
+  const see = opts.alreadyNotified;
+  const isNotified = (id: string) =>
+    see instanceof Set ? see.has(id) : (see as readonly string[]).includes(id);
+  return incoming.filter((msg) => {
+    if (msg.deletedAt != null) return false;
+    if (msg.messageKind === 'system' || msg.systemEvent) return false;
+    if (msg.senderDeviceId.toLowerCase() === opts.myDeviceId!.toLowerCase()) return false;
+    if (opts.myRole && msg.senderRole === opts.myRole) return false;
+    if (isNotified(msg.id)) return false;
+    if (opts.myDeviceId! in msg.readBy) return false;
+    return true;
+  });
 }
 
 export function estimateReadingMinutes(text: string): number {

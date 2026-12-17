@@ -33,6 +33,13 @@ import {
   describeBackgroundPlaybackMode,
 } from '@/services/audio/AudioValidation';
 import {
+  MUSIC_PLAYLIST_RECORD_ID,
+  MUSIC_PLAYLIST_RECORD_TYPE,
+  buildMusicPlaylistPayload,
+  mergeSharedPlaylists,
+  pickPartnerPlayback,
+} from '@/services/audio/sharedMusicModel';
+import {
   OUR_SOUNDTRACK_TRACKS,
   SPECIAL_SONGS_TRACKS,
   formatAudioTime,
@@ -471,7 +478,20 @@ export default function AarusMelodyScreen() {
           rec.ownerRole !== myRole,
       )
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
-    if (!match || !match.data || match.data.active === false) return null;
+    if (!match || !match.data || match.data.active === false) {
+      const persisted = pickPartnerPlayback(privateSpace.sharedRecords, privateSpace.identity.deviceId);
+      if (!persisted) return null;
+      const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === persisted.trackId);
+      if (!track) return null;
+      const ageSec = Math.max(0, (Date.now() - Date.parse(persisted.updatedAtIso)) / 1000);
+      return {
+        track,
+        playing: persisted.isPlaying,
+        estimatedPos: persisted.isPlaying ? Math.min(track.expectedDurationSec, persisted.positionSec + ageSec) : persisted.positionSec,
+        senderName: persisted.senderName,
+        stale: ageSec > 30 * 24 * 3600,
+      };
+    }
     const rawTrackId = typeof match.data.trackId === 'string' ? match.data.trackId : '';
     const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === rawTrackId);
     if (!track) return null;
@@ -516,6 +536,26 @@ export default function AarusMelodyScreen() {
     return { note, author };
   }, [currentTrackId, privateSpace?.sharedRecords]);
 
+  const sharedPlaylist = useMemo(() => {
+    const ids = mergeSharedPlaylists(privateSpace?.sharedRecords ?? []);
+    return ids
+      .map((id) => OUR_SOUNDTRACK_TRACKS.find((t) => t.id === id))
+      .filter((t): t is SoundtrackTrackMetadata => Boolean(t));
+  }, [privateSpace?.sharedRecords]);
+
+  const syncOurSongs = useCallback(async () => {
+    if (!privateSpace?.identity) return;
+    const authorName =
+      privateSpace.identity.role === 'primary'
+        ? 'Anup'
+        : privateSpace.myDisplayName?.trim() || 'Arya';
+    await privateSpace.upsertSharedFeature(
+      MUSIC_PLAYLIST_RECORD_TYPE,
+      MUSIC_PLAYLIST_RECORD_ID,
+      buildMusicPlaylistPayload({ trackIds: favoriteTrackIds, authorName }) as unknown as Record<string, unknown>,
+    );
+  }, [favoriteTrackIds, privateSpace]);
+
   const handleToggleListeningTogether = useCallback(async () => {
     await toggleListeningTogether();
   }, [toggleListeningTogether]);
@@ -527,6 +567,10 @@ export default function AarusMelodyScreen() {
       await seekTo(partnerListening.estimatedPos);
     }
   }, [partnerListening, playTrack, seekTo]);
+
+  const handleJoinTrack = useCallback(async (trackId: TrackId) => {
+    await playTrack(trackId);
+  }, [playTrack]);
 
   useEffect(() => {
     setMemoryDraft(songMemories[currentTrackId]?.memoryNote ?? '');
@@ -1476,6 +1520,36 @@ export default function AarusMelodyScreen() {
                   </TouchableOpacity>
                 ) : null}
               </View>
+              {privateSpace?.identity ? (
+                <View style={{ gap: 6, backgroundColor: 'rgba(255,255,255,0.04)', padding: 10, borderRadius: 12 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <Text style={{ color: '#FFF4F9', fontSize: 12, fontWeight: '700' }}>
+                      Our Shared Playlist · {sharedPlaylist.length} song{sharedPlaylist.length === 1 ? '' : 's'}
+                    </Text>
+                    <TouchableOpacity onPress={() => void syncOurSongs()} style={[styles.memorySaveBtn, { alignSelf: 'center' }]}>
+                      <Text style={styles.memorySaveText}>Sync Our Songs</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {sharedPlaylist.length === 0 ? (
+                    <Text style={{ color: '#C99EC0', fontSize: 11.5 }}>
+                      Mark songs as favorites, then tap Sync Our Songs to share the playlist with your partner.
+                    </Text>
+                  ) : (
+                    sharedPlaylist.slice(0, 6).map((track) => (
+                      <TouchableOpacity
+                        key={track.id}
+                        onPress={() => void handleJoinTrack(track.id)}
+                        style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 }}
+                      >
+                        <Text style={{ color: '#FFE5F4', fontSize: 12, flex: 1 }} numberOfLines={1}>
+                          {track.title}
+                        </Text>
+                        <Text style={{ color: '#FF9CD0', fontSize: 11 }}>Play</Text>
+                      </TouchableOpacity>
+                    ))
+                  )}
+                </View>
+              ) : null}
               {partnerListening && !partnerListening.stale ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: 'rgba(255,255,255,0.05)', padding: 10, borderRadius: 12 }}>
                   <View style={{ flex: 1 }}>

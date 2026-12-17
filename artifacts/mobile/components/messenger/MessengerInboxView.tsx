@@ -11,7 +11,10 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import type { SpaceSyncConnectionState } from '@/context/PrivateSpaceContext';
+import { useProfilePhoto } from '@/services/profile/profilePhotoStore';
+import { usePartnerAvatar } from '@/services/profile/profileAvatarSync';
 import {
   PRIMARY_PERMANENT_DISPLAY_NAME,
   validatePermanentDisplayName,
@@ -52,7 +55,10 @@ interface MessengerInboxViewProps {
   onOpenDevices: () => Promise<void>;
   onOpenWorld?: () => void;
   onOpenCalls?: () => void;
+  onOpenGames?: () => void;
+  onOpenSnaps?: () => void;
   onOpenExtraPanel?: () => void;
+  onOpenProfilePhoto?: () => void;
   onStartVoiceCall?: () => void;
   onStartVideoCall?: () => void;
   onSaveMyName: (name: string) => Promise<{ ok: boolean; error?: string }>;
@@ -107,13 +113,18 @@ export function MessengerInboxView({
   onOpenDevices,
   onOpenWorld,
   onOpenCalls,
+  onOpenGames,
+  onOpenSnaps,
   onOpenExtraPanel,
+  onOpenProfilePhoto,
   onStartVoiceCall,
   onStartVideoCall,
   onSaveMyName,
   onRetrySync,
   onToggleArchived,
 }: MessengerInboxViewProps) {
+  const myPhoto = useProfilePhoto();
+  const partnerPhoto = usePartnerAvatar();
   const [searchQuery, setSearchQuery] = useState('');
   const [showArchivedTab, setShowArchivedTab] = useState(false);
   const [nameInput, setNameInput] = useState('');
@@ -257,6 +268,35 @@ export function MessengerInboxView({
             </Text>
           </View>
         </View>
+        {onOpenProfilePhoto ? (
+          <TouchableOpacity
+            onPress={onOpenProfilePhoto}
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 17,
+              overflow: 'hidden',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(255,255,255,0.08)',
+              borderWidth: 1,
+              borderColor: 'rgba(255,156,208,0.35)',
+              marginRight: 8,
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Open my profile photo"
+          >
+            {myPhoto ? (
+              <Image
+                source={{ uri: myPhoto.uri }}
+                style={{ width: 34, height: 34 }}
+                contentFit="cover"
+              />
+            ) : (
+              <Ionicons name="person-outline" size={18} color="#FF9CD0" />
+            )}
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           onPress={() => void onOpenDevices()}
           style={styles.devicesChip}
@@ -331,7 +371,7 @@ export function MessengerInboxView({
         ListHeaderComponent={
           <View style={{ gap: 12 }}>
             {/* Optional Quick Hub Row: Our Little World · Calls · Sanctuary Tools */}
-            {(onOpenWorld || onOpenCalls || onOpenExtraPanel) ? (
+            {(onOpenWorld || onOpenCalls || onOpenGames || onOpenSnaps || onOpenExtraPanel) ? (
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 {onOpenWorld ? (
                   <TouchableOpacity
@@ -353,13 +393,35 @@ export function MessengerInboxView({
                     <Text style={styles.filterText} numberOfLines={1}>Calls</Text>
                   </TouchableOpacity>
                 ) : null}
+                {onOpenGames ? (
+                  <TouchableOpacity
+                    onPress={onOpenGames}
+                    style={[styles.filterPill, { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open Arya Games"
+                  >
+                    <Ionicons name="game-controller-outline" size={14} color="#C4B5FD" />
+                    <Text style={styles.filterText} numberOfLines={1}>Games</Text>
+                  </TouchableOpacity>
+                ) : null}
+                {onOpenSnaps ? (
+                  <TouchableOpacity
+                    onPress={onOpenSnaps}
+                    style={[styles.filterPill, { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open Arya Snaps"
+                  >
+                    <Ionicons name="camera-outline" size={14} color="#FF9CD0" />
+                    <Text style={styles.filterText} numberOfLines={1}>Snaps</Text>
+                  </TouchableOpacity>
+                ) : null}
                 {onOpenExtraPanel ? (
                   <TouchableOpacity
                     onPress={onOpenExtraPanel}
                     style={[styles.filterPill, { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }]}
                   >
                     <Ionicons name="grid-outline" size={14} color="#FDE68A" />
-                    <Text style={styles.filterText} numberOfLines={1}>Gallery & Tools</Text>
+                    <Text style={styles.filterText} numberOfLines={1}>Tools</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
@@ -451,7 +513,15 @@ export function MessengerInboxView({
                         end={{ x: 1, y: 1 }}
                         style={styles.avatarCircle}
                       >
-                        <Text style={styles.avatarText}>{partnerInitials}</Text>
+                        {partnerPhoto ? (
+                          <Image
+                            source={{ uri: partnerPhoto }}
+                            style={{ width: '100%', height: '100%', borderRadius: 999 }}
+                            contentFit="cover"
+                          />
+                        ) : (
+                          <Text style={styles.avatarText}>{partnerInitials}</Text>
+                        )}
                       </LinearGradient>
                     </View>
                     <View

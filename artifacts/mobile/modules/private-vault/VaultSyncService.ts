@@ -551,7 +551,13 @@ export type SharedRecordType =
   | 'time_capsule'
   | 'diary_meta'
   | 'messenger_reaction'
-  | 'messenger_reminder';
+  | 'messenger_reminder'
+  | 'arya_snap'
+  | 'profile_avatar'
+  | 'game_invite'
+  | 'game_match'
+  | 'music_playback'
+  | 'music_playlist';
 
 export interface RemoteSharedRecordRow {
   record_type: SharedRecordType;

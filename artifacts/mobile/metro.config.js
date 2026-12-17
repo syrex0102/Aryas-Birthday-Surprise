@@ -12,9 +12,5 @@ config.resolver.blockList = prevBlockList
     : [prevBlockList, androidBuildPattern]
   : androidBuildPattern;
 
-config.server = {
-  ...config.server,
-  unstable_serverRoot: __dirname,
-};
 
 module.exports = config;

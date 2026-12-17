@@ -374,7 +374,7 @@ export function SanctuaryTrustAndVaultModal({
                   <Text style={styles.muted}>
                     • Primary identity is locked permanently as Anup; paired identity registers once and cannot be edited.{'\n'}
                     • Calls use P2P WebRTC DTLS-SRTP with E2EE signaling; biometric prompts do not interrupt an active ongoing call.{'\n'}
-                    • Diary pages are Private by default until you explicitly mark them Shared Together.
+                    • Diary pages are Private by default until you explicitly mark them Shared Together.\n                    • Anup's primary device is the trusted device: it can open every diary page in the paired vault, including private pages written on the secondary phone. Arya's phone sees shared pages and its own pages only.
                   </Text>
                   <TouchableOpacity
                     onPress={() => void updatePref({ hasSeenFirstUseGuide: !prefs.hasSeenFirstUseGuide })}

@@ -32,6 +32,7 @@ import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import { MessengerBubble } from '@/components/messenger/MessengerBubble';
 import { MessengerInboxView } from '@/components/messenger/MessengerInboxView';
+import { usePartnerAvatar } from '@/services/profile/profileAvatarSync';
 import { MessengerSecurityModal } from '@/components/messenger/MessengerSecurityModal';
 import { CallStatsBar } from '@/components/messenger/CallStatsBar';
 import { CallHistoryModal } from '@/components/messenger/CallHistoryModal';
@@ -186,6 +187,7 @@ function MessengerWorkspace() {
   } = usePrivateSpace();
 
   const { callState, startCall, dismissRejoinCandidate, testIceReachability } = useCallManager();
+  const partnerAvatarUri = usePartnerAvatar();
   const sanctuaryPrefs = useSanctuaryPrefs();
   const [callHistoryOpen, setCallHistoryOpen] = useState(false);
 
@@ -736,7 +738,10 @@ function MessengerWorkspace() {
           onOpenDevices={openDeviceManagement}
           onOpenWorld={() => setWorldModalOpen(true)}
           onOpenCalls={() => setCallHistoryOpen(true)}
+          onOpenGames={() => router.push('/games')}
+          onOpenSnaps={() => router.push('/snaps')}
           onOpenExtraPanel={() => setExtraPanelOpen(true)}
+          onOpenProfilePhoto={() => router.push('/profile-photo')}
           onStartVoiceCall={() => void handleLaunchCall('voice')}
           onStartVideoCall={() => void handleLaunchCall('video')}
           onSaveMyName={setMyDisplayName}
@@ -782,14 +787,22 @@ function MessengerWorkspace() {
                     ]}
                   >
                     <LinearGradient colors={['#FF4B9E', '#9333EA']} style={styles.headerAvatar}>
-                      <Text style={styles.headerAvatarText}>
-                        {partnerTitle
-                          .split(/\s+/)
-                          .filter(Boolean)
-                          .slice(0, 2)
-                          .map((s) => s[0]?.toUpperCase() ?? '')
-                          .join('') || 'AA'}
-                      </Text>
+                      {partnerAvatarUri ? (
+                        <Image
+                          source={{ uri: partnerAvatarUri }}
+                          style={{ width: '100%', height: '100%', borderRadius: 999 }}
+                          contentFit="cover"
+                        />
+                      ) : (
+                        <Text style={styles.headerAvatarText}>
+                          {partnerTitle
+                            .split(/\s+/)
+                            .filter(Boolean)
+                            .slice(0, 2)
+                            .map((s) => s[0]?.toUpperCase() ?? '')
+                            .join('') || 'AA'}
+                        </Text>
+                      )}
                     </LinearGradient>
                   </View>
                   <View
@@ -1759,6 +1772,7 @@ function MessengerWorkspace() {
         authorsByDeviceId={authorsByDeviceId}
         onStartVoiceCall={() => void handleLaunchCall('voice')}
         onStartVideoCall={() => void handleLaunchCall('video')}
+        onOpenCallSettings={() => router.push('/call-settings')}
         onTestIceReachability={testIceReachability}
       />
 

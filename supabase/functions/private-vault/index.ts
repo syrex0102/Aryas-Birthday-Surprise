@@ -43,6 +43,12 @@ const ALLOWED_SHARED_RECORD_TYPES = new Set([
   'diary_meta',
   'messenger_reaction',
   'messenger_reminder',
+  'arya_snap',
+  'profile_avatar',
+  'game_invite',
+  'game_match',
+  'music_playback',
+  'music_playlist',
 ]);
 
 type DeviceIdentity = {
@@ -1038,11 +1044,19 @@ async function handleAction(
       const deviceId = requireUuid(body.deviceId, 'Device ID');
       const device = await authorizeDevice(admin, user, vaultId, deviceId);
 
+      // Trusted-primary policy: the primary device (Anup) can read every diary page in the
+      // paired vault, including private pages written on the secondary device. Other devices
+      // only receive shared pages plus their own role's pages.
       let query = admin
         .from('private_diary_entries')
         .select('id,author_device_id,author_role,entry_date,ciphertext,key_version,version,visibility,deleted_at,created_at,updated_at')
-        .eq('vault_id', vaultId)
-        .or(`visibility.eq.shared,author_role.eq.${device.role}`)
+        .eq('vault_id', vaultId);
+
+      if (device.role !== 'primary') {
+        query = query.or(`visibility.eq.shared,author_role.eq.${device.role}`);
+      }
+
+      query = query
         .order('updated_at', { ascending: true })
         .order('id', { ascending: true })
         .limit(500);
@@ -1130,8 +1144,15 @@ async function handleAction(
           if (!targetRole) {
             throw new RequestError('Diary envelope targets an unauthorized or revoked device.', 403);
           }
-          if (visibility === 'private' && targetRole !== device.role) {
-            throw new RequestError('Private diary entries cannot be addressed to partner devices.', 403);
+          // Private pages written on the paired device also get a key envelope for the
+          // trusted primary device. No other cross-role private envelope is allowed.
+          const isTrustedPrimaryEnvelope =
+            device.role === 'paired' && targetRole === 'primary';
+          if (visibility === 'private' && targetRole !== device.role && !isTrustedPrimaryEnvelope) {
+            throw new RequestError(
+              'Private diary entries are only visible to their author and the trusted primary device.',
+              403,
+            );
           }
           const ciphertextType = Number(rec.ciphertextType);
           if (ciphertextType !== 2 && ciphertextType !== 3 && ciphertextType !== 10) {
@@ -1316,11 +1337,11 @@ async function handleAction(
       const vaultId = requireUuid(body.vaultId, 'Vault ID');
       const deviceId = requireUuid(body.deviceId, 'Device ID');
       const entryId = requireUuid(body.entryId, 'Diary entry ID');
-      await authorizeDevice(admin, user, vaultId, deviceId);
+      const device = await authorizeDevice(admin, user, vaultId, deviceId);
 
       const { data: entry, error: entryError } = await admin
         .from('private_diary_entries')
-        .select('id,key_version')
+        .select('id,key_version,author_device_id,author_role,visibility')
         .eq('vault_id', vaultId)
         .eq('id', entryId)
         .maybeSingle();
@@ -1328,16 +1349,33 @@ async function handleAction(
       if (!entry || Number(entry.key_version) !== 2) {
         throw new RequestError('Diary entry does not use per-device key wrapping.', 400);
       }
+      if (entry.visibility === 'private' && entry.author_role !== device.role) {
+        throw new RequestError(
+          'Private diary entries are only visible to their author and the trusted primary device.',
+          403,
+        );
+      }
       if (!Array.isArray(body.envelopes) || body.envelopes.length === 0 || body.envelopes.length > 5) {
         throw new RequestError('Diary key envelopes are required.', 400);
       }
       const { data: activeDevices } = await admin
         .from('private_vault_devices')
-        .select('device_id')
+        .select('device_id,role')
         .eq('vault_id', vaultId)
         .not('authorized_at', 'is', null)
         .is('revoked_at', null);
-      const activeIds = new Set((activeDevices ?? []).map((d) => d.device_id));
+      // Shared pages may be wrapped for any authorized device. Private pages written on
+      // the paired device may only be wrapped for the paired author devices and the
+      // trusted primary device. Private pages written on the primary device stay private.
+      const activeIds = new Set(
+        (activeDevices ?? [])
+          .filter((d) => {
+            if (entry.visibility === 'shared') return true;
+            if (d.role === entry.author_role) return true;
+            return entry.author_role === 'paired' && d.role === 'primary';
+          })
+          .map((d) => d.device_id),
+      );
 
       const rows = [];
       const nowIso = new Date().toISOString();
@@ -2416,11 +2454,19 @@ async function handleAction(
       );
       const { data: callRow, error: callErr } = await admin
         .from('private_call_sessions')
-        .select('id,status')
+        .select('id,status,caller_device_id,callee_device_id')
         .eq('vault_id', vaultId)
         .eq('id', callId)
         .maybeSingle();
       if (callErr || !callRow) throw new RequestError('Call session was not found.', 404);
+      // Only the two call participants may send signals for a call. Once the
+      // callee device is known, other linked devices are rejected.
+      const isCallParticipant =
+        callRow.caller_device_id === deviceId ||
+        (callRow.callee_device_id ? callRow.callee_device_id === deviceId : true);
+      if (!isCallParticipant) {
+        throw new RequestError('Only call participants can send call signals.', 403);
+      }
       const terminalSignals = new Set(['ended', 'missed', 'rejected', 'failed', 'cancelled']);
       if (terminalSignals.has(callRow.status) && signalKind !== 'hangup') {
         throw new RequestError('Call session has already ended.', 409);

@@ -7,8 +7,9 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AppState, PermissionsAndroid, Platform } from 'react-native';
+import { AppState, PermissionsAndroid, Platform, Vibration } from 'react-native';
 import Constants from 'expo-constants';
+import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import * as Notifications from 'expo-notifications';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { usePrivateSpace } from '@/context/PrivateSpaceContext';
@@ -27,6 +28,7 @@ import {
   type RemoteCallSessionRow,
 } from '@/modules/private-vault/VaultSyncService';
 import {
+  INCOMING_CALL_VIBRATION_PATTERN,
   buildCallSignalAad,
   buildRtcConfiguration,
   classifyIceCandidateString,
@@ -37,6 +39,8 @@ import {
   resolveCallParticipantName,
   selectAdaptiveCallMediaProfile,
   shouldAttemptIceRestart,
+  shouldPostJsIncomingCallNotification,
+  shouldRingForCallPhase,
   summarizeIceCandidates,
   type CallAudioRoute,
   type CallMediaProfile,
@@ -45,6 +49,12 @@ import {
   type IceServerEntry,
   type ParsedIceCandidateInfo,
 } from './callHelpers';
+import {
+  resolveRingtonePreviewSource,
+  resolveSelectedRingtoneTarget,
+  toNativeRingtoneRef,
+  useCallRingtonePrefs,
+} from './ringtoneStore';
 
 type WebRtcRuntime = typeof import('react-native-webrtc');
 
@@ -224,6 +234,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     registerCallSignalListener,
   } = usePrivateSpace();
   const { pause: pauseBackgroundMusic } = useMusicPlayer();
+  const callRingtonePrefs = useCallRingtonePrefs();
 
   const [callState, setCallState] = useState<ActiveCallUiState>(INITIAL_CALL_STATE);
   const phaseRef = useRef<CallPhase>('idle');
@@ -359,6 +370,89 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     void AaruAudioSystem.setAutoEnterCallPip(shouldAutoPip, callState.callType === 'video');
   }, [callState.callType, callState.phase, unlocked]);
 
+  // Real incoming ring. On Android, the native bridge plays a looping chime,
+  // looping vibration, and a full-screen incoming-call notification that can
+  // show over the lock screen. Other platforms use the JS ringtone + vibration.
+  // Every path stops as soon as the call is accepted, declined, cancelled,
+  // times out, ends, or the app closes.
+  useEffect(() => {
+    if (!shouldRingForCallPhase(callState.phase)) return;
+    let cancelled = false;
+    let jsVibrating = false;
+    let ringPlayer: AudioPlayer | null = null;
+    const vibrationEnabled = callRingtonePrefs.vibrationEnabled;
+    const ringtoneTarget = resolveSelectedRingtoneTarget(callRingtonePrefs);
+
+    const startJsFallback = () => {
+      if (vibrationEnabled) {
+        try {
+          Vibration.vibrate(INCOMING_CALL_VIBRATION_PATTERN, true);
+          jsVibrating = true;
+        } catch {
+          // Vibration is optional on devices without a vibrator.
+        }
+      }
+      try {
+        ringPlayer = createAudioPlayer(resolveRingtonePreviewSource(ringtoneTarget));
+        ringPlayer.loop = true;
+        ringPlayer.play();
+      } catch {
+        ringPlayer = null;
+      }
+    };
+
+    if (Platform.OS === 'android' && AaruAudioSystem.hasNativeIncomingCallRing()) {
+      void AaruAudioSystem.startIncomingCallRing(
+        callState.participantName || 'Partner',
+        callState.callType,
+        callState.callId ?? '',
+        toNativeRingtoneRef(ringtoneTarget),
+        vibrationEnabled,
+      )
+        .then((started) => {
+          if (cancelled) {
+            if (started) void AaruAudioSystem.stopIncomingCallRing().catch(() => undefined);
+            return;
+          }
+          if (!started) startJsFallback();
+        })
+        .catch(() => {
+          if (!cancelled) startJsFallback();
+        });
+    } else {
+      startJsFallback();
+    }
+
+    return () => {
+      cancelled = true;
+      if (Platform.OS === 'android') {
+        // Always stop the native ring; safe no-op when it never started.
+        void AaruAudioSystem.stopIncomingCallRing().catch(() => undefined);
+      }
+      if (jsVibrating) {
+        try {
+          Vibration.cancel();
+        } catch {
+          // Ignore vibration cancel errors.
+        }
+      }
+      if (ringPlayer) {
+        try {
+          ringPlayer.pause();
+          ringPlayer.remove();
+        } catch {
+          // Ignore ring player cleanup errors.
+        }
+      }
+    };
+  }, [
+    callRingtonePrefs,
+    callState.callId,
+    callState.callType,
+    callState.participantName,
+    callState.phase,
+  ]);
+
   // Synchronize call-aware biometric exemption strictly with active verified call lifecycle
   useEffect(() => {
     const activePhase =
@@ -491,7 +585,21 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
             needed.push(PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN);
           }
         }
-        const results = await PermissionsAndroid.requestMultiple(needed);
+        // Fast path: skip the Android prompt round-trip when every needed
+        // permission is already granted, so calls start immediately.
+        const missing: typeof needed = [];
+        for (const permission of needed) {
+          const granted = await PermissionsAndroid.check(permission).catch(() => false);
+          if (!granted) missing.push(permission);
+        }
+        const results: Record<string, string> = {};
+        if (missing.length > 0) {
+          Object.assign(results, await PermissionsAndroid.requestMultiple(missing));
+        } else {
+          for (const permission of needed) {
+            results[permission] = PermissionsAndroid.RESULTS.GRANTED;
+          }
+        }
         if (results[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO] !== PermissionsAndroid.RESULTS.GRANTED) {
           return {
             ok: false,
@@ -888,7 +996,13 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       });
 
       try {
-        const memInfo = await getDeviceMemoryInfo();
+        // Start TURN/ICE config fetch, native memory read, and ephemeral call key
+        // creation together so the offer reaches the partner as fast as possible.
+        const [memInfo, iceConfig, callKeyBase64] = await Promise.all([
+          getDeviceMemoryInfo(),
+          fetchCallIceConfig(identity.vaultId, identity.deviceId),
+          PrivateVault.generateRandomKeyBase64(),
+        ]);
         deviceRamMbRef.current = memInfo.deviceMemoryMb;
         const adaptiveProfile = selectAdaptiveCallMediaProfile({
           totalRamMb: memInfo.deviceMemoryMb,
@@ -896,35 +1010,31 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         });
         mediaProfileRef.current = adaptiveProfile;
 
-        const [iceConfig, localStream] = await Promise.all([
-          fetchCallIceConfig(identity.vaultId, identity.deviceId),
-          webrtc.mediaDevices.getUserMedia({
-            audio: true,
-            video:
-              callType === 'video'
-                ? {
-                    facingMode: 'user',
-                    frameRate: adaptiveProfile.frameRate,
-                    width: adaptiveProfile.width,
-                    height: adaptiveProfile.height,
-                  }
-                : false,
-          }),
-        ]);
+        const localStream = await webrtc.mediaDevices.getUserMedia({
+          audio: true,
+          video:
+            callType === 'video'
+              ? {
+                  facingMode: 'user',
+                  frameRate: adaptiveProfile.frameRate,
+                  width: adaptiveProfile.width,
+                  height: adaptiveProfile.height,
+                }
+              : false,
+        });
 
         turnConfiguredRef.current = iceConfig.turnConfigured;
         turnExpiresAtRef.current = iceConfig.expiresAtIso ?? null;
 
-        const callKeyBase64 = await PrivateVault.generateRandomKeyBase64();
         callKeyRef.current = callKeyBase64;
         localStreamRef.current = localStream;
-        await AaruAudioSystem.setCallAudioRoute(initialRoute);
+        // Native audio routing runs in parallel; it must not delay the SDP offer.
+        void AaruAudioSystem.setCallAudioRoute(initialRoute).catch(() => undefined);
 
         const pc = setupPeerConnection(webrtc, iceConfig.iceServers, callId, callType);
         for (const track of localStream.getTracks()) {
           pc.addTrack(track, localStream);
         }
-        await applyAdaptiveSenderBitrate(pc, adaptiveProfile);
 
         const offer = await pc.createOffer({
           offerToReceiveAudio: true,
@@ -950,6 +1060,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           offerCiphertext,
         });
         remoteCallReadyRef.current = true;
+        // Apply the adaptive bitrate cap after the ring is already on its way.
+        void applyAdaptiveSenderBitrate(pc, adaptiveProfile).catch(() => undefined);
         if (queuedLocalIceRef.current.length > 0) {
           const buffered = queuedLocalIceRef.current.splice(0, queuedLocalIceRef.current.length);
           for (const item of buffered) {
@@ -1088,14 +1200,14 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       callKeyRef.current = offerJson.callKeyBase64;
 
       localStreamRef.current = localStream;
-      await AaruAudioSystem.setCallAudioRoute(initialRoute);
+      // Native audio routing runs in parallel; answering must not wait for it.
+      void AaruAudioSystem.setCallAudioRoute(initialRoute).catch(() => undefined);
 
       remoteCallReadyRef.current = true;
       const pc = setupPeerConnection(webrtc, iceConfig.iceServers, incomingRow.id, callType);
       for (const track of localStream.getTracks()) {
         pc.addTrack(track, localStream);
       }
-      await applyAdaptiveSenderBitrate(pc, adaptiveProfile);
 
       await pc.setRemoteDescription(new webrtc.RTCSessionDescription({ sdp: offerJson.sdp, type: offerJson.type } as never));
 
@@ -1133,6 +1245,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         decision: 'accept',
         answerCiphertext,
       });
+      // Apply the adaptive bitrate cap after the answer is already sent.
+      void applyAdaptiveSenderBitrate(pc, adaptiveProfile).catch(() => undefined);
 
       setCallState((prev) => ({
         ...prev,
@@ -1226,7 +1340,9 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       if (cancelled) return;
       if (timer) clearTimeout(timer);
       const fast = phaseRef.current !== 'idle';
-      timer = setTimeout(() => void pollOnce(), fast ? 1100 : 3800);
+      // Idle fallback poll stays short so an incoming call still rings quickly
+      // when the Realtime broadcast wakeup is delayed by the network.
+      timer = setTimeout(() => void pollOnce(), fast ? 1100 : 2500);
     };
 
     const pollOnce = async () => {
@@ -1394,6 +1510,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
               !ignoredCallIdsRef.current.has(c.id),
           );
           if (incoming) {
+            // Pause background music so the ringtone can be heard clearly.
+            pauseBackgroundMusic();
             activeCallRowRef.current = incoming;
             const callerName = resolveCallParticipantName(
               incoming.caller_role,
@@ -1415,20 +1533,38 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
               cameraEnabled: incoming.call_type === 'video',
             });
 
-            if (AppState.currentState !== 'active' && notifiedCallIdRef.current !== incoming.id) {
+            if (
+              shouldPostJsIncomingCallNotification({
+                appActive: AppState.currentState === 'active',
+                hasNativeRing: AaruAudioSystem.hasNativeIncomingCallRing(),
+              }) &&
+              notifiedCallIdRef.current !== incoming.id
+            ) {
               notifiedCallIdRef.current = incoming.id;
               const body =
                 notificationPrivacyMode === 'generic'
                   ? 'Private Sanctuary'
                   : `${callerName} · ${incoming.call_type === 'video' ? 'Video Call' : 'Voice Call'}`;
-              void Notifications.scheduleNotificationAsync({
-                content: {
-                  title: 'Incoming private call',
-                  body,
-                  sound: 'default',
-                },
-                trigger: null,
-              }).catch(() => undefined);
+              void (async () => {
+                if (Platform.OS === 'android') {
+                  await Notifications.setNotificationChannelAsync('incoming-calls', {
+                    name: 'Incoming Calls',
+                    importance: Notifications.AndroidImportance.HIGH,
+                    sound: 'default',
+                    vibrationPattern: INCOMING_CALL_VIBRATION_PATTERN,
+                    lightColor: '#FF1493',
+                  }).catch(() => undefined);
+                }
+                await Notifications.scheduleNotificationAsync({
+                  content: {
+                    title: 'Incoming private call',
+                    body,
+                    sound: 'default',
+                    data: { type: 'incoming_call', callId: incoming.id },
+                  },
+                  trigger: Platform.OS === 'android' ? { channelId: 'incoming-calls' } : null,
+                }).catch(() => undefined);
+              })();
             }
           } else {
             const interrupted = res.activeCalls.find(
@@ -1475,6 +1611,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     identity,
     notificationPrivacyMode,
     pairIdentity,
+    pauseBackgroundMusic,
     registerCallSignalListener,
     unlocked,
     wrapSignalPayloadForDevices,

@@ -84,6 +84,31 @@ test('Backend Edge Function stores opaque ciphertext only, has no decryption key
   assert.match(callMgrSrc, /PrivateVault\.decryptSignalEnvelope/);
 });
 
+test('Trusted-primary diary policy: primary device reads every page and paired private pages wrap a key for the primary device', () => {
+  const edgePath = path.join(repoRoot, 'supabase', 'functions', 'private-vault', 'index.ts');
+  const edgeSource = fs.readFileSync(edgePath, 'utf8');
+
+  // diary-list: only non-primary roles get the shared + own-role filter
+  assert.match(
+    edgeSource,
+    /if \(device\.role !== 'primary'\) \{\s*query = query\.or\(`visibility\.eq\.shared,author_role\.eq\.\$\{device\.role\}`\);/,
+  );
+  // diary-upsert: paired private pages may address the trusted primary device
+  assert.match(
+    edgeSource,
+    /const isTrustedPrimaryEnvelope =\s*device\.role === 'paired' && targetRole === 'primary';/,
+  );
+  assert.match(edgeSource, /if \(visibility === 'private' && targetRole !== device\.role && !isTrustedPrimaryEnvelope\)/);
+  // diary-share-envelopes: private entries can only be shared by their author role
+  assert.match(edgeSource, /if \(entry\.visibility === 'private' && entry\.author_role !== device\.role\)/);
+  assert.match(edgeSource, /return entry\.author_role === 'paired' && d\.role === 'primary';/);
+
+  const ctxPath = path.join(repoRoot, 'artifacts', 'mobile', 'context', 'PrivateSpaceContext.tsx');
+  const ctxSource = fs.readFileSync(ctxPath, 'utf8');
+  // private pages written on the paired device wrap a key for paired + primary only
+  assert.match(ctxSource, /onlyRoles: id\.role === 'paired' \? \['paired', 'primary'\] : \['primary'\]/);
+});
+
 test('Notification payloads stay privacy-safe without leaking plaintext chat messages', () => {
   const trustModalPath = path.join(
     repoRoot,

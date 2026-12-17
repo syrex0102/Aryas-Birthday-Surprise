@@ -49,6 +49,14 @@ interface NativeAaruAudioSystem {
   probeNativeEqualizerSupport?: () => Promise<{ supported: boolean; bandCount: number; reason: string }>;
   setCallAudioRoute?: (route: 'earpiece' | 'speaker' | 'bluetooth') => Promise<{ applied: boolean; route: string; error?: string }>;
   clearCallAudioRoute?: () => Promise<boolean>;
+  startIncomingCallRing?: (
+    callerName: string,
+    callType: 'voice' | 'video',
+    callId: string,
+    ringtoneRef: string | null,
+    vibrate: boolean,
+  ) => Promise<boolean>;
+  stopIncomingCallRing?: () => Promise<boolean>;
   startNetworkMonitoring?: () => Promise<boolean>;
   stopNetworkMonitoring?: () => Promise<boolean>;
   isPipSupported?: () => Promise<boolean>;
@@ -163,6 +171,45 @@ export const AaruAudioSystem = {
       return await mod.pickAndImportAuthorizedAudio(trackId);
     } catch {
       return null;
+    }
+  },
+
+  /** True when this Android build has the native incoming-call ring bridge. */
+  hasNativeIncomingCallRing(): boolean {
+    const mod = getNativeModule();
+    return Boolean(mod && typeof mod.startIncomingCallRing === 'function');
+  },
+
+  /**
+   * Native Android incoming-call ring: looping original chime, looping
+   * vibration and a full-screen incoming-call notification that can appear
+   * over the lock screen. Returns false when native ringing is unavailable.
+   */
+  async startIncomingCallRing(
+    callerName: string,
+    callType: 'voice' | 'video',
+    callId: string,
+    ringtoneRef: string | null = null,
+    vibrate = true,
+  ): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.startIncomingCallRing !== 'function') return false;
+    try {
+      return Boolean(
+        await mod.startIncomingCallRing(callerName, callType, callId, ringtoneRef, vibrate),
+      );
+    } catch {
+      return false;
+    }
+  },
+
+  async stopIncomingCallRing(): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.stopIncomingCallRing !== 'function') return false;
+    try {
+      return Boolean(await mod.stopIncomingCallRing());
+    } catch {
+      return false;
     }
   },
 

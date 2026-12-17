@@ -20,6 +20,7 @@ interface CallHistoryModalProps {
   authorsByDeviceId: Record<string, PairAuthorInfo>;
   onStartVoiceCall: () => void;
   onStartVideoCall: () => void;
+  onOpenCallSettings?: () => void;
   onTestIceReachability?: () => Promise<IceReachabilityResult>;
 }
 
@@ -33,6 +34,7 @@ export function CallHistoryModal({
   authorsByDeviceId,
   onStartVoiceCall,
   onStartVideoCall,
+  onOpenCallSettings,
   onTestIceReachability,
 }: CallHistoryModalProps) {
   const [iceTesting, setIceTesting] = useState(false);
@@ -56,9 +58,24 @@ export function CallHistoryModal({
                 Connected talk durations only · Calls are never recorded
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={20} color="#FFEBF6" />
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {onOpenCallSettings ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    onClose();
+                    onOpenCallSettings();
+                  }}
+                  style={styles.closeBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Call Settings"
+                >
+                  <Ionicons name="settings-outline" size={20} color="#FFEBF6" />
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+                <Ionicons name="close" size={20} color="#FFEBF6" />
+              </TouchableOpacity>
+            </View>
           </View>
 
           <View style={styles.summaryRow}>

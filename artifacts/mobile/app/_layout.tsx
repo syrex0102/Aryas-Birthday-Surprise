@@ -9,7 +9,8 @@ import { LettersExperienceProvider } from '@/context/LettersExperienceContext';
 import { PrivateSpaceProvider } from '@/context/PrivateSpaceContext';
 import { GalleryViewProvider } from '@/components/gallery/GalleryViewContext';
 import { AdaptivePerformanceProvider } from '@/modules/adaptive-performance';
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { setAudioModeAsync } from 'expo-audio';
@@ -20,8 +21,19 @@ import { MusicPlayerProvider } from '@/context/MusicPlayerContext';
 import { CallManagerProvider } from '@/services/calls/CallManagerContext';
 import { CallOverlay } from '@/components/messenger/CallOverlay';
 import { SharedMusicSyncCoordinator } from '@/components/audio/SharedMusicSyncCoordinator';
+import { ProfileAvatarSyncCoordinator } from '@/services/profile/profileAvatarSync';
 
 SplashScreen.preventAutoHideAsync();
+
+// Show private message and call notifications while the app is in the foreground.
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
 
 function RootLayoutNav() {
   return (
@@ -52,6 +64,23 @@ export default function RootLayout() {
     void AppDisguise.syncTaskDescription();
   }, []);
 
+  // Open the Messenger screen when the user taps a private message notification.
+  useEffect(() => {
+    let handled = false;
+    const openFromResponse = (response: Notifications.NotificationResponse | null) => {
+      if (!response || handled) return;
+      const data = response.notification.request.content.data as { type?: string } | null;
+      if (data?.type !== 'chat_message') return;
+      handled = true;
+      router.push('/messenger');
+    };
+    void Notifications.getLastNotificationResponseAsync()
+      .then(openFromResponse)
+      .catch(() => undefined);
+    const sub = Notifications.addNotificationResponseReceivedListener(openFromResponse);
+    return () => sub.remove();
+  }, []);
+
   return (
     <SafeAreaProvider>
       <ErrorBoundary>
@@ -69,6 +98,7 @@ export default function RootLayout() {
                               <GalleryViewProvider>
                                 <RootLayoutNav />
                                 <SharedMusicSyncCoordinator />
+                                <ProfileAvatarSyncCoordinator />
                                 <CallOverlay />
                               </GalleryViewProvider>
                             </KeyboardProvider>

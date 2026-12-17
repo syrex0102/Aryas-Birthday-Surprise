@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -11,10 +12,19 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useCallManager } from '@/services/calls/CallManagerContext';
 import { formatCallDurationClock } from '@/services/calls/callHelpers';
+import {
+  VIDEO_FILTERS,
+  computePreviewLayers,
+  getVideoFilter,
+  isLowPowerDevice,
+  stepIntensity,
+  useVideoFilterPrefs,
+} from '@/services/calls/videoFilterStore';
 
 type RtcViewComponentType = React.ComponentType<{
   streamURL?: string;
@@ -53,6 +63,36 @@ export function CallOverlay() {
 
   const RtcView = useMemo(() => getRtcView(), []);
   const visible = callState.phase !== 'idle';
+  const {
+    prefs: filterPrefs,
+    updatePrefs: updateFilterPrefs,
+    resetPrefs: resetFilterPrefs,
+  } = useVideoFilterPrefs();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const lowPower = useMemo(() => {
+    try {
+      const c = Platform.constants as unknown as {
+        TotalMemory?: number;
+        isLowRamDevice?: boolean;
+        processorCount?: number;
+      };
+      return isLowPowerDevice({
+        totalMemoryBytes: typeof c?.TotalMemory === 'number' ? c.TotalMemory : undefined,
+        isLowRamDevice: Boolean(c?.isLowRamDevice),
+        processorCount: typeof c?.processorCount === 'number' ? c.processorCount : undefined,
+      });
+    } catch {
+      return false;
+    }
+  }, []);
+  const previewLayers = useMemo(() => {
+    try {
+      return computePreviewLayers(filterPrefs, lowPower);
+    } catch {
+      return [];
+    }
+  }, [filterPrefs, lowPower]);
+  const activeFilter = getVideoFilter(filterPrefs.filterId);
 
   const canEnterPip =
     callState.pipSupported &&
@@ -191,6 +231,39 @@ export function CallOverlay() {
             zOrder={1}
             style={StyleSheet.absoluteFill}
           />
+          {/* Live Beauty Mode preview layers. They react at once to the filter
+              and intensity controls; low-power phones get a lighter stack. */}
+          {previewLayers.map((layer, idx) => (
+            <View
+              key={`vf-${idx}`}
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: layer.color, opacity: layer.opacity }]}
+            />
+          ))}
+          {filterPrefs.beautyIntensity > 0.02 ? (
+            <BlurView
+              intensity={Math.round(filterPrefs.beautyIntensity * 50)}
+              tint="light"
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+          ) : null}
+          {activeFilter.id !== 'original' ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 4,
+                bottom: 4,
+                paddingHorizontal: 5,
+                paddingVertical: 1,
+                borderRadius: 6,
+                backgroundColor: 'rgba(9,2,18,0.65)',
+              }}
+            >
+              <Text style={{ color: '#FFE4EF', fontSize: 8, fontWeight: '700' }}>Beauty</Text>
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -272,6 +345,116 @@ export function CallOverlay() {
           <View style={styles.videoFloatingBanner}>
             <Text style={styles.videoCallerName}>{callState.participantName}</Text>
             <Text style={styles.videoClock}>{statusLabel}</Text>
+          </View>
+        ) : null}
+
+        {/* Beauty Mode / Filters panel (video calls) */}
+        {isVideoActive && callState.callType === 'video' && filtersOpen ? (
+          <View
+            style={{
+              position: 'absolute',
+              left: 12,
+              right: 12,
+              bottom: Math.max(insets.bottom, 16) + 104,
+              zIndex: 6,
+              borderRadius: 18,
+              padding: 12,
+              backgroundColor: 'rgba(19,7,34,0.94)',
+              borderWidth: 1,
+              borderColor: 'rgba(255,143,199,0.32)',
+              gap: 8,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={{ color: '#FFF4FA', fontSize: 13.5, fontWeight: '800' }}>
+                Beauty Mode · {activeFilter.name}
+              </Text>
+              <TouchableOpacity onPress={() => setFiltersOpen(false)} accessibilityLabel="Close beauty filters">
+                <Ionicons name="close-circle" size={22} color="#FFB2DA" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+              {VIDEO_FILTERS.map((filter) => {
+                const selected = filterPrefs.filterId === filter.id;
+                return (
+                  <TouchableOpacity
+                    key={filter.id}
+                    onPress={() => updateFilterPrefs({ filterId: filter.id })}
+                    style={{
+                      paddingHorizontal: 9,
+                      paddingVertical: 6,
+                      borderRadius: 12,
+                      backgroundColor: selected ? '#D92D8A' : 'rgba(255,255,255,0.08)',
+                      borderWidth: 1,
+                      borderColor: selected ? '#FF8FC7' : 'rgba(255,255,255,0.12)',
+                    }}
+                  >
+                    <Text style={{ color: selected ? '#FFFFFF' : '#E8D5EC', fontSize: 11, fontWeight: '700' }}>
+                      {filter.name.replace('-inspired', '')}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+            {[
+              { key: 'filterIntensity' as const, label: 'Filter strength', value: filterPrefs.filterIntensity },
+              { key: 'beautyIntensity' as const, label: 'Beauty', value: filterPrefs.beautyIntensity },
+            ].map((row) => (
+              <View key={row.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ color: '#D9BFD9', fontSize: 11.5, fontWeight: '700', width: 92 }}>{row.label}</Text>
+                <TouchableOpacity
+                  onPress={() => updateFilterPrefs({ [row.key]: stepIntensity(row.value, -0.1) })}
+                  style={{ width: 30, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)' }}
+                  accessibilityLabel={`Decrease ${row.label}`}
+                >
+                  <Text style={{ color: '#FFF4FA', fontSize: 16, fontWeight: '800' }}>−</Text>
+                </TouchableOpacity>
+                <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)' }}>
+                  <View style={{ width: `${Math.round(row.value * 100)}%`, height: 6, borderRadius: 3, backgroundColor: '#FF8FC7' }} />
+                </View>
+                <TouchableOpacity
+                  onPress={() => updateFilterPrefs({ [row.key]: stepIntensity(row.value, 0.1) })}
+                  style={{ width: 30, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)' }}
+                  accessibilityLabel={`Increase ${row.label}`}
+                >
+                  <Text style={{ color: '#FFF4FA', fontSize: 16, fontWeight: '800' }}>+</Text>
+                </TouchableOpacity>
+                <Text style={{ color: '#FFF4FA', fontSize: 11.5, fontWeight: '700', width: 36, textAlign: 'right' }}>
+                  {Math.round(row.value * 100)}%
+                </Text>
+              </View>
+            ))}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                onPress={() => updateFilterPrefs({ skinToneProtect: !filterPrefs.skinToneProtect })}
+                style={{
+                  flex: 1,
+                  paddingVertical: 8,
+                  borderRadius: 11,
+                  alignItems: 'center',
+                  backgroundColor: filterPrefs.skinToneProtect ? 'rgba(94,234,212,0.16)' : 'rgba(255,255,255,0.08)',
+                  borderWidth: 1,
+                  borderColor: filterPrefs.skinToneProtect ? 'rgba(94,234,212,0.45)' : 'rgba(255,255,255,0.12)',
+                }}
+              >
+                <Text style={{ color: '#E8D5EC', fontSize: 11, fontWeight: '700' }}>
+                  Skin tone protect: {filterPrefs.skinToneProtect ? 'On' : 'Off'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={resetFilterPrefs}
+                style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 11, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' }}
+                accessibilityLabel="Reset filters"
+              >
+                <Text style={{ color: '#E8D5EC', fontSize: 11, fontWeight: '700' }}>Reset</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={{ color: '#9E86A8', fontSize: 10.5, lineHeight: 15 }}>
+              {lowPower
+                ? 'Lite filter mode is on for this phone to keep the call smooth. '
+                : ''}
+              Filters apply live to your preview on this phone. The other phone sees your original camera feed.
+            </Text>
           </View>
         ) : null}
 
@@ -371,6 +554,19 @@ export function CallOverlay() {
                   >
                     <Ionicons name="camera-reverse-outline" size={22} color="#FFF4FA" />
                     <Text style={styles.controlTxt}>Flip</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => setFiltersOpen((open) => !open)}
+                    style={[styles.controlBtn, filtersOpen && styles.controlBtnActive]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Beauty mode and filters"
+                  >
+                    <Ionicons
+                      name="color-wand-outline"
+                      size={22}
+                      color={filtersOpen ? '#140424' : '#FFF4FA'}
+                    />
+                    <Text style={[styles.controlTxt, filtersOpen && styles.controlTxtDark]}>Beauty</Text>
                   </TouchableOpacity>
                 </>
               ) : null}

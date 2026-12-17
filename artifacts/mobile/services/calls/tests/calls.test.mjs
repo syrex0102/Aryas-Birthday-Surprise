@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 
 import {
   DEFAULT_STUN_URLS,
+  INCOMING_CALL_VIBRATION_PATTERN,
   buildCallSignalAad,
   buildCoturnTimeLimitedUsername,
   buildRtcConfiguration,
@@ -19,6 +20,8 @@ import {
   resolveCallParticipantName,
   selectAdaptiveCallMediaProfile,
   shouldAttemptIceRestart,
+  shouldPostJsIncomingCallNotification,
+  shouldRingForCallPhase,
   summarizeIceCandidates,
 } from '../callHelpers.ts';
 import {
@@ -30,6 +33,33 @@ import {
 function computeNodeCoturnHmacSha1Base64(secret, username) {
   return crypto.createHmac('sha1', secret).update(username, 'utf8').digest('base64');
 }
+
+test('incoming calls ring and vibrate only while ringing and stay silent in every other phase', () => {
+  assert.equal(shouldRingForCallPhase('incoming_ringing'), true);
+  for (const phase of [
+    'idle',
+    'initiating',
+    'outgoing_ringing',
+    'connecting',
+    'connected',
+    'reconnecting',
+    'ended',
+    'failed',
+  ]) {
+    assert.equal(shouldRingForCallPhase(phase), false, `Expected ${phase} to be silent`);
+  }
+  assert.equal(INCOMING_CALL_VIBRATION_PATTERN.length, 5);
+  assert.equal(INCOMING_CALL_VIBRATION_PATTERN[0], 0);
+  for (const value of INCOMING_CALL_VIBRATION_PATTERN) {
+    assert.equal(Number.isInteger(value) && value >= 0, true);
+  }
+
+  // Native ring bridge replaces the JS fallback notification while in background.
+  assert.equal(shouldPostJsIncomingCallNotification({ appActive: false, hasNativeRing: true }), false);
+  assert.equal(shouldPostJsIncomingCallNotification({ appActive: true, hasNativeRing: true }), false);
+  assert.equal(shouldPostJsIncomingCallNotification({ appActive: false, hasNativeRing: false }), true);
+  assert.equal(shouldPostJsIncomingCallNotification({ appActive: true, hasNativeRing: false }), false);
+});
 
 test('call biometric continuity preserves unlock only during verified active calls', () => {
   const noCallDecision = evaluateBackgroundTransition({

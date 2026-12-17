@@ -20,6 +20,31 @@ export type CallPhase =
 
 export type CallAudioRoute = 'earpiece' | 'speaker' | 'bluetooth';
 
+// Repeating vibration pattern used while an incoming call is ringing:
+// wait 0 ms, vibrate 700 ms, pause 900 ms, vibrate 700 ms, pause 900 ms.
+export const INCOMING_CALL_VIBRATION_PATTERN: number[] = [0, 700, 900, 700, 900];
+
+/**
+ * Incoming calls ring and vibrate only while the call screen is in the
+ * ringing state. Every other phase (accepted, declined, connecting, ended,
+ * failed, idle) must stay silent.
+ */
+export function shouldRingForCallPhase(phase: CallPhase): boolean {
+  return phase === 'incoming_ringing';
+}
+
+/**
+ * The JS local notification is only a fallback on platforms without the native
+ * incoming-call ring bridge. On Android with the native bridge, the native
+ * full-screen call notification covers background and locked-screen ringing.
+ */
+export function shouldPostJsIncomingCallNotification(params: {
+  appActive: boolean;
+  hasNativeRing: boolean;
+}): boolean {
+  return !params.appActive && !params.hasNativeRing;
+}
+
 export type IceCandidateKind = 'host' | 'srflx' | 'prflx' | 'relay' | 'unknown';
 
 export type IcePathType = 'direct_host' | 'direct_stun' | 'turn_relay' | 'unknown';

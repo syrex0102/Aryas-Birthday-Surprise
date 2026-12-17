@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
@@ -72,6 +72,7 @@ import {
   mergeRemoteDiaryEntries,
   PRIMARY_PERMANENT_DISPLAY_NAME,
   resolveAuthorAttribution,
+  selectIncomingChatNotifications,
   utf8ToBase64,
   validatePermanentDisplayName,
   type ChatAttachmentMeta,
@@ -282,6 +283,13 @@ interface PrivateSpaceContextValue {
     unlockAt?: string | null,
   ) => Promise<void>;
   deleteSharedFeature: (recordType: SharedRecordType, id: string) => Promise<void>;
+  uploadEncryptedAttachmentFile: (params: {
+    localUri: string;
+    fileName: string;
+    mimeType: string;
+    isImage?: boolean;
+  }) => Promise<ChatAttachmentMeta>;
+  downloadEncryptedAttachmentFile: (attachment: ChatAttachmentMeta) => Promise<string>;
   importChatBackupMessages: (restored: LocalChatMessage[]) => Promise<number>;
   clearLocalSpaceCache: () => Promise<void>;
   getAuthorInfo: (deviceId: string, role: PairRole) => { label: string; badge: string; isMe: boolean };
@@ -631,7 +639,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       selfDeviceId: string,
       plaintextBase64: string,
       associatedData: string,
-      onlyRole?: PairRole,
+      options?: { onlyRoles?: PairRole[]; tolerateMissingPartner?: boolean },
     ) => {
       let devices = activeDevicesRef.current;
       let sigMap = signalDevicesRef.current;
@@ -648,12 +656,15 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       const otherDevices = devices.filter(
         (d) =>
           d.device_id.toLowerCase() !== selfDeviceId.toLowerCase() &&
-          (!onlyRole || d.role === onlyRole),
+          (!options?.onlyRoles || options.onlyRoles.includes(d.role)),
       );
 
       for (const dev of otherDevices) {
         const sig = sigMap.get(dev.device_id);
         if (!sig) {
+          // Optional partner envelopes (private pages for the trusted primary device) are
+          // backfilled on a later sync once the partner finishes Signal key setup.
+          if (options?.tolerateMissingPartner) continue;
           throw new Error(
             'A linked partner device has not finished Signal key setup yet. Ask that device to unlock once.',
           );
@@ -946,15 +957,25 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       if (!isVaultSyncConfigured()) return;
       const deliveredIds: string[] = [];
       const readIds: string[] = [];
+      const identityRole = identityRef.current?.role;
+      const myRole = identityRole === 'primary' || identityRole === 'paired' ? identityRole : null;
+      // Only send Seen when the conversation is really open in the foreground.
+      const conversationOpen =
+        messengerActiveRef.current && AppState.currentState === 'active';
 
       for (const m of messages) {
         if (m.senderDeviceId === deviceId || m.deletedAt) continue;
+        // Messages from my own other linked phone are not partner messages.
+        // Never send partner-style delivery or read receipts for them.
+        if (myRole && m.senderRole === myRole) continue;
         if (!(deviceId in m.deliveredTo)) {
           deliveredIds.push(m.id);
         }
+        // Never send a Seen receipt for content this device could not decrypt.
         if (
-          messengerActiveRef.current &&
+          conversationOpen &&
           snapshotRef.current.readReceiptsEnabled !== false &&
+          !m.decryptionError &&
           !(deviceId in m.readBy)
         ) {
           readIds.push(m.id);
@@ -1140,12 +1161,14 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   const notifyIncomingChatMessages = useCallback(
     (incoming: LocalChatMessage[], deviceId: string) => {
       try {
-        const fresh = incoming.filter(
-          (msg) =>
-            msg.senderDeviceId.toLowerCase() !== deviceId.toLowerCase() &&
-            !notifiedChatIdsRef.current.has(msg.id) &&
-            msg.deletedAt == null,
-        );
+        const currentRole = identityRef.current?.role;
+        const fresh = selectIncomingChatNotifications(incoming, {
+          myDeviceId: deviceId,
+          myRole: currentRole === 'primary' || currentRole === 'paired' ? currentRole : null,
+          alreadyNotified: notifiedChatIdsRef.current,
+          conversationOpen:
+            messengerActiveRef.current && AppState.currentState === 'active',
+        });
         if (fresh.length === 0) return;
         const mode = snapshotRef.current.notificationPrivacyMode ?? 'generic';
         const pi = pairIdentityRef.current;
@@ -1156,7 +1179,17 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         void (async () => {
           const perm = await Notifications.requestPermissionsAsync().catch(() => null);
           if (!perm?.granted) return;
+          if (Platform.OS === 'android') {
+            await Notifications.setNotificationChannelAsync('private-messages', {
+              name: 'Private Messages',
+              importance: Notifications.AndroidImportance.HIGH,
+              sound: 'default',
+              vibrationPattern: [0, 250, 250, 250],
+              lightColor: '#FF1493',
+            }).catch(() => undefined);
+          }
           for (const msg of fresh.slice(0, 5)) {
+            // Mark as notified before scheduling so parallel syncs cannot double-notify.
             notifiedChatIdsRef.current.add(msg.id);
             const excerpt =
               msg.text?.trim() ||
@@ -1174,7 +1207,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                 sound: true,
                 data: { type: 'chat_message', messageId: msg.id },
               },
-              trigger: null,
+              trigger: Platform.OS === 'android' ? { channelId: 'private-messages' } : null,
             }).catch(() => undefined);
           }
           if (notifiedChatIdsRef.current.size > 200) {
@@ -1601,12 +1634,20 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                 dekBase64,
                 buildDiaryAad(id.vaultId, entry.id),
               );
+              // Trusted-primary policy: private pages written on the paired device also get
+              // a key envelope for the primary device (Anup). Private pages written on the
+              // primary device never get an envelope for the secondary device.
               const rawEnvelopes = await buildSignalEnvelopes(
                 id.vaultId,
                 id.deviceId,
                 dekBase64,
                 buildDiaryAad(id.vaultId, entry.id),
-                entryVisibility === 'private' ? (id.role === 'paired' ? 'paired' : 'primary') : undefined,
+                entryVisibility === 'private'
+                  ? {
+                      onlyRoles: id.role === 'paired' ? ['paired', 'primary'] : ['primary'],
+                      tolerateMissingPartner: true,
+                    }
+                  : undefined,
               );
               const envelopes = rawEnvelopes.map((env) => ({
                 recipientDeviceId: env.recipientDeviceId,
@@ -1709,16 +1750,30 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           updateSnapshot((prev) => ({ ...prev, diaryLastSyncAt: diaryResp.serverTime }));
         }
 
-        // 4b. Wrap shared Diary entry DEKs for newly linked authorized Signal devices (never wrap private entries for partner)
+        // 4b. Wrap shared Diary entry DEKs for newly linked authorized Signal devices.
+        // Private pages written on the paired device are also wrapped for the trusted
+        // primary device (Anup) so the primary device can open every diary page. Only the
+        // author device holds the DEK for those private pages, so only it can wrap them.
         const readyDeviceIds = activeDevicesRef.current
           .filter((d) => signalDevicesRef.current.has(d.device_id))
           .map((d) => d.device_id);
         if (readyDeviceIds.length > 1) {
           for (const entry of snapshotRef.current.diaryEntries) {
             if (entry.deletedAt || entry.keyVersion !== 2 || !entry.dekBase64) continue;
-            if (entry.visibility !== 'shared') continue;
-            const covered = new Set(entry.sharedDeviceIds ?? []);
-            const missingAny = readyDeviceIds.some((did) => !covered.has(did));
+            const privateFromPaired = entry.visibility === 'private' && entry.authorRole === 'paired';
+            if (entry.visibility !== 'shared' && !privateFromPaired) continue;
+            const eligibleDeviceIds =
+              entry.visibility === 'shared'
+                ? readyDeviceIds
+                : entry.authorDeviceId === id.deviceId
+                  ? readyDeviceIds.filter((did) => {
+                      const role = activeDevicesRef.current.find((d) => d.device_id === did)?.role;
+                      return role === 'primary' || role === 'paired';
+                    })
+                  : [];
+            if (eligibleDeviceIds.length <= 1) continue;
+            const covered = new Set<string>([...(entry.sharedDeviceIds ?? []), id.deviceId]);
+            const missingAny = eligibleDeviceIds.some((did) => !covered.has(did));
             if (!missingAny) continue;
             try {
               const rawEnvelopes = await buildSignalEnvelopes(
@@ -1726,6 +1781,9 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                 id.deviceId,
                 entry.dekBase64,
                 buildDiaryAad(id.vaultId, entry.id),
+                entry.visibility === 'shared'
+                  ? undefined
+                  : { onlyRoles: ['paired', 'primary'], tolerateMissingPartner: true },
               );
               await shareDiaryEntryEnvelopes(
                 id.vaultId,
@@ -1740,7 +1798,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
               updateSnapshot((prev) => ({
                 ...prev,
                 diaryEntries: prev.diaryEntries.map((item) =>
-                  item.id === entry.id ? { ...item, sharedDeviceIds: readyDeviceIds } : item,
+                  item.id === entry.id ? { ...item, sharedDeviceIds: eligibleDeviceIds } : item,
                 ),
               }));
             } catch {
@@ -3178,6 +3236,40 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     [syncNow],
   );
 
+  const uploadEncryptedAttachmentFile = useCallback(
+    async (params: {
+      localUri: string;
+      fileName: string;
+      mimeType: string;
+      isImage?: boolean;
+    }): Promise<ChatAttachmentMeta> => {
+      const devId = identityRef.current;
+      if (!devId || !unlocked || !isVaultSyncConfigured()) {
+        throw new Error('Unlock your private vault and link both phones first.');
+      }
+      return encryptAndUploadSingleDiaryAttachment(
+        devId.vaultId,
+        devId.deviceId,
+        params.localUri,
+        params.fileName,
+        params.mimeType,
+        params.isImage ?? true,
+      );
+    },
+    [unlocked],
+  );
+
+  const downloadEncryptedAttachmentFile = useCallback(
+    async (attachment: ChatAttachmentMeta): Promise<string> => {
+      const devId = identityRef.current;
+      if (!devId || !unlocked || !isVaultSyncConfigured()) {
+        throw new Error('Unlock your private vault and sync first.');
+      }
+      return decryptAndCacheVaultAttachment(devId.vaultId, devId.deviceId, attachment);
+    },
+    [unlocked],
+  );
+
   const refreshCallHistory = useCallback(async () => {
     const devId = identityRef.current;
     if (!devId || !isVaultSyncConfigured()) return;
@@ -3323,7 +3415,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       if (!unlocked || !id) {
         throw new Error('Private Vault is locked.');
       }
-      return buildSignalEnvelopes(id.vaultId, id.deviceId, plaintextBase64, associatedData, onlyRole);
+      return buildSignalEnvelopes(
+        id.vaultId,
+        id.deviceId,
+        plaintextBase64,
+        associatedData,
+        onlyRole ? { onlyRoles: [onlyRole] } : undefined,
+      );
     },
     [buildSignalEnvelopes, unlocked],
   );
@@ -3392,8 +3490,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   );
 
   const unreadChatCount = useMemo(
-    () => computeUnreadChatCount(snapshot.chatMessages, identity?.deviceId ?? null),
-    [identity?.deviceId, snapshot.chatMessages],
+    () =>
+      computeUnreadChatCount(
+        snapshot.chatMessages,
+        identity?.deviceId ?? null,
+        identity?.role === 'primary' || identity?.role === 'paired' ? identity.role : null,
+      ),
+    [identity?.deviceId, identity?.role, snapshot.chatMessages],
   );
 
   const connectionLabel = useMemo(() => {
@@ -3491,6 +3594,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       deletePersonalSticker,
       upsertSharedFeature,
       deleteSharedFeature,
+      uploadEncryptedAttachmentFile,
+      downloadEncryptedAttachmentFile,
       importChatBackupMessages,
       clearLocalSpaceCache,
       getAuthorInfo,
@@ -3521,6 +3626,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       deleteSharedFeature,
       downloadAttachmentMedia,
       downloadDiaryMediaAttachment,
+      downloadEncryptedAttachmentFile,
       editChatMessage,
       effectiveAuthorsByDeviceId,
       getAuthorInfo,
@@ -3593,6 +3699,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       trustChangedDeviceIdentity,
       unreadChatCount,
       updateDiaryVisibility,
+      uploadEncryptedAttachmentFile,
       upsertSharedFeature,
       verifySafetyNumberQrForDevice,
       visibleDiaryEntries,

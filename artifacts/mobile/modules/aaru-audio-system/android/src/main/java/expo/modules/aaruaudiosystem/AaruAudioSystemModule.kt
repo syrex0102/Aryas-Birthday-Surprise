@@ -514,6 +514,18 @@ class AaruAudioSystemModule : Module() {
       }
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("startIncomingCallRing") {
+      callerName: String, callType: String, callId: String, ringtoneRef: String?, vibrate: Boolean ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      IncomingCallNotifier.start(context, callerName, callType, callId, ringtoneRef, vibrate)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("stopIncomingCallRing") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      IncomingCallNotifier.stop(context)
+      true
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("startNetworkMonitoring") {
       startNetworkCallback()
     }

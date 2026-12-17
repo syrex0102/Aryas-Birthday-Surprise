@@ -15,6 +15,7 @@ import {
   PRIMARY_PERMANENT_DISPLAY_NAME,
   resolveAuthorAttribution,
   resolveOutgoingChatStatus,
+  selectIncomingChatNotifications,
   validatePermanentDisplayName,
 } from '../privateSpaceModel.ts';
 
@@ -153,6 +154,60 @@ test('E2EE AAD builders, author attribution, and backoff stay scoped and honest'
   assert.equal(buildRetryBackoffMs(0), 1000);
   assert.equal(buildRetryBackoffMs(2), 4000);
   assert.equal(buildRetryBackoffMs(10), 30000);
+});
+
+test('chat notifications and unread counts ignore own-phone messages, read rows, system events, and the open conversation', () => {
+  const fromPartner = makeChat({ id: 'n1', senderDeviceId: 'dev-b', senderRole: 'paired' });
+  const fromOwnPhone = makeChat({ id: 'n2', senderDeviceId: 'dev-c', senderRole: 'primary' });
+  const alreadyRead = makeChat({
+    id: 'n3',
+    senderDeviceId: 'dev-b',
+    senderRole: 'paired',
+    readBy: { 'dev-a': '2026-12-08T01:05:00.000Z' },
+  });
+  const systemEvent = makeChat({
+    id: 'n4',
+    senderDeviceId: 'dev-b',
+    senderRole: 'paired',
+    messageKind: 'system',
+    systemEvent: { systemType: 'reaction', targetMessageId: 'x', emoji: 'ok', action: 'add' },
+  });
+
+  const picked = selectIncomingChatNotifications(
+    [fromPartner, fromOwnPhone, alreadyRead, systemEvent],
+    {
+      myDeviceId: 'dev-a',
+      myRole: 'primary',
+      alreadyNotified: new Set(['n5']),
+      conversationOpen: false,
+    },
+  );
+  assert.deepEqual(
+    picked.map((m) => m.id),
+    ['n1'],
+  );
+
+  assert.deepEqual(
+    selectIncomingChatNotifications([fromPartner], {
+      myDeviceId: 'dev-a',
+      myRole: 'primary',
+      alreadyNotified: new Set(),
+      conversationOpen: true,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    selectIncomingChatNotifications([fromPartner], {
+      myDeviceId: 'dev-a',
+      myRole: 'primary',
+      alreadyNotified: new Set(['n1']),
+      conversationOpen: false,
+    }),
+    [],
+  );
+
+  assert.equal(computeUnreadChatCount([fromPartner, fromOwnPhone], 'dev-a', 'primary'), 1);
+  assert.equal(computeUnreadChatCount([fromPartner, fromOwnPhone], 'dev-b', 'paired'), 1);
 });
 
 test('permanent display name rules reserve Anup for primary and block paired impersonation', () => {

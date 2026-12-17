@@ -149,8 +149,8 @@ async function startMetro(expoPublicDomain, expoPublicReplId) {
   }
 
   metroProcess = spawn(
-    'pnpm',
-    ['exec', 'expo', 'start', '--no-dev', '--minify', '--localhost'],
+    process.execPath,
+    [path.resolve(projectRoot, '..', '..', 'node_modules', 'expo', 'bin', 'cli'), 'start', '--no-dev', '--minify', '--localhost'],
     {
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: false,
@@ -224,7 +224,7 @@ async function downloadFile(url, outputPath) {
 
 async function downloadBundle(platform, timestamp) {
   const entryPath = path.resolve(
-    projectRoot,
+    workspaceRoot,
     'node_modules',
     'expo-router',
     'entry',
