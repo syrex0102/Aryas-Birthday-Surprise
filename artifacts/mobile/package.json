@@ -17,7 +17,6 @@
     "test:adaptive": "node --experimental-strip-types --test modules/adaptive-performance/tests/*.test.mjs",
     "test:app-disguise": "node --experimental-strip-types --test modules/app-disguise/tests/*.test.mjs",
     "test:calls": "node --experimental-strip-types --test services/calls/tests/*.test.mjs",
-    "test:games": "node --experimental-strip-types --test services/games/tests/*.test.mjs",
     "test:letters": "node --experimental-strip-types --test services/letters/tests/*.test.mjs",
     "test:profile": "node --experimental-strip-types --test services/profile/tests/*.test.mjs",
     "test:private-space": "node --experimental-strip-types --test services/sync/tests/*.test.mjs",

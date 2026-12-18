@@ -55,7 +55,6 @@ interface MessengerInboxViewProps {
   onOpenDevices: () => Promise<void>;
   onOpenWorld?: () => void;
   onOpenCalls?: () => void;
-  onOpenGames?: () => void;
   onOpenSnaps?: () => void;
   onOpenExtraPanel?: () => void;
   onOpenProfilePhoto?: () => void;
@@ -113,7 +112,6 @@ export function MessengerInboxView({
   onOpenDevices,
   onOpenWorld,
   onOpenCalls,
-  onOpenGames,
   onOpenSnaps,
   onOpenExtraPanel,
   onOpenProfilePhoto,
@@ -371,7 +369,7 @@ export function MessengerInboxView({
         ListHeaderComponent={
           <View style={{ gap: 12 }}>
             {/* Optional Quick Hub Row: Our Little World · Calls · Sanctuary Tools */}
-            {(onOpenWorld || onOpenCalls || onOpenGames || onOpenSnaps || onOpenExtraPanel) ? (
+            {(onOpenWorld || onOpenCalls || onOpenSnaps || onOpenExtraPanel) ? (
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 {onOpenWorld ? (
                   <TouchableOpacity
@@ -391,17 +389,6 @@ export function MessengerInboxView({
                   >
                     <Ionicons name="call-outline" size={14} color="#5EEAD4" />
                     <Text style={styles.filterText} numberOfLines={1}>Calls</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {onOpenGames ? (
-                  <TouchableOpacity
-                    onPress={onOpenGames}
-                    style={[styles.filterPill, { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open Arya Games"
-                  >
-                    <Ionicons name="game-controller-outline" size={14} color="#C4B5FD" />
-                    <Text style={styles.filterText} numberOfLines={1}>Games</Text>
                   </TouchableOpacity>
                 ) : null}
                 {onOpenSnaps ? (

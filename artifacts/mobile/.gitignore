@@ -10,8 +10,8 @@ web-build/
 expo-env.d.ts
 
 # Native
-/ios
-/android
+
+
 !modules/adaptive-performance/android/
 !modules/adaptive-performance/android/**
 !modules/private-vault/android/

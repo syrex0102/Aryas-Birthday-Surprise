@@ -45,8 +45,6 @@ const ALLOWED_SHARED_RECORD_TYPES = new Set([
   'messenger_reminder',
   'arya_snap',
   'profile_avatar',
-  'game_invite',
-  'game_match',
   'music_playback',
   'music_playlist',
 ]);

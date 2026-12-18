@@ -738,7 +738,6 @@ function MessengerWorkspace() {
           onOpenDevices={openDeviceManagement}
           onOpenWorld={() => setWorldModalOpen(true)}
           onOpenCalls={() => setCallHistoryOpen(true)}
-          onOpenGames={() => router.push('/games')}
           onOpenSnaps={() => router.push('/snaps')}
           onOpenExtraPanel={() => setExtraPanelOpen(true)}
           onOpenProfilePhoto={() => router.push('/profile-photo')}

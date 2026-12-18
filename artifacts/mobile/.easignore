@@ -8,17 +8,20 @@ web-build/
 expo-env.d.ts
 
 # Native
-ios/
-android/
+/ios
+/android
 !modules/adaptive-performance/android/
 !modules/adaptive-performance/android/**
 !modules/private-vault/android/
 !modules/private-vault/android/**
 !modules/aaru-audio-system/android/
 !modules/aaru-audio-system/android/**
+!modules/app-disguise/android/
+!modules/app-disguise/android/**
 modules/adaptive-performance/android/build/
 modules/private-vault/android/build/
 modules/aaru-audio-system/android/build/
+modules/app-disguise/android/build/
 artifacts/mobile/android/
 artifacts/mobile/android/**
 *.orig.*
