@@ -467,9 +467,9 @@ export function MessengerInboxView({
                 <View style={styles.rowGap}>
                   <Ionicons name="person-circle-outline" size={22} color="#FF9CD0" />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.namePromptTitle}>Register Your Permanent Name</Text>
+                    <Text style={styles.namePromptTitle}>Choose Your Device Name</Text>
                     <Text style={styles.namePromptDesc}>
-                      Enter your name once (e.g. Arya). Once saved, it cannot be changed across Messenger, Diary, or calls. “Anup” is reserved for the primary device.
+                      This name shows on your messages and in the linked devices list. You can change it later in Security settings. “Anup” is reserved for the primary device.
                     </Text>
                   </View>
                 </View>
@@ -494,7 +494,7 @@ export function MessengerInboxView({
                     ]}
                   >
                     <Text style={styles.namePromptSaveText}>
-                      {savingName ? 'Saving…' : 'Save Once'}
+                      {savingName ? 'Saving…' : 'Save Name'}
                     </Text>
                   </TouchableOpacity>
                 </View>

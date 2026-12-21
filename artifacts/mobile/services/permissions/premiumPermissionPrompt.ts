@@ -49,7 +49,7 @@ export async function confirmPermissionAccess(kind: PermissionPromptKind): Promi
   const accepted = await showPremiumPrompt({
     icon: copy.icon,
     title: copy.title,
-    message: copy.message,
+    message: `${copy.message}\n\nAndroid will show one system box next. This is required by Android. Tap "While using the app" or "Allow" to finish.`,
     confirmText: 'Allow',
     cancelText: 'Not now',
   });

@@ -1031,6 +1031,7 @@ async function handleAction(
         }
       }
       const fallbackPairedName =
+        (data ?? []).length <= 1 &&
         typeof identityRow?.paired_permanent_name === 'string' &&
         identityRow.paired_permanent_name.trim()
           ? identityRow.paired_permanent_name.trim()

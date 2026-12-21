@@ -103,7 +103,7 @@ export function MessengerSecurityModal({
   const [nameError, setNameError] = useState<string | null>(null);
   const [savingName, setSavingName] = useState(false);
 
-  const isNameLocked = identity?.role === 'primary' || Boolean(myPermanentNameLocked);
+  const isNameLocked = identity?.role === 'primary';
   const lockedIdentityLabel =
     identity?.role === 'primary'
       ? PRIMARY_PERMANENT_DISPLAY_NAME
@@ -161,8 +161,8 @@ export function MessengerSecurityModal({
   const handleSaveName = async () => {
     if (isNameLocked) {
       Alert.alert(
-        'Identity Permanently Locked',
-        'Your display name was saved once and cannot be edited.',
+        'Primary Identity Fixed',
+        'The primary device identity is permanently assigned as Anup.',
       );
       return;
     }
@@ -180,13 +180,13 @@ export function MessengerSecurityModal({
     try {
       const result = await onSaveDisplayName(check.normalized);
       if (!result.ok) {
-        const msg = result.error || 'Could not lock your permanent display name.';
+        const msg = result.error || 'Could not save your display name.';
         setNameError(msg);
         Alert.alert('Display Name Not Saved', msg);
       } else {
         Alert.alert(
-          'Permanent Name Saved',
-          `Your permanent Messenger, Diary & Calling identity is now locked as "${check.normalized}".`,
+          'Name Saved',
+          `Your Messenger, Diary & Calling name is now "${check.normalized}".`,
         );
       }
     } finally {
@@ -267,7 +267,7 @@ export function MessengerSecurityModal({
                 <Text style={styles.cardTitle}>Permanent Personal Identity</Text>
                 <View style={styles.deviceCountPill}>
                   <Text style={styles.deviceCountText}>
-                    {isNameLocked ? 'Locked Permanently' : 'Register Once'}
+                    {isNameLocked ? 'Locked Permanently' : 'This Device'}
                   </Text>
                 </View>
               </View>
@@ -302,7 +302,7 @@ export function MessengerSecurityModal({
               ) : (
                 <>
                   <Text style={styles.cardDesc}>
-                    Enter your personal name once (for example, Arya). “Anup” is reserved for the primary device. Once saved, it becomes immutable across Messenger, Diary & calls.
+                    Choose the name for this device (for example, Arya). It shows on your messages, Diary & calls and in the linked devices list. You can change it here at any time. “Anup” is reserved for the primary device.
                   </Text>
                   <View style={styles.nameRow}>
                     <TextInput
@@ -325,7 +325,7 @@ export function MessengerSecurityModal({
                       ]}
                     >
                       <Text style={styles.saveNameText}>
-                        {savingName ? 'Saving…' : 'Save Once'}
+                        {savingName ? 'Saving…' : 'Save Name'}
                       </Text>
                     </TouchableOpacity>
                   </View>

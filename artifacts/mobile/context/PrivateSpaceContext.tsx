@@ -3110,10 +3110,10 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       if (!id || (id.role !== 'primary' && id.role !== 'paired')) {
         return { ok: false, error: 'Device identity is not ready yet.' };
       }
-      if (snapshotRef.current.myPermanentNameLocked) {
+      if (id.role === 'primary' && snapshotRef.current.myPermanentNameLocked) {
         return {
           ok: false,
-          error: `Display name "${snapshotRef.current.myDisplayName ?? ''}" is permanent and cannot be edited.`,
+          error: 'The primary device identity is permanently assigned as Anup.',
         };
       }
       const validation = validatePermanentDisplayName(id.role, name);
