@@ -773,7 +773,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
             ? {
                 ...prev,
                 phase: 'reconnecting',
-                iceStatusNote: 'Network connection interrupted — waiting to reconnect...',
+                iceStatusNote: 'Network connection interrupted, waiting to reconnect...',
               }
             : prev,
         );
@@ -782,7 +782,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       if (event.validated) {
         void attemptIceRestart(
           webrtc,
-          `Network switched to ${event.transport} — re-establishing encrypted call path...`,
+          `Network switched to ${event.transport}, re-establishing encrypted call path...`,
         );
       }
     });
@@ -847,7 +847,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         if (errEvt?.errorCode === 401 || errEvt?.errorCode === 438) {
           setCallState((prev) => ({
             ...prev,
-            iceStatusNote: 'TURN authentication rejected — attempting credential refresh.',
+            iceStatusNote: 'TURN authentication rejected, attempting credential refresh.',
           }));
         }
       };
@@ -937,7 +937,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           setCallState((prev) =>
             prev.phase === 'connected' ? { ...prev, phase: 'reconnecting' } : prev,
           );
-          void attemptIceRestart(webrtc, 'Connection interrupted — attempting automatic ICE recovery...');
+          void attemptIceRestart(webrtc, 'Connection interrupted, attempting automatic ICE recovery...');
           if (!disconnectTimeoutRef.current) {
             disconnectTimeoutRef.current = setTimeout(() => {
               void updateRemoteCallState(identity.vaultId, identity.deviceId, {
@@ -954,8 +954,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
             void attemptIceRestart(
               webrtc,
               turnConfiguredRef.current
-                ? 'Direct path failed — switching to TURN relay...'
-                : 'Connection failed — retrying STUN negotiation...',
+                ? 'Direct path failed, switching to TURN relay...'
+                : 'Connection failed, retrying STUN negotiation...',
             );
             if (!disconnectTimeoutRef.current) {
               disconnectTimeoutRef.current = setTimeout(() => {

@@ -529,7 +529,7 @@ export function MessengerExtraPanelModal({
               <View style={styles.card}>
                 <Text style={styles.cardTitle}>Opt-In User-Controlled Encrypted Backup</Text>
                 <Text style={styles.muted}>
-                  Backups are encrypted locally with AES-256-GCM using a key derived from your passphrase. There is no universal recovery key or server-stored copy — if you lose your passphrase, this backup cannot be decrypted.
+                  Backups are encrypted locally with AES-256-GCM using a key derived from your passphrase. There is no universal recovery key or server-stored copy. If you lose your passphrase, this backup cannot be decrypted.
                 </Text>
                 <TextInput
                   value={backupPassphrase}

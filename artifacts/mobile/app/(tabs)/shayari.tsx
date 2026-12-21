@@ -436,10 +436,10 @@ function ShayariScreenContent() {
         onScroll={handleListScroll}
         scrollEventThrottle={32}
         initialNumToRender={isLowEndAndroid ? 6 : 8}
-        maxToRenderPerBatch={isLowEndAndroid ? 6 : 8}
+        maxToRenderPerBatch={isLowEndAndroid ? 6 : 10}
         updateCellsBatchingPeriod={32}
-        windowSize={isLowEndAndroid ? 5 : 7}
-        removeClippedSubviews={Platform.OS === 'android'}
+        windowSize={isLowEndAndroid ? 7 : 11}
+        removeClippedSubviews={false}
         keyExtractor={(item) => item.id.toString()}
         renderItem={renderItem}
         contentContainerStyle={listContentContainerStyle}

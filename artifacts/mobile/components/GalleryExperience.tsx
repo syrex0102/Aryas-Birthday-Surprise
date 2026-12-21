@@ -66,7 +66,7 @@ const SECTION_COPY: Record<GalleryViewMode, { eyebrow: string; title: string; ac
     eyebrow: 'NOW PLAYING',
     title: 'Her story,',
     accent: 'one by one.',
-    note: `Each memory lingers for ${SLIDE_MS / 1000} quiet seconds — tap any frame for full screen.`,
+    note: `Each memory lingers for ${SLIDE_MS / 1000} quiet seconds. Tap any frame for full screen.`,
   },
   collage: {
     eyebrow: 'THE MEMORY BOARD',

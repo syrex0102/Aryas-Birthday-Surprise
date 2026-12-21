@@ -14,8 +14,8 @@ export interface SanitizeDisplayOptions {
  * Letters, Shayari, and Home titles/previews/body lines without changing
  * any original wording, spelling, punctuation, Hindi/Marathi/English letters,
  * emojis, line breaks, or legitimate URLs/file paths.
- * When `stripEmDash` is explicitly enabled (for Letters), converts inline
- * em-dash breaks (` — `) cleanly into `, `.
+ * When `stripEmDash` is explicitly enabled, removes em dashes completely
+ * and collapses the extra spaces they leave behind.
  */
 export function sanitizeDisplayText(text: string, options: SanitizeDisplayOptions = {}): string {
   const cleanEmDash = Boolean(options.stripEmDash);
@@ -75,9 +75,7 @@ export function sanitizeDisplayText(text: string, options: SanitizeDisplayOption
     const leadingIndent = /^(\s*)/.exec(line)?.[1] ?? '';
     let joined = cleanedTokens.join('');
     if (cleanEmDash) {
-      joined = joined
-        .replace(/([,.;:!?])\s+(?=[^\s])/g, '$1 ')
-        .replace(/\s{2,}(?=[^\s])/g, ', ');
+      joined = joined.replace(/([,.;:!?])\s+(?=[^\s])/g, '$1 ');
     }
     joined = joined.replace(/ {2,}/g, ' ').trim();
     return joined ? `${leadingIndent}${joined}` : '';
@@ -90,7 +88,11 @@ export function sanitizePrivateContentForDisplay(
   content: PrivateContentData,
 ): PrivateContentData {
   return {
-    gallery: content.gallery,
+    gallery: content.gallery.map((item) => ({
+      ...item,
+      title: sanitizeDisplayText(item.title, { stripEmDash: true }),
+      caption: sanitizeDisplayText(item.caption, { stripEmDash: true }),
+    })),
     letters: content.letters.map((letter) => ({
       ...letter,
       title: sanitizeDisplayText(letter.title, { stripEmDash: true }),
@@ -98,14 +100,14 @@ export function sanitizePrivateContentForDisplay(
     })),
     shayari: content.shayari.map((item) => ({
       ...item,
-      title: sanitizeDisplayText(item.title),
-      category: sanitizeDisplayText(item.category),
-      lines: item.lines.map((line) => sanitizeDisplayText(line)),
+      title: sanitizeDisplayText(item.title, { stripEmDash: true }),
+      category: sanitizeDisplayText(item.category, { stripEmDash: true }),
+      lines: item.lines.map((line) => sanitizeDisplayText(line, { stripEmDash: true })),
     })),
     homeMessage: {
-      title: sanitizeDisplayText(content.homeMessage.title),
-      body: sanitizeDisplayText(content.homeMessage.body),
-      signature: sanitizeDisplayText(content.homeMessage.signature),
+      title: sanitizeDisplayText(content.homeMessage.title, { stripEmDash: true }),
+      body: sanitizeDisplayText(content.homeMessage.body, { stripEmDash: true }),
+      signature: sanitizeDisplayText(content.homeMessage.signature, { stripEmDash: true }),
     },
   };
 }

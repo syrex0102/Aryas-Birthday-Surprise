@@ -201,8 +201,8 @@ async function main() {
       shayari,
       homeMessage: {
         title: 'To My Dearest Arya',
-        body: 'I made you a little world of words, memories, music, and love — everything my heart wants to say to you, Arya.',
-        signature: '— Forever Yours Anup',
+        body: 'I made you a little world of words, memories, music, and love everything my heart wants to say to you, Arya.',
+        signature: 'Forever Yours Anup',
       },
     };
     const manifestPath = path.join(encryptedAssetsDirectory, 'manifest.enc');

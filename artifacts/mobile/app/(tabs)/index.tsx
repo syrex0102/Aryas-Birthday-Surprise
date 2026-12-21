@@ -410,7 +410,7 @@ function HomeScreenContent() {
         <View style={styles.endingSection}>
           <Text style={styles.endingTitle}>Birthday Finale</Text>
           <Text style={styles.endingSubtitle}>
-            &quot;Our love, our memories, our forever.&quot; — Tap play for your finale song
+            &quot;Our love, our memories, our forever.&quot; Tap play for your finale song
           </Text>
           <SectionSoundtrackBar
             section="ending"

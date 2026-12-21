@@ -2103,7 +2103,7 @@ function ProvisioningModal({
             <View style={styles.guideTextWrap}>
               <Text style={styles.guideTitle}>Scan Setup or Invitation QR</Text>
               <Text style={styles.guideDesc}>
-                Point camera at Device 1&apos;s Setup QR or a 5-minute Invitation QR — or import a QR photo below.
+                Point camera at Device 1&apos;s Setup QR or a 5-minute Invitation QR, or import a QR photo below.
               </Text>
             </View>
           </View>
