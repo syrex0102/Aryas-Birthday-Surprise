@@ -21,12 +21,14 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import {
   RecordingPresets,
+  getRecordingPermissionsAsync,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
   useAudioRecorderState,
 } from 'expo-audio';
 import { Ionicons } from '@expo/vector-icons';
+import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import { pauseActiveForegroundAudio } from '@/context/AudioCoordinator';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import AppIcon from '@/components/AppIcon';
@@ -1008,8 +1010,14 @@ function DiaryJournalContent() {
                         }).catch(() => undefined);
                       });
                   } else {
-                    void runWithExternalActivity('permission', () => requestRecordingPermissionsAsync()).then((perm) => {
-                      if (!perm.granted) {
+                    void runWithExternalActivity('permission', () =>
+                      requestWithPremiumPrompt(
+                        'microphone',
+                        async () => (await getRecordingPermissionsAsync()).granted,
+                        async () => (await requestRecordingPermissionsAsync()).granted,
+                      ),
+                    ).then((granted) => {
+                      if (!granted) {
                         Alert.alert('Microphone Needed', 'Allow mic access to attach a voice reflection.');
                         return;
                       }
@@ -1107,8 +1115,14 @@ function DiaryJournalContent() {
                     setDictating(false);
                     return;
                   }
-                  void runWithExternalActivity('permission', () => requestRecordingPermissionsAsync()).then(async (perm) => {
-                    if (!perm.granted) {
+                  void runWithExternalActivity('permission', () =>
+                    requestWithPremiumPrompt(
+                      'microphone',
+                      async () => (await getRecordingPermissionsAsync()).granted,
+                      async () => (await requestRecordingPermissionsAsync()).granted,
+                    ),
+                  ).then(async (granted) => {
+                    if (!granted) {
                       Alert.alert('Microphone Needed', 'Allow mic access to use voice dictation.');
                       return;
                     }

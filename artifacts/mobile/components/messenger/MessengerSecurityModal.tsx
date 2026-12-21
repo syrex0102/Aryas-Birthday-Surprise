@@ -16,6 +16,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import QRCode from 'react-native-qrcode-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import type { DeviceIdentity, SignalSafetyNumber } from '@/modules/private-vault/src';
 import {
   PRIMARY_PERMANENT_DISPLAY_NAME,
@@ -195,10 +196,16 @@ export function MessengerSecurityModal({
 
   const handleStartQrScan = async () => {
     if (!selectedDeviceId) return;
-    const perm = cameraPermission?.granted
-      ? cameraPermission
-      : await runWithExternalActivity('permission', () => requestCameraPermission());
-    if (!perm.granted) {
+    const granted = cameraPermission?.granted
+      ? true
+      : await runWithExternalActivity('permission', () =>
+          requestWithPremiumPrompt(
+            'camera',
+            async () => Boolean(cameraPermission?.granted),
+            async () => (await requestCameraPermission()).granted,
+          ),
+        );
+    if (!granted) {
       Alert.alert('Camera Permission Needed', 'Allow camera access to scan your partner’s safety number QR.');
       return;
     }

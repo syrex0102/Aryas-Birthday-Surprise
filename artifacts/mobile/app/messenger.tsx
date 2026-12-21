@@ -20,7 +20,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
-import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
+import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { Ionicons } from '@expo/vector-icons';
@@ -281,8 +282,14 @@ function MessengerWorkspace() {
       setDictating(false);
       return;
     }
-    const perm = await runWithSystemPermissionPrompt(() => requestRecordingPermissionsAsync());
-    if (!perm.granted) {
+    const granted = await runWithSystemPermissionPrompt(() =>
+      requestWithPremiumPrompt(
+        'microphone',
+        async () => (await getRecordingPermissionsAsync()).granted,
+        async () => (await requestRecordingPermissionsAsync()).granted,
+      ),
+    );
+    if (!granted) {
       Alert.alert('Microphone Permission', 'Allow microphone access to dictate messages.');
       return;
     }

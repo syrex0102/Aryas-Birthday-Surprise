@@ -14,6 +14,7 @@ import {
 import { Image } from 'expo-image';
 import {
   RecordingPresets,
+  getRecordingPermissionsAsync,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
@@ -24,6 +25,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { pauseActiveForegroundAudio } from '@/context/AudioCoordinator';
+import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { formatAudioTime } from '@/services/audio/soundtrackCatalog';
 import type {
@@ -147,8 +149,12 @@ export function MessengerComposerExtrasModal({
 
   const captureCamera = async () => {
     const res = await runWithExternalActivity('picker', async () => {
-      const perm = await ImagePicker.requestCameraPermissionsAsync();
-      if (!perm.granted) {
+      const cameraGranted = await requestWithPremiumPrompt(
+        'camera',
+        async () => (await ImagePicker.getCameraPermissionsAsync()).granted,
+        async () => (await ImagePicker.requestCameraPermissionsAsync()).granted,
+      );
+      if (!cameraGranted) {
         Alert.alert('Camera Permission Needed', 'Allow camera permission to capture a private photo.');
         return null;
       }
@@ -194,8 +200,14 @@ export function MessengerComposerExtrasModal({
   };
 
   const handleStartVoice = async () => {
-    const perm = await runWithExternalActivity('permission', () => requestRecordingPermissionsAsync());
-    if (!perm.granted) {
+    const granted = await runWithExternalActivity('permission', () =>
+      requestWithPremiumPrompt(
+        'microphone',
+        async () => (await getRecordingPermissionsAsync()).granted,
+        async () => (await requestRecordingPermissionsAsync()).granted,
+      ),
+    );
+    if (!granted) {
       Alert.alert('Microphone Permission Needed', 'Allow microphone permission to record voice notes.');
       return;
     }

@@ -12,6 +12,7 @@ import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
+import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import {
   ensureAndroidNotificationChannels,
   registerDevicePushToken,
@@ -1252,8 +1253,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           (selfRole === 'primary' ? pi?.pairedPermanentName : pi?.primaryPermanentName) ||
           'Your partner';
         void (async () => {
-          const perm = await Notifications.requestPermissionsAsync().catch(() => null);
-          if (!perm?.granted) return;
+          const granted = await requestWithPremiumPrompt(
+            'notifications',
+            async () => (await Notifications.getPermissionsAsync()).granted,
+            async () => (await Notifications.requestPermissionsAsync()).granted,
+            { rememberDecline: true },
+          );
+          if (!granted) return;
           if (Platform.OS === 'android') {
             await Notifications.setNotificationChannelAsync('private-messages', {
               name: 'Private Messages',

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   Alert,
   Animated,
@@ -26,6 +26,7 @@ type AppDialog = {
   buttons: AlertButton[];
   cancelable: boolean;
   onDismiss?: () => void;
+  icon?: ComponentProps<typeof Ionicons>['name'];
 };
 
 let nextId = 1;
@@ -56,6 +57,45 @@ export function showAppDialog(
   } else {
     queuedDialogs.push(dialog);
   }
+}
+
+/**
+ * Ask a yes/no question with the premium Arya card. Resolves true when the
+ * user taps the confirm button, false on cancel or dismiss.
+ */
+export function showPremiumPrompt(options: {
+  icon?: ComponentProps<typeof Ionicons>['name'];
+  title: string;
+  message: string;
+  confirmText?: string;
+  cancelText?: string;
+}): Promise<boolean> {
+  return new Promise((resolve) => {
+    const dialog: AppDialog = {
+      id: nextId++,
+      title: options.title,
+      message: options.message,
+      icon: options.icon ?? 'heart',
+      cancelable: true,
+      buttons: [
+        {
+          text: options.cancelText ?? 'Not now',
+          style: 'cancel',
+          onPress: () => resolve(false),
+        },
+        {
+          text: options.confirmText ?? 'Allow',
+          onPress: () => resolve(true),
+        },
+      ],
+      onDismiss: () => resolve(false),
+    };
+    if (enqueueDialog) {
+      enqueueDialog(dialog);
+    } else {
+      queuedDialogs.push(dialog);
+    }
+  });
 }
 
 // Route every Alert.alert call in the app through the premium in-app dialog.
@@ -183,7 +223,7 @@ export function AppDialogHost() {
                 end={{ x: 1, y: 1 }}
                 style={styles.emblemFill}
               >
-                <Ionicons name="heart" size={17} color="#FFF6FB" />
+                <Ionicons name={current.icon ?? 'heart'} size={17} color="#FFF6FB" />
               </LinearGradient>
             </View>
 

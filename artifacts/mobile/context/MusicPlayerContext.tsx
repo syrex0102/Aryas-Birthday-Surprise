@@ -27,6 +27,7 @@ import {
 import { PlaybackProgressStore } from '@/context/PlaybackProgressStore';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import {
   ensurePrivateAudioSandbox,
   loadOrExtractTrackWaveform,
@@ -419,7 +420,14 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         return;
       }
       notificationPermissionAskedRef.current = true;
-      await runWithExternalActivity('permission', () => PermissionsAndroid.request(perm));
+      await runWithExternalActivity('permission', () =>
+        requestWithPremiumPrompt(
+          'notifications',
+          async () => PermissionsAndroid.check(perm),
+          async () => (await PermissionsAndroid.request(perm)) === PermissionsAndroid.RESULTS.GRANTED,
+          { rememberDecline: true },
+        ),
+      );
     } catch {
       // Non-fatal: playback still proceeds if system prompt is skipped or declined
     }

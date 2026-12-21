@@ -16,6 +16,7 @@ import { usePrivateSpace } from '@/context/PrivateSpaceContext';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { getDeviceMemoryInfo } from '@/modules/adaptive-performance/src';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { confirmPermissionAccess } from '@/services/permissions/premiumPermissionPrompt';
 import { PrivateVault } from '@/modules/private-vault/src';
 import { base64ToUtf8, utf8ToBase64 } from '@/services/sync/privateSpaceModel';
 import {
@@ -626,6 +627,13 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         }
         const results: Record<string, string> = {};
         if (missing.length > 0) {
+          const accepted = await confirmPermissionAccess('calls');
+          if (!accepted) {
+            return {
+              ok: false,
+              error: 'Microphone permission is required for private calls.',
+            };
+          }
           Object.assign(results, await PermissionsAndroid.requestMultiple(missing));
         } else {
           for (const permission of needed) {

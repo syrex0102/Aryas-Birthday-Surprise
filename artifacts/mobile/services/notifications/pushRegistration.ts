@@ -10,6 +10,7 @@ import {
   type PushNotificationPrefs,
 } from '@/modules/private-vault/VaultSyncService';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
+import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 
 export type { PushNotificationPrefs };
 
@@ -53,13 +54,16 @@ export async function getStoredPushToken(): Promise<string | null> {
   }
 }
 
-export async function requestNotificationPermission(): Promise<boolean> {
+export async function requestNotificationPermission(options?: {
+  rememberDecline?: boolean;
+}): Promise<boolean> {
   try {
-    let permission = await Notifications.getPermissionsAsync();
-    if (!permission.granted) {
-      permission = await Notifications.requestPermissionsAsync();
-    }
-    return Boolean(permission.granted);
+    return await requestWithPremiumPrompt(
+      'notifications',
+      async () => (await Notifications.getPermissionsAsync()).granted,
+      async () => (await Notifications.requestPermissionsAsync()).granted,
+      options,
+    );
   } catch {
     return false;
   }
@@ -77,7 +81,7 @@ export async function registerDevicePushToken(
   if (!projectId) {
     return { token: null, registered: false, reason: 'missing-expo-project-id' };
   }
-  const granted = await requestNotificationPermission();
+  const granted = await requestNotificationPermission({ rememberDecline: true });
   if (!granted) {
     return { token: null, registered: false, reason: 'permission-not-granted' };
   }

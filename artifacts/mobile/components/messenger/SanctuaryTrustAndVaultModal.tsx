@@ -22,6 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { usePrivateSpace } from '@/context/PrivateSpaceContext';
 import { useLettersExperience } from '@/context/LettersExperienceContext';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import { PrivateVault } from '@/modules/private-vault/src';
 import {
   decryptVaultLockerFileToCache,
@@ -189,10 +190,14 @@ export function SanctuaryTrustAndVaultModal({
         importance: Notifications.AndroidImportance.DEFAULT,
       }).catch(() => undefined);
     }
-    const perm = await runWithExternalActivity('permission', () =>
-      Notifications.requestPermissionsAsync(),
+    const granted = await runWithExternalActivity('permission', () =>
+      requestWithPremiumPrompt(
+        'notifications',
+        async () => (await Notifications.getPermissionsAsync()).granted,
+        async () => (await Notifications.requestPermissionsAsync()).granted,
+      ),
     );
-    if (!perm.granted) {
+    if (!granted) {
       Alert.alert('Permission Needed', 'Enable notifications in Android Settings to test private alerts.');
       return;
     }
