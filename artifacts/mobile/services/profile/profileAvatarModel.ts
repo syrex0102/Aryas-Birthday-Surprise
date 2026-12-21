@@ -1,6 +1,17 @@
 // Pure model for synced profile photos (Section 12). No React Native imports.
 
-import type { SnapAttachment } from '../snaps/snapModel';
+export interface SnapAttachment {
+  attachmentId: string;
+  fileName: string;
+  mimeType: string;
+  fileExtension: string;
+  sizeBytes: number;
+  attachmentKeyBase64: string;
+  ciphertextSha256: string;
+  plaintextSha256?: string;
+  width?: number;
+  height?: number;
+}
 
 export const PROFILE_AVATAR_RECORD_TYPE = 'profile_avatar' as const;
 

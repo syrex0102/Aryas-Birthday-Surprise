@@ -212,7 +212,7 @@ export interface VideoFilterPrefs {
 export const DEFAULT_VIDEO_FILTER_PREFS: VideoFilterPrefs = {
   filterId: DEFAULT_FILTER_ID,
   filterIntensity: 0.7,
-  beautyIntensity: 0.4,
+  beautyIntensity: 0,
   skinToneProtect: true,
 };
 
@@ -272,33 +272,35 @@ export function isLowPowerDevice(info: DeviceClassInfo): boolean {
  */
 export function computePreviewLayers(prefs: VideoFilterPrefs, lowPower: boolean): PreviewLayer[] {
   const filter = getVideoFilter(prefs.filterId);
-  if (filter.id === 'original') return [];
   const strength = clamp01(prefs.filterIntensity);
-  if (strength <= 0) return [];
   const skinFactor = prefs.skinToneProtect ? 0.8 : 1;
   const liteFactor = lowPower ? 0.65 : 1;
   const layers: PreviewLayer[] = [];
-  const tintOpacity = Math.min(0.6, filter.tintOpacity * strength * skinFactor * liteFactor);
-  if (!filter.mono && tintOpacity > 0) {
-    layers.push({ color: filter.tintColor, opacity: tintOpacity });
-  }
-  if (filter.mono) {
-    // Grey tint plus light/dark contrast layers give a monochrome-like mood.
-    layers.push({ color: filter.tintColor, opacity: Math.min(0.55, tintOpacity) });
-    if (!lowPower) layers.push({ color: '#FFFFFF', opacity: Math.min(0.25, 0.18 * strength) });
-  }
-  if (!lowPower) {
-    const contrast = Math.min(0.3, filter.contrastOpacity * strength);
-    if (contrast > 0) layers.push({ color: '#12060C', opacity: contrast });
-    const glow = Math.min(0.3, filter.glowOpacity * strength * liteFactor);
-    if (glow > 0) layers.push({ color: filter.glowColor, opacity: glow });
-    const beauty = clamp01(prefs.beautyIntensity);
-    if (beauty > 0.02) {
-      // Soft light wash for beauty mode; kept gentle on purpose (no heavy smoothing).
-      layers.push({ color: filter.glowColor, opacity: Math.min(0.22, beauty * 0.22) });
+  if (filter.id !== 'original' && strength > 0) {
+    const tintOpacity = Math.min(0.6, filter.tintOpacity * strength * skinFactor * liteFactor);
+    if (!filter.mono && tintOpacity > 0) {
+      layers.push({ color: filter.tintColor, opacity: tintOpacity });
     }
-  } else if (clamp01(prefs.beautyIntensity) > 0.02) {
-    layers.push({ color: filter.glowColor, opacity: Math.min(0.14, clamp01(prefs.beautyIntensity) * 0.16) });
+    if (filter.mono) {
+      // Grey tint plus light/dark contrast layers give a monochrome-like mood.
+      layers.push({ color: filter.tintColor, opacity: Math.min(0.55, tintOpacity) });
+      if (!lowPower) layers.push({ color: '#FFFFFF', opacity: Math.min(0.25, 0.18 * strength) });
+    }
+    if (!lowPower) {
+      const contrast = Math.min(0.3, filter.contrastOpacity * strength);
+      if (contrast > 0) layers.push({ color: '#12060C', opacity: contrast });
+      const glow = Math.min(0.3, filter.glowOpacity * strength * liteFactor);
+      if (glow > 0) layers.push({ color: filter.glowColor, opacity: glow });
+    }
+  }
+  // Beauty works on its own (even with the Original camera selected). It adds a
+  // soft warm light wash only; kept gentle on purpose, no heavy smoothing.
+  const beauty = clamp01(prefs.beautyIntensity);
+  if (beauty > 0.02) {
+    layers.push({
+      color: '#FFE7D6',
+      opacity: lowPower ? Math.min(0.14, beauty * 0.16) : Math.min(0.22, beauty * 0.22),
+    });
   }
   return layers;
 }

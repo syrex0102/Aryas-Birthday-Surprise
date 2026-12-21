@@ -109,6 +109,7 @@ type PrivateAccessContextValue = {
   availability: BiometricAvailability | null;
   privateContent: PrivateContentData | null;
   activateHiddenAccess(): Promise<void>;
+  unlockForActiveCall(): Promise<boolean>;
   openDeviceManagement(): Promise<void>;
   handleRemoteDeviceRevoked(): Promise<void>;
   loadPrivateImage(assetId: string, priority?: ImageLoadPriority): Promise<string>;
@@ -228,6 +229,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const lastInactivityResetAt = useRef(0);
   const imageLoads = useRef(new Map<string, Promise<string>>());
   const cachedImageUris = useRef(new Map<string, string>());
+  const privateCacheClearPromiseRef = useRef<Promise<void>>(Promise.resolve());
   const decryptQueue = useRef<QueuedDecryptJob[]>([]);
   const activeDecryptCount = useRef(0);
   const privateCachePath = `${FileSystem.cacheDirectory ?? ''}private-vault/`;
@@ -315,14 +317,18 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     }
   }, [unlocked]);
 
-  const clearPrivateCache = useCallback(async () => {
-    try {
-      if (!FileSystem.cacheDirectory) throw new Error('Private image cache directory is unavailable.');
-      await FileSystem.deleteAsync(privateCachePath, { idempotent: true });
-      await Image.clearMemoryCache();
-    } catch (error) {
-      console.warn('Private image cache could not be cleared:', error);
-    }
+  const clearPrivateCache = useCallback(() => {
+    const task = (async () => {
+      try {
+        if (!FileSystem.cacheDirectory) throw new Error('Private image cache directory is unavailable.');
+        await FileSystem.deleteAsync(privateCachePath, { idempotent: true });
+        await Image.clearMemoryCache();
+      } catch (error) {
+        console.warn('Private image cache could not be cleared:', error);
+      }
+    })();
+    privateCacheClearPromiseRef.current = task;
+    return task;
   }, [privateCachePath]);
 
   const clearPairingShareCache = useCallback(async () => {
@@ -710,7 +716,9 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
           const sessionAtStart = sessionVersion.current;
           void (async () => {
             try {
-              await clearPrivateCache();
+              // The background clear was already started; wait for it instead
+              // of deleting the cache a second time before decrypting content.
+              await privateCacheClearPromiseRef.current;
               await loadContentPackage();
               assertActiveSession(sessionAtStart);
               unlockedRef.current = true;
@@ -988,6 +996,59 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     runWithBiometricPrompt,
     setStatus,
     startPairing,
+  ]);
+
+  // Unlock the vault for an incoming call that the user answered from the
+  // notification or the native call screen. This opens the biometric prompt
+  // directly (no hidden 7-tap lock) and keeps real E2EE intact.
+  const unlockForActiveCall = useCallback(async () => {
+    if (!ready) return false;
+    if (unlockedRef.current) return true;
+    if (Platform.OS !== 'android') return false;
+    await waitForActiveForeground();
+    let currentAvailability = availability;
+    if (!currentAvailability?.available) {
+      currentAvailability = await PrivateVault.getBiometricAvailability().catch(
+        () => currentAvailability,
+      );
+      if (currentAvailability) setAvailability(currentAvailability);
+    }
+    if (!currentAvailability?.available) return false;
+    if (!provisioned) return false;
+    try {
+      const sessionAtStart = sessionVersion.current;
+      await PrivateVault.setScreenSecure(false).catch(() => undefined);
+      assertActiveSession(sessionAtStart);
+      await runWithBiometricPrompt(() => PrivateVault.unlock());
+      assertActiveSession(sessionAtStart);
+      await loadContentPackage();
+      assertActiveSession(sessionAtStart);
+      const identity = await PrivateVault.getDeviceIdentity();
+      assertActiveSession(sessionAtStart);
+      unlockedRef.current = true;
+      setDeviceRole(identity.role);
+      setUnlocked(true);
+      setStatus('');
+      return true;
+    } catch (_error) {
+      await PrivateVault.lock().catch(() => undefined);
+      await clearPrivateCache();
+      setPrivateContent(null);
+      if (appStateRef.current === 'active') {
+        await PrivateVault.setScreenSecure(false).catch(() => undefined);
+      }
+      return false;
+    }
+  }, [
+    assertActiveSession,
+    availability,
+    clearPrivateCache,
+    loadContentPackage,
+    provisioned,
+    ready,
+    runWithBiometricPrompt,
+    setStatus,
+    waitForActiveForeground,
   ]);
 
   const handleProvisioningCode = useCallback(async (data: string) => {
@@ -1585,6 +1646,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       loadPrivateImage,
       getCachedPrivateImageUri,
       activateHiddenAccess,
+      unlockForActiveCall,
       openDeviceManagement,
       handleRemoteDeviceRevoked,
       registerActiveCallSession,
@@ -1601,6 +1663,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       loadPrivateImage,
       getCachedPrivateImageUri,
       activateHiddenAccess,
+      unlockForActiveCall,
       openDeviceManagement,
       handleRemoteDeviceRevoked,
       registerActiveCallSession,

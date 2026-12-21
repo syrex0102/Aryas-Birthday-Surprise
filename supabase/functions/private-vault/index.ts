@@ -523,6 +523,270 @@ async function enforceRateLimit(
   }
 }
 
+type PushNotificationPrefs = {
+  messages: boolean;
+  calls: boolean;
+  preview: 'generic' | 'sender_only' | 'preview';
+  sound: boolean;
+  vibrate: boolean;
+};
+
+type PushTokenRow = {
+  token: string;
+  device_id: string;
+  notification_prefs: PushNotificationPrefs | null;
+};
+
+const DEFAULT_PUSH_PREFS: PushNotificationPrefs = {
+  messages: true,
+  calls: true,
+  preview: 'generic',
+  sound: true,
+  vibrate: true,
+};
+
+const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send';
+
+function sanitizePushPrefs(value: unknown): PushNotificationPrefs {
+  const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  const preview = record.preview;
+  return {
+    messages: record.messages !== false,
+    calls: record.calls !== false,
+    preview:
+      preview === 'sender_only' || preview === 'preview' ? preview : 'generic',
+    sound: record.sound !== false,
+    vibrate: record.vibrate !== false,
+  };
+}
+
+function normalizePushPrefs(value: unknown): PushNotificationPrefs {
+  if (!value || typeof value !== 'object') return { ...DEFAULT_PUSH_PREFS };
+  return sanitizePushPrefs(value);
+}
+
+async function recordPushEvent(
+  admin: SupabaseClient,
+  eventId: string,
+  vaultId: string,
+  eventKind: 'message' | 'incoming_call' | 'call_dismiss',
+): Promise<boolean> {
+  try {
+    await admin
+      .from('private_push_events')
+      .delete()
+      .lt('created_at', new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString());
+    const { error } = await admin.from('private_push_events').insert({
+      event_id: eventId,
+      vault_id: vaultId,
+      event_kind: eventKind,
+    });
+    if (!error) return true;
+    if (error.code === '23505') return false;
+    console.error('Push event ledger insert failed.', error.code, error.message);
+    // Fail open so a ledger outage does not drop alerts.
+    return true;
+  } catch (error) {
+    console.error('Push event ledger failed.', error instanceof Error ? error.message : 'unknown');
+    return true;
+  }
+}
+
+async function loadActivePushTokens(
+  admin: SupabaseClient,
+  vaultId: string,
+  excludeDeviceId: string,
+): Promise<PushTokenRow[]> {
+  const { data: devices, error: deviceError } = await admin
+    .from('private_vault_devices')
+    .select('device_id')
+    .eq('vault_id', vaultId)
+    .not('authorized_at', 'is', null)
+    .is('revoked_at', null)
+    .neq('device_id', excludeDeviceId);
+  if (deviceError) {
+    console.error('Push recipient lookup failed.', deviceError.message);
+    return [];
+  }
+  const deviceIds = (devices ?? []).map((row) => String(row.device_id));
+  if (deviceIds.length === 0) return [];
+  const { data: tokens, error: tokenError } = await admin
+    .from('private_push_tokens')
+    .select('token,device_id,notification_prefs')
+    .eq('vault_id', vaultId)
+    .eq('enabled', true)
+    .in('device_id', deviceIds)
+    .limit(100);
+  if (tokenError) {
+    console.error('Push token lookup failed.', tokenError.message);
+    return [];
+  }
+  return (tokens ?? []).map((row) => ({
+    token: String(row.token),
+    device_id: String(row.device_id),
+    notification_prefs: row.notification_prefs
+      ? normalizePushPrefs(row.notification_prefs)
+      : { ...DEFAULT_PUSH_PREFS },
+  }));
+}
+
+async function sendExpoPushBatch(
+  admin: SupabaseClient,
+  messages: Array<Record<string, unknown>>,
+): Promise<void> {
+  if (messages.length === 0) return;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  const accessToken = Deno.env.get('EXPO_ACCESS_TOKEN');
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+
+  const failedTokens: string[] = [];
+  for (let start = 0; start < messages.length; start += 100) {
+    const chunk = messages.slice(start, start + 100);
+    try {
+      const res = await fetch(EXPO_PUSH_ENDPOINT, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(chunk),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) {
+        console.error('Expo push request failed.', res.status);
+        continue;
+      }
+      const payload = (await res.json().catch(() => null)) as {
+        data?: Array<{ status?: string; details?: { error?: string } }>;
+      } | null;
+      const tickets = Array.isArray(payload?.data) ? payload.data : [];
+      tickets.forEach((ticket, index) => {
+        if (ticket?.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
+          const original = chunk[index]?.to;
+          if (typeof original === 'string') failedTokens.push(original);
+        }
+      });
+    } catch (error) {
+      console.error('Expo push transport failed.', error instanceof Error ? error.message : 'unknown');
+    }
+  }
+  if (failedTokens.length > 0) {
+    await admin.from('private_push_tokens').delete().in('token', failedTokens);
+  }
+}
+
+async function sendMessagePush(
+  admin: SupabaseClient,
+  params: {
+    vaultId: string;
+    messageId: string;
+    senderDeviceId: string;
+  },
+): Promise<void> {
+  const eventId = `message:${params.messageId}`;
+  const first = await recordPushEvent(admin, eventId, params.vaultId, 'message');
+  if (!first) return;
+  const tokens = await loadActivePushTokens(admin, params.vaultId, params.senderDeviceId);
+  const messages: Array<Record<string, unknown>> = [];
+  for (const row of tokens) {
+    const prefs = row.notification_prefs ?? DEFAULT_PUSH_PREFS;
+    if (!prefs.messages) continue;
+    messages.push({
+      to: row.token,
+      title: 'Private Message',
+      body: 'You have a new private message',
+      sound: prefs.sound ? 'default' : null,
+      priority: 'high',
+      channelId: 'private-messages',
+      ttl: 86400,
+      data: {
+        type: 'chat_message',
+        vaultId: params.vaultId,
+        messageId: params.messageId,
+        eventId,
+      },
+    });
+  }
+  await sendExpoPushBatch(admin, messages);
+}
+
+async function sendIncomingCallPush(
+  admin: SupabaseClient,
+  params: {
+    vaultId: string;
+    callId: string;
+    callType: 'voice' | 'video';
+    callerDeviceId: string;
+    callerRole: string;
+    callerName?: string;
+  },
+): Promise<void> {
+  const eventId = `call:${params.callId}:ring`;
+  const first = await recordPushEvent(admin, eventId, params.vaultId, 'incoming_call');
+  if (!first) return;
+  const tokens = await loadActivePushTokens(admin, params.vaultId, params.callerDeviceId);
+  // Privacy: the lock-screen / closed-app alert must never show the caller's
+  // name. The app shows the real name only after it is opened and unlocked.
+  const messages: Array<Record<string, unknown>> = [];
+  for (const row of tokens) {
+    const prefs = row.notification_prefs ?? DEFAULT_PUSH_PREFS;
+    if (!prefs.calls) continue;
+    // Data-only message so the Android app's native FCM service can ring and
+    // show Answer/Decline controls even when the app is killed.
+    messages.push({
+      to: row.token,
+      priority: 'high',
+      ttl: 75,
+      data: {
+        type: 'incoming_call',
+        vaultId: params.vaultId,
+        callId: params.callId,
+        callType: params.callType,
+        callerDeviceId: params.callerDeviceId,
+        callerRole: params.callerRole,
+        vibrate: prefs.vibrate ? '1' : '0',
+        eventId,
+      },
+    });
+  }
+  await sendExpoPushBatch(admin, messages);
+}
+
+function sanitizeCallerName(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  // Strip control characters and keep the display name short.
+  let cleaned = '';
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 32 && code !== 127) cleaned += ch;
+    if (cleaned.length >= 60) break;
+  }
+  return cleaned.trim();
+}
+
+async function sendCallDismissPush(
+  admin: SupabaseClient,
+  params: { vaultId: string; callId: string; excludeDeviceId: string },
+): Promise<void> {
+  const eventId = `call:${params.callId}:dismiss`;
+  const first = await recordPushEvent(admin, eventId, params.vaultId, 'call_dismiss');
+  if (!first) return;
+  const tokens = await loadActivePushTokens(admin, params.vaultId, params.excludeDeviceId);
+  // Data-only message so the native FCM service stops the ring even when killed.
+  const messages: Array<Record<string, unknown>> = tokens.map((row) => ({
+    to: row.token,
+    priority: 'high',
+    ttl: 60,
+    data: {
+      type: 'call_dismiss',
+      vaultId: params.vaultId,
+      callId: params.callId,
+      eventId,
+    },
+  }));
+  await sendExpoPushBatch(admin, messages);
+}
+
 async function handleAction(
   admin: SupabaseClient,
   user: UserIdentity,
@@ -553,6 +817,97 @@ async function handleAction(
       });
       throwDatabaseError(error, 'Primary-device registration failed.');
       return { registered: true };
+    }
+
+    case 'push-register': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const token = requireString(body.token, 'Push token', 512).trim();
+      if (!/^Expo(nent)?PushToken\[[A-Za-z0-9_-]{8,}\]$/.test(token)) {
+        throw new RequestError('Push token is invalid.', 400);
+      }
+      const platform = body.platform === 'ios' ? 'ios' : 'android';
+      const appProjectId =
+        typeof body.appProjectId === 'string' && body.appProjectId.trim()
+          ? body.appProjectId.trim().slice(0, 128)
+          : null;
+      const prefs = sanitizePushPrefs(body.prefs);
+      await authorizeDevice(admin, user, vaultId, deviceId);
+      await enforceRateLimit(
+        admin,
+        `push_reg:dev:${deviceId}`,
+        60,
+        30,
+        'Too many push registration attempts.',
+      );
+
+      const { data: existing, error: existingError } = await admin
+        .from('private_push_tokens')
+        .select('auth_user_id,vault_id,device_id')
+        .eq('token', token)
+        .maybeSingle();
+      if (existingError) throwDatabaseError(existingError, 'Push token ownership could not be checked.');
+      if (existing && existing.auth_user_id !== user.id) {
+        throw new RequestError('Push token is already registered to another account.', 409);
+      }
+      if (
+        existing &&
+        (existing.vault_id !== vaultId || existing.device_id !== deviceId)
+      ) {
+        // The same token moved to another authorized device of this account.
+        await admin.from('private_push_tokens').delete().eq('token', token);
+      }
+
+      const nowIso = new Date().toISOString();
+      const { error: upsertError } = await admin.from('private_push_tokens').upsert(
+        {
+          vault_id: vaultId,
+          device_id: deviceId,
+          auth_user_id: user.id,
+          token,
+          platform,
+          app_project_id: appProjectId,
+          enabled: true,
+          notification_prefs: prefs,
+          updated_at: nowIso,
+          last_seen_at: nowIso,
+        },
+        { onConflict: 'vault_id,device_id' },
+      );
+      if (upsertError) throwDatabaseError(upsertError, 'Push token could not be saved.');
+      return { registered: true };
+    }
+
+    case 'push-unregister': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const token = requireString(body.token, 'Push token', 512).trim();
+      await authorizeDevice(admin, user, vaultId, deviceId);
+      const { error } = await admin
+        .from('private_push_tokens')
+        .delete()
+        .eq('vault_id', vaultId)
+        .eq('device_id', deviceId)
+        .eq('auth_user_id', user.id)
+        .eq('token', token);
+      if (error) throwDatabaseError(error, 'Push token could not be removed.');
+      return { unregistered: true };
+    }
+
+    case 'push-update-prefs': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const prefs = sanitizePushPrefs(body.prefs);
+      await authorizeDevice(admin, user, vaultId, deviceId);
+      const { data, error } = await admin
+        .from('private_push_tokens')
+        .update({ notification_prefs: prefs, updated_at: new Date().toISOString() })
+        .eq('vault_id', vaultId)
+        .eq('device_id', deviceId)
+        .eq('auth_user_id', user.id)
+        .select('device_id');
+      if (error) throwDatabaseError(error, 'Push notification preferences could not be saved.');
+      return { updated: Array.isArray(data) ? data.length : 0 };
     }
 
     case 'create-invitation': {
@@ -1723,6 +2078,14 @@ async function handleAction(
         touchDeviceLastSeen(admin, vaultId, deviceId, nowIso),
       ]);
 
+      await sendMessagePush(admin, {
+        vaultId,
+        messageId,
+        senderDeviceId: deviceId,
+      }).catch((error) => {
+        console.error('Message push failed.', error instanceof Error ? error.message : 'unknown');
+      });
+
       const ownEnv = validatedEnvelopes.find((e) => e.recipientDeviceId === deviceId);
       return {
         duplicate: false,
@@ -2252,6 +2615,7 @@ async function handleAction(
       const deviceId = requireUuid(body.deviceId, 'Device ID');
       const callId = requireUuid(body.callId, 'Call ID');
       const callType = body.callType === 'video' ? 'video' : 'voice';
+      const callerName = sanitizeCallerName(body.callerName);
       const device = await authorizeDevice(admin, user, vaultId, deviceId);
       await enforceRateLimit(
         admin,
@@ -2341,6 +2705,17 @@ async function handleAction(
         if (sigErr) throwDatabaseError(sigErr, 'Call offer signal could not be saved.');
       }
 
+      await sendIncomingCallPush(admin, {
+        vaultId,
+        callId,
+        callType,
+        callerDeviceId: deviceId,
+        callerRole: device.role,
+        callerName,
+      }).catch((error) => {
+        console.error('Incoming call push failed.', error instanceof Error ? error.message : 'unknown');
+      });
+
       return { duplicate: false, call: insertedCall };
     }
 
@@ -2426,6 +2801,14 @@ async function handleAction(
           created_at: nowIso,
         });
       }
+
+      await sendCallDismissPush(admin, {
+        vaultId,
+        callId,
+        excludeDeviceId: deviceId,
+      }).catch((error) => {
+        console.error('Call dismiss push failed.', error instanceof Error ? error.message : 'unknown');
+      });
 
       return { call: updated };
     }
@@ -2628,6 +3011,14 @@ async function handleAction(
         .select('*')
         .single();
       if (finErr) throwDatabaseError(finErr, 'Call completion could not be recorded.');
+      await sendCallDismissPush(admin, {
+        vaultId,
+        callId,
+        excludeDeviceId: deviceId,
+      }).catch((error) => {
+        console.error('Call dismiss push failed.', error instanceof Error ? error.message : 'unknown');
+      });
+
       return { call: finalized };
     }
 

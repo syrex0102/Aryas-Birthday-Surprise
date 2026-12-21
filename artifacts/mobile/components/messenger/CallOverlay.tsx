@@ -55,37 +55,59 @@ function DraggableSlider({
   color?: string;
 }) {
   const trackRef = useRef<View>(null);
-  const widthRef = useRef(1);
+  const trackWidthRef = useRef(1);
+  const trackLeftRef = useRef(0);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const measureTrack = () => {
+    trackRef.current?.measureInWindow((x, _y, width) => {
+      if (Number.isFinite(x)) trackLeftRef.current = x;
+      if (Number.isFinite(width) && width > 0) trackWidthRef.current = width;
+    });
+  };
+
+  const applyPosition = (absoluteX: number) => {
+    const w = trackWidthRef.current || 1;
+    const next = Math.max(0, Math.min(1, (absoluteX - trackLeftRef.current) / w));
+    onChangeRef.current(Math.round(next * 100) / 100);
+  };
+
+  useEffect(() => {
+    measureTrack();
+  }, []);
+
   const pan = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (evt) => {
-        const x = evt.nativeEvent.locationX;
-        const w = widthRef.current || 1;
-        onChange(Math.max(0, Math.min(1, x / w)));
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
+      onPanResponderGrant: (_evt, gesture) => {
+        measureTrack();
+        applyPosition(gesture.x0);
       },
-      onPanResponderMove: (evt) => {
-        const x = evt.nativeEvent.locationX;
-        const w = widthRef.current || 1;
-        onChange(Math.max(0, Math.min(1, x / w)));
+      onPanResponderMove: (_evt, gesture) => {
+        applyPosition(gesture.moveX);
       },
     }),
   ).current;
+
   return (
     <View
       ref={trackRef}
       onLayout={(e) => {
-        widthRef.current = e.nativeEvent.layout.width || 1;
+        trackWidthRef.current = e.nativeEvent.layout.width || 1;
+        measureTrack();
       }}
       {...pan.panHandlers}
       style={{
         flex: 1,
-        height: 24,
+        height: 32,
         justifyContent: 'center',
       }}
     >
-      <View style={{ height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)' }}>
+      <View pointerEvents="none" style={{ height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)' }}>
         <View
           style={{
             width: `${Math.round(value * 100)}%`,
@@ -96,13 +118,14 @@ function DraggableSlider({
         />
       </View>
       <View
+        pointerEvents="none"
         style={{
           position: 'absolute',
           left: `${Math.round(value * 100)}%`,
-          marginLeft: -9,
-          width: 18,
-          height: 18,
-          borderRadius: 9,
+          marginLeft: -11,
+          width: 22,
+          height: 22,
+          borderRadius: 11,
           backgroundColor: color,
           borderWidth: 2,
           borderColor: '#FFFFFF',
@@ -127,6 +150,7 @@ export function CallOverlay() {
     cycleAudioRoute,
     dismissEndedBanner,
     enterPipMode,
+    sendFilterPrefs,
   } = useCallManager();
 
   const RtcView = useMemo(() => getRtcView(), []);
@@ -161,6 +185,46 @@ export function CallOverlay() {
     }
   }, [filterPrefs, lowPower]);
   const activeFilter = getVideoFilter(filterPrefs.filterId);
+  const remoteFilterPrefs = callState.remoteFilterPrefs;
+  const remoteActiveFilter = remoteFilterPrefs
+    ? getVideoFilter(remoteFilterPrefs.filterId)
+    : null;
+  const remotePreviewLayers = useMemo(() => {
+    if (!remoteFilterPrefs) return [];
+    try {
+      return computePreviewLayers(remoteFilterPrefs, lowPower);
+    } catch {
+      return [];
+    }
+  }, [lowPower, remoteFilterPrefs]);
+  const remoteBlurIntensity =
+    remoteFilterPrefs &&
+    (remoteFilterPrefs.beautyIntensity > 0.02 ||
+      ((remoteActiveFilter?.blurIntensity ?? 0) > 0 && remoteFilterPrefs.filterIntensity > 0.02))
+      ? Math.round(
+          Math.min(
+            18,
+            remoteFilterPrefs.beautyIntensity * 18 +
+              (remoteActiveFilter?.blurIntensity ?? 0) * remoteFilterPrefs.filterIntensity * 12,
+          ),
+        )
+      : 0;
+
+  // Mirror Beauty/filter changes to the partner phone over the call data channel.
+  useEffect(() => {
+    sendFilterPrefs(filterPrefs);
+  }, [filterPrefs, sendFilterPrefs]);
+
+  // Close the filter panel whenever the call ends so it never stays over the next screen.
+  useEffect(() => {
+    if (
+      callState.phase === 'idle' ||
+      callState.phase === 'ended' ||
+      callState.phase === 'failed'
+    ) {
+      setFiltersOpen(false);
+    }
+  }, [callState.phase]);
 
   const canEnterPip =
     callState.pipSupported &&
@@ -262,14 +326,31 @@ export function CallOverlay() {
 
   const overlaySurface = (
     <LinearGradient colors={['#090212', '#1B0731', '#0D031A']} style={styles.root}>
-      {/* Remote Video Canvas */}
+      {/* Remote Video Canvas (also shows the filter look chosen on the partner phone) */}
       {isVideoActive && RtcView && callState.remoteStreamUrl ? (
-        <RtcView
-          streamURL={callState.remoteStreamUrl}
-          objectFit="cover"
-          zOrder={0}
-          style={StyleSheet.absoluteFill}
-        />
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <RtcView
+            streamURL={callState.remoteStreamUrl}
+            objectFit="cover"
+            zOrder={0}
+            style={StyleSheet.absoluteFill}
+          />
+          {remotePreviewLayers.map((layer, idx) => (
+            <View
+              key={`remote-vf-${idx}`}
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: layer.color, opacity: layer.opacity }]}
+            />
+          ))}
+          {remoteBlurIntensity > 0 ? (
+            <BlurView
+              intensity={remoteBlurIntensity}
+              tint="light"
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+          ) : null}
+        </View>
       ) : null}
 
       {/* Subtle Top/Bottom Gradient Scrim */}
@@ -308,9 +389,9 @@ export function CallOverlay() {
               style={[StyleSheet.absoluteFill, { backgroundColor: layer.color, opacity: layer.opacity }]}
             />
           ))}
-          {(filterPrefs.beautyIntensity > 0.02 || (activeFilter.blurIntensity ?? 0) > 0) ? (
+          {(filterPrefs.beautyIntensity > 0.02 || ((activeFilter.blurIntensity ?? 0) > 0 && filterPrefs.filterIntensity > 0.02)) ? (
             <BlurView
-              intensity={Math.round((filterPrefs.beautyIntensity * 0.6 + (activeFilter.blurIntensity ?? 0) * filterPrefs.filterIntensity) * 60)}
+              intensity={Math.round(Math.min(18, filterPrefs.beautyIntensity * 18 + (activeFilter.blurIntensity ?? 0) * filterPrefs.filterIntensity * 12))}
               tint="light"
               style={StyleSheet.absoluteFill}
               pointerEvents="none"
@@ -418,98 +499,96 @@ export function CallOverlay() {
 
         {/* Beauty Mode / Filters panel (video calls) */}
         {isVideoActive && callState.callType === 'video' && filtersOpen ? (
-          <View
-            style={{
-              position: 'absolute',
-              left: 12,
-              right: 12,
-              bottom: Math.max(insets.bottom, 16) + 104,
-              zIndex: 6,
-              borderRadius: 18,
-              padding: 12,
-              backgroundColor: 'rgba(19,7,34,0.94)',
-              borderWidth: 1,
-              borderColor: 'rgba(255,143,199,0.32)',
-              gap: 8,
-            }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={{ color: '#FFF4FA', fontSize: 13.5, fontWeight: '800' }}>
-                Beauty Mode · {activeFilter.name}
-              </Text>
-              <TouchableOpacity onPress={() => setFiltersOpen(false)} accessibilityLabel="Close beauty filters">
-                <Ionicons name="close-circle" size={22} color="#FFB2DA" />
+          <View style={[styles.filterPanel, { bottom: Math.max(insets.bottom, 16) + 104 }]}>
+            <View style={styles.filterHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.filterEyebrow}>CAMERA LOOK</Text>
+                <Text style={styles.filterTitle}>{activeFilter.name}</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setFiltersOpen(false)}
+                style={styles.filterCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close beauty filters"
+              >
+                <Ionicons name="close" size={17} color="#FFD0E6" />
               </TouchableOpacity>
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            <ScrollView
+              horizontal
+              nestedScrollEnabled
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterChipRow}
+            >
               {VIDEO_FILTERS.map((filter) => {
                 const selected = filterPrefs.filterId === filter.id;
                 return (
                   <TouchableOpacity
                     key={filter.id}
                     onPress={() => updateFilterPrefs({ filterId: filter.id })}
-                    style={{
-                      paddingHorizontal: 9,
-                      paddingVertical: 6,
-                      borderRadius: 12,
-                      backgroundColor: selected ? '#D92D8A' : 'rgba(255,255,255,0.08)',
-                      borderWidth: 1,
-                      borderColor: selected ? '#FF8FC7' : 'rgba(255,255,255,0.12)',
-                    }}
+                    style={[styles.filterChip, selected && styles.filterChipActive]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
                   >
-                    <Text style={{ color: selected ? '#FFFFFF' : '#E8D5EC', fontSize: 11, fontWeight: '700' }}>
+                    <Text style={[styles.filterChipText, selected && styles.filterChipTextActive]}>
                       {filter.name.replace('-inspired', '')}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
-            {[
-              { key: 'filterIntensity' as const, label: 'Filter strength', value: filterPrefs.filterIntensity },
-              { key: 'beautyIntensity' as const, label: 'Beauty', value: filterPrefs.beautyIntensity },
-            ].map((row) => (
-              <View key={row.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ color: '#D9BFD9', fontSize: 11.5, fontWeight: '700', width: 92 }}>{row.label}</Text>
-                <DraggableSlider
-                  value={row.value}
-                  color={row.key === 'beautyIntensity' ? '#FFB2DA' : '#FF8FC7'}
-                  onChange={(v) => updateFilterPrefs({ [row.key]: v })}
-                />
-                <Text style={{ color: '#FFF4FA', fontSize: 11.5, fontWeight: '700', width: 36, textAlign: 'right' }}>
-                  {Math.round(row.value * 100)}%
-                </Text>
-              </View>
-            ))}
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={styles.filterSlidersCard}>
+              {[
+                { key: 'filterIntensity' as const, label: 'Look strength', value: filterPrefs.filterIntensity },
+                { key: 'beautyIntensity' as const, label: 'Beauty', value: filterPrefs.beautyIntensity },
+              ].map((row) => (
+                <View key={row.key} style={styles.filterSliderRow}>
+                  <View style={styles.filterSliderLabelRow}>
+                    <Text style={styles.filterSliderLabel}>{row.label}</Text>
+                    <Text style={styles.filterSliderValue}>{Math.round(row.value * 100)}%</Text>
+                  </View>
+                  <DraggableSlider
+                    value={row.value}
+                    color={row.key === 'beautyIntensity' ? '#FFB2DA' : '#FF8FC7'}
+                    onChange={(v) => updateFilterPrefs({ [row.key]: v })}
+                  />
+                </View>
+              ))}
+            </View>
+            <View style={styles.filterActionRow}>
               <TouchableOpacity
                 onPress={() => updateFilterPrefs({ skinToneProtect: !filterPrefs.skinToneProtect })}
-                style={{
-                  flex: 1,
-                  paddingVertical: 8,
-                  borderRadius: 11,
-                  alignItems: 'center',
-                  backgroundColor: filterPrefs.skinToneProtect ? 'rgba(94,234,212,0.16)' : 'rgba(255,255,255,0.08)',
-                  borderWidth: 1,
-                  borderColor: filterPrefs.skinToneProtect ? 'rgba(94,234,212,0.45)' : 'rgba(255,255,255,0.12)',
-                }}
+                style={[
+                  styles.filterToggle,
+                  filterPrefs.skinToneProtect && styles.filterToggleOn,
+                ]}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: filterPrefs.skinToneProtect }}
               >
-                <Text style={{ color: '#E8D5EC', fontSize: 11, fontWeight: '700' }}>
-                  Skin tone protect: {filterPrefs.skinToneProtect ? 'On' : 'Off'}
+                <Ionicons
+                  name={filterPrefs.skinToneProtect ? 'shield-checkmark' : 'shield-outline'}
+                  size={13}
+                  color={filterPrefs.skinToneProtect ? '#8AF0D8' : '#D9BFD9'}
+                />
+                <Text style={[styles.filterActionText, filterPrefs.skinToneProtect && { color: '#C7F7EC' }]}>
+                  Skin tone protect {filterPrefs.skinToneProtect ? 'On' : 'Off'}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={resetFilterPrefs}
-                style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 11, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' }}
+                style={styles.filterResetBtn}
+                accessibilityRole="button"
                 accessibilityLabel="Reset filters"
               >
-                <Text style={{ color: '#E8D5EC', fontSize: 11, fontWeight: '700' }}>Reset</Text>
+                <Ionicons name="refresh" size={13} color="#FFD0E6" />
+                <Text style={styles.filterActionText}>Reset</Text>
               </TouchableOpacity>
             </View>
-            <Text style={{ color: '#9E86A8', fontSize: 10.5, lineHeight: 15 }}>
+            <Text style={styles.filterNote}>
               {lowPower
                 ? 'Lite filter mode is on for this phone to keep the call smooth. '
                 : ''}
-              Filters apply live to your preview on this phone. The other phone sees your original camera feed.
+              Filters apply live to your preview and to the other phone during this app call. They are not saved into the camera file.
             </Text>
           </View>
         ) : null}
@@ -655,6 +734,138 @@ export function CallOverlay() {
 }
 
 const styles = StyleSheet.create({
+  filterPanel: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 30,
+    elevation: 24,
+    borderRadius: 24,
+    padding: 14,
+    gap: 10,
+    backgroundColor: 'rgba(17, 5, 30, 0.96)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.26)',
+  },
+  filterHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  filterEyebrow: {
+    color: '#FFB8D3',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 1.6,
+  },
+  filterTitle: {
+    color: '#FFF8FB',
+    fontSize: 17,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  filterCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.22)',
+  },
+  filterChipRow: {
+    gap: 7,
+    paddingRight: 6,
+  },
+  filterChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.18)',
+  },
+  filterChipActive: {
+    backgroundColor: 'rgba(255, 100, 170, 0.88)',
+    borderColor: 'rgba(255, 214, 238, 0.6)',
+  },
+  filterChipText: {
+    color: '#E3C3D6',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF',
+  },
+  filterSlidersCard: {
+    gap: 10,
+    padding: 11,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.14)',
+  },
+  filterSliderRow: {
+    gap: 4,
+  },
+  filterSliderLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  filterSliderLabel: {
+    color: '#E9D3E6',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  filterSliderValue: {
+    color: '#FFD0E6',
+    fontSize: 11.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  filterActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  filterToggle: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.18)',
+  },
+  filterToggleOn: {
+    backgroundColor: 'rgba(94, 234, 212, 0.14)',
+    borderColor: 'rgba(94, 234, 212, 0.42)',
+  },
+  filterResetBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.18)',
+  },
+  filterActionText: {
+    color: '#E9D3E6',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  filterNote: {
+    color: '#A88EAE',
+    fontSize: 10.5,
+    lineHeight: 15,
+  },
   root: {
     flex: 1,
     justifyContent: 'space-between',

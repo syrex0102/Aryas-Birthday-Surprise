@@ -40,7 +40,12 @@ test('filter collection has all 14 requested looks with unique ids and the Origi
 });
 
 test('original camera applies no layers and intensity scales tint opacity', () => {
+  assert.equal(DEFAULT_VIDEO_FILTER_PREFS.beautyIntensity, 0, 'Beauty Mode is OFF by default');
   assert.deepEqual(computePreviewLayers(DEFAULT_VIDEO_FILTER_PREFS, false), []);
+  // Beauty works on its own even when the Original camera is selected.
+  const beautyOnly = computePreviewLayers({ ...DEFAULT_VIDEO_FILTER_PREFS, beautyIntensity: 0.5 }, false);
+  assert.equal(beautyOnly.length, 1);
+  assert.ok(beautyOnly[0].opacity > 0.1);
 
   const soft = { filterId: 'leica-warm', filterIntensity: 0.5, beautyIntensity: 0, skinToneProtect: false };
   const full = { ...soft, filterIntensity: 1 };

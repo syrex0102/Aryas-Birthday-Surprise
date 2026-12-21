@@ -79,8 +79,25 @@ test('disguise catalog stays consistent between TypeScript, Kotlin, and Expo con
   }
   assert.ok(ktSource.includes('operationLock'), 'Kotlin should serialize launcher alias changes');
   assert.ok(
-    ktSource.indexOf('switchOutcome.isFailure') < ktSource.indexOf('.commit()'),
-    'Kotlin must persist preference strictly after PackageManager succeeds',
+    ktSource.indexOf('.commit()') < ktSource.indexOf('applyAliasSetAtomically(pm, pkg, target'),
+    'Kotlin must persist preference before the PackageManager swap restarts the app',
+  );
+  assert.ok(
+    !ktSource.includes('PackageManager.SYNCHRONOUS'),
+    'Kotlin must not block the app waiting for launcher broadcasts',
+  );
+  assert.ok(
+    ktSource.includes('PackageManager.DONT_KILL_APP'),
+    'Kotlin must keep the process alive so icon switching is instant and does not reset unlock',
+  );
+  assert.ok(
+    ktSource.includes('setComponentEnabledSettings'),
+    'Kotlin should apply alias changes in one atomic update on Android 13+ so launchers refresh once',
+  );
+  assert.ok(
+    ktSource.indexOf('COMPONENT_ENABLED_STATE_ENABLED)') <
+      ktSource.indexOf('COMPONENT_ENABLED_STATE_DISABLED)'),
+    'Kotlin should enable the new launcher alias before disabling the old ones',
   );
 });
 

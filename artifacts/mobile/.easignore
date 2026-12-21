@@ -5,6 +5,9 @@ node_modules/
 .expo/
 dist/
 web-build/
+static-build/
+artifacts/mobile/static-build/
+artifacts/mobile/static-build/**
 expo-env.d.ts
 
 # Native

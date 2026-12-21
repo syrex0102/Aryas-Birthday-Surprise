@@ -13,6 +13,12 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
 import {
+  ensureAndroidNotificationChannels,
+  registerDevicePushToken,
+  syncNativeCallActionAuth,
+  type PushNotificationPrefs,
+} from '@/services/notifications/pushRegistration';
+import {
   PENDING_PAIRED_DISPLAY_NAME_KEY,
   usePrivateAccess,
 } from '@/modules/private-vault/PrivateAccessContext';
@@ -24,6 +30,7 @@ import {
 } from '@/modules/private-vault/src';
 import {
   acknowledgeChatMessages,
+  checkDeviceAccessStatus,
   deleteDiaryEntry as remoteDeleteDiaryEntry,
   deleteEncryptedChatMessage,
   deleteSharedRecord,
@@ -153,6 +160,10 @@ export interface LiveListenSyncPayload {
   senderRole: PairRole;
   sentAtMs: number;
   active: boolean;
+  /** 'stop' resets both devices to 0:00 and pauses. Defaults to 'state'. */
+  kind?: 'state' | 'stop';
+  /** Set by the receive layer. Live messages come from the realtime socket. */
+  origin?: 'live' | 'persisted';
 }
 
 interface PrivateSpaceContextValue {
@@ -576,6 +587,53 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   snapshotRef.current = snapshot;
   const identityRef = useRef(identity);
   identityRef.current = identity;
+
+  useEffect(() => {
+    if (!unlocked || !identity || (identity.role !== 'primary' && identity.role !== 'paired')) return;
+    let cancelled = false;
+    const prefs: PushNotificationPrefs = {
+      messages: !snapshot.conversationMuted,
+      calls: true,
+      preview: snapshot.notificationPrivacyMode,
+      sound: snapshot.notificationSoundId !== 'silent',
+      vibrate: true,
+    };
+    // Skip repeated foreground push work so returning to the app stays fast.
+    let lastPushSyncAt = 0;
+    const syncPushToken = (force = false) => {
+      if (cancelled) return;
+      const now = Date.now();
+      if (!force && now - lastPushSyncAt < 45_000) return;
+      lastPushSyncAt = now;
+      void syncNativeCallActionAuth(identity.vaultId, identity.deviceId);
+      void registerDevicePushToken(identity.vaultId, identity.deviceId, prefs).then((result) => {
+        if (!result.registered && result.reason) {
+          console.warn('Push registration skipped:', result.reason);
+        }
+      });
+    };
+    void ensureAndroidNotificationChannels();
+    syncPushToken(true);
+    const sub = Notifications.addPushTokenListener(() => {
+      syncPushToken(true);
+    });
+    const appStateSub = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        syncPushToken();
+      }
+    });
+    return () => {
+      cancelled = true;
+      sub.remove();
+      appStateSub.remove();
+    };
+  }, [
+    identity,
+    snapshot.conversationMuted,
+    snapshot.notificationPrivacyMode,
+    snapshot.notificationSoundId,
+    unlocked,
+  ]);
   const activeDevicesRef = useRef<RemotePairDevice[]>([]);
   const signalDevicesRef = useRef<Map<string, RemoteSignalDevice>>(new Map());
   const authorsRef = useRef(authorsByDeviceId);
@@ -632,6 +690,23 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
 
   const isRevokedError = (err: unknown): boolean =>
     err instanceof Error && err.message.toLowerCase().includes('device_revoked');
+
+  const handleRevokedIfNeeded = useCallback(
+    async (vaultId: string, deviceId: string) => {
+      try {
+        const status = await checkDeviceAccessStatus(vaultId, deviceId);
+        if (status.status !== 'revoked') {
+          setConnectionState('offline');
+          return;
+        }
+      } catch {
+        // If the status check fails, keep the previous revoke handling.
+      }
+      setConnectionState('revoked');
+      void handleRemoteDeviceRevoked();
+    },
+    [handleRemoteDeviceRevoked],
+  );
 
   const buildSignalEnvelopes = useCallback(
     async (
@@ -1868,6 +1943,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                   senderRole: remoteListen.ownerRole,
                   sentAtMs: payload.sentAtMs!,
                   active: payload.active !== false,
+                  kind: payload.kind === 'stop' ? 'stop' : 'state',
+                  origin: 'persisted',
                 });
               });
             }
@@ -1889,8 +1966,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         }
       } catch (err) {
         if (isRevokedError(err)) {
-          setConnectionState('revoked');
-          void handleRemoteDeviceRevoked();
+          void handleRevokedIfNeeded(id.vaultId, id.deviceId);
         } else {
           const errMessage =
             err instanceof Error && err.message.trim()
@@ -1999,8 +2075,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           if (table === 'private_chat_messages' && signalReadyRef.current) {
             void pullChatDeltas(devIdentity.vaultId, devIdentity.deviceId).catch((err) => {
               if (isRevokedError(err)) {
-                setConnectionState('revoked');
-                void handleRemoteDeviceRevoked();
+                void handleRevokedIfNeeded(devIdentity.vaultId, devIdentity.deviceId);
               } else {
                 void syncNow({ silent: true });
               }
@@ -2047,6 +2122,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                     senderRole: parsed.senderRole === 'primary' ? 'primary' : 'paired',
                     sentAtMs: parsed.sentAtMs!,
                     active: parsed.active !== false,
+                    kind: parsed.kind === 'stop' ? 'stop' : 'state',
+                    origin: 'live',
                   });
                 });
               }
@@ -2499,8 +2576,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       if (signalReadyRef.current && activeDevicesRef.current.length >= 1 && isVaultSyncConfigured()) {
         void flushChatOutbox(id.vaultId, id.deviceId).catch((err) => {
           if (isRevokedError(err)) {
-            setConnectionState('revoked');
-            void handleRemoteDeviceRevoked();
+            void handleRevokedIfNeeded(id.vaultId, id.deviceId);
           }
         });
       } else {
@@ -2648,8 +2724,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       if (signalReadyRef.current && activeDevicesRef.current.length >= 1 && isVaultSyncConfigured()) {
         void flushChatOutbox(id.vaultId, id.deviceId).catch((err) => {
           if (isRevokedError(err)) {
-            setConnectionState('revoked');
-            void handleRemoteDeviceRevoked();
+            void handleRevokedIfNeeded(id.vaultId, id.deviceId);
           }
         });
       } else {

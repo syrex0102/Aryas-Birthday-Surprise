@@ -131,14 +131,14 @@ export default function SectionSoundtrackBar({
 
   return (
     <GlassView
-      radius={isSlideshow ? 20 : 22}
+      radius={isSlideshow ? 24 : 26}
       floating
       tintColor={
         isEnding
           ? 'rgba(255, 112, 166, 0.16)'
           : isSlideshow
             ? 'rgba(40, 12, 68, 0.78)'
-            : 'rgba(255, 20, 147, 0.12)'
+            : 'rgba(255, 20, 147, 0.10)'
       }
       style={[
         styles.stripOuter,
@@ -168,7 +168,7 @@ export default function SectionSoundtrackBar({
                 ? isEnding
                   ? 'rgba(255, 215, 0, 0.85)'
                   : recommendedTrack.accentColor
-                : 'rgba(255, 196, 232, 0.36)',
+                : 'rgba(255, 196, 232, 0.30)',
             },
           ]}
         >
@@ -195,7 +195,7 @@ export default function SectionSoundtrackBar({
             </Text>
             {isThisPlaying && (
               <View style={styles.liveTag}>
-                <Text style={styles.liveTagText}>PLAYING</Text>
+                <Text style={styles.liveTagText}>NOW PLAYING</Text>
               </View>
             )}
           </View>
@@ -210,58 +210,68 @@ export default function SectionSoundtrackBar({
           >
             {statusLine}
           </Text>
+
+          <View style={styles.infoProgress}>
+            <MiniProgressHairline
+              durationFallbackSec={sourceState?.durationSec ?? recommendedTrack.expectedDurationSec}
+              visible={isThisTrackSelected && !isMissingOrBroken}
+              accentColor={isEnding ? '#FFD700' : recommendedTrack.accentColor}
+            />
+          </View>
         </View>
 
         <View style={styles.actionsCol}>
-          {isThisTrackSelected && !isMissingOrBroken && (
-            <TouchableOpacity
-              onPress={() => void next()}
-              style={styles.miniStepBtn}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel="Next soundtrack song"
-            >
-              <AppIcon name="skip-forward" size={14} color="#FCE0F0" />
-            </TouchableOpacity>
-          )}
-
-          {isMissingOrBroken ? (
-            <View style={styles.importBtn}>
-              <AppIcon name="alert-circle" size={15} color="#FFB8D3" />
-            </View>
-          ) : (
-            <TouchableOpacity
-              onPress={() => void handlePrimaryAction()}
-              activeOpacity={0.84}
-              accessibilityRole="button"
-              accessibilityLabel={
-                isThisPlaying ? `Pause ${recommendedTrack.title}` : `Play ${recommendedTrack.title}`
-              }
-            >
-              <LinearGradient
-                colors={
-                  isEnding
-                    ? ['#FF2D95', '#EAB308']
-                    : isThisPlaying
-                      ? ['#FF2D95', '#C026D3']
-                      : ['#FF1493', '#D92694']
-                }
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.playBtn}
+          <View style={styles.transportRow}>
+            {isThisTrackSelected && !isMissingOrBroken && (
+              <TouchableOpacity
+                onPress={() => void next()}
+                style={styles.miniStepBtn}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Next soundtrack song"
               >
-                {isThisLoading ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <AppIcon
-                    name={isThisPlaying ? 'pause' : 'play'}
-                    size={16}
-                    color="#FFFFFF"
-                  />
-                )}
-              </LinearGradient>
-            </TouchableOpacity>
-          )}
+                <AppIcon name="skip-forward" size={15} color="#FCE0F0" />
+              </TouchableOpacity>
+            )}
+
+            {isMissingOrBroken ? (
+              <View style={styles.importBtn}>
+                <AppIcon name="alert-circle" size={16} color="#FFB8D3" />
+              </View>
+            ) : (
+              <TouchableOpacity
+                onPress={() => void handlePrimaryAction()}
+                activeOpacity={0.84}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  isThisPlaying ? `Pause ${recommendedTrack.title}` : `Play ${recommendedTrack.title}`
+                }
+              >
+                <LinearGradient
+                  colors={
+                    isEnding
+                      ? ['#FF2D95', '#EAB308']
+                      : isThisPlaying
+                        ? ['#FF5FAE', '#C026D3']
+                        : ['#FF6BB8', '#D92694']
+                  }
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.playBtn}
+                >
+                  {isThisLoading ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <AppIcon
+                      name={isThisPlaying ? 'pause' : 'play'}
+                      size={17}
+                      color="#FFFFFF"
+                    />
+                  )}
+                </LinearGradient>
+              </TouchableOpacity>
+            )}
+          </View>
 
           <TouchableOpacity
             onPress={openMelodyScreen}
@@ -270,16 +280,11 @@ export default function SectionSoundtrackBar({
             accessibilityRole="button"
             accessibilityLabel="Open Aaru's Melody"
           >
-            <AppIcon name="music" size={14} color="#FFD8EE" />
+            <AppIcon name="music" size={13} color="#FFD8EE" />
+            <Text style={styles.openBtnText}>MELODY</Text>
           </TouchableOpacity>
         </View>
       </View>
-
-      <MiniProgressHairline
-        durationFallbackSec={sourceState?.durationSec ?? recommendedTrack.expectedDurationSec}
-        visible={isThisTrackSelected && !isMissingOrBroken}
-        accentColor={isEnding ? '#FFD700' : recommendedTrack.accentColor}
-      />
     </GlassView>
   );
 }
@@ -311,21 +316,21 @@ const styles = StyleSheet.create({
   stripInner: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 13,
     paddingHorizontal: 13,
     gap: 12,
   },
   artworkHalo: {
     padding: 2.5,
-    borderRadius: 17,
+    borderRadius: 19,
     borderWidth: 1.5,
-    backgroundColor: 'rgba(255, 20, 147, 0.12)',
+    backgroundColor: 'rgba(255, 20, 147, 0.10)',
   },
   artworkWrap: {
     position: 'relative',
-    width: 48,
-    height: 48,
-    borderRadius: 14,
+    width: 52,
+    height: 52,
+    borderRadius: 16,
     overflow: 'hidden',
   },
   thumb: {
@@ -391,34 +396,41 @@ const styles = StyleSheet.create({
   errorSubtitle: {
     color: '#FF9EB5',
   },
+  infoProgress: {
+    marginTop: 5,
+  },
   actionsCol: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  transportRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
   },
   miniStepBtn: {
-    width: 31,
-    height: 31,
-    borderRadius: 15.5,
-    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 200, 232, 0.26)',
+    borderColor: 'rgba(255, 200, 232, 0.24)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   playBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(255, 210, 238, 0.38)',
+    borderColor: 'rgba(255, 220, 240, 0.42)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   importBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(255, 86, 150, 0.45)',
     borderWidth: 1,
     borderColor: 'rgba(255, 180, 215, 0.52)',
@@ -426,14 +438,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   openBtn: {
-    width: 33,
-    height: 33,
-    borderRadius: 16.5,
-    backgroundColor: 'rgba(255, 105, 180, 0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 196, 230, 0.32)',
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255, 105, 180, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 230, 0.28)',
     justifyContent: 'center',
+  },
+  openBtnText: {
+    color: '#FFD8EE',
+    fontSize: 8.5,
+    fontWeight: '800',
+    letterSpacing: 0.9,
   },
   pillRow: {
     flexDirection: 'row',

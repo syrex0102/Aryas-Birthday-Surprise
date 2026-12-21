@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Reanimated, { useAnimatedRef } from 'react-native-reanimated';
+import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
@@ -171,11 +171,22 @@ const LettersListHeader = React.memo(function LettersListHeader({
 
   return (
     <View style={styles.header}>
-      <View style={styles.headerIcon}>
-        <AppIcon name="mail" size={24} color="#F4A8C3" />
+      <View style={styles.mastheadTop}>
+        <View style={styles.mastheadBrandRow}>
+          <View style={styles.headerIcon}>
+            <AppIcon name="mail" size={16} color="#FFB6D8" />
+          </View>
+          <Text style={styles.mastheadEyebrow}>FOR ARYA · PRIVATE NOTES</Text>
+        </View>
+        <View style={styles.mastheadCountPill}>
+          <Text style={styles.mastheadCountText}>{totalCount} LETTERS</Text>
+        </View>
       </View>
-      <Text style={styles.headerTitle}>{totalCount} Love Letters</Text>
-      <Text style={styles.headerSub}>Every word written just for you, Arya</Text>
+      <Text style={styles.headerTitle}>
+        Love <Text style={styles.headerTitleAccent}>Letters</Text>
+      </Text>
+      <Text style={styles.headerSub}>Every word written just for you, Arya.</Text>
+      <View style={styles.mastheadRule} />
       <View
         style={styles.readingGoalCard}
         accessible
@@ -329,6 +340,15 @@ function LettersScreenContent() {
   const scrollToOffset = useCallback((offset: number) => {
     listRef.current?.scrollToOffset({ offset, animated: false });
   }, [listRef]);
+  // Runs on the UI thread while dragging the scrollbar so the list follows the
+  // thumb without waiting for a JS round trip on every frame.
+  const scrollToOnUI = useCallback(
+    (offset: number) => {
+      'worklet';
+      scrollTo(listRef, 0, offset, false);
+    },
+    [listRef],
+  );
   const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
   }, []);
@@ -530,12 +550,12 @@ function LettersScreenContent() {
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
-        scrollEventThrottle={16}
-        initialNumToRender={isLowEndAndroid ? 10 : 12}
-        maxToRenderPerBatch={isLowEndAndroid ? 10 : 12}
-        updateCellsBatchingPeriod={16}
-        windowSize={isLowEndAndroid ? 9 : 13}
-        removeClippedSubviews={false}
+        scrollEventThrottle={32}
+        initialNumToRender={isLowEndAndroid ? 6 : 8}
+        maxToRenderPerBatch={isLowEndAndroid ? 6 : 8}
+        updateCellsBatchingPeriod={32}
+        windowSize={isLowEndAndroid ? 5 : 7}
+        removeClippedSubviews={Platform.OS === 'android'}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
         columnWrapperStyle={styles.letterRow}
@@ -571,6 +591,7 @@ function LettersScreenContent() {
           contentHeight={listContentHeight}
           viewportHeight={listViewportHeight}
           onScrollTo={scrollToOffset}
+          scrollToOnUI={scrollToOnUI}
           accessibilityLabel="Scroll through letters"
         />
       )}
@@ -598,41 +619,88 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   header: {
+    alignItems: 'stretch',
+    paddingTop: 18,
+    paddingBottom: 12,
+    paddingHorizontal: 2,
+  },
+  mastheadTop: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 20,
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  mastheadBrandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
   },
   headerIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 30,
+    height: 30,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,20,147,0.12)',
-    marginBottom: 8,
+    backgroundColor: 'rgba(255, 120, 180, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 176, 214, 0.30)',
+  },
+  mastheadEyebrow: {
+    color: '#FFB8D3',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.8,
+    flexShrink: 1,
+  },
+  mastheadCountPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 214, 236, 0.18)',
+  },
+  mastheadCountText: {
+    color: 'rgba(255, 236, 246, 0.78)',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.2,
   },
   headerTitle: {
-    color: '#FFD700',
-    fontSize: 24,
-    fontWeight: '800',
-    letterSpacing: 1,
+    color: '#FFF8FB',
+    fontSize: 34,
+    lineHeight: 40,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    letterSpacing: -0.2,
+    marginTop: 12,
+  },
+  headerTitleAccent: {
+    color: '#FF8AB8',
+    fontStyle: 'italic',
   },
   headerSub: {
-    color: '#CC88AA',
+    color: 'rgba(255, 236, 246, 0.72)',
     fontSize: 13,
+    lineHeight: 19,
     marginTop: 4,
-    textAlign: 'center',
+  },
+  mastheadRule: {
+    height: 1,
+    backgroundColor: 'rgba(255, 200, 230, 0.14)',
+    marginTop: 12,
   },
   searchBox: {
     width: '100%',
-    maxWidth: 420,
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 16,
+    marginTop: 14,
     paddingHorizontal: 14,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255,20,147,0.1)',
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
     borderWidth: 1,
-    borderColor: 'rgba(255,105,180,0.28)',
+    borderColor: 'rgba(255, 196, 226, 0.20)',
   },
   searchInput: {
     flex: 1,
@@ -671,19 +739,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   filterChip: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,20,147,0.08)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
     borderWidth: 1,
-    borderColor: 'rgba(255,105,180,0.22)',
+    borderColor: 'rgba(255, 196, 226, 0.18)',
   },
   filterChipActive: {
-    backgroundColor: '#FF1493',
-    borderColor: '#FF1493',
+    backgroundColor: 'rgba(255, 100, 170, 0.88)',
+    borderColor: 'rgba(255, 214, 238, 0.55)',
   },
   filterChipText: {
-    color: '#CC88AA',
+    color: '#E3C3D6',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -795,11 +863,11 @@ const styles = StyleSheet.create({
   card: {
     width: CARD_WIDTH,
     height: 184,
-    borderRadius: 16,
+    borderRadius: 20,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255,20,147,0.25)',
-    backgroundColor: 'transparent',
+    borderColor: 'rgba(255, 196, 228, 0.20)',
+    backgroundColor: 'rgba(32, 10, 48, 0.72)',
     marginBottom: 12,
     elevation: 0,
     shadowOpacity: 0,

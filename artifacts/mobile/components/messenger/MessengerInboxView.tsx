@@ -55,7 +55,6 @@ interface MessengerInboxViewProps {
   onOpenDevices: () => Promise<void>;
   onOpenWorld?: () => void;
   onOpenCalls?: () => void;
-  onOpenSnaps?: () => void;
   onOpenExtraPanel?: () => void;
   onOpenProfilePhoto?: () => void;
   onStartVoiceCall?: () => void;
@@ -112,7 +111,6 @@ export function MessengerInboxView({
   onOpenDevices,
   onOpenWorld,
   onOpenCalls,
-  onOpenSnaps,
   onOpenExtraPanel,
   onOpenProfilePhoto,
   onStartVoiceCall,
@@ -369,7 +367,7 @@ export function MessengerInboxView({
         ListHeaderComponent={
           <View style={{ gap: 12 }}>
             {/* Optional Quick Hub Row: Our Little World · Calls · Sanctuary Tools */}
-            {(onOpenWorld || onOpenCalls || onOpenSnaps || onOpenExtraPanel) ? (
+            {(onOpenWorld || onOpenCalls || onOpenExtraPanel) ? (
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 {onOpenWorld ? (
                   <TouchableOpacity
@@ -389,17 +387,6 @@ export function MessengerInboxView({
                   >
                     <Ionicons name="call-outline" size={14} color="#5EEAD4" />
                     <Text style={styles.filterText} numberOfLines={1}>Calls</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {onOpenSnaps ? (
-                  <TouchableOpacity
-                    onPress={onOpenSnaps}
-                    style={[styles.filterPill, { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open Arya Snaps"
-                  >
-                    <Ionicons name="camera-outline" size={14} color="#FF9CD0" />
-                    <Text style={styles.filterText} numberOfLines={1}>Snaps</Text>
                   </TouchableOpacity>
                 ) : null}
                 {onOpenExtraPanel ? (
@@ -698,12 +685,12 @@ const styles = StyleSheet.create({
   iconBtn: {
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'rgba(255,255,255,0.05)',
     borderWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.2)',
+    borderColor: 'rgba(255, 196, 226, 0.18)',
   },
   warningRing: {
     borderColor: '#F59E0B',
@@ -714,9 +701,10 @@ const styles = StyleSheet.create({
   },
   inboxTitle: {
     fontFamily: SERIF,
-    fontSize: 21,
+    fontSize: 25,
     fontWeight: '700',
-    color: '#FFF5FA',
+    letterSpacing: -0.2,
+    color: '#FFF8FB',
   },
   statusSubRow: {
     flexDirection: 'row',
@@ -732,12 +720,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(255, 114, 182, 0.14)',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: 14,
+    borderRadius: 15,
     borderWidth: 1,
-    borderColor: 'rgba(255, 114, 182, 0.3)',
+    borderColor: 'rgba(255, 196, 226, 0.22)',
   },
   devicesChipText: {
     fontSize: 12,
@@ -753,12 +741,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#19092B',
-    borderRadius: 15,
-    paddingHorizontal: 13,
-    paddingVertical: Platform.OS === 'ios' ? 11 : 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: Platform.OS === 'ios' ? 11 : 7,
     borderWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.2)',
+    borderColor: 'rgba(255, 196, 226, 0.18)',
   },
   searchInput: {
     flex: 1,
@@ -771,21 +759,21 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   filterPill: {
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.045)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.09)',
+    borderColor: 'rgba(255, 196, 226, 0.16)',
   },
   filterPillActive: {
-    backgroundColor: 'rgba(217, 45, 138, 0.28)',
-    borderColor: '#FF72B6',
+    backgroundColor: 'rgba(255, 100, 170, 0.26)',
+    borderColor: 'rgba(255, 190, 224, 0.6)',
   },
   filterText: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: '#BA96B7',
+    color: '#D9B8D0',
   },
   filterTextActive: {
     color: '#FFFFFF',

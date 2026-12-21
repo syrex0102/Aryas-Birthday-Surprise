@@ -27,4 +27,9 @@ android {
 
 dependencies {
   implementation 'com.google.mlkit:translate:17.0.3'
+  implementation 'com.google.firebase:firebase-messaging:24.0.1'
+  // Needed for NotificationCompat.CallStyle (real-call incoming alert).
+  implementation 'androidx.core:core-ktx:1.13.1'
+  // Expo modules are linked as published AARs by expo-autolinking.
+  implementation 'host.exp.exponent:expo.modules.notifications:0.32.17'
 }

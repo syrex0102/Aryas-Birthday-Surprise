@@ -122,12 +122,15 @@ function BookmarksScreenContent() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
+          <Text style={styles.mastheadEyebrow}>KEPT CLOSE</Text>
           <View style={styles.titleRow}>
-            <View style={styles.titleIcon}><AppIcon name="bookmark-filled" size={20} color="#F4A8C3" /></View>
-            <Text style={styles.title}>Bookmarks</Text>
+            <Text style={styles.title}>
+              Bookmarks <Text style={styles.titleAccent}>to keep</Text>
+            </Text>
             <View style={styles.count}><Text style={styles.countText}>{total}</Text></View>
           </View>
           <Text style={styles.subtitle}>Letters and shayari you&apos;ve saved to revisit.</Text>
+          <View style={styles.mastheadRule} />
         </View>
 
         <View style={styles.soundtrackWrap}>
@@ -197,13 +200,17 @@ function BookmarksScreenContent() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0D0018' }, scrollView: { flex: 1 }, scroll: { paddingHorizontal: 16 },
-  header: { alignItems: 'center', paddingVertical: 20 }, titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  titleIcon: { width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(255,20,147,0.16)', alignItems: 'center', justifyContent: 'center' },
-  title: { color: '#FFD700', fontSize: 24, fontWeight: '800', letterSpacing: 1 }, count: { minWidth: 28, height: 24, paddingHorizontal: 7, borderRadius: 12, backgroundColor: '#FF1493', alignItems: 'center', justifyContent: 'center' },
-  countText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' }, subtitle: { color: '#CC88AA', fontSize: 13, marginTop: 4, textAlign: 'center' },
+  header: { alignItems: 'stretch', paddingTop: 18, paddingBottom: 8 },
+  mastheadEyebrow: { color: '#FFD0A6', fontSize: 10, fontWeight: '800', letterSpacing: 2 },
+  mastheadRule: { height: 1, backgroundColor: 'rgba(255, 200, 230, 0.14)', marginTop: 12 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 8 },
+  title: { flex: 1, color: '#FFF8FB', fontSize: 32, lineHeight: 38, fontWeight: '700', fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif', letterSpacing: -0.2 },
+  titleAccent: { color: '#FFC77D', fontStyle: 'italic' },
+  count: { minWidth: 30, height: 26, paddingHorizontal: 9, borderRadius: 13, backgroundColor: 'rgba(214, 150, 72, 0.88)', alignItems: 'center', justifyContent: 'center' },
+  countText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' }, subtitle: { color: 'rgba(255, 236, 246, 0.72)', fontSize: 13, lineHeight: 19, marginTop: 4 },
   soundtrackWrap: { marginBottom: 16 },
-  filters: { flexDirection: 'row', gap: 8, marginBottom: 18 }, filter: { flex: 1, minHeight: 40, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,105,180,0.22)', backgroundColor: 'rgba(255,20,147,0.07)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  filterActive: { backgroundColor: 'rgba(255,20,147,0.2)', borderColor: '#FF1493' }, filterLabel: { color: '#CC88AA', fontSize: 12, fontWeight: '700' }, filterLabelActive: { color: '#FFE8F0' },
+  filters: { flexDirection: 'row', gap: 8, marginBottom: 18 }, filter: { flex: 1, minHeight: 40, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255, 196, 226, 0.18)', backgroundColor: 'rgba(255, 255, 255, 0.045)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  filterActive: { backgroundColor: 'rgba(214, 150, 72, 0.24)', borderColor: 'rgba(255, 214, 150, 0.6)' }, filterLabel: { color: '#E3C3D6', fontSize: 12, fontWeight: '700' }, filterLabelActive: { color: '#FFE8F0' },
   filterCount: { minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' }, filterCountActive: { backgroundColor: '#FF1493' },
   filterCountText: { color: '#A86491', fontSize: 10, fontWeight: '800' }, filterCountTextActive: { color: '#FFFFFF' },
   empty: { alignItems: 'center', paddingVertical: 40, paddingHorizontal: 30 }, emptyIcon: { width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(255,20,147,0.12)', alignItems: 'center', justifyContent: 'center', marginBottom: 16 },

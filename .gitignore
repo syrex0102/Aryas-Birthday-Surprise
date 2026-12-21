@@ -52,3 +52,12 @@ Thumbs.db
 install-log.txt
 artifacts/mobile/assets/_candidates/
 artifacts/mobile/assets/_stage1_originals/
+
+# Firebase Android client configuration (keep local; EAS uses .easignore)
+artifacts/mobile/google-services.json
+
+# Supabase CLI temp files
+supabase/.temp/
+
+# Expo static export output
+artifacts/mobile/static-build/

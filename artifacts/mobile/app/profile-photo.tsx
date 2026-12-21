@@ -77,8 +77,9 @@ export default function ProfilePhotoScreen() {
             <Ionicons name="chevron-back" size={22} color="#FFEBF6" />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>YOUR AVATAR</Text>
             <Text style={styles.title}>Profile Photo</Text>
-            <Text style={styles.subtitle}>Choose a photo for your avatar</Text>
+            <Text style={styles.subtitle}>Choose a photo that feels like you</Text>
           </View>
         </View>
 
@@ -151,28 +152,42 @@ export default function ProfilePhotoScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { flex: 1, paddingHorizontal: 18 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
+  eyebrow: {
+    color: '#FFB8D3',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.8,
+    marginBottom: 2,
+  },
   backBtn: {
-    width: 40,
-    height: 40,
+    width: 42,
+    height: 42,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderWidth: 1,
-    borderColor: 'rgba(255,143,199,0.25)',
+    borderColor: 'rgba(255, 196, 228, 0.20)',
   },
-  title: { color: '#FFF4FA', fontSize: 22, fontWeight: '800' },
-  subtitle: { color: '#C7A3C4', fontSize: 12.5, marginTop: 2 },
-  previewWrap: { alignItems: 'center', marginTop: 18, marginBottom: 22 },
+  title: {
+    color: '#FFF8FB',
+    fontSize: 27,
+    lineHeight: 32,
+    fontWeight: '700',
+    fontFamily: 'serif',
+    letterSpacing: -0.2,
+  },
+  subtitle: { color: 'rgba(255, 236, 246, 0.68)', fontSize: 12.5, marginTop: 2 },
+  previewWrap: { alignItems: 'center', marginTop: 22, marginBottom: 26 },
   previewRing: {
-    width: 168,
-    height: 168,
-    borderRadius: 84,
+    width: 176,
+    height: 176,
+    borderRadius: 88,
     padding: 4,
     borderWidth: 2,
-    borderColor: 'rgba(255,143,199,0.55)',
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderColor: 'rgba(255, 176, 214, 0.55)',
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
   },
   previewImage: { width: '100%', height: '100%', borderRadius: 80 },
   previewFallback: {
@@ -188,9 +203,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#D92D8A',
-    borderRadius: 14,
-    paddingVertical: 14,
+    backgroundColor: 'rgba(255, 100, 170, 0.92)',
+    borderRadius: 18,
+    paddingVertical: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 214, 238, 0.5)',
   },
   primaryTxt: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   removeBtn: {
@@ -199,22 +216,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    borderRadius: 14,
-    paddingVertical: 12,
-    backgroundColor: 'rgba(252,165,165,0.10)',
+    borderRadius: 18,
+    paddingVertical: 13,
+    backgroundColor: 'rgba(252, 165, 165, 0.09)',
     borderWidth: 1,
-    borderColor: 'rgba(252,165,165,0.30)',
+    borderColor: 'rgba(252, 165, 165, 0.28)',
   },
   removeTxt: { color: '#FCA5A5', fontSize: 14, fontWeight: '700' },
   hintCard: {
     flexDirection: 'row',
     gap: 8,
     marginTop: 18,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    padding: 13,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255, 196, 228, 0.16)',
   },
-  hintTxt: { flex: 1, color: '#C7A3C4', fontSize: 12, lineHeight: 18 },
+  hintTxt: { flex: 1, color: 'rgba(255, 236, 246, 0.68)', fontSize: 12, lineHeight: 18 },
 });

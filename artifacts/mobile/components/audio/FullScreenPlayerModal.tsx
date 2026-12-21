@@ -149,7 +149,9 @@ export default function FullScreenPlayerModal() {
     playbackStatus === 'missing' ||
     playbackStatus === 'error' ||
     (currentSource ? !currentSource.uri : false);
-  const currentArtwork = BUNDLED_SOUNDTRACK_ASSETS[currentTrackId].artworkAsset;
+  const currentArtwork =
+    BUNDLED_SOUNDTRACK_ASSETS[currentTrackId]?.artworkAsset ??
+    BUNDLED_SOUNDTRACK_ASSETS['sab-tere'].artworkAsset;
   const bgInfo = useMemo(
     () => describeBackgroundPlaybackMode(backgroundPlaybackEnabled),
     [backgroundPlaybackEnabled],

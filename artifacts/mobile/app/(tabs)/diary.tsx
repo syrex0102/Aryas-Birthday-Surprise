@@ -1239,10 +1239,10 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   coverCard: {
-    borderRadius: 24,
-    padding: 18,
+    borderRadius: 28,
+    padding: 20,
     borderWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.28)',
+    borderColor: 'rgba(255, 214, 168, 0.22)',
     gap: 8,
   },
   coverTopRow: {
@@ -1291,8 +1291,10 @@ const styles = StyleSheet.create({
   },
   coverTitle: {
     fontFamily: SERIF,
-    fontSize: 28,
+    fontSize: 32,
+    lineHeight: 38,
     fontWeight: '700',
+    letterSpacing: -0.2,
     color: '#FFF7ED',
   },
   coverSubtitle: {

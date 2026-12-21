@@ -130,7 +130,17 @@ export function createSessionRecoveryNonce(): string {
 }
 
 function resolveSupabaseConfig(): { url: string; anonKey: string } {
-  const extra = (Constants?.expoConfig?.extra ?? {}) as Record<string, unknown>;
+  // Read the build-time config from every place Expo may expose it in a
+  // standalone APK, so sync and calls never falsely report "not configured".
+  const constants = Constants as unknown as {
+    expoConfig?: { extra?: Record<string, unknown> } | null;
+    manifest2?: { extra?: Record<string, unknown> } | null;
+    manifest?: { extra?: Record<string, unknown> } | null;
+  };
+  const extra = (constants?.expoConfig?.extra ??
+    constants?.manifest2?.extra ??
+    constants?.manifest?.extra ??
+    {}) as Record<string, unknown>;
   const url =
     process.env.EXPO_PUBLIC_SUPABASE_URL?.trim() ||
     (typeof extra.supabaseUrl === 'string' ? extra.supabaseUrl.trim() : '');
@@ -191,6 +201,32 @@ export async function getCurrentSyncAuthUserId(): Promise<string | null> {
   await ensureAnonymousSession(supabase);
   const { data } = await supabase.auth.getSession();
   return data.session?.user?.id ?? null;
+}
+
+/**
+ * Short-lived auth snapshot for the native Decline notification action.
+ * Returns null when sync is not configured or no session exists.
+ */
+export async function getNativeCallActionAuth(): Promise<{
+  supabaseUrl: string;
+  anonKey: string;
+  accessToken: string;
+  expiresAtMs: number;
+} | null> {
+  if (!isVaultSyncConfigured()) return null;
+  const supabase = getClient();
+  await ensureAnonymousSession(supabase);
+  const { data } = await supabase.auth.getSession();
+  const session = data.session;
+  if (!session?.access_token) return null;
+  const { url, anonKey } = resolveSupabaseConfig();
+  if (!url || !anonKey) return null;
+  return {
+    supabaseUrl: url,
+    anonKey,
+    accessToken: session.access_token,
+    expiresAtMs: (session.expires_at ?? 0) * 1000,
+  };
 }
 
 async function extractInvokeErrorInfo(error: unknown): Promise<{ message: string; status: number | null }> {
@@ -278,7 +314,9 @@ async function attemptSessionRecovery(supabase: SupabaseClient, forceNewAnonSess
   return activeRecoveryPromise;
 }
 
-async function callEdgeAction<T>(
+const EDGE_ACTION_TIMEOUT_MS = 30_000;
+
+async function callEdgeActionOnce<T>(
   supabase: SupabaseClient,
   action: string,
   values: Record<string, unknown>,
@@ -287,7 +325,7 @@ async function callEdgeAction<T>(
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeoutId = setTimeout(() => {
       reject(new Error('Sync request timed out. Check your network connection and retry.'));
-    }, 18_000);
+    }, EDGE_ACTION_TIMEOUT_MS);
   });
   try {
     return await Promise.race([
@@ -298,6 +336,27 @@ async function callEdgeAction<T>(
     ]);
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+async function callEdgeAction<T>(
+  supabase: SupabaseClient,
+  action: string,
+  values: Record<string, unknown>,
+) {
+  // Cold-start edge requests can take longer than the old 18s limit. Retry one
+  // timeout once so a slow first sync on app launch does not show an error.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await callEdgeActionOnce<T>(supabase, action, values);
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.message.toLowerCase().includes('timed out');
+      if (attempt === 0 && isTimeout) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        continue;
+      }
+      throw err;
+    }
   }
 }
 
@@ -552,7 +611,6 @@ export type SharedRecordType =
   | 'diary_meta'
   | 'messenger_reaction'
   | 'messenger_reminder'
-  | 'arya_snap'
   | 'profile_avatar'
   | 'music_playback'
   | 'music_playlist';
@@ -1123,6 +1181,7 @@ export async function initiateRemoteCall(
     callId: string;
     callType: 'voice' | 'video';
     offerCiphertext?: string;
+    callerName?: string;
   },
 ) {
   return invokeFunction<{ duplicate: boolean; call: RemoteCallSessionRow }>('call-initiate', {
@@ -1245,5 +1304,54 @@ export async function deleteSharedRecord(
     deviceId,
     recordType,
     id,
+  });
+}
+
+export type PushNotificationPrefs = {
+  messages: boolean;
+  calls: boolean;
+  preview: 'generic' | 'sender_only' | 'preview';
+  sound: boolean;
+  vibrate: boolean;
+};
+
+export async function registerRemotePushToken(
+  vaultId: string,
+  deviceId: string,
+  params: {
+    token: string;
+    platform: 'android' | 'ios';
+    appProjectId?: string | null;
+    prefs: PushNotificationPrefs;
+  },
+) {
+  return invokeFunction<{ registered: true }>('push-register', {
+    vaultId,
+    deviceId,
+    ...params,
+  });
+}
+
+export async function unregisterRemotePushToken(
+  vaultId: string,
+  deviceId: string,
+  token: string,
+) {
+  return invokeFunction<{ unregistered: true }>('push-unregister', {
+    vaultId,
+    deviceId,
+    token,
+  });
+}
+
+export async function updateRemotePushPrefs(
+  vaultId: string,
+  deviceId: string,
+  prefs: PushNotificationPrefs,
+) {
+  return invokeFunction<{ updated: number }>('push-update-prefs', {
+    vaultId,
+    deviceId,
+    prefs,
   });
 }

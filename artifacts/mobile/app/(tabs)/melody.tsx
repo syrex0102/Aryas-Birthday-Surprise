@@ -428,10 +428,12 @@ export default function AarusMelodyScreen() {
     setSongMemory,
     resetListeningStats,
     playTrack,
+    selectTrack,
     togglePlayPause,
     next,
     previous,
     seekTo,
+    stop,
     setVolume,
     toggleMute,
     cycleRepeatMode,
@@ -562,11 +564,12 @@ export default function AarusMelodyScreen() {
 
   const handleJoinPartnerTrack = useCallback(async () => {
     if (!partnerListening) return;
-    await playTrack(partnerListening.track.id);
-    if (partnerListening.estimatedPos > 1) {
-      await seekTo(partnerListening.estimatedPos);
-    }
-  }, [partnerListening, playTrack, seekTo]);
+    await selectTrack(partnerListening.track.id, {
+      autoplay: true,
+      startPositionSec: partnerListening.estimatedPos > 1 ? partnerListening.estimatedPos : 0,
+      explicitUserChoice: true,
+    });
+  }, [partnerListening, selectTrack]);
 
   const handleJoinTrack = useCallback(async (trackId: TrackId) => {
     await playTrack(trackId);
@@ -585,7 +588,9 @@ export default function AarusMelodyScreen() {
   }, []);
 
   const currentSource = trackSources[currentTrackId];
-  const currentArtwork = BUNDLED_SOUNDTRACK_ASSETS[currentTrackId].artworkAsset;
+  const currentArtwork =
+    BUNDLED_SOUNDTRACK_ASSETS[currentTrackId]?.artworkAsset ??
+    BUNDLED_SOUNDTRACK_ASSETS['sab-tere'].artworkAsset;
   const aakhriSaansTrack = getTrackById('aakhri_saans_ho');
   const aakhriSaansArtwork = BUNDLED_SOUNDTRACK_ASSETS.aakhri_saans_ho.artworkAsset;
   const isAakhriSelected = currentTrackId === 'aakhri_saans_ho';
@@ -922,6 +927,16 @@ export default function AarusMelodyScreen() {
                 accessibilityLabel="Next song"
               >
                 <AppIcon name="skip-forward" size={21} color="#FFF0F8" />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => void stop()}
+                style={styles.secondaryCtrlBtn}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Stop playback"
+              >
+                <AppIcon name="stop" size={15} color="#FFE5F1" />
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -1721,11 +1736,11 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5,
   },
   screenTitle: {
-    color: '#FFF6FA',
-    fontSize: 27,
-    fontWeight: '800',
+    color: '#FFF8FB',
+    fontSize: 30,
+    fontWeight: '700',
     fontFamily: SERIF,
-    letterSpacing: 1.2,
+    letterSpacing: 0.2,
     textAlign: 'center',
   },
   heroDividerRow: {
@@ -1746,7 +1761,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   screenSubtitle: {
-    color: '#F2C9DF',
+    color: 'rgba(255, 236, 246, 0.76)',
     fontSize: 14,
     fontStyle: 'italic',
     fontFamily: SERIF,
@@ -1764,7 +1779,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 18,
     borderWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.28)',
+    borderColor: 'rgba(255, 214, 168, 0.24)',
     overflow: 'hidden',
   },
   heroCardAakhri: {

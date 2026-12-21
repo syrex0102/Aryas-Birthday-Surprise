@@ -189,11 +189,11 @@ function LikedScreenContent() {
       >
         {/* Header */}
         <View style={styles.header}>
+          <Text style={styles.mastheadEyebrow}>SAVED WITH LOVE</Text>
           <View style={styles.titleRow}>
-            <View style={styles.titleBookmark}>
-              <AppIcon name="heart-filled" size={20} color="#F4A8C3" />
-            </View>
-            <Text style={styles.headerTitle}>Liked</Text>
+            <Text style={styles.headerTitle}>
+              Liked <Text style={styles.headerTitleAccent}>by you</Text>
+            </Text>
             <View style={styles.countBadge}>
               <Text style={styles.countBadgeText}>{totalCount}</Text>
             </View>
@@ -201,6 +201,7 @@ function LikedScreenContent() {
           <Text style={styles.headerSub}>
             {totalCount === 0 ? 'Keep your favorite letters, shayari, and photos close.' : `${totalCount} favorite${totalCount !== 1 ? 's' : ''} liked`}
           </Text>
+          <View style={styles.mastheadRule} />
         </View>
 
         <View style={styles.soundtrackWrap}>
@@ -405,28 +406,40 @@ const styles = StyleSheet.create({
   scrollView: { flex: 1 },
   scroll: { paddingHorizontal: 16 },
   scrollbar: { top: 88, bottom: 92 },
-  header: { alignItems: 'center', paddingVertical: 20 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  titleBookmark: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(255,20,147,0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
+  header: { alignItems: 'stretch', paddingTop: 18, paddingBottom: 8 },
+  mastheadEyebrow: {
+    color: '#FFB8D3',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 2,
   },
-  headerTitle: { color: '#FFD700', fontSize: 24, fontWeight: '800', letterSpacing: 1 },
+  mastheadRule: {
+    height: 1,
+    backgroundColor: 'rgba(255, 200, 230, 0.14)',
+    marginTop: 12,
+  },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 8 },
+  headerTitle: {
+    flex: 1,
+    color: '#FFF8FB',
+    fontSize: 32,
+    lineHeight: 38,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    letterSpacing: -0.2,
+  },
+  headerTitleAccent: { color: '#FF8AB8', fontStyle: 'italic' },
   countBadge: {
-    minWidth: 28,
-    height: 24,
-    paddingHorizontal: 7,
-    borderRadius: 12,
-    backgroundColor: '#FF1493',
+    minWidth: 30,
+    height: 26,
+    paddingHorizontal: 9,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255, 100, 170, 0.85)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   countBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
-  headerSub: { color: '#CC88AA', fontSize: 13, marginTop: 4, textAlign: 'center' },
+  headerSub: { color: 'rgba(255, 236, 246, 0.72)', fontSize: 13, lineHeight: 19, marginTop: 4 },
   soundtrackWrap: { marginBottom: 16 },
   filterRow: {
     flexDirection: 'row',
@@ -439,18 +452,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(255,105,180,0.22)',
-    backgroundColor: 'rgba(255,20,147,0.07)',
+    borderColor: 'rgba(255, 196, 226, 0.18)',
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
   filterButtonActive: {
-    backgroundColor: 'rgba(255,20,147,0.2)',
-    borderColor: '#FF1493',
+    backgroundColor: 'rgba(255, 100, 170, 0.24)',
+    borderColor: 'rgba(255, 190, 224, 0.6)',
   },
-  filterLabel: { color: '#CC88AA', fontSize: 12, fontWeight: '700' },
+  filterLabel: { color: '#E3C3D6', fontSize: 12, fontWeight: '700' },
   filterLabelActive: { color: '#FFE8F0' },
   filterCount: {
     minWidth: 20,

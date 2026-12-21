@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Modal,
   Platform,
   Pressable,
@@ -267,64 +268,45 @@ export default function AppDisguiseModal({
   const applying = applyingId !== null;
   const isAlreadyActive = selectedId === activeId;
 
+  // Tapping an icon only selects it. The launcher alias changes when the
+  // modal is already closed, so the system launcher refresh can never close
+  // or crash the screen the user is looking at.
   const handleSelectPreset = useCallback((targetId: AppDisguiseId) => {
+    if (applyBusyRef.current) return;
     setSelectedId(targetId);
     latestRequestedIdRef.current = targetId;
     setFeedback(null);
   }, []);
 
-  const handleConfirmDone = useCallback(async () => {
+  const handleConfirmDone = useCallback(() => {
     if (applyBusyRef.current) return;
-    const requestedAtStart = latestRequestedIdRef.current;
-    if (requestedAtStart === activeId) {
+    const targetId = selectedId;
+    if (targetId === activeId) {
       onClose();
       return;
     }
-
-    const preset = getAppDisguisePreset(requestedAtStart);
     applyBusyRef.current = true;
-    setApplyingId(requestedAtStart);
+    setApplyingId(targetId);
     setFeedback(null);
-    try {
-      const result = await AppDisguise.applyPreset(requestedAtStart);
-      if (result.success) {
-        onAppliedRef.current(result.activeId);
-        // If user tapped a newer icon while previous change was finishing, keep applying up to latest
-        const queuedLatest = latestRequestedIdRef.current;
-        if (queuedLatest !== requestedAtStart) {
-          const nextPreset = getAppDisguisePreset(queuedLatest);
-          setApplyingId(queuedLatest);
-          const nextResult = await AppDisguise.applyPreset(queuedLatest);
-          onAppliedRef.current(nextResult.activeId);
-          setSelectedId(nextResult.activeId);
-          setFeedback({
-            kind: nextResult.success ? 'success' : 'error',
-            text: nextResult.message || `"${nextPreset.appName}" is active.`,
-          });
-          return;
+    // Close first, then switch the alias after the modal is gone.
+    onClose();
+    setTimeout(() => {
+      void (async () => {
+        try {
+          const result = await AppDisguise.applyPreset(targetId);
+          onAppliedRef.current(result.activeId);
+          if (!result.success) {
+            Alert.alert('Icon not changed', result.message || 'Your previous icon remains active.');
+          }
+        } catch {
+          Alert.alert('Icon not changed', 'Your previous icon remains active. Please try again.');
+        } finally {
+          applyBusyRef.current = false;
+          setApplyingId(null);
         }
-        setSelectedId(result.activeId);
-        setFeedback({
-          kind: 'success',
-          text:
-            result.message ||
-            `App logo & name switched to "${preset.appName}" and saved.`,
-        });
-      } else {
-        onAppliedRef.current(result.activeId);
-        setSelectedId(result.activeId);
-        setFeedback({ kind: 'error', text: result.message });
-      }
-    } catch {
-      setFeedback({
-        kind: 'error',
-        text: 'Could not update the phone icon. Your previous icon remains active.',
-      });
-    } finally {
-      applyBusyRef.current = false;
-      setApplyingId(null);
-    }
-  }, [activeId, onClose]);
+      })();
+    }, 350);
+  }, [activeId, onClose, selectedId]);
 
   return (
     <Modal
@@ -411,7 +393,6 @@ export default function AppDisguiseModal({
               {APP_DISGUISE_PRESETS.map((preset) => {
                 const isSelected = preset.id === selectedId;
                 const isCurrent = preset.id === activeId;
-                const isThisApplying = applyingId === preset.id;
                 return (
                   <TouchableOpacity
                     key={preset.id}
@@ -422,16 +403,14 @@ export default function AppDisguiseModal({
                       isSelected && styles.presetTileSelected,
                     ]}
                     accessibilityRole="radio"
-                    accessibilityState={{ checked: isSelected, busy: isThisApplying }}
+                    accessibilityState={{ checked: isSelected }}
                     accessibilityLabel={`Select ${preset.appName} icon and app name. ${preset.subtitle}`}
                   >
                     <DisguiseIconPreview presetId={preset.id} size={44} />
                     <Text style={styles.presetName} numberOfLines={2}>
                       {preset.appName}
                     </Text>
-                    {isThisApplying ? (
-                      <ActivityIndicator size="small" color="#F5D28A" />
-                    ) : isCurrent ? (
+                    {isCurrent ? (
                       <View style={styles.currentBadge}>
                         <Text style={styles.currentBadgeText}>Active</Text>
                       </View>
@@ -471,7 +450,7 @@ export default function AppDisguiseModal({
             )}
 
             <Text style={styles.androidNote}>
-              Changes both your Android launcher icon and app name immediately without closing the app. Some launchers may take 1–2 seconds to refresh the home screen badge.
+              Tap an icon to choose it, then tap Done to switch. It changes both your Android launcher icon and the app-drawer name. Some phones need a few seconds, or a home-screen refresh, to show the new icon and name.
             </Text>
           </ScrollView>
 
@@ -482,14 +461,10 @@ export default function AppDisguiseModal({
             activeOpacity={0.86}
             accessibilityRole="button"
             accessibilityState={{ busy: applying }}
-            accessibilityLabel={isAlreadyActive ? 'Done' : `Apply ${selectedPreset.appName} and Done`}
+            accessibilityLabel="Done"
           >
             <LinearGradient
-              colors={
-                isAlreadyActive
-                  ? ['#D92682', '#7E22CE']
-                  : ['#FF2D95', '#C026D3']
-              }
+              colors={['#D92682', '#7E22CE']}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.applyBtn}
@@ -499,13 +474,9 @@ export default function AppDisguiseModal({
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
                 <>
-                  <AppIcon
-                    name={isAlreadyActive ? 'check-circle' : 'shield'}
-                    size={16}
-                    color="#FFFFFF"
-                  />
+                  <AppIcon name="check-circle" size={16} color="#FFFFFF" />
                   <Text style={styles.applyBtnText}>
-                    {isAlreadyActive ? 'Done' : `Use ${selectedPreset.appName} · Done`}
+                    {selectedId === activeId ? 'Done' : 'Done · Switch Icon'}
                   </Text>
                 </>
               )}

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Tabs } from 'expo-router';
+import { router, Tabs } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Defs, Line, Path, RadialGradient, Stop } from 'react-native-svg';
@@ -14,6 +14,9 @@ import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 
 const LOCK_SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
+// Remember the last open tab so returning from a lock screen or background
+// resume restores the same tab instead of jumping back to Home.
+let lastActiveTabRoute: string | null = null;
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 
 function LockedLandingScreen() {
@@ -189,8 +192,21 @@ function LockedLandingScreen() {
 
 export default function TabLayout() {
   const { unlocked } = usePrivateAccess();
+
+  useEffect(() => {
+    if (!unlocked) return;
+    const target = lastActiveTabRoute;
+    lastActiveTabRoute = null;
+    if (!target || target === 'index') return;
+    const timer = setTimeout(() => {
+      router.navigate(`/(tabs)/${target}` as never);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [unlocked]);
+
   const renderTabBar = useCallback((props: TabBarProps) => {
     const activeRoute = props.state.routes[props.state.index];
+    if (activeRoute?.name) lastActiveTabRoute = activeRoute.name;
     return (
       <View pointerEvents="box-none" style={styles.tabDockColumn}>
         <PersistentMiniPlayer activeRouteName={activeRoute?.name} />
@@ -206,7 +222,7 @@ export default function TabLayout() {
       <AmbientBackdrop />
       <FullScreenPlayerModal />
       <Tabs
-        detachInactiveScreens={false}
+        detachInactiveScreens
         tabBar={renderTabBar}
         screenOptions={{
           headerShown: false,

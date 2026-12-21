@@ -20,6 +20,7 @@
     "android": {
       "backgroundColor": "#0D0018",
       "package": "com.anupmandlik2.aryasbirthday",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.POST_NOTIFICATIONS",
@@ -32,6 +33,7 @@
         "android.permission.BLUETOOTH_SCAN",
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.INTERNET",
+        "android.permission.USE_FULL_SCREEN_INTENT",
         "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
@@ -84,12 +86,12 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
-    "owner": "anupmandlik2s-team",
+    "owner": "anupmandlik2",
     "extra": {
       "supabaseUrl": "https://zihqtkwwrehfuxoujzsb.supabase.co",
       "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InppaHF0a3d3cmVoZnV4b3VqenNiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzNTQ0MjgsImV4cCI6MjExMTkzMDQyOH0.SRV569JMgwE0Yc3K_szkkzId2qrdw87LtwuHyVFz3OE",
       "eas": {
-        "projectId": "ed4e3719-fa13-43ac-99b1-3873189fb1c3"
+        "projectId": "4702c6ca-3dbc-4949-ac1c-58ff744e4464"
       },
       "router": {}
     }

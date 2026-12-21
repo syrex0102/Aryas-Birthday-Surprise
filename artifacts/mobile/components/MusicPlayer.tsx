@@ -302,7 +302,10 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
         {isOtherTrackActive && (isPlaying || playbackStatus === 'paused') && (
           <View style={styles.nowPlayingStrip}>
             <Image
-              source={BUNDLED_SOUNDTRACK_ASSETS[currentTrackId].artworkAsset}
+              source={
+                BUNDLED_SOUNDTRACK_ASSETS[currentTrackId]?.artworkAsset ??
+                BUNDLED_SOUNDTRACK_ASSETS[HOME_SONG.id].artworkAsset
+              }
               style={styles.nowPlayingThumb}
             />
             <View style={styles.nowPlayingInfo}>

@@ -4,8 +4,6 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Build
@@ -127,19 +125,27 @@ class AppDisguiseModule : Module() {
 
     OnActivityEntersForeground {
       runCatching {
-        synchronized(operationLock) {
-          val context = appContext.reactContext ?: return@synchronized
-          val activity = appContext.currentActivity
-          val activeId = resolveReconciledActiveId(context)
-          if (areAliasesRegistered(context)) {
-            syncPersistedAliasIfNeeded(context, activeId)
-          }
-          if (activity != null) {
-            syncTaskDescription(activity, context, activeId)
-          }
+        val context = appContext.reactContext?.applicationContext ?: return@runCatching
+        val activity = appContext.currentActivity
+        val activeId = resolveReconciledActiveId(context)
+        if (activity != null) {
+          syncTaskDescription(activity, context, activeId)
         }
+        // PackageManager checks run off the UI thread so returning to the app
+        // (for example after the fingerprint prompt) never janks the UI.
+        Thread {
+          runCatching {
+            synchronized(operationLock) {
+              if (areAliasesRegistered(context)) {
+                syncPersistedAliasIfNeeded(context, activeId)
+              }
+            }
+          }.onFailure { err ->
+            Log.w(TAG, "Non-fatal foreground disguise reconciliation error", err)
+          }
+        }.start()
       }.onFailure { err ->
-        Log.w(TAG, "Non-fatal foreground disguise reconciliation error", err)
+        Log.w(TAG, "Foreground disguise update error", err)
       }
     }
 
@@ -208,6 +214,11 @@ class AppDisguiseModule : Module() {
           component to state
         }
 
+        // Persist the choice BEFORE the PackageManager swap so a crash cannot
+        // leave the stored preset out of sync with the enabled launcher alias.
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(PREF_ACTIVE_ID, target.id).commit()
+
         val switchOutcome = runCatching {
           applyAliasSetAtomically(pm, pkg, target)
           check(verifyOnlyTargetAliasActive(pm, pkg, target)) {
@@ -217,9 +228,14 @@ class AppDisguiseModule : Module() {
 
         if (switchOutcome.isFailure) {
           runCatching {
-            val rollbackFlags = packageChangeFlags()
+            prefs.edit().putString(PREF_ACTIVE_ID, previousId).commit()
+            val rollbackFlags = packageChangeFlags() or PackageManager.DONT_KILL_APP
             previousStates.forEach { (component, oldState) ->
-              pm.setComponentEnabledSetting(component, oldState, rollbackFlags)
+              // Only restore components whose state actually changed.
+              val currentState = pm.getComponentEnabledSetting(component)
+              if (currentState != oldState) {
+                pm.setComponentEnabledSetting(component, oldState, rollbackFlags)
+              }
             }
           }
           val actualActiveAfterRollback = resolveActivePresetId(context)
@@ -232,16 +248,9 @@ class AppDisguiseModule : Module() {
           )
         }
 
-        // Persist ONLY after PackageManager verification confirmed the exclusive target alias
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-          .edit()
-          .putString(PREF_ACTIVE_ID, target.id)
-          .commit()
-
         appContext.currentActivity?.let { activity ->
           syncTaskDescription(activity, context, target.id)
         }
-        notifyLauncherRefresh(context, pkg)
 
         val displayLabel = resolvePresetLabel(context, target)
         mapOf(
@@ -251,7 +260,7 @@ class AppDisguiseModule : Module() {
           "message" to "\"$displayLabel\" is now active on your home screen.",
         )
       }
-    }.runOnQueue(Queues.MAIN)
+    }
 
     AsyncFunction("syncTaskDescription") {
       val context = requireContext()
@@ -285,12 +294,9 @@ class AppDisguiseModule : Module() {
     }
   }
 
-  private fun packageChangeFlags(): Int =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      PackageManager.DONT_KILL_APP or PackageManager.SYNCHRONOUS
-    } else {
-      PackageManager.DONT_KILL_APP
-    }
+  // Do not pass SYNCHRONOUS: it blocks the app until every launcher finishes
+  // handling the package-changed broadcast, which made icon changes feel stuck.
+  private fun packageChangeFlags(): Int = 0
 
   private fun isAliasActiveInPm(pm: PackageManager, pkg: String, spec: DisguiseAliasSpec): Boolean {
     val state = runCatching {
@@ -321,61 +327,49 @@ class AppDisguiseModule : Module() {
     pkg: String,
     target: DisguiseAliasSpec,
   ) {
-    val flags = packageChangeFlags()
+    // DONT_KILL_APP keeps the app alive so the switch is instant and never
+    // resets an unlocked session. Enable the new launcher alias first, then
+    // disable the old ones. On Android 13+ all changes go in one atomic
+    // PackageManager call, so launchers get one package-changed event and
+    // refresh the home-screen icon and app-drawer entry in one step.
+    val flags = packageChangeFlags() or PackageManager.DONT_KILL_APP
     val targetComponent = ComponentName(pkg, "$pkg${target.aliasSuffix}")
+    val changes = mutableListOf<Pair<ComponentName, Int>>()
+
     val targetState = pm.getComponentEnabledSetting(targetComponent)
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      val settings = mutableListOf<PackageManager.ComponentEnabledSetting>()
-      if (targetState != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-        settings.add(
-          PackageManager.ComponentEnabledSetting(
-            targetComponent,
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            flags,
-          ),
-        )
-      }
-      for (spec in DISGUISE_SPECS) {
-        if (spec.id == target.id) continue
-        val comp = ComponentName(pkg, "$pkg${spec.aliasSuffix}")
-        val state = runCatching { pm.getComponentEnabledSetting(comp) }
-          .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-        if (state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
-          settings.add(
-            PackageManager.ComponentEnabledSetting(
-              comp,
-              PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-              flags,
-            ),
-          )
-        }
-      }
-      if (settings.isNotEmpty()) {
-        pm.setComponentEnabledSettings(settings)
-      }
-      return
+    val targetEnabled =
+      targetState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+        (target.defaultEnabled && targetState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+    if (!targetEnabled) {
+      changes.add(targetComponent to PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
     }
 
-    if (targetState != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-      pm.setComponentEnabledSetting(
-        targetComponent,
-        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-        flags,
-      )
-    }
     for (spec in DISGUISE_SPECS) {
       if (spec.id == target.id) continue
       val comp = ComponentName(pkg, "$pkg${spec.aliasSuffix}")
       val state = runCatching { pm.getComponentEnabledSetting(comp) }
         .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-      if (state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
-        pm.setComponentEnabledSetting(
-          comp,
-          PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-          flags,
-        )
+      // Aliases declared android:enabled="false" in the manifest are already
+      // off while their state is DEFAULT. Skipping them keeps the PackageManager
+      // transaction tiny (enable new + disable old only), so launchers refresh
+      // the icon and app-drawer name much faster.
+      if (state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) continue
+      if (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && !spec.defaultEnabled) continue
+      changes.add(comp to PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+    }
+
+    if (changes.isEmpty()) return
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && changes.size > 1) {
+      val settings = changes.map { (component, state) ->
+        PackageManager.ComponentEnabledSetting(component, state, flags)
       }
+      pm.setComponentEnabledSettings(settings)
+      return
+    }
+
+    for ((component, state) in changes) {
+      pm.setComponentEnabledSetting(component, state, flags)
     }
   }
 
@@ -422,7 +416,6 @@ class AppDisguiseModule : Module() {
     }
     runCatching {
       applyAliasSetAtomically(pm, pkg, target)
-      notifyLauncherRefresh(context, pkg)
     }.onFailure { err ->
       Log.w(TAG, "Unable to reconcile launcher alias state for $activeId", err)
     }
@@ -436,21 +429,6 @@ class AppDisguiseModule : Module() {
       }
     }
     return spec.fallbackLabel
-  }
-
-  private fun notifyLauncherRefresh(context: Context, pkg: String) {
-    runCatching {
-      val intent = Intent(Intent.ACTION_PACKAGE_CHANGED).apply {
-        data = Uri.parse("package:$pkg")
-      }
-      context.sendBroadcast(intent)
-    }
-    runCatching {
-      val intent = Intent(Intent.ACTION_PACKAGE_REPLACED).apply {
-        data = Uri.parse("package:$pkg")
-      }
-      context.sendBroadcast(intent)
-    }
   }
 
   private fun syncTaskDescription(activity: Activity, context: Context, activeId: String) {

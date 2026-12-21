@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { Alert, AppState } from 'react-native';
+import { Alert } from 'react-native';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import {
   useOptionalPrivateSpace,
@@ -8,7 +8,6 @@ import {
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { isVaultSyncConfigured } from '@/modules/private-vault/VaultSyncService';
 import { useCallManager } from '@/services/calls/CallManagerContext';
-import { PlaybackProgressStore } from '@/context/PlaybackProgressStore';
 import {
   OUR_SOUNDTRACK_TRACKS,
   type TrackId,
@@ -21,11 +20,33 @@ import {
   MUSIC_PLAYLIST_RECORD_TYPE,
   buildMusicPlaybackPayload,
   buildMusicPlaylistPayload,
+  computeListenTargetPositionSec,
+  shouldAcceptListenSync,
+  shouldSeekForDrift,
+  type ListenSyncKind,
+  type ListenSyncOrderState,
 } from '@/services/audio/sharedMusicModel';
+
+const DRIFT_PULSE_INTERVAL_MS = 3000;
+const REMOTE_APPLY_SUPPRESS_MS = 1400;
+const STORED_STATE_MAX_AGE_MS = 180_000;
+const STORED_STATE_MAX_AGE_FOR_JOIN_MS = 10 * 60_000;
+
+function createSessionId(): string {
+  return `listen-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 /**
  * Coordinates app-wide real-time & persistent E2EE Listen Together sync across
  * linked phones without interrupting calls or creating echo feedback loops.
+ *
+ * Playback authority is last-writer-wins per sender session + sequence number.
+ * Wall-clock timestamps are never used to reject live updates because the two
+ * phones can have different clocks.
  */
 export function SharedMusicSyncCoordinator() {
   const { unlocked } = usePrivateAccess();
@@ -36,6 +57,7 @@ export function SharedMusicSyncCoordinator() {
     currentTrackId,
     isPlaying,
     seekRevision,
+    stopRevision,
     listeningTogetherOn,
     setListeningTogetherOn,
     setSyncingTogether,
@@ -45,6 +67,7 @@ export function SharedMusicSyncCoordinator() {
     resume,
     pause,
     seekTo,
+    getLivePositionSec,
     favoriteTrackIds,
   } = useMusicPlayer();
 
@@ -53,6 +76,7 @@ export function SharedMusicSyncCoordinator() {
     currentTrackTitle: currentTrack.title,
     isPlaying,
     listeningTogetherOn,
+    stopRevision,
     callPhase: callState.phase,
     unlocked,
   });
@@ -61,14 +85,28 @@ export function SharedMusicSyncCoordinator() {
     currentTrackTitle: currentTrack.title,
     isPlaying,
     listeningTogetherOn,
+    stopRevision,
     callPhase: callState.phase,
     unlocked,
   };
 
-  const sessionIdRef = useRef<string>('pair-listen-room');
+  const livePositionRef = useRef(getLivePositionSec);
+  livePositionRef.current = getLivePositionSec;
+
+  const sessionIdRef = useRef<string>(createSessionId());
   const outSeqRef = useRef(0);
-  const lastRemoteSentAtByDeviceRef = useRef(new Map<string, number>());
-  const applyingRemoteUntilRef = useRef(0);
+  const remoteOrderBySenderRef = useRef(new Map<string, ListenSyncOrderState>());
+  const lastLiveReceivedAtRef = useRef(new Map<string, number>());
+  const applyingRemoteCountRef = useRef(0);
+  const applyGenerationRef = useRef(0);
+  const lastRemoteAppliedRef = useRef<{
+    trackId: string;
+    isPlaying: boolean;
+    atMs: number;
+  } | null>(null);
+  const lastPublishedStopRevisionRef = useRef(stopRevision);
+  const lastLocalPublishAtRef = useRef(0);
+  const lastRemoteSnapshotRef = useRef<{ trackId: string; isPlaying: boolean } | null>(null);
   const userLeftAtRef = useRef(0);
 
   const resolveSenderName = useCallback(
@@ -82,25 +120,44 @@ export function SharedMusicSyncCoordinator() {
   );
 
   const buildPayload = useCallback(
-    (active: boolean): LiveListenSyncPayload | null => {
+    (
+      active: boolean,
+      kind: ListenSyncKind = 'state',
+      overrides?: {
+        trackId?: TrackId;
+        trackTitle?: string;
+        isPlaying?: boolean;
+        positionSec?: number;
+      },
+    ): LiveListenSyncPayload | null => {
       const id = privateSpace?.identity;
       if (!id || (id.role !== 'primary' && id.role !== 'paired')) return null;
       const myRole = id.role;
       const senderName = resolveSenderName(myRole);
       outSeqRef.current += 1;
-      const snap = PlaybackProgressStore.getSnapshot();
+      const trackId = overrides?.trackId ?? stateRef.current.currentTrackId;
+      const positionSec =
+        overrides?.positionSec !== undefined
+          ? Math.max(0, overrides.positionSec)
+          : Math.max(0, livePositionRef.current());
       return {
         sessionId: sessionIdRef.current,
         seq: outSeqRef.current,
-        trackId: stateRef.current.currentTrackId,
-        trackTitle: stateRef.current.currentTrackTitle,
-        isPlaying: stateRef.current.isPlaying,
-        positionSec: Math.max(0, snap.currentTime),
+        trackId,
+        trackTitle:
+          overrides?.trackTitle ??
+          (trackId === stateRef.current.currentTrackId
+            ? stateRef.current.currentTrackTitle
+            : OUR_SOUNDTRACK_TRACKS.find((t) => t.id === trackId)?.title ?? ''),
+        isPlaying: overrides?.isPlaying ?? stateRef.current.isPlaying,
+        positionSec,
         senderName,
         senderDeviceId: id.deviceId,
         senderRole: myRole,
         sentAtMs: Date.now(),
         active,
+        kind,
+        origin: 'live',
       };
     },
     [privateSpace?.identity, resolveSenderName],
@@ -116,8 +173,8 @@ export function SharedMusicSyncCoordinator() {
       const playback = buildMusicPlaybackPayload({
         trackId: payload.trackId,
         trackTitle: payload.trackTitle,
-        isPlaying: payload.active && payload.isPlaying,
-        positionSec: payload.positionSec,
+        isPlaying: payload.active && payload.kind !== 'stop' && payload.isPlaying,
+        positionSec: payload.kind === 'stop' ? 0 : payload.positionSec,
         senderName: payload.senderName,
         senderRole: id.role,
         senderDeviceId: id.deviceId,
@@ -142,70 +199,140 @@ export function SharedMusicSyncCoordinator() {
   );
 
   const applyRemoteListenSync = useCallback(
-    async (payload: LiveListenSyncPayload) => {
+    async (payload: LiveListenSyncPayload, options?: { force?: boolean }): Promise<boolean> => {
       const id = privateSpace?.identity;
-      if (!id || !stateRef.current.unlocked) return;
-      if (payload.senderDeviceId.toLowerCase() === id.deviceId.toLowerCase()) return;
+      if (!id || !stateRef.current.unlocked) return false;
+      if (payload.senderDeviceId.toLowerCase() === id.deviceId.toLowerCase()) return false;
       const senderKey = payload.senderDeviceId.toLowerCase();
-      const lastForSender = lastRemoteSentAtByDeviceRef.current.get(senderKey) ?? 0;
-      if (payload.sentAtMs <= lastForSender) return;
-      const ageMs = Date.now() - payload.sentAtMs;
-      if (ageMs > 180_000) return; // Ignore stale history older than 3 minutes
-      lastRemoteSentAtByDeviceRef.current.set(senderKey, payload.sentAtMs);
+      const origin = payload.origin === 'persisted' ? 'persisted' : 'live';
+      const now = Date.now();
+
+      const orderNext: ListenSyncOrderState = {
+        sessionId: payload.sessionId || 'legacy',
+        seq: Number.isFinite(payload.seq) ? payload.seq : 0,
+        sentAtMs: payload.sentAtMs,
+        origin,
+      };
+      const previous = remoteOrderBySenderRef.current.get(senderKey) ?? null;
+      if (!shouldAcceptListenSync({ previous, next: orderNext })) return false;
+
+      // Sync OFF means this phone is independent. Never hijack playback and
+      // never consume the partner's order while Sync is OFF, so joining later works.
+      if (!stateRef.current.listeningTogetherOn && !options?.force) return false;
+
+      if (origin === 'persisted' && !options?.force) {
+        const lastLiveAt = lastLiveReceivedAtRef.current.get(senderKey) ?? 0;
+        if (now - lastLiveAt < 60_000) return false;
+        if (now - payload.sentAtMs > STORED_STATE_MAX_AGE_MS) return false;
+      } else if (origin === 'live') {
+        lastLiveReceivedAtRef.current.set(senderKey, now);
+      }
+
+      // Guard against an in-flight old drift pulse arriving just after a local
+      // change. If the incoming state is the old partner state and not the new
+      // local action, ignore it; a genuinely new partner action still wins.
+      const lastRemoteSnap = lastRemoteSnapshotRef.current;
+      if (
+        origin === 'live' &&
+        lastRemoteSnap &&
+        Date.now() - lastLocalPublishAtRef.current < 700 &&
+        payload.trackId === lastRemoteSnap.trackId &&
+        Boolean(payload.isPlaying) === lastRemoteSnap.isPlaying &&
+        (payload.trackId !== stateRef.current.currentTrackId ||
+          Boolean(payload.isPlaying) !== stateRef.current.isPlaying)
+      ) {
+        return false;
+      }
 
       if (!payload.active) {
-        setListeningTogetherOn(false);
-        setListenTogetherPartner(null);
-        return;
+        remoteOrderBySenderRef.current.set(senderKey, orderNext);
+        lastRemoteSnapshotRef.current = null;
+        if (stateRef.current.listeningTogetherOn) {
+          setListeningTogetherOn(false);
+          setListenTogetherPartner(null);
+        }
+        return true;
       }
 
-      // If this user explicitly turned off shared music very recently, wait until a fresh remote action later
-      if (payload.sentAtMs <= userLeftAtRef.current + 1500) {
-        return;
-      }
+      remoteOrderBySenderRef.current.set(senderKey, orderNext);
 
       const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === payload.trackId);
-      if (!track) return;
+      if (!track) {
+        // Unknown song ID: do not play another song in its place.
+        setListenTogetherPartner(null);
+        return false;
+      }
 
-      const elapsedSec = payload.isPlaying ? Math.max(0, ageMs / 1000) : 0;
-      const targetPos = Math.min(
-        Math.max(0, track.expectedDurationSec - 0.5),
-        Math.max(0, payload.positionSec + elapsedSec),
-      );
+      const kind: ListenSyncKind = payload.kind === 'stop' ? 'stop' : 'state';
+      const isPlayingTarget = kind === 'stop' ? false : Boolean(payload.isPlaying);
+      lastRemoteSnapshotRef.current = { trackId: track.id, isPlaying: isPlayingTarget };
+      const targetPos =
+        kind === 'stop'
+          ? 0
+          : computeListenTargetPositionSec({
+              positionSec: payload.positionSec,
+              isPlaying: isPlayingTarget,
+              sentAtMs: payload.sentAtMs,
+              receivedAtMs: now,
+              origin,
+              durationSec: track.expectedDurationSec,
+            });
 
       setListenTogetherPartner({
         senderName: payload.senderName,
         trackId: track.id as TrackId,
         trackTitle: track.title,
-        isPlaying: payload.isPlaying,
+        isPlaying: isPlayingTarget,
         estimatedPos: targetPos,
-        sentAtMs: payload.sentAtMs,
+        sentAtMs: now,
       });
 
       // Never hijack audio hardware while on a voice/video call
-      if (stateRef.current.callPhase !== 'idle') return;
+      if (stateRef.current.callPhase !== 'idle') return true;
 
-      setListeningTogetherOn(true);
-      applyingRemoteUntilRef.current = Date.now() + 2200;
+      const generation = ++applyGenerationRef.current;
+      applyingRemoteCountRef.current += 1;
+      lastRemoteAppliedRef.current = {
+        trackId: track.id,
+        isPlaying: isPlayingTarget,
+        atMs: now,
+      };
+      try {
+        setListeningTogetherOn(true);
+        if (kind === 'stop') {
+          pause();
+          if (generation !== applyGenerationRef.current) return true;
+          await seekTo(0);
+          return true;
+        }
 
-      if (stateRef.current.currentTrackId !== track.id) {
-        await selectTrack(track.id as TrackId, {
-          autoplay: payload.isPlaying,
-          startPositionSec: targetPos,
-          explicitUserChoice: true,
-        });
-      } else {
-        if (payload.isPlaying !== stateRef.current.isPlaying) {
-          if (payload.isPlaying) {
+        if (stateRef.current.currentTrackId !== track.id) {
+          await selectTrack(track.id as TrackId, {
+            autoplay: isPlayingTarget,
+            startPositionSec: targetPos,
+            explicitUserChoice: true,
+          });
+          return true;
+        }
+
+        if (isPlayingTarget !== stateRef.current.isPlaying) {
+          if (isPlayingTarget) {
             await resume();
           } else {
             pause();
           }
+          if (generation !== applyGenerationRef.current) return true;
         }
-        const currentPos = PlaybackProgressStore.getSnapshot().currentTime;
-        if (Math.abs(currentPos - targetPos) > 1.0) {
-          await seekTo(targetPos);
+
+        const livePos = livePositionRef.current();
+        if (!isPlayingTarget || shouldSeekForDrift(livePos, targetPos)) {
+          if (Math.abs(livePos - targetPos) > (isPlayingTarget ? 0.45 : 0.35)) {
+            await seekTo(targetPos);
+          }
         }
+        return true;
+      } finally {
+        applyingRemoteCountRef.current = Math.max(0, applyingRemoteCountRef.current - 1);
       }
     },
     [
@@ -223,6 +350,7 @@ export function SharedMusicSyncCoordinator() {
   const broadcastListenSync = privateSpace?.broadcastListenSync;
   const identity = privateSpace?.identity ?? null;
   const authorsByDeviceId = privateSpace?.authorsByDeviceId;
+  const sharedRecords = privateSpace?.sharedRecords;
 
   // Subscribe to real-time & sync-derived Listen Together events
   useEffect(() => {
@@ -261,23 +389,75 @@ export function SharedMusicSyncCoordinator() {
 
       setSyncingTogether(true);
       try {
-        const payload = buildPayload(nextOn);
-        if (!payload) return;
         if (!nextOn) {
           userLeftAtRef.current = Date.now();
           setListeningTogetherOn(false);
           setListenTogetherPartner(null);
+          const offPayload = buildPayload(false);
+          if (offPayload) {
+            await broadcastListenSync(offPayload, true);
+            await publishSharedMusicRecords(offPayload);
+          }
+          return;
         }
-        await broadcastListenSync(payload, true);
-        await publishSharedMusicRecords(payload);
-        if (nextOn) {
-          setListeningTogetherOn(true);
-          // Start playing locally too if user turned Share Now while paused
-          if (!stateRef.current.isPlaying) {
-            applyingRemoteUntilRef.current = Date.now() + 1800;
-            await resume();
+
+        // Sync ON: if the partner is already playing, join that session first.
+        let joinedPartner = false;
+        if (sharedRecords && sharedRecords.length > 0) {
+          const record = sharedRecords
+            .filter(
+              (r) =>
+                r.recordType === 'listening_state' &&
+                !r.deletedAt &&
+                r.ownerDeviceId.toLowerCase() !== identity.deviceId.toLowerCase() &&
+                r.data &&
+                typeof r.data.trackId === 'string',
+            )
+            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+          if (record?.data && record.data.active !== false) {
+            const d = record.data as Record<string, unknown>;
+            const updatedMs = Date.parse(record.updatedAt);
+            const sentAtMs =
+              typeof d.sentAtMs === 'number'
+                ? d.sentAtMs
+                : Number.isFinite(updatedMs)
+                  ? updatedMs
+                  : Date.now();
+            if (Date.now() - sentAtMs <= Math.min(STORED_STATE_MAX_AGE_MS, STORED_STATE_MAX_AGE_FOR_JOIN_MS)) {
+              const candidate: LiveListenSyncPayload = {
+                sessionId: typeof d.sessionId === 'string' ? d.sessionId : record.id,
+                seq: typeof d.seq === 'number' ? d.seq : 0,
+                trackId: d.trackId as string,
+                trackTitle: typeof d.trackTitle === 'string' ? d.trackTitle : '',
+                isPlaying: Boolean(d.isPlaying),
+                positionSec: typeof d.positionSec === 'number' ? d.positionSec : 0,
+                senderName: typeof d.senderName === 'string' ? d.senderName : 'Partner',
+                senderDeviceId: record.ownerDeviceId,
+                senderRole: record.ownerRole,
+                sentAtMs,
+                active: true,
+                kind: d.kind === 'stop' ? 'stop' : 'state',
+                origin: 'persisted',
+              };
+              setListeningTogetherOn(true);
+              joinedPartner = await applyRemoteListenSync(candidate, { force: true });
+              if (joinedPartner) await delay(80);
+            }
           }
         }
+
+        if (!joinedPartner) {
+          setListeningTogetherOn(true);
+          if (!stateRef.current.isPlaying) {
+            await resume();
+            await delay(80);
+          }
+        }
+
+        const payload = buildPayload(true, 'state');
+        if (!payload) return;
+        await broadcastListenSync(payload, true);
+        await publishSharedMusicRecords(payload);
       } catch (err) {
         if (nextOn) setListeningTogetherOn(false);
         Alert.alert(
@@ -292,6 +472,7 @@ export function SharedMusicSyncCoordinator() {
     registerListenTogetherToggleHandler(handler);
     return () => registerListenTogetherToggleHandler(null);
   }, [
+    applyRemoteListenSync,
     authorsByDeviceId,
     broadcastListenSync,
     buildPayload,
@@ -302,14 +483,36 @@ export function SharedMusicSyncCoordinator() {
     setListenTogetherPartner,
     setListeningTogetherOn,
     setSyncingTogether,
+    sharedRecords,
   ]);
 
-  // Push local track / play / pause / seek updates immediately while Listen Together is enabled
+  // Push local track / play / pause / stop / seek updates immediately while Sync is ON.
+  // Remote-applied state is skipped, but a real local action inside that window is still sent.
   useEffect(() => {
-    if (!listeningTogetherOn || !unlocked || !identity || !broadcastListenSync) return;
-    if (Date.now() < applyingRemoteUntilRef.current) return;
-    const payload = buildPayload(true);
+    if (!listeningTogetherOn || !unlocked || !identity || !broadcastListenSync) {
+      lastPublishedStopRevisionRef.current = stopRevision;
+      return;
+    }
+    if (applyingRemoteCountRef.current > 0) return;
+
+    const kind: ListenSyncKind =
+      stopRevision !== lastPublishedStopRevisionRef.current ? 'stop' : 'state';
+
+    const lastRemote = lastRemoteAppliedRef.current;
+    const matchesRemoteEcho =
+      lastRemote !== null &&
+      Date.now() - lastRemote.atMs < REMOTE_APPLY_SUPPRESS_MS &&
+      lastRemote.trackId === currentTrackId &&
+      lastRemote.isPlaying === isPlaying;
+    if (matchesRemoteEcho) {
+      lastPublishedStopRevisionRef.current = stopRevision;
+      return;
+    }
+
+    lastPublishedStopRevisionRef.current = stopRevision;
+    const payload = buildPayload(true, kind);
     if (!payload) return;
+    lastLocalPublishAtRef.current = Date.now();
     void broadcastListenSync(payload, true).catch(() => undefined);
     void publishSharedMusicRecords(payload);
   }, [
@@ -322,23 +525,39 @@ export function SharedMusicSyncCoordinator() {
     listeningTogetherOn,
     publishSharedMusicRecords,
     seekRevision,
+    stopRevision,
     unlocked,
   ]);
 
-  // Lightweight 8s drift correction pulse over WebSocket broadcast while playing together
+  // Periodic drift correction pulse while playing together (every 3 seconds).
+  // Every third pulse also refreshes the stored session snapshot so a phone that
+  // joins later can still adopt a session that has been playing for a long time.
   useEffect(() => {
     if (!listeningTogetherOn || !isPlaying || !unlocked || !identity || !broadcastListenSync) return;
+    let tick = 0;
     const timer = setInterval(() => {
-      if (AppState.currentState !== 'active') return;
-      if (Date.now() < applyingRemoteUntilRef.current) return;
-      const payload = buildPayload(true);
+      if (applyingRemoteCountRef.current > 0) return;
+      const payload = buildPayload(true, 'state');
       if (!payload) return;
-      void broadcastListenSync(payload, false).catch(() => undefined);
-    }, 8000);
+      tick += 1;
+      const persist = tick % 3 === 0;
+      void broadcastListenSync(payload, persist).catch(() => undefined);
+      if (persist) {
+        void publishSharedMusicRecords(payload);
+      }
+    }, DRIFT_PULSE_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [broadcastListenSync, buildPayload, identity, isPlaying, listeningTogetherOn, unlocked]);
+  }, [
+    broadcastListenSync,
+    buildPayload,
+    identity,
+    isPlaying,
+    listeningTogetherOn,
+    publishSharedMusicRecords,
+    unlocked,
+  ]);
 
-  // Clear Listen Together cleanly if vault locks
+  // Clear Listen Together cleanly if the vault locks
   useEffect(() => {
     if (!unlocked && stateRef.current.listeningTogetherOn) {
       setListeningTogetherOn(false);

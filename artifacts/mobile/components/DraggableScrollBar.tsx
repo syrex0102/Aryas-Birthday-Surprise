@@ -1,8 +1,7 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Platform, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 
 export interface DraggableScrollBarHandle {
@@ -13,6 +12,7 @@ interface DraggableScrollBarProps {
   contentHeight: number;
   viewportHeight: number;
   onScrollTo: (offset: number) => void;
+  /** UI-thread scroll worklet (for example reanimated `scrollTo` on an animated ref). */
   scrollToOnUI?: (offset: number) => void;
   accessibilityLabel: string;
   style?: StyleProp<ViewStyle>;
@@ -77,15 +77,15 @@ const DraggableScrollBar = forwardRef(
       setProgress((current) => current === nextProgress ? current : nextProgress);
     }, [maxScroll]);
 
-    // External scroll event handler (from FlatList / ScrollView onScroll)
-    // IMPORTANT: Ignore external updates while user is actively dragging or during cooldown
-    // to prevent jitter feedback loops that cause black screen rendering flashes.
+    // External scroll event handler (from FlatList / ScrollView onScroll).
+    // Ignore updates while the user is dragging or during the short cooldown so
+    // residual list momentum does not pull the thumb away from the finger.
     const setScrollOffset = useCallback((offset: number) => {
-      if (isDraggingRef.current) return;
+      if (isDraggingRef.current || isDragging.value) return;
       const nextOffset = clamp(offset, 0, maxScroll);
       scrollOffset.value = nextOffset;
       syncAccessibilityProgress(nextOffset);
-    }, [maxScroll, scrollOffset, syncAccessibilityProgress]);
+    }, [isDragging, maxScroll, scrollOffset, syncAccessibilityProgress]);
 
     useImperativeHandle(ref, () => ({ setScrollOffset }), [setScrollOffset]);
 
@@ -107,7 +107,7 @@ const DraggableScrollBar = forwardRef(
       }
       isDraggingRef.current = true;
       if (Platform.OS !== 'web') {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+        void Haptics.selectionAsync().catch(() => undefined);
       }
     }, []);
 
@@ -120,7 +120,8 @@ const DraggableScrollBar = forwardRef(
       onScrollTo(finalOffset);
       syncAccessibilityProgress(finalOffset);
 
-      // Keep isDraggingRef active for 160ms so residual momentum scroll events from the list don't jerk the thumb
+      // Keep isDraggingRef active briefly so residual list scroll events from
+      // the jump do not jerk the thumb.
       dragCooldownTimer.current = setTimeout(() => {
         isDraggingRef.current = false;
         dragCooldownTimer.current = null;
@@ -137,6 +138,7 @@ const DraggableScrollBar = forwardRef(
       const nextOffset = ((nextTop - trackInset) / curThumbTravel) * curMaxScroll;
       scrollOffset.value = nextOffset;
       if (scrollToOnUI) {
+        // Runs directly on the UI thread: no JS bridge round trip per frame.
         scrollToOnUI(nextOffset);
       } else {
         runOnJS(dispatchScrollJs)(nextOffset);
@@ -149,7 +151,7 @@ const DraggableScrollBar = forwardRef(
         .minDistance(0)
         .onStart((event) => {
           isDragging.value = true;
-          thumbScale.value = 1.12;
+          thumbScale.value = 1.1;
           runOnJS(startDragJs)();
 
           const curMaxScroll = maxScrollSV.value;
@@ -185,11 +187,7 @@ const DraggableScrollBar = forwardRef(
         ? (clamp(scrollOffset.value, 0, curMaxScroll) / curMaxScroll) * curThumbTravel
         : 0;
       return {
-        transform: [
-          { translateY: offset },
-          { scaleX: thumbScale.value },
-          { scaleY: thumbScale.value },
-        ],
+        transform: [{ translateY: offset }, { scale: thumbScale.value }],
       };
     }, [maxScrollSV, scrollOffset, thumbScale, thumbTravelSV]);
 
@@ -224,14 +222,9 @@ const DraggableScrollBar = forwardRef(
                   onScrollTo(nextOffset);
                 }}
                 pointerEvents="none"
+                renderToHardwareTextureAndroid
                 style={[styles.thumb, { height: thumbHeight, top: trackInset }, thumbAnimatedStyle]}
               >
-                <LinearGradient
-                  colors={['rgba(255,255,255,0.72)', 'rgba(255,140,195,0.42)', 'rgba(255,255,255,0.48)']}
-                  start={{ x: 0.15, y: 0 }}
-                  end={{ x: 0.85, y: 1 }}
-                  style={StyleSheet.absoluteFillObject}
-                />
                 <View pointerEvents="none" style={styles.thumbHighlight} />
                 <View pointerEvents="none" style={styles.thumbGrip} />
               </Animated.View>
@@ -280,12 +273,8 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1.5,
     borderColor: 'rgba(255,255,255,0.85)',
-    backgroundColor: 'rgba(255,140,195,0.25)',
-    shadowColor: '#FF69B4',
-    shadowOpacity: 0.45,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: Platform.OS === 'android' ? 0 : 6,
+    backgroundColor: 'rgba(255, 120, 186, 0.62)',
+    elevation: Platform.OS === 'android' ? 0 : 4,
   },
   thumbHighlight: {
     position: 'absolute',

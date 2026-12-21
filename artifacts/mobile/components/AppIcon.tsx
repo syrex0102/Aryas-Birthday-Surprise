@@ -55,6 +55,7 @@ export type AppIconName =
   | 'skip-forward'
   | 'sliders'
   | 'star'
+  | 'stop'
   | 'trash-2'
   | 'upload'
   | 'user'
@@ -168,6 +169,7 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
         </>
       )}
       {iconName === 'pause' && <Path d="M8 5v14m8-14v14" />}
+      {iconName === 'stop' && <Rect x={6} y={6} width={12} height={12} rx={1.5} fill={color} />}
       {iconName === 'play' && <Path d="m8 5 12 7-12 7V5Z" fill={color} />}
       {iconName === 'check-circle' && (
         <>

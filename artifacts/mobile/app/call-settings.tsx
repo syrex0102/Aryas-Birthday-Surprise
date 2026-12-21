@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -14,7 +16,15 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+import * as Notifications from 'expo-notifications';
+import { usePrivateSpace } from '@/context/PrivateSpaceContext';
+import {
+  ensureAndroidNotificationChannels,
+  registerDevicePushToken,
+  requestNotificationPermission,
+} from '@/services/notifications/pushRegistration';
 import {
   BUILT_IN_RINGTONES,
   deleteCustomRingtone,
@@ -41,6 +51,53 @@ export default function CallSettingsScreen() {
   const [renameSaving, setRenameSaving] = useState(false);
   const previewPlayerRef = useRef<AudioPlayer | null>(null);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [fullScreenBlocked, setFullScreenBlocked] = useState(false);
+  const [notificationsBlocked, setNotificationsBlocked] = useState(false);
+  const privateSpace = usePrivateSpace();
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const check = () => {
+      void AaruAudioSystem.canUseFullScreenIntent()
+        .then((allowed) => setFullScreenBlocked(!allowed))
+        .catch(() => undefined);
+    };
+    check();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') check();
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const check = () => {
+      void Notifications.getPermissionsAsync()
+        .then((permission) => setNotificationsBlocked(!permission.granted))
+        .catch(() => undefined);
+    };
+    check();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') check();
+    });
+    return () => sub.remove();
+  }, []);
+
+  const handleAllowNotifications = useCallback(async () => {
+    const granted = await requestNotificationPermission();
+    setNotificationsBlocked(!granted);
+    if (!granted) return;
+    await ensureAndroidNotificationChannels();
+    const identity = privateSpace.identity;
+    if (!identity) return;
+    await registerDevicePushToken(identity.vaultId, identity.deviceId, {
+      messages: !privateSpace.conversationMuted,
+      calls: true,
+      preview: privateSpace.notificationPrivacyMode,
+      sound: privateSpace.notificationSoundId !== 'silent',
+      vibrate: true,
+    }).catch(() => undefined);
+  }, [privateSpace]);
 
   const stopPreview = useCallback(() => {
     if (previewTimerRef.current) {
@@ -192,6 +249,7 @@ export default function CallSettingsScreen() {
             <Ionicons name="chevron-back" size={22} color="#FFEBF6" />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>CALLS & RINGTONES</Text>
             <Text style={styles.title}>Call Settings</Text>
             <Text style={styles.subtitle}>Ringtones and vibration for incoming calls</Text>
           </View>
@@ -229,6 +287,60 @@ export default function CallSettingsScreen() {
             />
           </View>
         </View>
+
+        {notificationsBlocked && (
+          <View style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View style={styles.rowLeft}>
+                <View style={styles.iconBubble}>
+                  <Ionicons name="notifications-off-outline" size={18} color="#FF8FC7" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle}>Call notifications are off</Text>
+                  <Text style={styles.rowSub}>
+                    Allow notifications so your partner can call you and your phone rings even
+                    when the app is closed.
+                  </Text>
+                </View>
+              </View>
+            </View>
+            <TouchableOpacity
+              onPress={() => void handleAllowNotifications()}
+              style={styles.fullScreenBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Allow call notifications"
+            >
+              <Text style={styles.fullScreenBtnTxt}>Allow Notifications</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {fullScreenBlocked && (
+          <View style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View style={styles.rowLeft}>
+                <View style={styles.iconBubble}>
+                  <Ionicons name="phone-portrait-outline" size={18} color="#FF8FC7" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle}>Full-screen call alerts</Text>
+                  <Text style={styles.rowSub}>
+                    Allow this so incoming calls show a full-screen call screen over the lock screen
+                    and home screen.
+                  </Text>
+                </View>
+              </View>
+            </View>
+            <TouchableOpacity
+              onPress={() => void AaruAudioSystem.openFullScreenIntentSettings()}
+              style={styles.fullScreenBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Open full-screen alert setting"
+            >
+              <Text style={styles.fullScreenBtnTxt}>Allow Full-Screen Alerts</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         <Text style={styles.sectionLbl}>BUILT-IN RINGTONES</Text>
         {BUILT_IN_RINGTONES.map((tone) => {
@@ -344,7 +456,9 @@ export default function CallSettingsScreen() {
         </TouchableOpacity>
         <Text style={styles.hint}>
           Supported formats: MP3, M4A, AAC, WAV, OGG (up to 15 MB). On Android, allow full-screen
-          notifications for this app so incoming calls can appear on the lock screen.
+          notifications for this app so incoming calls can appear on the lock screen. Also allow
+          notifications in system settings for background message and call alerts. If alerts are
+          delayed, check battery optimization for this app.
         </Text>
       </ScrollView>
 
@@ -387,46 +501,65 @@ export default function CallSettingsScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { paddingHorizontal: 16 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
+  eyebrow: {
+    color: '#FFB8D3',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.8,
+    marginBottom: 2,
+  },
   backBtn: {
-    width: 40,
-    height: 40,
+    width: 42,
+    height: 42,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderWidth: 1,
-    borderColor: 'rgba(255,143,199,0.25)',
+    borderColor: 'rgba(255, 196, 228, 0.20)',
   },
-  title: { color: '#FFF4FA', fontSize: 22, fontWeight: '800' },
-  subtitle: { color: '#C7A3C4', fontSize: 12.5, marginTop: 2 },
+  title: {
+    color: '#FFF8FB',
+    fontSize: 27,
+    lineHeight: 32,
+    fontWeight: '700',
+    fontFamily: 'serif',
+    letterSpacing: -0.2,
+  },
+  subtitle: { color: 'rgba(255, 236, 246, 0.68)', fontSize: 12.5, marginTop: 2 },
   currentCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: 'rgba(217,45,138,0.16)',
-    borderRadius: 18,
+    backgroundColor: 'rgba(255, 100, 170, 0.12)',
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(255,143,199,0.32)',
-    padding: 14,
+    borderColor: 'rgba(255, 196, 228, 0.22)',
+    padding: 15,
     marginBottom: 12,
   },
   currentIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#D92D8A',
+    backgroundColor: 'rgba(255, 100, 170, 0.88)',
   },
-  currentLbl: { color: '#C7A3C4', fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
-  currentName: { color: '#FFF4FA', fontSize: 16, fontWeight: '800', marginTop: 1 },
-  currentSub: { color: '#E8C7E0', fontSize: 12, marginTop: 2 },
+  currentLbl: { color: '#FFB8D3', fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
+  currentName: {
+    color: '#FFF8FB',
+    fontSize: 18,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  currentSub: { color: '#E3C3D6', fontSize: 12, marginTop: 2 },
   card: {
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.10)',
+    borderColor: 'rgba(255, 196, 228, 0.16)',
     padding: 14,
     marginBottom: 6,
   },
@@ -504,6 +637,14 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
   },
   importTxt: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  fullScreenBtn: {
+    marginTop: 12,
+    backgroundColor: '#D92D8A',
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  fullScreenBtnTxt: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
   hint: { color: '#9E86A8', fontSize: 11.5, lineHeight: 17, marginTop: 12 },
   renameOverlay: {
     ...StyleSheet.absoluteFillObject,

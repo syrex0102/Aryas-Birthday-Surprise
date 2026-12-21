@@ -558,13 +558,13 @@ const styles = StyleSheet.create({
   },
   sheet: {
     height: '90%',
-    backgroundColor: '#150628',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingTop: 18,
+    backgroundColor: '#12041F',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingTop: 20,
     paddingHorizontal: 16,
     borderTopWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.28)',
+    borderColor: 'rgba(255, 196, 228, 0.22)',
   },
   header: {
     flexDirection: 'row',
@@ -574,12 +574,13 @@ const styles = StyleSheet.create({
   },
   title: {
     fontFamily: SERIF,
-    color: '#FFF4FA',
-    fontSize: 20,
-    fontWeight: '800',
+    color: '#FFF8FB',
+    fontSize: 23,
+    fontWeight: '700',
+    letterSpacing: -0.2,
   },
   subtitle: {
-    color: '#C79EC4',
+    color: 'rgba(255, 236, 246, 0.68)',
     fontSize: 11.5,
   },
   cinemaBtn: {
@@ -611,14 +612,14 @@ const styles = StyleSheet.create({
   tabPill: {
     paddingHorizontal: 14,
     paddingVertical: 7,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.045)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,196,226,0.16)',
   },
   tabPillActive: {
-    backgroundColor: 'rgba(217, 45, 138, 0.3)',
-    borderColor: '#FF72B6',
+    backgroundColor: 'rgba(255, 100, 170, 0.26)',
+    borderColor: 'rgba(255, 190, 224, 0.6)',
   },
   tabTxt: {
     color: '#BA96B7',
@@ -635,12 +636,12 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   card: {
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderRadius: 20,
     padding: 14,
     gap: 8,
     borderWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.18)',
+    borderColor: 'rgba(255, 196, 228, 0.18)',
   },
   cardTitle: {
     color: '#FFF4FA',

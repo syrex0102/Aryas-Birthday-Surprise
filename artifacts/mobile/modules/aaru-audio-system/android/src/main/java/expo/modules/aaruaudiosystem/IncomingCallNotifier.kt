@@ -11,33 +11,52 @@ import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import java.lang.ref.WeakReference
 
 /**
  * Native incoming-call ring for Android.
  *
  * Plays a looping original chime (bundled res/raw) plus looping vibration, keeps
  * the CPU awake with a bounded wake lock, and posts a high-priority incoming
- * call notification (CallStyle on Android 12+) with a full-screen intent so
- * the call screen can appear over the lock screen when Android allows it.
+ * call notification (CallStyle on Android 12+) with a full-screen intent that
+ * opens the native call screen over the lock screen and wakes the display.
  *
  * stop() is idempotent and must be called on accept, decline, cancel, timeout
- * or unmount so no ring or vibration continues after the call ends.
+ * or unmount so no ring, vibration or call screen continues after the call ends.
  */
 object IncomingCallNotifier {
   private const val CHANNEL_ID = "incoming_calls_ring"
   private const val NOTIFICATION_ID = 73021
   private const val WAKE_LOCK_TAG = "AryasBirthday::IncomingCallWakeLock"
   private val VIBRATION_PATTERN = longArrayOf(0, 700, 900, 700, 900)
+  // Matches the 75s server ring timeout so a killed-app ring cannot loop forever.
+  private const val AUTO_STOP_MS = 75_000L
 
   private var mediaPlayer: MediaPlayer? = null
   private var vibrator: Vibrator? = null
   private var wakeLock: PowerManager.WakeLock? = null
+  private var callScreenRef: WeakReference<IncomingCallActivity>? = null
+  private val autoStopHandler = Handler(Looper.getMainLooper())
+  private var autoStopContext: Context? = null
+  private val autoStopRunnable = Runnable {
+    autoStopContext?.let { ctx -> stop(ctx) }
+  }
+
+  fun attachScreen(activity: IncomingCallActivity) {
+    callScreenRef = WeakReference(activity)
+  }
+
+  fun detachScreen(activity: IncomingCallActivity) {
+    if (callScreenRef?.get() === activity) callScreenRef = null
+  }
 
   @Synchronized
   fun start(
@@ -58,6 +77,8 @@ object IncomingCallNotifier {
     if (vibrate && startVibration(appContext)) startedAny = true
     if (startRingtone(appContext, ringtoneRef)) startedAny = true
     showNotification(appContext, safeName, isVideo, callId)
+    autoStopContext = appContext
+    autoStopHandler.postDelayed(autoStopRunnable, AUTO_STOP_MS)
     return startedAny
   }
 
@@ -192,38 +213,113 @@ object IncomingCallNotifier {
         }
       }
 
-      val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        putExtra("incomingCallId", callId)
-        putExtra("incomingCallAction", "open")
-      }
       val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-      val contentIntent = launchIntent?.let {
-        PendingIntent.getActivity(context, 7302, it, pendingFlags)
+
+      // Content intent (tap on notification body) opens the app and shows the
+      // incoming-call screen inside the app.
+      val contentIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { base ->
+        base.apply {
+          addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+          putExtra("incomingCallAction", "open")
+          putExtra("incomingCallId", callId)
+        }
+      }?.let { PendingIntent.getActivity(context, 7302, it, pendingFlags) }
+
+      // Full-screen intent: native call screen over the lock screen and home
+      // screen, with Answer and Decline that do not need the app UI.
+      val screenIntent = Intent(context, IncomingCallActivity::class.java).apply {
+        addFlags(
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+            Intent.FLAG_ACTIVITY_NO_USER_ACTION,
+        )
+        putExtra(IncomingCallActivity.EXTRA_CALLER_NAME, displayTitle)
+        putExtra(IncomingCallActivity.EXTRA_CALL_ID, callId)
+        putExtra(IncomingCallActivity.EXTRA_CALL_TYPE, if (isVideo) "video" else "voice")
       }
+      val fullScreenPendingIntent =
+        PendingIntent.getActivity(context, 7301, screenIntent, pendingFlags)
+
+      // Answer opens the call screen with an action extra; JS accepts the call
+      // as soon as the session is ready.
+      val answerPendingIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { base ->
+        Intent(base).apply {
+          addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+          putExtra("incomingCallAction", "answer")
+          putExtra("incomingCallId", callId)
+        }
+      }?.let { PendingIntent.getActivity(context, 7303, it, pendingFlags) }
+
+      val declinePendingIntent = PendingIntent.getBroadcast(
+        context,
+        7304,
+        Intent(context, IncomingCallActionReceiver::class.java).apply {
+          action = IncomingCallActionReceiver.ACTION_DECLINE
+          putExtra(IncomingCallActionReceiver.EXTRA_CALL_ID, callId)
+        },
+        pendingFlags,
+      )
+
+      val dismissPendingIntent = PendingIntent.getBroadcast(
+        context,
+        7305,
+        Intent(context, IncomingCallActionReceiver::class.java).apply {
+          action = IncomingCallActionReceiver.ACTION_DISMISS
+          putExtra(IncomingCallActionReceiver.EXTRA_CALL_ID, callId)
+        },
+        pendingFlags,
+      )
 
       val appIcon = context.applicationInfo.icon
       val smallIcon = if (appIcon != 0) appIcon else android.R.drawable.ic_menu_call
-      val title = if (isVideo) "Incoming video call" else "Incoming voice call"
+      val kindLabel = if (isVideo) "Incoming video call" else "Incoming voice call"
+      val answerTarget = answerPendingIntent ?: contentIntent ?: fullScreenPendingIntent
 
+      // Privacy: keep the notification title neutral. The caller name is shown
+      // only inside the app after the partner opens it.
+      val displayTitle = "Incoming call"
       val builder = NotificationCompat.Builder(context, CHANNEL_ID)
         .setSmallIcon(smallIcon)
-        .setContentTitle(title)
-        .setContentText(callerName)
+        .setContentTitle(displayTitle)
+        .setContentText(kindLabel)
         .setCategory(NotificationCompat.CATEGORY_CALL)
         .setPriority(NotificationCompat.PRIORITY_MAX)
         .setOngoing(true)
         .setAutoCancel(false)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setSilent(true)
-        .setContentIntent(contentIntent)
+        .setDeleteIntent(dismissPendingIntent)
+        .setContentIntent(contentIntent ?: fullScreenPendingIntent)
+        .setFullScreenIntent(fullScreenPendingIntent, true)
 
-      if (contentIntent != null) {
-        builder.setFullScreenIntent(contentIntent, true)
+      // Android 12+ shows a real-call style alert: caller name large, with
+      // Answer and Decline buttons. Older Android versions get the same
+      // buttons as regular notification actions.
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val person = Person.Builder()
+          .setName(displayTitle)
+          .setImportant(true)
+          .build()
+        builder.setStyle(
+          NotificationCompat.CallStyle.forIncomingCall(
+            person,
+            declinePendingIntent,
+            answerTarget,
+          ),
+        )
+      } else {
+        builder.addAction(
+          android.R.drawable.ic_menu_close_clear_cancel,
+          "Decline",
+          declinePendingIntent,
+        )
+        builder.addAction(
+          android.R.drawable.ic_menu_call,
+          "Answer",
+          answerTarget,
+        )
       }
-
-      // CallStyle is not available in the bundled androidx.core version.
-      // Keep the full-screen intent notification instead.
 
       manager.notify(NOTIFICATION_ID, builder.build())
     } catch (_: Exception) {
@@ -232,6 +328,12 @@ object IncomingCallNotifier {
   }
 
   private fun stopInternal(context: Context) {
+    try {
+      autoStopHandler.removeCallbacks(autoStopRunnable)
+      autoStopContext = null
+    } catch (_: Exception) {
+      // Ignore timer cleanup errors.
+    }
     try {
       mediaPlayer?.let { player ->
         try {
@@ -268,6 +370,18 @@ object IncomingCallNotifier {
       manager?.cancel(NOTIFICATION_ID)
     } catch (_: Exception) {
       // Ignore notification cancel errors.
+    }
+
+    val screen = callScreenRef?.get()
+    callScreenRef = null
+    if (screen != null) {
+      Handler(Looper.getMainLooper()).post {
+        try {
+          if (!screen.isFinishing && !screen.isDestroyed) screen.finish()
+        } catch (_: Exception) {
+          // Ignore close errors on an already finishing call screen.
+        }
+      }
     }
   }
 }

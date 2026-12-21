@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 import { PlaybackProgressStore, usePlaybackProgress } from '@/context/PlaybackProgressStore';
 
 interface LiveAudioWaveformProps {
@@ -66,9 +66,6 @@ export const LiveAudioWaveform = React.memo(function LiveAudioWaveform({
             );
           })}
         </View>
-        {loading && (
-          <Text style={styles.caption}>Analyzing song waveform…</Text>
-        )}
       </View>
     );
   }
@@ -161,10 +158,5 @@ const styles = StyleSheet.create({
     minWidth: 2,
     maxWidth: 6,
     borderRadius: 99,
-  },
-  caption: {
-    color: 'rgba(247, 216, 236, 0.72)',
-    fontSize: 10,
-    fontWeight: '600',
   },
 });

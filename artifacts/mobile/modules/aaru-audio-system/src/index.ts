@@ -37,6 +37,11 @@ export interface NetworkRouteChangeEvent {
   timestampMs: number;
 }
 
+export interface PendingCallAction {
+  action: 'answer' | 'decline' | 'open';
+  callId: string;
+}
+
 interface NativeAaruAudioSystem {
   addListener?: (eventName: string, listener: (event: Record<string, unknown>) => void) => { remove: () => void };
   startSystemAudioMonitoring(): Promise<SystemAudioCapabilities>;
@@ -57,6 +62,18 @@ interface NativeAaruAudioSystem {
     vibrate: boolean,
   ) => Promise<boolean>;
   stopIncomingCallRing?: () => Promise<boolean>;
+  consumePendingCallAction?: () => Promise<{ action?: string; callId?: string } | null>;
+  canUseFullScreenIntent?: () => Promise<boolean>;
+  openFullScreenIntentSettings?: () => Promise<boolean>;
+  setCallActionAuth?: (
+    supabaseUrl: string,
+    anonKey: string,
+    accessToken: string,
+    expiresAtMs: number,
+    vaultId: string,
+    deviceId: string,
+  ) => Promise<boolean>;
+  clearCallActionAuth?: () => Promise<boolean>;
   startNetworkMonitoring?: () => Promise<boolean>;
   stopNetworkMonitoring?: () => Promise<boolean>;
   isPipSupported?: () => Promise<boolean>;
@@ -208,6 +225,93 @@ export const AaruAudioSystem = {
     if (!mod || typeof mod.stopIncomingCallRing !== 'function') return false;
     try {
       return Boolean(await mod.stopIncomingCallRing());
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Store the short-lived auth values the native Decline notification action
+   * uses to reject a call without opening the app.
+   */
+  async setCallActionAuth(params: {
+    supabaseUrl: string;
+    anonKey: string;
+    accessToken: string;
+    expiresAtMs: number;
+    vaultId: string;
+    deviceId: string;
+  }): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.setCallActionAuth !== 'function') return false;
+    try {
+      return Boolean(
+        await mod.setCallActionAuth(
+          params.supabaseUrl,
+          params.anonKey,
+          params.accessToken,
+          params.expiresAtMs,
+          params.vaultId,
+          params.deviceId,
+        ),
+      );
+    } catch {
+      return false;
+    }
+  },
+
+  async clearCallActionAuth(): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.clearCallActionAuth !== 'function') return false;
+    try {
+      return Boolean(await mod.clearCallActionAuth());
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Read and clear an Answer/Decline action from the native incoming-call
+   * notification. Returns null when there is no pending action.
+   */
+  async consumePendingCallAction(): Promise<PendingCallAction | null> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.consumePendingCallAction !== 'function') return null;
+    try {
+      const result = await mod.consumePendingCallAction();
+      if (!result) return null;
+      const action =
+        result.action === 'answer'
+          ? 'answer'
+          : result.action === 'decline'
+            ? 'decline'
+            : result.action === 'open'
+              ? 'open'
+              : null;
+      if (!action) return null;
+      return { action, callId: typeof result.callId === 'string' ? result.callId : '' };
+    } catch {
+      return null;
+    }
+  },
+
+  /** True when Android allows full-screen call alerts to show over the lock screen. */
+  async canUseFullScreenIntent(): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.canUseFullScreenIntent !== 'function') return true;
+    try {
+      return Boolean(await mod.canUseFullScreenIntent());
+    } catch {
+      return true;
+    }
+  },
+
+  /** Opens the Android setting where full-screen alerts are allowed for this app. */
+  async openFullScreenIntentSettings(): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.openFullScreenIntentSettings !== 'function') return false;
+    try {
+      return Boolean(await mod.openFullScreenIntentSettings());
     } catch {
       return false;
     }

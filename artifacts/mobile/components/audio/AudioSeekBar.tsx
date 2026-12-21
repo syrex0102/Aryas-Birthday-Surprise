@@ -139,7 +139,7 @@ export default function AudioSeekBar({
 
   const thumbStyle = useAnimatedStyle(() => {
     const maxTravel = Math.max(0, trackWidthSV.value - THUMB_HALO_SIZE);
-    const x = Math.max(0, Math.min(maxTravel, ratioSV.value * trackWidthSV.value - THUMB_HALO_SIZE / 2));
+    const x = ratioSV.value * maxTravel;
     return {
       transform: [
         { translateX: x },

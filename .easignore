@@ -7,6 +7,8 @@ artifacts/mobile/ios/
 artifacts/mobile/.expo/
 artifacts/mobile/dist/
 artifacts/mobile/web-build/
+artifacts/mobile/static-build/
+artifacts/mobile/static-build/**
 artifacts/mobile/.env
 artifacts/mobile/.env.local
 artifacts/mobile/.env.*.local

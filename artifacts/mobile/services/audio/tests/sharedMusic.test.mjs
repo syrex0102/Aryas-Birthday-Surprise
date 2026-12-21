@@ -2,13 +2,84 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  LISTEN_DRIFT_SEEK_THRESHOLD_SEC,
   buildMusicPlaybackPayload,
   buildMusicPlaylistPayload,
+  computeListenTargetPositionSec,
   mergeSharedPlaylists,
   parseMusicPlaybackPayload,
   parseMusicPlaylistPayload,
   pickPartnerPlayback,
+  shouldAcceptListenSync,
+  shouldSeekForDrift,
 } from '../sharedMusicModel.ts';
+
+test('listen sync ordering uses session and sequence, not phone wall clocks', () => {
+  const base = { sessionId: 's1', seq: 1, sentAtMs: 9_999_999, origin: 'live' };
+  // A live update with a much smaller clock value from the same session still counts if seq is newer.
+  assert.equal(shouldAcceptListenSync({ previous: base, next: { ...base, seq: 2, sentAtMs: 10 } }), true);
+  // Duplicate or older sequence in the same session is rejected.
+  assert.equal(shouldAcceptListenSync({ previous: base, next: { ...base, seq: 1 } }), false);
+  assert.equal(shouldAcceptListenSync({ previous: base, next: { ...base, seq: 0 } }), false);
+  // A fresh app session (new sessionId) starts again at seq 1.
+  assert.equal(
+    shouldAcceptListenSync({ previous: { ...base, seq: 40 }, next: { ...base, sessionId: 's2', seq: 1 } }),
+    true,
+  );
+  // A persisted snapshot from an older session is accepted by the ordering
+  // helper only when it is not blocked by the receive layer's freshness check.
+  assert.equal(
+    shouldAcceptListenSync({ previous: base, next: { ...base, sessionId: 's2', seq: 1, origin: 'persisted' } }),
+    true,
+  );
+});
+
+test('listen target position uses receive time for live and elapsed time for stored state', () => {
+  const live = computeListenTargetPositionSec({
+    positionSec: 30,
+    isPlaying: true,
+    sentAtMs: 1_000_000,
+    receivedAtMs: 1_000_000 + 9_999_999, // huge fake clock skew
+    origin: 'live',
+    durationSec: 120,
+  });
+  assert.ok(live > 30 && live < 31);
+  const paused = computeListenTargetPositionSec({
+    positionSec: 30,
+    isPlaying: false,
+    sentAtMs: 1_000_000,
+    receivedAtMs: 1_060_000,
+    origin: 'persisted',
+    durationSec: 120,
+  });
+  assert.equal(paused, 30);
+  const stored = computeListenTargetPositionSec({
+    positionSec: 30,
+    isPlaying: true,
+    sentAtMs: 1_000_000,
+    receivedAtMs: 1_005_000,
+    origin: 'persisted',
+    durationSec: 120,
+  });
+  assert.equal(stored, 35);
+  assert.equal(
+    computeListenTargetPositionSec({
+      positionSec: 119.5,
+      isPlaying: true,
+      sentAtMs: 0,
+      receivedAtMs: 20_000,
+      origin: 'persisted',
+      durationSec: 120,
+    }),
+    119.75,
+  );
+});
+
+test('drift reconciliation seeks only past the threshold', () => {
+  assert.equal(shouldSeekForDrift(10, 10.2), false);
+  assert.equal(shouldSeekForDrift(10, 10 + LISTEN_DRIFT_SEEK_THRESHOLD_SEC + 0.1), true);
+  assert.equal(shouldSeekForDrift(10, 10 - LISTEN_DRIFT_SEEK_THRESHOLD_SEC - 0.1), true);
+});
 
 test('shared playback payload round-trips and picks the newest partner record', () => {
   const mine = {

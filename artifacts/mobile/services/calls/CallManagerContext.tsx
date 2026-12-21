@@ -55,6 +55,7 @@ import {
   toNativeRingtoneRef,
   useCallRingtonePrefs,
 } from './ringtoneStore';
+import { normalizeVideoFilterPrefs, type VideoFilterPrefs } from './videoFilterModel';
 
 type WebRtcRuntime = typeof import('react-native-webrtc');
 
@@ -129,6 +130,8 @@ export interface ActiveCallUiState {
   rejoinCandidate: RemoteCallSessionRow | null;
   pipSupported: boolean;
   isInPipMode: boolean;
+  /** Beauty/filter prefs mirrored from the partner phone over the call data channel. */
+  remoteFilterPrefs: VideoFilterPrefs | null;
 }
 
 function getConfiguredExtraStunUrls(): unknown {
@@ -186,6 +189,7 @@ interface CallManagerContextValue {
   dismissRejoinCandidate: (endRemoteSession?: boolean) => Promise<void>;
   enterPipMode: () => Promise<boolean>;
   testIceReachability: () => Promise<IceReachabilityResult>;
+  sendFilterPrefs: (prefs: VideoFilterPrefs) => void;
 }
 
 const EMPTY_DIAGNOSTICS: CallNetworkDiagnostics = {
@@ -218,12 +222,14 @@ const INITIAL_CALL_STATE: ActiveCallUiState = {
   rejoinCandidate: null,
   pipSupported: false,
   isInPipMode: false,
+  remoteFilterPrefs: null,
 };
 
 const CallManagerContext = createContext<CallManagerContextValue | undefined>(undefined);
 
 export function CallManagerProvider({ children }: { children: React.ReactNode }) {
-  const { unlocked, registerActiveCallSession, runWithSystemPermissionPrompt } = usePrivateAccess();
+  const { unlocked, registerActiveCallSession, runWithSystemPermissionPrompt, unlockForActiveCall } =
+    usePrivateAccess();
   const {
     identity,
     authorsByDeviceId,
@@ -252,6 +258,13 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   const ignoredCallIdsRef = useRef(new Set<string>());
   const lastSignalCursorRef = useRef<string | null>(null);
   const notifiedCallIdRef = useRef<string | null>(null);
+  const pendingCallActionRef = useRef<{
+    action: 'answer' | 'decline' | 'open';
+    callId: string;
+  } | null>(null);
+  const callActionBusyRef = useRef(false);
+  const incomingActionTokenRef = useRef(0);
+  const callUnlockRequestedRef = useRef(false);
   const activeCallRowRef = useRef<RemoteCallSessionRow | null>(null);
   const ringTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const disconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -262,6 +275,14 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   const lastIceRestartAtRef = useRef(0);
   const iceRestartInFlightRef = useRef(false);
   const relayThrottledAppliedRef = useRef(false);
+  const dataChannelRef = useRef<{
+    readyState?: string;
+    send?: (data: string) => void;
+    close?: () => void;
+    onopen?: (() => void) | null;
+    onmessage?: ((event: { data?: unknown }) => void) | null;
+  } | null>(null);
+  const localFilterPrefsRef = useRef<VideoFilterPrefs | null>(null);
   const deviceRamMbRef = useRef<number | null>(null);
   const mediaProfileRef = useRef<CallMediaProfile>(
     selectAdaptiveCallMediaProfile({ totalRamMb: 4096 }),
@@ -311,6 +332,14 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       }
       remoteStreamRef.current = null;
     }
+    if (dataChannelRef.current) {
+      try {
+        dataChannelRef.current.close?.();
+      } catch {
+        // Ignore data channel close error
+      }
+      dataChannelRef.current = null;
+    }
     if (pcRef.current) {
       try {
         pcRef.current.onicecandidate = null;
@@ -318,6 +347,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         pcRef.current.oniceconnectionstatechange = null;
         pcRef.current.onconnectionstatechange = null;
         pcRef.current.ontrack = null;
+        pcRef.current.ondatachannel = null;
         pcRef.current.close();
       } catch {
         // Ignore peer close error
@@ -403,7 +433,9 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
 
     if (Platform.OS === 'android' && AaruAudioSystem.hasNativeIncomingCallRing()) {
       void AaruAudioSystem.startIncomingCallRing(
-        callState.participantName || 'Partner',
+        // Privacy: the native notification / lock-screen screen never shows
+        // the caller's real name. The in-app screen shows it instead.
+        'Private call',
         callState.callType,
         callState.callId ?? '',
         toNativeRingtoneRef(ringtoneTarget),
@@ -756,6 +788,40 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     });
   }, [attemptIceRestart, callState.phase, unlocked]);
 
+  const attachCallDataChannel = useCallback(
+    (channel: NonNullable<typeof dataChannelRef.current>) => {
+      dataChannelRef.current = channel;
+      const sendLatest = () => {
+        try {
+          if (channel.readyState === 'open' && localFilterPrefsRef.current && channel.send) {
+            channel.send(
+              JSON.stringify({ type: 'video_filter', prefs: localFilterPrefsRef.current }),
+            );
+          }
+        } catch {
+          // Channel may close mid-call
+        }
+      };
+      channel.onopen = sendLatest;
+      channel.onmessage = (event: { data?: unknown }) => {
+        try {
+          const msg = JSON.parse(String(event?.data ?? '')) as {
+            type?: string;
+            prefs?: unknown;
+          };
+          if (msg?.type === 'video_filter' && msg.prefs) {
+            const remotePrefs = normalizeVideoFilterPrefs(msg.prefs);
+            setCallState((prev) => ({ ...prev, remoteFilterPrefs: remotePrefs }));
+          }
+        } catch {
+          // Ignore malformed data channel message
+        }
+      };
+      sendLatest();
+    },
+    [],
+  );
+
   const setupPeerConnection = useCallback(
     (
       webrtc: WebRtcRuntime,
@@ -769,6 +835,12 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       });
       const pc = new webrtc.RTCPeerConnection(rtcConfig as never);
       pcRef.current = pc;
+
+      // Mirror live filter choices to the partner phone over an in-call data channel.
+      pc.ondatachannel = (event: unknown) => {
+        const ch = (event as { channel?: NonNullable<typeof dataChannelRef.current> } | null)?.channel;
+        if (ch) attachCallDataChannel(ch);
+      };
 
       pc.onicecandidateerror = (evt: unknown) => {
         const errEvt = evt as { errorCode?: number; errorText?: string } | null;
@@ -924,7 +996,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       pc.onconnectionstatechange = handleConnectionProgress;
       return pc;
     },
-    [attemptIceRestart, finalizeCallUi, identity],
+    [attachCallDataChannel, attemptIceRestart, finalizeCallUi, identity],
   );
 
   const flushPendingRemoteIce = useCallback(
@@ -1035,6 +1107,12 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         for (const track of localStream.getTracks()) {
           pc.addTrack(track, localStream);
         }
+        try {
+          const controlChannel = pc.createDataChannel('arya-call-control', { ordered: true });
+          attachCallDataChannel(controlChannel as unknown as NonNullable<typeof dataChannelRef.current>);
+        } catch {
+          // Data channel is optional; calls still connect without it
+        }
 
         const offer = await pc.createOffer({
           offerToReceiveAudio: true,
@@ -1058,6 +1136,12 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           callId,
           callType,
           offerCiphertext,
+          callerName: resolveCallParticipantName(
+            identity.role === 'primary' ? 'primary' : 'paired',
+            pairIdentity,
+            authorsByDeviceId,
+            identity.deviceId,
+          ),
         });
         remoteCallReadyRef.current = true;
         // Apply the adaptive bitrate cap after the ring is already on its way.
@@ -1102,6 +1186,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       }
     },
     [
+      attachCallDataChannel,
       authorsByDeviceId,
       finalizeCallUi,
       identity,
@@ -1117,16 +1202,32 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   const acceptIncomingCall = useCallback(async () => {
     const incomingRow = activeCallRowRef.current;
     if (!unlocked || !identity || !incomingRow || phaseRef.current !== 'incoming_ringing') return;
+    if (callActionBusyRef.current) return;
+    callActionBusyRef.current = true;
+    const actionToken = ++incomingActionTokenRef.current;
+    pendingCallActionRef.current = null;
+    // Stop the ring immediately so accepting feels instant.
+    if (Platform.OS === 'android') {
+      void AaruAudioSystem.stopIncomingCallRing().catch(() => undefined);
+    }
+    const abortAccept = () => {
+      if (incomingActionTokenRef.current === actionToken) {
+        callActionBusyRef.current = false;
+      }
+    };
 
     const webrtc = tryLoadWebRtc();
     if (!webrtc) {
+      abortAccept();
       finalizeCallUi('failed', 'Native WebRTC is unavailable in this build.');
       return;
     }
 
     const callType = incomingRow.call_type === 'video' ? 'video' : 'voice';
     const perm = await requestRuntimeCallPermissions(callType);
+    if (incomingActionTokenRef.current !== actionToken) return;
     if (!perm.ok) {
+      abortAccept();
       await answerRemoteCall(identity.vaultId, identity.deviceId, {
         callId: incomingRow.id,
         decision: 'reject',
@@ -1171,6 +1272,24 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
               : false,
         }),
       ]);
+
+      // The call was declined or ended while media was starting: abort cleanly.
+      if (incomingActionTokenRef.current !== actionToken) {
+        for (const track of localStream.getTracks()) {
+          try {
+            track.stop();
+          } catch {
+            // Ignore stop errors
+          }
+        }
+        try {
+          localStream.release();
+        } catch {
+          // Ignore release errors
+        }
+        abortAccept();
+        return;
+      }
 
       turnConfiguredRef.current = iceConfig.turnConfigured;
       turnExpiresAtRef.current = iceConfig.expiresAtIso ?? null;
@@ -1255,7 +1374,9 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         turnConfigured: iceConfig.turnConfigured,
         iceStatusNote: iceConfig.note,
       }));
+      abortAccept();
     } catch (error) {
+      abortAccept();
       const msg = error instanceof Error ? error.message : 'Could not connect incoming call.';
       finalizeCallUi('failed', msg);
     }
@@ -1271,17 +1392,28 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
 
   const declineIncomingCall = useCallback(async () => {
     const incomingRow = activeCallRowRef.current;
-    if (!identity || !incomingRow) {
+    const incomingId = incomingRow?.id ?? callIdRef.current;
+    if (!incomingId) {
       finalizeCallUi('ended');
       return;
     }
-    ignoredCallIdsRef.current.add(incomingRow.id);
-    await answerRemoteCall(identity.vaultId, identity.deviceId, {
-      callId: incomingRow.id,
-      decision: 'reject',
-    }).catch(() => undefined);
+    // Stop the ring and close the incoming screen first. Then tell the server,
+    // so a slow network can never keep the call ringing on this phone.
+    incomingActionTokenRef.current += 1;
+    callActionBusyRef.current = false;
+    pendingCallActionRef.current = null;
+    ignoredCallIdsRef.current.add(incomingId);
     activeCallRowRef.current = null;
+    if (Platform.OS === 'android') {
+      void AaruAudioSystem.stopIncomingCallRing().catch(() => undefined);
+    }
     finalizeCallUi('ended', 'Call declined');
+    if (identity) {
+      await answerRemoteCall(identity.vaultId, identity.deviceId, {
+        callId: incomingId,
+        decision: 'reject',
+      }).catch(() => undefined);
+    }
   }, [finalizeCallUi, identity]);
 
   const endActiveCall = useCallback(
@@ -1544,7 +1676,9 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
               const body =
                 notificationPrivacyMode === 'generic'
                   ? 'Private Sanctuary'
-                  : `${callerName} · ${incoming.call_type === 'video' ? 'Video Call' : 'Voice Call'}`;
+                  : incoming.call_type === 'video'
+                    ? 'Incoming video call · Open the app to answer'
+                    : 'Incoming voice call · Open the app to answer';
               void (async () => {
                 if (Platform.OS === 'android') {
                   await Notifications.setNotificationChannelAsync('incoming-calls', {
@@ -1617,6 +1751,69 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     wrapSignalPayloadForDevices,
   ]);
 
+  // Read an Answer/Open action from the native incoming-call notification or
+  // full-screen call screen as early as possible. Answer opens the biometric
+  // prompt directly (no hidden 7-tap lock) and then connects the call.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !AaruAudioSystem.hasNativeIncomingCallRing()) return;
+    let cancelled = false;
+    const readPendingAction = async () => {
+      const pending = await AaruAudioSystem.consumePendingCallAction();
+      if (cancelled) return;
+      if (
+        pending &&
+        (pending.action === 'answer' || pending.action === 'open' || pending.action === 'decline')
+      ) {
+        const previous = pendingCallActionRef.current;
+        const keepAnswer = previous?.action === 'answer' && pending.action === 'open';
+        pendingCallActionRef.current = {
+          action: keepAnswer ? 'answer' : pending.action,
+          callId: pending.callId || previous?.callId || '',
+        };
+      }
+      // Retry the direct biometric unlock until the vault is ready and open.
+      const current = pendingCallActionRef.current;
+      if (
+        current &&
+        (current.action === 'answer' || current.action === 'open') &&
+        !unlocked &&
+        !callUnlockRequestedRef.current
+      ) {
+        callUnlockRequestedRef.current = true;
+        void unlockForActiveCall()
+          .catch(() => false)
+          .finally(() => {
+            callUnlockRequestedRef.current = false;
+          });
+      }
+    };
+    void readPendingAction();
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') void readPendingAction();
+    });
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, [unlocked, unlockForActiveCall]);
+
+  // Apply a pending Answer/Decline/Open action once the ringing call is known.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !unlocked) return;
+    if (callState.phase !== 'incoming_ringing' || !callState.callId) return;
+    if (!AaruAudioSystem.hasNativeIncomingCallRing()) return;
+    const pending = pendingCallActionRef.current;
+    if (!pending) return;
+    if (pending.callId && pending.callId !== callState.callId) return;
+    pendingCallActionRef.current = null;
+    if (pending.action === 'answer') {
+      void acceptIncomingCall();
+    } else if (pending.action === 'decline') {
+      void declineIncomingCall();
+    }
+    // 'open' only needs the incoming-call screen, which is already showing.
+  }, [acceptIncomingCall, callState.callId, callState.phase, declineIncomingCall, unlocked]);
+
   const toggleMuteMic = useCallback(() => {
     setCallState((prev) => {
       const nextMuted = !prev.micMuted;
@@ -1683,6 +1880,19 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     const res = await AaruAudioSystem.enterCallPipMode(callState.callType === 'video');
     return res.entered;
   }, [callState.callType, callState.phase, callState.pipSupported]);
+
+  const sendFilterPrefs = useCallback((prefs: VideoFilterPrefs) => {
+    const next = normalizeVideoFilterPrefs(prefs);
+    localFilterPrefsRef.current = next;
+    const ch = dataChannelRef.current;
+    try {
+      if (ch && ch.readyState === 'open' && ch.send) {
+        ch.send(JSON.stringify({ type: 'video_filter', prefs: next }));
+      }
+    } catch {
+      // Channel may not be open yet; it sends the latest value on open
+    }
+  }, []);
 
   const testIceReachability = useCallback(async (): Promise<IceReachabilityResult> => {
     if (!unlocked || !identity || identity.role === 'pending') {
@@ -1812,6 +2022,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       dismissRejoinCandidate,
       enterPipMode,
       testIceReachability,
+      sendFilterPrefs,
     }),
     [
       acceptIncomingCall,
@@ -1823,6 +2034,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       endActiveCall,
       enterPipMode,
       flipCamera,
+      sendFilterPrefs,
       startCall,
       testIceReachability,
       toggleCameraEnabled,

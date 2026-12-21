@@ -1,5 +1,79 @@
 // Pure model for encrypted shared music records (Section 13).
 
+export type ListenSyncKind = 'state' | 'stop';
+export type ListenSyncOrigin = 'live' | 'persisted';
+
+export interface ListenSyncOrderState {
+  sessionId: string;
+  seq: number;
+  sentAtMs: number;
+  origin?: ListenSyncOrigin;
+}
+
+export const LISTEN_DRIFT_SEEK_THRESHOLD_SEC = 0.45;
+export const LISTEN_LATENCY_COMP_SEC = 0.12;
+
+/**
+ * Decides whether a shared-music update must be applied. Ordering is based on
+ * the sender app session and its sequence number, never on comparing two
+ * phones' wall clocks. A fresh live session always wins over old stored state.
+ */
+export function shouldAcceptListenSync(params: {
+  previous: ListenSyncOrderState | null;
+  next: ListenSyncOrderState;
+}): boolean {
+  const { previous, next } = params;
+  if (!previous) return true;
+  if (previous.sessionId !== next.sessionId) {
+    // A new app session on the partner phone starts a fresh sequence. The
+    // receive layer separately drops old stored snapshots and stale history.
+    return true;
+  }
+  if (next.seq > 0 && previous.seq > 0) {
+    return next.seq > previous.seq;
+  }
+  // Legacy payloads without a sequence number fall back to receipt order.
+  return next.sentAtMs > previous.sentAtMs;
+}
+
+/**
+ * Computes the playback position the receiver should be at right now.
+ * Live messages use the receive time plus a small latency allowance, so phone
+ * clock offsets never move the timeline. Stored records add the elapsed time
+ * since the record was written, limited to a safe range.
+ */
+export function computeListenTargetPositionSec(params: {
+  positionSec: number;
+  isPlaying: boolean;
+  sentAtMs: number;
+  receivedAtMs: number;
+  origin: ListenSyncOrigin;
+  durationSec: number;
+  latencyCompSec?: number;
+}): number {
+  const base = Number.isFinite(params.positionSec) ? Math.max(0, params.positionSec) : 0;
+  const latency = Number.isFinite(params.latencyCompSec)
+    ? Math.max(0, params.latencyCompSec as number)
+    : LISTEN_LATENCY_COMP_SEC;
+  let elapsed = 0;
+  if (params.isPlaying) {
+    if (params.origin === 'live') {
+      elapsed = latency;
+    } else {
+      const rawAge = (params.receivedAtMs - params.sentAtMs) / 1000;
+      elapsed = Number.isFinite(rawAge) ? Math.min(600, Math.max(0, rawAge)) : 0;
+    }
+  }
+  const duration = Number.isFinite(params.durationSec) && params.durationSec > 0 ? params.durationSec : 0;
+  const maxPos = duration > 0 ? Math.max(0, duration - 0.25) : Number.MAX_SAFE_INTEGER;
+  return Math.min(maxPos, Math.max(0, base + elapsed));
+}
+
+export function shouldSeekForDrift(currentSec: number, targetSec: number): boolean {
+  if (!Number.isFinite(currentSec) || !Number.isFinite(targetSec)) return false;
+  return Math.abs(currentSec - targetSec) > LISTEN_DRIFT_SEEK_THRESHOLD_SEC;
+}
+
 export const MUSIC_PLAYBACK_RECORD_TYPE = 'music_playback' as const;
 export const MUSIC_PLAYLIST_RECORD_TYPE = 'music_playlist' as const;
 export const MUSIC_PLAYBACK_RECORD_ID = 'now-playing';

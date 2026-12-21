@@ -7,7 +7,7 @@ import {
   type VideoFilterPrefs,
 } from './videoFilterModel';
 
-const VIDEO_FILTER_PREFS_KEY = 'arya-video-filter-prefs-v1';
+const VIDEO_FILTER_PREFS_KEY = 'arya-video-filter-prefs-v2';
 const listeners = new Set<(prefs: VideoFilterPrefs) => void>();
 
 export {

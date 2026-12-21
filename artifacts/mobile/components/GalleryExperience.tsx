@@ -341,18 +341,23 @@ export default function GalleryExperience() {
         ]}
       >
         <View style={[styles.page, { width: pageWidth, gap: isShortScreen ? 10 : 16 }]}>
-          {!isShortScreen && (
-            <GlassView radius={28} intensity={40} floating tintColor="rgba(255,90,150,0.10)" style={styles.hero}>
-              <View style={styles.heroTop}>
-                <Text style={styles.heroEyebrow}>ANUP × ARYA</Text>
-                <Text style={styles.heroCount}>{galleryItems.length} MOMENTS</Text>
+          <View style={styles.masthead}>
+            <View style={styles.mastheadTop}>
+              <Text style={styles.mastheadBrand}>ANUP × ARYA</Text>
+              <View style={styles.mastheadCountPill}>
+                <View style={styles.mastheadDot} />
+                <Text style={styles.mastheadCount}>{galleryItems.length} MOMENTS</Text>
               </View>
-              <Text style={styles.heroTitle}>
-                Our story, <Text style={styles.heroAccent}>in frames.</Text>
-              </Text>
-              <Text style={styles.heroQuote}>“In every little moment, I find my forever with you.”</Text>
-            </GlassView>
-          )}
+            </View>
+            <Text style={styles.mastheadTitle}>
+              Our story,{isShortScreen ? ' ' : '\n'}
+              <Text style={styles.mastheadAccent}>in frames.</Text>
+            </Text>
+            {!isShortScreen && (
+              <Text style={styles.mastheadQuote}>“In every little moment, I find my forever with you.”</Text>
+            )}
+            <View style={styles.mastheadRule} />
+          </View>
 
           <ScrollView
             horizontal
@@ -373,16 +378,25 @@ export default function GalleryExperience() {
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                   accessibilityLabel={`${entry.label}, ${counts[entry.value]} photos`}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    selected && styles.chipSelected,
+                    pressed && { opacity: 0.82 },
+                  ]}
                 >
-                  <GlassView
-                    radius={20}
-                    intensity={40}
-                    tintColor={selected ? 'rgba(255,120,175,0.55)' : 'rgba(255,255,255,0.06)'}
-                    style={styles.chip}
-                  >
-                    <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{entry.label}</Text>
+                  {selected && (
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={['rgba(255, 150, 202, 0.85)', 'rgba(214, 56, 146, 0.85)']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={[StyleSheet.absoluteFill, { borderRadius: 20 }]}
+                    />
+                  )}
+                  <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{entry.label}</Text>
+                  <View style={[styles.chipCountBubble, selected && styles.chipCountBubbleSelected]}>
                     <Text style={[styles.chipCount, selected && styles.chipTextSelected]}>{counts[entry.value]}</Text>
-                  </GlassView>
+                  </View>
                 </Pressable>
               );
             })}
@@ -480,24 +494,13 @@ export default function GalleryExperience() {
                 style={[styles.modeIndicator, { width: modePillWidth }, modeIndicatorStyle]}
               >
                 <LinearGradient
-                  colors={[
-                    'rgba(255, 255, 255, 0.44)',
-                    'rgba(255, 175, 218, 0.28)',
-                    'rgba(255, 85, 168, 0.18)',
-                    'rgba(255, 255, 255, 0.20)',
-                  ]}
-                  locations={[0, 0.32, 0.72, 1]}
+                  colors={['rgba(255, 130, 192, 0.92)', 'rgba(216, 56, 148, 0.90)']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
                   style={StyleSheet.absoluteFillObject}
-                />
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={['rgba(255, 255, 255, 0.85)', 'rgba(255, 255, 255, 0.15)', 'transparent']}
-                  locations={[0, 0.5, 1]}
-                  style={styles.modeIndicatorCaustic}
                 />
                 <View pointerEvents="none" style={styles.modeIndicatorRim} />
                 <View pointerEvents="none" style={styles.modeIndicatorHighlight} />
-                <View pointerEvents="none" style={styles.modeIndicatorBottomGlow} />
               </Animated.View>
               {MODES.map((entry, index) => {
                 const selected = entry.value === mode;
@@ -576,64 +579,111 @@ const styles = StyleSheet.create({
     paddingHorizontal: PAGE_PADDING,
     gap: 16,
   },
-  hero: {
-    padding: 18,
+  masthead: {
+    paddingHorizontal: 2,
+    paddingTop: 2,
     gap: 8,
   },
-  heroTop: {
+  mastheadTop: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  heroEyebrow: {
+  mastheadBrand: {
     color: '#FFB8D3',
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
-    letterSpacing: 2,
+    letterSpacing: 2.6,
   },
-  heroCount: {
-    color: 'rgba(255,240,247,0.7)',
-    fontSize: 10,
+  mastheadCountPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 214, 236, 0.18)',
+  },
+  mastheadDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#FF6BB0',
+  },
+  mastheadCount: {
+    color: 'rgba(255,240,247,0.78)',
+    fontSize: 9.5,
     fontWeight: '800',
-    letterSpacing: 1.6,
+    letterSpacing: 1.5,
   },
-  heroTitle: {
-    color: '#FFFFFF',
-    fontSize: 30,
-    lineHeight: 36,
+  mastheadTitle: {
+    color: '#FFF8FB',
+    fontSize: 34,
+    lineHeight: 40,
     fontWeight: '700',
     fontFamily: SERIF,
+    letterSpacing: -0.3,
   },
-  heroAccent: {
+  mastheadAccent: {
     color: '#FF8AB8',
     fontStyle: 'italic',
   },
-  heroQuote: {
-    color: 'rgba(255,240,247,0.82)',
+  mastheadQuote: {
+    color: 'rgba(255,240,247,0.74)',
     fontSize: 13,
     lineHeight: 20,
     fontStyle: 'italic',
+    maxWidth: 340,
+  },
+  mastheadRule: {
+    height: 1,
+    backgroundColor: 'rgba(255, 200, 230, 0.14)',
+    marginTop: 4,
   },
   filters: {
     gap: 8,
     paddingVertical: 2,
+    paddingHorizontal: 1,
   },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    gap: 7,
+    paddingLeft: 14,
+    paddingRight: 8,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 210, 234, 0.18)',
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    overflow: 'hidden',
+  },
+  chipSelected: {
+    borderColor: 'rgba(255, 210, 238, 0.55)',
   },
   chipText: {
     color: '#FFD9E8',
     fontSize: 12,
     fontWeight: '700',
   },
+  chipCountBubble: {
+    minWidth: 22,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  chipCountBubbleSelected: {
+    backgroundColor: 'rgba(28, 6, 40, 0.32)',
+  },
   chipCount: {
-    color: 'rgba(255,217,232,0.6)',
-    fontSize: 11,
+    color: 'rgba(255,217,232,0.72)',
+    fontSize: 10.5,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   chipTextSelected: {
     color: '#FFFFFF',
@@ -721,52 +771,23 @@ const styles = StyleSheet.create({
     zIndex: 0,
     overflow: 'hidden',
     borderRadius: 25,
-    borderWidth: 1.2,
-    borderColor: 'rgba(255, 235, 248, 0.65)',
-    backgroundColor: 'rgba(255, 140, 195, 0.16)',
-    shadowColor: '#FF69B4',
-    shadowOpacity: 0.42,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: Platform.OS === 'android' ? 0 : 5,
-    ...(Platform.OS === 'web'
-      ? ({
-          boxShadow:
-            '0 6px 20px rgba(255, 75, 160, 0.45), inset 0 1.5px 2px rgba(255, 255, 255, 0.75), inset 0 -1.5px 2px rgba(255, 120, 200, 0.30)',
-        } as ViewStyle)
-      : {}),
-  },
-  modeIndicatorCaustic: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '52%',
-    borderRadius: 25,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 235, 248, 0.55)',
   },
   modeIndicatorRim: {
     ...StyleSheet.absoluteFillObject,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.48)',
+    borderColor: 'rgba(255, 255, 255, 0.22)',
     borderRadius: 25,
   },
   modeIndicatorHighlight: {
     position: 'absolute',
-    left: '12%',
-    right: '12%',
+    left: '14%',
+    right: '14%',
     top: 2,
     height: 1.5,
     borderRadius: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-  },
-  modeIndicatorBottomGlow: {
-    position: 'absolute',
-    left: '14%',
-    right: '14%',
-    bottom: 2,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: 'rgba(255, 140, 205, 0.55)',
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
   },
   modeButton: {
     zIndex: 1,

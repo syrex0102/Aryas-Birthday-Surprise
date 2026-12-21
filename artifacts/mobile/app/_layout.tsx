@@ -20,8 +20,15 @@ import { AppDisguise } from '@/modules/app-disguise';
 import { MusicPlayerProvider } from '@/context/MusicPlayerContext';
 import { CallManagerProvider } from '@/services/calls/CallManagerContext';
 import { CallOverlay } from '@/components/messenger/CallOverlay';
+import { AppDialogHost } from '@/components/AppDialogHost';
 import { SharedMusicSyncCoordinator } from '@/components/audio/SharedMusicSyncCoordinator';
 import { ProfileAvatarSyncCoordinator } from '@/services/profile/profileAvatarSync';
+import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
+import { enableFreeze } from 'react-native-screens';
+
+// Freeze inactive tab screens so only the visible tab runs JS work.
+// This keeps the bottom bar and tab switches smooth.
+enableFreeze(true);
 
 SplashScreen.preventAutoHideAsync();
 
@@ -60,8 +67,8 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    void SplashScreen.hideAsync();
-    void AppDisguise.syncTaskDescription();
+    void SplashScreen.hideAsync().catch(() => undefined);
+    void AppDisguise.syncTaskDescription().catch(() => undefined);
   }, []);
 
   // Open the Messenger screen when the user taps a private message notification.
@@ -70,7 +77,7 @@ export default function RootLayout() {
     const openFromResponse = (response: Notifications.NotificationResponse | null) => {
       if (!response || handled) return;
       const data = response.notification.request.content.data as { type?: string } | null;
-      if (data?.type !== 'chat_message') return;
+      if (data?.type !== 'chat_message' && data?.type !== 'incoming_call') return;
       handled = true;
       router.push('/messenger');
     };
@@ -79,6 +86,20 @@ export default function RootLayout() {
       .catch(() => undefined);
     const sub = Notifications.addNotificationResponseReceivedListener(openFromResponse);
     return () => sub.remove();
+  }, []);
+
+  // A remote call_dismiss push stops an active ring when the call is cancelled,
+  // rejected, answered on another device, or times out.
+  useEffect(() => {
+    const received = Notifications.addNotificationReceivedListener((notification) => {
+      const data = notification.request.content.data as { type?: string } | null;
+      if (data?.type !== 'call_dismiss') return;
+      void Notifications.dismissNotificationAsync(notification.request.identifier).catch(() => undefined);
+      if (AaruAudioSystem.hasNativeIncomingCallRing()) {
+        void AaruAudioSystem.stopIncomingCallRing().catch(() => undefined);
+      }
+    });
+    return () => received.remove();
   }, []);
 
   return (
@@ -100,6 +121,7 @@ export default function RootLayout() {
                                 <SharedMusicSyncCoordinator />
                                 <ProfileAvatarSyncCoordinator />
                                 <CallOverlay />
+                                <AppDialogHost />
                               </GalleryViewProvider>
                             </KeyboardProvider>
                           </VaultSyncProvider>

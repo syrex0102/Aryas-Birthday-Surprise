@@ -284,26 +284,62 @@ function HomeScreenContent() {
           </>
         )}
 
-        {/* Navigation Cards */}
-        <View style={styles.hintRow}>
-          <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.navigate('/(tabs)/letters')}>
-            <GlassGradient colors={['rgba(255,20,147,0.2)', 'rgba(255,20,147,0.05)']} style={styles.hintCardInner}>
-              <View style={styles.hintIcon}><AppIcon name="mail" size={18} color="#FF8CCB" /></View>
-              <Text style={styles.hintLabel}>{unlocked ? `${loveLetters.length} Love Letters` : 'Love Letters'}</Text>
-            </GlassGradient>
+        {/* Quick access tiles */}
+        <View style={styles.quickGrid}>
+          <TouchableOpacity
+            activeOpacity={0.84}
+            style={styles.quickTile}
+            onPress={() => router.navigate('/(tabs)/letters')}
+            accessibilityRole="button"
+            accessibilityLabel="Open Love Letters"
+          >
+            <LinearGradient colors={['rgba(255, 64, 160, 0.26)', 'rgba(70, 14, 92, 0.72)']} style={styles.quickTileInner}>
+              <View style={[styles.quickIconWrap, { borderColor: 'rgba(255, 150, 208, 0.40)' }]}>
+                <AppIcon name="mail" size={18} color="#FF9AD2" />
+              </View>
+              <Text style={styles.quickTitle}>Love Letters</Text>
+              <Text style={styles.quickSub}>
+                {unlocked ? `${loveLetters.length} waiting for you` : 'Your private notes'}
+              </Text>
+            </LinearGradient>
           </TouchableOpacity>
-          <TouchableOpacity activeOpacity={0.8} style={styles.hintCard} onPress={() => router.navigate('/(tabs)/shayari')}>
-            <GlassGradient colors={['rgba(255,215,0,0.2)', 'rgba(255,215,0,0.05)']} style={styles.hintCardInner}>
-              <View style={styles.hintIcon}><AppIcon name="book-open" size={18} color="#FFD700" /></View>
-              <Text style={styles.hintLabel}>{unlocked ? `${shayariList.length} Shayaris` : 'Shayari'}</Text>
-            </GlassGradient>
+
+          <TouchableOpacity
+            activeOpacity={0.84}
+            style={styles.quickTile}
+            onPress={() => router.navigate('/(tabs)/shayari')}
+            accessibilityRole="button"
+            accessibilityLabel="Open Shayari"
+          >
+            <LinearGradient colors={['rgba(245, 190, 92, 0.22)', 'rgba(64, 22, 72, 0.72)']} style={styles.quickTileInner}>
+              <View style={[styles.quickIconWrap, { borderColor: 'rgba(255, 220, 148, 0.40)' }]}>
+                <AppIcon name="book-open" size={18} color="#FFDF95" />
+              </View>
+              <Text style={styles.quickTitle}>Shayari</Text>
+              <Text style={styles.quickSub}>
+                {unlocked ? `${shayariList.length} verses` : 'Poems for you'}
+              </Text>
+            </LinearGradient>
           </TouchableOpacity>
         </View>
-        <TouchableOpacity activeOpacity={0.8} style={styles.hintCardFull} onPress={() => router.navigate('/(tabs)/gallery')}>
-          <GlassGradient colors={['rgba(255,20,147,0.15)', 'rgba(255,20,147,0.03)']} style={styles.hintCardInner}>
-            <View style={styles.hintIcon}><AppIcon name="image" size={18} color="#FF8CCB" /></View>
-            <Text style={styles.hintLabel}>Our Beautiful Gallery</Text>
-          </GlassGradient>
+
+        <TouchableOpacity
+          activeOpacity={0.84}
+          style={styles.quickWideTile}
+          onPress={() => router.navigate('/(tabs)/gallery')}
+          accessibilityRole="button"
+          accessibilityLabel="Open our gallery"
+        >
+          <LinearGradient colors={['rgba(255, 64, 160, 0.18)', 'rgba(48, 12, 70, 0.72)']} style={styles.quickWideInner}>
+            <View style={[styles.quickIconWrap, { borderColor: 'rgba(255, 170, 220, 0.36)' }]}>
+              <AppIcon name="image" size={18} color="#FF9AD2" />
+            </View>
+            <View style={styles.quickWideTextCol}>
+              <Text style={styles.quickTitle}>Our Beautiful Gallery</Text>
+              <Text style={styles.quickSub}>Photos, slideshow, and little memories</Text>
+            </View>
+            <AppIcon name="chevron-right" size={18} color="#FFB3D9" />
+          </LinearGradient>
         </TouchableOpacity>
 
         {unlocked && (
@@ -527,13 +563,14 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   sectionTitle: {
-    color: '#FFD700',
-    fontSize: 20,
+    color: '#FFF8FB',
+    fontSize: 22,
     fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
     textAlign: 'center',
   },
   sectionSubtitle: {
-    color: '#CC88AA',
+    color: 'rgba(255, 236, 246, 0.68)',
     fontSize: 13,
     textAlign: 'center',
     marginBottom: 16,
@@ -543,13 +580,14 @@ const styles = StyleSheet.create({
     marginTop: 22,
   },
   endingTitle: {
-    color: '#FFE5F1',
-    fontSize: 18,
+    color: '#FFF8FB',
+    fontSize: 20,
     fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
     textAlign: 'center',
   },
   endingSubtitle: {
-    color: '#CE92B6',
+    color: 'rgba(255, 236, 246, 0.68)',
     fontSize: 12.5,
     fontStyle: 'italic',
     textAlign: 'center',
@@ -557,11 +595,11 @@ const styles = StyleSheet.create({
   },
   messageCard: {
     marginHorizontal: 20,
-    marginTop: 20,
+    marginTop: 22,
     padding: 20,
-    borderRadius: 20,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(255,20,147,0.25)',
+    borderColor: 'rgba(255, 214, 236, 0.18)',
   },
   messageTitleRow: {
     flexDirection: 'row',
@@ -571,15 +609,16 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   messageTitle: {
-    color: '#FFD700',
-    fontSize: 17,
+    color: '#FFE9F3',
+    fontSize: 18,
     fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
     textAlign: 'center',
   },
   messageBody: {
-    color: '#FFE0EE',
+    color: '#FFE4F0',
     fontSize: 14,
-    lineHeight: 22,
+    lineHeight: 23,
     marginBottom: 8,
   },
   messageSignatureRow: {
@@ -590,7 +629,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   messageSignature: {
-    color: '#FF69B4',
+    color: '#FF8AB8',
     fontSize: 15,
     fontWeight: '600',
     textAlign: 'right',
@@ -598,18 +637,18 @@ const styles = StyleSheet.create({
   surpriseCard: {
     marginHorizontal: 20,
     marginTop: 16,
-    borderRadius: 22,
+    borderRadius: 24,
     overflow: 'hidden',
     shadowColor: '#FF1493',
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 5 },
-    elevation: 6,
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 0,
   },
   surpriseCardInner: {
-    minHeight: 118,
-    paddingHorizontal: 20,
-    paddingVertical: 18,
+    minHeight: 112,
+    paddingHorizontal: 18,
+    paddingVertical: 16,
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -618,15 +657,16 @@ const styles = StyleSheet.create({
   },
   surpriseEyebrow: {
     color: '#FFD7EA',
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '800',
-    letterSpacing: 1.2,
+    letterSpacing: 1.6,
     marginBottom: 5,
   },
   surpriseTitle: {
     color: '#FFFFFF',
-    fontSize: 21,
-    fontWeight: '900',
+    fontSize: 22,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
   },
   surpriseSubtitle: {
     color: '#FFE8F4',
@@ -651,10 +691,10 @@ const styles = StyleSheet.create({
     marginHorizontal: 20,
     marginTop: 12,
     padding: 18,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,215,0,0.08)',
+    borderRadius: 24,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
     borderWidth: 1,
-    borderColor: 'rgba(255,215,0,0.28)',
+    borderColor: 'rgba(255, 214, 236, 0.18)',
   },
   todayTopRow: {
     flexDirection: 'row',
@@ -662,16 +702,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   todayEyebrow: {
-    color: '#FFD700',
+    color: '#FFB8D3',
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 1.2,
+    letterSpacing: 1.6,
     marginBottom: 5,
   },
   todayTitle: {
-    color: '#FFE8F0',
-    fontSize: 17,
-    fontWeight: '800',
+    color: '#FFF8FB',
+    fontSize: 19,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
     maxWidth: width - 120,
   },
   todayNumber: {
@@ -679,19 +720,21 @@ const styles = StyleSheet.create({
     height: 30,
     paddingHorizontal: 8,
     borderRadius: 15,
-    backgroundColor: 'rgba(255,215,0,0.16)',
+    backgroundColor: 'rgba(255, 130, 190, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 190, 224, 0.30)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   todayNumberText: {
-    color: '#FFD700',
+    color: '#FFD0E6',
     fontSize: 11,
     fontWeight: '800',
   },
   todayPreview: {
-    color: '#CC88AA',
+    color: '#E3C3D6',
     fontSize: 13,
-    lineHeight: 19,
+    lineHeight: 20,
     marginTop: 12,
   },
   todayFooter: {
@@ -737,6 +780,65 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,215,0,0.1)',
     borderWidth: 1,
     borderColor: 'rgba(255,215,0,0.24)',
+  },
+  quickGrid: {
+    flexDirection: 'row',
+    gap: 12,
+    marginHorizontal: 20,
+    marginTop: 22,
+  },
+  quickTile: {
+    flex: 1,
+    borderRadius: 22,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.20)',
+  },
+  quickTileInner: {
+    padding: 14,
+    gap: 4,
+    minHeight: 116,
+    justifyContent: 'center',
+  },
+  quickWideTile: {
+    marginHorizontal: 20,
+    marginTop: 12,
+    borderRadius: 22,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.20)',
+  },
+  quickWideInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+  },
+  quickWideTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  quickIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderWidth: 1,
+    marginBottom: 6,
+  },
+  quickTitle: {
+    color: '#FFF6FA',
+    fontSize: 14,
+    fontWeight: '800',
+    letterSpacing: 0.1,
+  },
+  quickSub: {
+    color: '#DDBCD0',
+    fontSize: 11,
+    fontWeight: '600',
   },
   hintRow: {
     flexDirection: 'row',

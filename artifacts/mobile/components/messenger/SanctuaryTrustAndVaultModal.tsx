@@ -318,9 +318,10 @@ export function SanctuaryTrustAndVaultModal({
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.header}>
-            <View>
-              <Text style={styles.title}>Trust, Vault & Privacy Center</Text>
-              <Text style={styles.subtitle}>Locker · Offline Outbox · Migration · Storage · Accessibility</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.eyebrow}>PRIVACY & SAFETY</Text>
+              <Text style={styles.title}>Trust &amp; Vault Center</Text>
+              <Text style={styles.subtitle}>Locker · Outbox · Migration · Storage · Accessibility</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Ionicons name="close" size={20} color="#FFEBF6" />
@@ -581,44 +582,49 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(6, 2, 14, 0.88)', justifyContent: 'flex-end' },
   sheet: {
     height: '88%',
-    backgroundColor: '#150628',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingTop: 18,
+    backgroundColor: '#12041F',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingTop: 20,
     paddingHorizontal: 16,
     borderTopWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.28)',
+    borderColor: 'rgba(255, 196, 228, 0.22)',
   },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-  title: { color: '#FFF4FA', fontSize: 18.5, fontWeight: '800' },
-  subtitle: { color: '#C79EC4', fontSize: 11.5 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 },
+  eyebrow: { color: '#FFB8D3', fontSize: 9.5, fontWeight: '800', letterSpacing: 1.8, marginBottom: 2 },
+  title: { color: '#FFF8FB', fontSize: 22, fontWeight: '700', fontFamily: 'serif', letterSpacing: -0.2 },
+  subtitle: { color: 'rgba(255, 236, 246, 0.66)', fontSize: 11.5, marginTop: 2 },
   closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tabRow: { gap: 8, paddingBottom: 12, maxHeight: 46 },
+  tabRow: { gap: 8, paddingBottom: 14, maxHeight: 48 },
   tabPill: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.14)',
   },
-  tabPillActive: { backgroundColor: 'rgba(217, 45, 138, 0.32)', borderWidth: 1, borderColor: '#FF72B6' },
-  tabTxt: { color: '#BA96B7', fontSize: 12, fontWeight: '700' },
+  tabPillActive: { backgroundColor: 'rgba(255, 100, 170, 0.26)', borderColor: 'rgba(255, 190, 224, 0.6)' },
+  tabTxt: { color: '#D9B8D0', fontSize: 12, fontWeight: '700' },
   tabTxtActive: { color: '#FFFFFF' },
   body: { paddingBottom: 30 },
   gap: { gap: 12 },
   card: {
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderRadius: 16,
-    padding: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderRadius: 20,
+    padding: 15,
     gap: 8,
     borderWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.18)',
+    borderColor: 'rgba(255, 196, 228, 0.16)',
   },
   cardRow: {
     flexDirection: 'row',
@@ -641,14 +647,16 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13.5,
   },
-  primaryBtn: { backgroundColor: '#D92D8A', borderRadius: 12, paddingVertical: 11, alignItems: 'center' },
+  primaryBtn: { backgroundColor: 'rgba(255, 100, 170, 0.9)', borderRadius: 15, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(255, 214, 238, 0.45)' },
   primaryTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   secondaryBtn: {
-    backgroundColor: 'rgba(94, 234, 212, 0.16)',
-    borderRadius: 12,
-    paddingVertical: 11,
+    backgroundColor: 'rgba(94, 234, 212, 0.12)',
+    borderRadius: 15,
+    paddingVertical: 12,
     paddingHorizontal: 12,
     alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(94, 234, 212, 0.32)',
   },
   secondaryTxt: { color: '#5EEAD4', fontSize: 12.5, fontWeight: '700' },
   smallBtn: {

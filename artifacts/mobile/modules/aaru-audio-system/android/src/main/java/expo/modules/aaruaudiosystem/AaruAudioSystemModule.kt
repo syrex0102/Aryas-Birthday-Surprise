@@ -59,6 +59,8 @@ class AaruAudioSystemModule : Module() {
   private var modeListenerRegistered = false
   private var pendingPickPromise: Promise? = null
   private var pendingTrackId: String? = null
+  private var pendingCallAction: String? = null
+  private var pendingCallId: String? = null
 
   @Volatile private var autoEnterCallPip = false
   @Volatile private var pipAspectW = 9
@@ -526,6 +528,69 @@ class AaruAudioSystemModule : Module() {
       true
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("setCallActionAuth") {
+      supabaseUrl: String, anonKey: String, accessToken: String, expiresAtMs: Double, vaultId: String, deviceId: String ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      CallActionStore.saveAuth(
+        context,
+        supabaseUrl,
+        anonKey,
+        accessToken,
+        expiresAtMs.toLong(),
+        vaultId,
+        deviceId,
+      )
+      true
+    }
+
+    AsyncFunction("clearCallActionAuth") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      CallActionStore.clearAuth(context)
+      true
+    }
+
+    AsyncFunction("consumePendingCallAction") {
+      if (pendingCallAction == null) {
+        capturePendingCallAction(appContext.currentActivity?.intent)
+      }
+      val action = pendingCallAction
+      val callId = pendingCallId ?: ""
+      pendingCallAction = null
+      pendingCallId = null
+      if (action == "answer" || action == "decline" || action == "open") {
+        mapOf("action" to action, "callId" to callId)
+      } else {
+        null
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("canUseFullScreenIntent") {
+      if (Build.VERSION.SDK_INT >= 34) {
+        val context = appContext.reactContext
+        val manager = context?.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        manager?.canUseFullScreenIntent() ?: true
+      } else {
+        true
+      }
+    }
+
+    AsyncFunction("openFullScreenIntentSettings") {
+      if (Build.VERSION.SDK_INT >= 34) {
+        val context = appContext.reactContext ?: return@AsyncFunction false
+        try {
+          val intent = Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+            .setData(Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          context.startActivity(intent)
+          true
+        } catch (_: Exception) {
+          false
+        }
+      } else {
+        true
+      }
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("startNetworkMonitoring") {
       startNetworkCallback()
     }
@@ -634,6 +699,10 @@ class AaruAudioSystemModule : Module() {
       }
     }
 
+    OnNewIntent { intent ->
+      capturePendingCallAction(intent)
+    }
+
     OnDestroy {
       updateWakeLock(false)
       unregisterReceivers()
@@ -646,6 +715,20 @@ class AaruAudioSystemModule : Module() {
       pendingTrackId = null
       ioExecutor.shutdownNow()
     }
+  }
+
+  private fun capturePendingCallAction(intent: Intent?): Boolean {
+    if (intent == null) return false
+    val action = intent.getStringExtra("incomingCallAction") ?: return false
+    val callId = intent.getStringExtra("incomingCallId") ?: ""
+    intent.removeExtra("incomingCallAction")
+    intent.removeExtra("incomingCallId")
+    if (action == "answer" || action == "decline" || action == "open") {
+      pendingCallAction = action
+      pendingCallId = callId
+      return true
+    }
+    return false
   }
 
   private fun ensureSandboxDir(): File {

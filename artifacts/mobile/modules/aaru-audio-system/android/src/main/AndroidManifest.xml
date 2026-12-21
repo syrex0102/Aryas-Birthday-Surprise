@@ -4,4 +4,32 @@
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+  <application>
+    <!--
+      Higher priority than Expo's notifications service so data-only call
+      pushes are handled natively when the app is killed. Non-call messages
+      are forwarded to the Expo delegate by IncomingCallFcmService.
+    -->
+    <service
+      android:name="expo.modules.aaruaudiosystem.IncomingCallFcmService"
+      android:exported="false">
+      <intent-filter android:priority="100">
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+    <receiver
+      android:name="expo.modules.aaruaudiosystem.IncomingCallActionReceiver"
+      android:exported="false" />
+    <!-- Full-screen incoming-call screen for the lock screen and home screen -->
+    <activity
+      android:name="expo.modules.aaruaudiosystem.IncomingCallActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:launchMode="singleTop"
+      android:showWhenLocked="true"
+      android:turnScreenOn="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Material.NoActionBar" />
+  </application>
 </manifest>
