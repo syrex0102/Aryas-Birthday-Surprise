@@ -225,6 +225,10 @@ object IncomingCallNotifier {
         }
       }?.let { PendingIntent.getActivity(context, 7302, it, pendingFlags) }
 
+      // Privacy: keep the notification title neutral. The caller name is shown
+      // only inside the app after the partner opens it.
+      val displayTitle = "Incoming call"
+
       // Full-screen intent: native call screen over the lock screen and home
       // screen, with Answer and Decline that do not need the app UI.
       val screenIntent = Intent(context, IncomingCallActivity::class.java).apply {
@@ -276,9 +280,6 @@ object IncomingCallNotifier {
       val kindLabel = if (isVideo) "Incoming video call" else "Incoming voice call"
       val answerTarget = answerPendingIntent ?: contentIntent ?: fullScreenPendingIntent
 
-      // Privacy: keep the notification title neutral. The caller name is shown
-      // only inside the app after the partner opens it.
-      val displayTitle = "Incoming call"
       val builder = NotificationCompat.Builder(context, CHANNEL_ID)
         .setSmallIcon(smallIcon)
         .setContentTitle(displayTitle)
