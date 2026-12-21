@@ -463,6 +463,7 @@ export default function Slideshow({
             {pad2(index + 1)} · {pad2(total)}
           </Text>
         </View>
+        {loadedItemId === item.id ? (
         <FlatList
           ref={stripRef}
           data={items}
@@ -501,8 +502,8 @@ export default function Slideshow({
             );
           }}
           extraData={index}
-          initialNumToRender={5}
-          maxToRenderPerBatch={4}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
           windowSize={3}
           removeClippedSubviews={Platform.OS === 'android'}
           onScrollToIndexFailed={({ index: failedIndex }) => {
@@ -511,6 +512,9 @@ export default function Slideshow({
           contentContainerStyle={styles.filmstrip}
           accessibilityLabel="Slideshow thumbnails"
         />
+        ) : (
+          <View style={{ height: thumbHeight, marginVertical: 4 }} />
+        )}
       </View>
 
       {/* Section soundtrack, independent of slide timing */}

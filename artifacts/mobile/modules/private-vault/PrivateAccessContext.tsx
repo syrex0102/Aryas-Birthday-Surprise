@@ -810,11 +810,13 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
         return;
       }
       const vaultVerifier = await PrivateVault.getPrimaryVerifier().catch(() => null);
-      await registerPrimaryDevice(identity, vaultVerifier);
+      // Register and list in parallel so the pairing screen opens one round trip sooner.
+      const [, devices] = await Promise.all([
+        registerPrimaryDevice(identity, vaultVerifier),
+        listVaultDevices(identity.vaultId, identity.deviceId),
+      ]);
       assertActiveSession(sessionAtStart);
       setPrimarySyncReady(true);
-      const devices = await listVaultDevices(identity.vaultId, identity.deviceId);
-      assertActiveSession(sessionAtStart);
       setAuthorizedDevices(devices);
       if (hasReachedDeviceLimit(devices)) {
         setStatus('Five devices are already linked to this vault. Revoke a paired device below before adding another phone.', 'info');
@@ -1176,9 +1178,11 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     try {
       const identity = await PrivateVault.getDeviceIdentity();
       const vaultVerifier = await PrivateVault.getPrimaryVerifier().catch(() => null);
-      await registerPrimaryDevice(identity, vaultVerifier);
+      const [, devices] = await Promise.all([
+        registerPrimaryDevice(identity, vaultVerifier),
+        listVaultDevices(identity.vaultId, identity.deviceId),
+      ]);
       setPrimarySyncReady(true);
-      const devices = await listVaultDevices(identity.vaultId, identity.deviceId);
       setAuthorizedDevices(devices);
       if (hasReachedDeviceLimit(devices)) {
         setPairingInvitation(null);
@@ -1430,7 +1434,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       } catch (error) {
         if (active) setStatus(errorMessage(error, 'Pending device requests could not be loaded.'), 'error');
       } finally {
-        if (active) timer = setTimeout(() => void poll(), 2500);
+        if (active) timer = setTimeout(() => void poll(), 1200);
       }
     };
     void poll();
@@ -1482,7 +1486,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       } catch (error) {
         if (active) setStatus(errorMessage(error, 'Pairing approval could not be checked.'), 'error');
       }
-      if (active) timer = setTimeout(() => void poll(), 2500);
+      if (active) timer = setTimeout(() => void poll(), 1200);
     };
     void poll();
     return () => {

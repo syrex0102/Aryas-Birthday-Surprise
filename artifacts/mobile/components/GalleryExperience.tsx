@@ -23,7 +23,7 @@ import AppIcon, { type AppIconName } from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import { useLikes } from '@/context/LikesContext';
 import type { GalleryItem } from '@/modules/private-vault/types';
-import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
+import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import EmotionalLines from '@/components/gallery/EmotionalLines';
 import Collage from '@/components/gallery/Collage';
 import Masonry from '@/components/gallery/Masonry';
@@ -94,6 +94,7 @@ export default function GalleryExperience() {
   const { isLiked, toggleLike, likedIds } = useLikes();
   const { mode, setMode } = useGalleryView();
   const { galleryItems } = usePrivateContent();
+  const { loadPrivateImage, unlocked } = usePrivateAccess();
   const { setActiveSection } = useMusicPlayer();
   const isFocused = useScreenFocused();
   const [filter, setFilter] = useState<GalleryFilter>('All');
@@ -123,6 +124,22 @@ export default function GalleryExperience() {
     if (filter === 'Loved') return galleryItems.filter((item) => likedIds.photo.includes(item.id));
     return galleryItems.filter((item) => item.category === filter);
   }, [filter, galleryItems, likedIds.photo]);
+
+  // Warm the slideshow photos so the reel opens on a ready frame.
+  useEffect(() => {
+    if (!isFocused || !unlocked || items.length === 0) return;
+    const activeIndex = Math.min(Math.max(slideshowIndex, 0), items.length - 1);
+    const current = items[activeIndex];
+    if (!current) return;
+    void loadPrivateImage(current.assetId, mode === 'slideshow' ? 'high' : 'low').catch(() => undefined);
+    if (mode !== 'slideshow') return;
+    const next = items[(activeIndex + 1) % items.length];
+    const prev = items[(activeIndex - 1 + items.length) % items.length];
+    if (next) void loadPrivateImage(next.assetId, 'normal').catch(() => undefined);
+    if (prev && prev.id !== next?.id) {
+      void loadPrivateImage(prev.assetId, 'normal').catch(() => undefined);
+    }
+  }, [isFocused, items, loadPrivateImage, mode, slideshowIndex, unlocked]);
 
   const counts = useMemo<Record<GalleryFilter, number>>(
     () => ({

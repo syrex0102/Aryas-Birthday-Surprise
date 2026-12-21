@@ -53,7 +53,13 @@ import {
 import { beginForegroundAudio } from '@/context/AudioCoordinator';
 import { useCallManager } from '@/services/calls/CallManagerContext';
 import { useSanctuaryPrefs } from '@/services/privacy/SanctuaryVaultAndPrefs';
-import type { LocalChatMessage } from '@/services/sync/privateSpaceModel';
+import {
+  computeUnreadChatCountForPartner,
+  filterChatMessagesForPartner,
+  resolveChatPartnerDeviceId,
+  type LocalChatMessage,
+  type PairAuthorInfo,
+} from '@/services/sync/privateSpaceModel';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 const QUICK_REACTIONS = ['❤️', '🥰', '😂', '🥺', '✨', '🫶'] as const;
@@ -206,6 +212,7 @@ function MessengerWorkspace() {
   );
 
   const [viewMode, setViewMode] = useState<'inbox' | 'conversation'>('inbox');
+  const [activeChatDeviceId, setActiveChatDeviceId] = useState<string | null>(null);
   const [composerText, setComposerText] = useState(chatDraft);
   const [stagedAttachments, setStagedAttachments] = useState<StagedAttachmentDraft[]>(chatDraftAttachments);
   const [replyTarget, setReplyTarget] = useState<{ id: string; excerpt: string } | null>(null);
@@ -342,19 +349,130 @@ function MessengerWorkspace() {
     }, [markMessengerActive, viewMode]),
   );
 
+  // Each remote device has its own private conversation section.
+  const remoteAuthors = useMemo(
+    () =>
+      Object.values(authorsByDeviceId).filter(
+        (a) => a.deviceId.toLowerCase() !== (identity?.deviceId ?? '').toLowerCase(),
+      ),
+    [authorsByDeviceId, identity?.deviceId],
+  );
+
+  const legacyPartnerDeviceId = useMemo(() => {
+    if (identity?.role === 'paired') {
+      return (remoteAuthors.find((a) => a.role === 'primary') ?? remoteAuthors[0])?.deviceId ?? null;
+    }
+    return remoteAuthors[0]?.deviceId ?? null;
+  }, [identity?.role, remoteAuthors]);
+
+  const partnerAuthor = useMemo(() => {
+    if (activeChatDeviceId) {
+      const hit = remoteAuthors.find(
+        (a) => a.deviceId.toLowerCase() === activeChatDeviceId.toLowerCase(),
+      );
+      if (hit) return hit;
+    }
+    return (
+      remoteAuthors.find((a) => a.deviceId === legacyPartnerDeviceId) ?? remoteAuthors[0] ?? null
+    );
+  }, [activeChatDeviceId, legacyPartnerDeviceId, remoteAuthors]);
+
+  const partnerNameFor = useCallback(
+    (author: PairAuthorInfo | null | undefined) => {
+      if (!author) return 'Arya & Anup Sanctuary';
+      if (author.role === 'primary') return 'Anup';
+      const pairedOthers = remoteAuthors.filter((a) => a.role === 'paired');
+      const base = author.displayName?.trim() || null;
+      if (!base) {
+        return pairedOthers.length <= 1
+          ? pairIdentity?.pairedPermanentName?.trim() || 'Paired Partner'
+          : `Device ${author.fingerprint.slice(-4)}`;
+      }
+      const sameNameCount = pairedOthers.filter(
+        (a) => a.displayName?.trim().toLowerCase() === base.toLowerCase(),
+      ).length;
+      return sameNameCount > 1 ? `${base} (${author.fingerprint.slice(-4)})` : base;
+    },
+    [pairIdentity?.pairedPermanentName, remoteAuthors],
+  );
+
+  const partnerTitle = partnerNameFor(partnerAuthor);
+  const canCallActivePartner = Boolean(
+    partnerAuthor && partnerAuthor.deviceId === legacyPartnerDeviceId,
+  );
+
+  const conversationMessages = useMemo(
+    () =>
+      filterChatMessagesForPartner(
+        chatMessages,
+        identity?.deviceId ?? null,
+        partnerAuthor?.deviceId ?? null,
+        legacyPartnerDeviceId,
+      ),
+    [chatMessages, identity?.deviceId, legacyPartnerDeviceId, partnerAuthor?.deviceId],
+  );
+
+  const activeChatTargetId = partnerAuthor?.deviceId ?? legacyPartnerDeviceId ?? null;
+
+  const inboxConversations = useMemo(() => {
+    const myId = identity?.deviceId ?? null;
+    return remoteAuthors
+      .map((author) => {
+        const messages = filterChatMessagesForPartner(
+          chatMessages,
+          myId,
+          author.deviceId,
+          legacyPartnerDeviceId,
+        );
+        let latest: LocalChatMessage | null = null;
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const candidate = messages[i];
+          if (!candidate.deletedAt && candidate.messageKind !== 'system') {
+            latest = candidate;
+            break;
+          }
+        }
+        return {
+          deviceId: author.deviceId,
+          name: partnerNameFor(author),
+          author,
+          latestMessage: latest,
+          unreadCount: computeUnreadChatCountForPartner(
+            chatMessages,
+            myId,
+            author.deviceId,
+            legacyPartnerDeviceId,
+          ),
+          isLegacyPartner: author.deviceId === legacyPartnerDeviceId,
+          canCall: author.deviceId === legacyPartnerDeviceId,
+        };
+      })
+      .sort((a, b) => {
+        const at = a.latestMessage ? Date.parse(a.latestMessage.clientCreatedAt) : 0;
+        const bt = b.latestMessage ? Date.parse(b.latestMessage.clientCreatedAt) : 0;
+        return bt - at;
+      });
+  }, [chatMessages, identity?.deviceId, legacyPartnerDeviceId, partnerNameFor, remoteAuthors]);
+
   // Cleanly identify first unread message once when opening the conversation
   const openConversation = useCallback(
-    (scrollToId?: string) => {
+    (deviceId?: string, scrollToId?: string) => {
       const myId = identity?.deviceId ?? null;
+      const targetId = deviceId ?? legacyPartnerDeviceId;
+      const targetMessages =
+        myId && targetId
+          ? filterChatMessagesForPartner(chatMessages, myId, targetId, legacyPartnerDeviceId)
+          : chatMessages;
       const unreadIncoming = myId
-        ? chatMessages.filter(
+        ? targetMessages.filter(
             (m) =>
               !m.deletedAt &&
               m.messageKind !== 'system' &&
-              m.senderDeviceId !== myId &&
+              m.senderDeviceId.toLowerCase() !== myId.toLowerCase() &&
               !(myId in m.readBy),
           )
         : [];
+      if (targetId) setActiveChatDeviceId(targetId);
       setUnreadBannerAnchorId(unreadIncoming[0]?.id ?? null);
       setUnreadSnapshotCount(unreadIncoming.length);
       setPendingScrollId(scrollToId ?? null);
@@ -362,15 +480,15 @@ function MessengerWorkspace() {
       setNewArrivedWhileScrolledUp(0);
       setViewMode('conversation');
     },
-    [chatMessages, identity?.deviceId],
+    [chatMessages, identity?.deviceId, legacyPartnerDeviceId],
   );
 
   const visibleMessages = useMemo(
     () =>
-      chatMessages.filter(
+      conversationMessages.filter(
         (m) => m.messageKind !== 'system' && m.systemEvent?.systemType !== 'reaction',
       ),
-    [chatMessages],
+    [conversationMessages],
   );
 
   const savedSet = useMemo(() => new Set(savedMessageIds), [savedMessageIds]);
@@ -451,33 +569,19 @@ function MessengerWorkspace() {
   const latestPinned = pinnedMessages[pinnedMessages.length - 1] ?? null;
 
   const latestInboxMessage = useMemo(() => {
-    for (let i = visibleMessages.length - 1; i >= 0; i -= 1) {
-      if (!visibleMessages[i].deletedAt) return visibleMessages[i];
+    const myId = identity?.deviceId ?? null;
+    const legacyMessages = filterChatMessagesForPartner(
+      chatMessages,
+      myId,
+      legacyPartnerDeviceId,
+      legacyPartnerDeviceId,
+    );
+    for (let i = legacyMessages.length - 1; i >= 0; i -= 1) {
+      const candidate = legacyMessages[i];
+      if (!candidate.deletedAt && candidate.messageKind !== 'system') return candidate;
     }
     return null;
-  }, [visibleMessages]);
-
-  const remoteAuthors = useMemo(
-    () =>
-      Object.values(authorsByDeviceId).filter(
-        (a) => a.deviceId.toLowerCase() !== (identity?.deviceId ?? '').toLowerCase(),
-      ),
-    [authorsByDeviceId, identity?.deviceId],
-  );
-
-  const partnerAuthor = useMemo(() => {
-    if (identity?.role === 'paired') {
-      return remoteAuthors.find((a) => a.role === 'primary') ?? remoteAuthors[0] ?? null;
-    }
-    return remoteAuthors[0] ?? null;
-  }, [identity?.role, remoteAuthors]);
-
-  const partnerTitle =
-    partnerAuthor?.role === 'primary'
-      ? 'Anup'
-      : partnerAuthor?.displayName?.trim() ||
-        pairIdentity?.pairedPermanentName ||
-        (partnerAuthor ? 'Paired Partner' : 'Arya & Anup Sanctuary');
+  }, [chatMessages, identity?.deviceId, legacyPartnerDeviceId]);
 
   const rows = useMemo<ChatRowItem[]>(() => {
     const out: ChatRowItem[] = [];
@@ -594,13 +698,14 @@ function MessengerWorkspace() {
               height: att.height,
               caption: i === 0 ? trimmed || undefined : undefined,
               replyTo: i === 0 ? replyTarget : null,
+              targetDeviceId: activeChatTargetId,
             });
           }
           setStagedAttachments([]);
           setChatDraftAttachments([]);
           setSendingAttachment(false);
         } else {
-          await sendChatMessage(trimmed, replyTarget);
+          await sendChatMessage(trimmed, replyTarget, { targetDeviceId: activeChatTargetId });
         }
         setComposerText('');
         setChatDraft('');
@@ -625,6 +730,7 @@ function MessengerWorkspace() {
     replyTarget,
     sendAttachmentMessage,
     sanctuaryPrefs.hapticsEnabled,
+    activeChatTargetId,
     sendChatMessage,
     setChatDraft,
     setChatDraftAttachments,
@@ -675,11 +781,12 @@ function MessengerWorkspace() {
             senderName: sender,
             originalDate: new Date(orig.clientCreatedAt).toLocaleDateString(),
           },
+          targetDeviceId: activeChatTargetId,
         });
       }
       setSelectedMessageIds([]);
     },
-    [getAuthorInfo, sendChatMessage, visibleMessages],
+    [activeChatTargetId, getAuthorInfo, sendChatMessage, visibleMessages],
   );
 
   const handleLoadOlder = useCallback(async () => {
@@ -724,11 +831,13 @@ function MessengerWorkspace() {
           myPermanentNameLocked={myPermanentNameLocked}
           partnerAuthor={partnerAuthor}
           remoteAuthors={remoteAuthors}
+          conversations={inboxConversations}
+          legacyPartnerDeviceId={legacyPartnerDeviceId}
           activeDeviceCount={activeDeviceCount}
           unreadCount={unreadChatCount}
           partnerTyping={partnerTyping}
           latestMessage={latestInboxMessage}
-          allMessages={visibleMessages}
+          allMessages={chatMessages}
           chatDraft={chatDraft}
           connectionState={connectionState}
           connectionLabel={connectionLabel}
@@ -851,22 +960,26 @@ function MessengerWorkspace() {
                 </View>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                onPress={() => void handleLaunchCall('voice')}
-                style={[styles.headerBtn, styles.headerCallBtn]}
-                accessibilityRole="button"
-                accessibilityLabel={`Start private voice call with ${partnerTitle}`}
-              >
-                <Ionicons name="call" size={16} color="#5EEAD4" />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => void handleLaunchCall('video')}
-                style={[styles.headerBtn, styles.headerVideoBtn]}
-                accessibilityRole="button"
-                accessibilityLabel={`Start private video call with ${partnerTitle}`}
-              >
-                <Ionicons name="videocam" size={17} color="#FF9CD0" />
-              </TouchableOpacity>
+              {canCallActivePartner ? (
+                <>
+                  <TouchableOpacity
+                    onPress={() => void handleLaunchCall('voice')}
+                    style={[styles.headerBtn, styles.headerCallBtn]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Start private voice call with ${partnerTitle}`}
+                  >
+                    <Ionicons name="call" size={16} color="#5EEAD4" />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => void handleLaunchCall('video')}
+                    style={[styles.headerBtn, styles.headerVideoBtn]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Start private video call with ${partnerTitle}`}
+                  >
+                    <Ionicons name="videocam" size={17} color="#FF9CD0" />
+                  </TouchableOpacity>
+                </>
+              ) : null}
               <TouchableOpacity
                 onPress={() => setSecurityModalOpen(true)}
                 style={[
@@ -1663,6 +1776,7 @@ function MessengerWorkspace() {
               messageKind: 'voice',
               caption: composerText.trim() || undefined,
               replyTo: replyTarget,
+              targetDeviceId: activeChatTargetId,
             });
             setComposerText('');
             setReplyTarget(null);
@@ -1671,13 +1785,25 @@ function MessengerWorkspace() {
           }
         }}
         onSendPoll={(poll) =>
-          sendChatMessage(poll.question, replyTarget, { messageKind: 'poll', poll })
+          sendChatMessage(poll.question, replyTarget, {
+            messageKind: 'poll',
+            poll,
+            targetDeviceId: activeChatTargetId,
+          })
         }
         onSendContactCard={(contactCard) =>
-          sendChatMessage(contactCard.name, replyTarget, { messageKind: 'contact', contactCard })
+          sendChatMessage(contactCard.name, replyTarget, {
+            messageKind: 'contact',
+            contactCard,
+            targetDeviceId: activeChatTargetId,
+          })
         }
         onSendPostcard={(postcard) =>
-          sendChatMessage(postcard.title, replyTarget, { messageKind: 'postcard', postcard })
+          sendChatMessage(postcard.title, replyTarget, {
+            messageKind: 'postcard',
+            postcard,
+            targetDeviceId: activeChatTargetId,
+          })
         }
         onSendSticker={async (uri) => {
           setSendingAttachment(true);
@@ -1688,6 +1814,7 @@ function MessengerWorkspace() {
               mimeType: 'image/jpeg',
               isImage: true,
               messageKind: 'sticker',
+              targetDeviceId: activeChatTargetId,
             });
           } finally {
             setSendingAttachment(false);
@@ -1696,7 +1823,11 @@ function MessengerWorkspace() {
         onSaveSticker={savePersonalSticker}
         onDeleteSticker={deletePersonalSticker}
         onSendTimeCapsule={(text, unlockAtIso) =>
-          sendChatMessage(text, null, { messageKind: 'capsule', capsuleUnlockAt: unlockAtIso })
+          sendChatMessage(text, null, {
+            messageKind: 'capsule',
+            capsuleUnlockAt: unlockAtIso,
+            targetDeviceId: activeChatTargetId,
+          })
         }
       />
 

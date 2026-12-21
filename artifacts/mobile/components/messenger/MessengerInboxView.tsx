@@ -17,6 +17,7 @@ import { useProfilePhoto } from '@/services/profile/profilePhotoStore';
 import { usePartnerAvatar } from '@/services/profile/profileAvatarSync';
 import {
   PRIMARY_PERMANENT_DISPLAY_NAME,
+  resolveChatPartnerDeviceId,
   validatePermanentDisplayName,
   type LocalChatMessage,
   type PairAuthorInfo,
@@ -24,6 +25,58 @@ import {
 } from '@/services/sync/privateSpaceModel';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
+
+export interface InboxConversation {
+  deviceId: string;
+  name: string;
+  author: PairAuthorInfo;
+  latestMessage: LocalChatMessage | null;
+  unreadCount: number;
+  isLegacyPartner: boolean;
+  canCall: boolean;
+}
+
+function buildPreviewLine(
+  latestMessage: LocalChatMessage | null,
+  myDeviceId: string | null,
+  draft: string,
+  typing: boolean,
+  hidePreview: boolean,
+): { prefix: string; text: string; isDraft: boolean } {
+  if (draft.trim().length > 0) {
+    return { prefix: 'Draft: ', text: draft.trim(), isDraft: true };
+  }
+  if (typing) {
+    return { prefix: '', text: 'typing securely…', isDraft: false };
+  }
+  if (!latestMessage) {
+    return {
+      prefix: '',
+      text: 'Start your Signal end-to-end encrypted conversation.',
+      isDraft: false,
+    };
+  }
+  if (hidePreview) {
+    return {
+      prefix: '',
+      text: 'Encrypted message · Open to read privately',
+      isDraft: false,
+    };
+  }
+  if (latestMessage.decryptionError) {
+    return { prefix: '', text: 'Verify security key to view message', isDraft: false };
+  }
+  const mine = Boolean(myDeviceId && latestMessage.senderDeviceId === myDeviceId);
+  const prefix = mine ? 'You: ' : '';
+  if (latestMessage.attachment && !latestMessage.text) {
+    return {
+      prefix,
+      text: `Encrypted ${latestMessage.attachment.mimeType.startsWith('image/') ? 'photo' : 'file'} · ${latestMessage.attachment.fileName}`,
+      isDraft: false,
+    };
+  }
+  return { prefix, text: latestMessage.text, isDraft: false };
+}
 
 interface MessengerInboxViewProps {
   topInset: number;
@@ -34,6 +87,8 @@ interface MessengerInboxViewProps {
   myPermanentNameLocked?: boolean;
   partnerAuthor: PairAuthorInfo | null;
   remoteAuthors?: PairAuthorInfo[];
+  conversations: InboxConversation[];
+  legacyPartnerDeviceId?: string | null;
   activeDeviceCount: number;
   unreadCount: number;
   partnerTyping: boolean;
@@ -50,7 +105,7 @@ interface MessengerInboxViewProps {
   isLoaded: boolean;
   partnerMood?: { emoji: string; label: string; note?: string } | null;
   onBack: () => void;
-  onOpenChat: (scrollToMessageId?: string) => void;
+  onOpenChat: (deviceId?: string, scrollToMessageId?: string) => void;
   onOpenSecurity: () => void;
   onOpenDevices: () => Promise<void>;
   onOpenWorld?: () => void;
@@ -90,6 +145,8 @@ export function MessengerInboxView({
   myPermanentNameLocked,
   partnerAuthor,
   remoteAuthors = [],
+  conversations,
+  legacyPartnerDeviceId,
   activeDeviceCount,
   unreadCount,
   partnerTyping,
@@ -340,7 +397,7 @@ export function MessengerInboxView({
             style={[styles.filterPill, !showArchivedTab && styles.filterPillActive]}
           >
             <Text style={[styles.filterText, !showArchivedTab && styles.filterTextActive]}>
-              Chats {conversationArchived ? '(0)' : '(1)'}
+              Chats {conversationArchived ? '(0)' : `(${conversations.length})`}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -466,7 +523,34 @@ export function MessengerInboxView({
                 <Text style={styles.emptyText}>Decrypting private vault inbox…</Text>
               </View>
             ) : !searchQuery.trim() && showConversationCard ? (
+              conversations.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Ionicons name="chatbubbles-outline" size={28} color="#9F789B" />
+                  <Text style={styles.emptyTitle}>No linked devices yet</Text>
+                  <Text style={styles.emptyText}>
+                    Open the device chip above to pair another phone. Each linked phone gets its own private chat.
+                  </Text>
+                </View>
+              ) : conversations.map((conv) => {
+                const convOnline =
+                  Boolean(conv.author.isOnline) || isPartnerRecentlyActive(conv.author.signalLastSeenAt);
+                const convInitials =
+                  conv.name
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((p) => p[0]?.toUpperCase() ?? '')
+                    .join('') || 'AA';
+                const convPreview = buildPreviewLine(
+                  conv.latestMessage,
+                  myDeviceId,
+                  conv.isLegacyPartner ? chatDraft : '',
+                  conv.isLegacyPartner && partnerTyping,
+                  hidePreview,
+                );
+                return (
               <LinearGradient
+                key={conv.deviceId}
                 colors={['#250E40', '#18082C', '#120420']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
@@ -474,34 +558,34 @@ export function MessengerInboxView({
               >
                 <TouchableOpacity
                   activeOpacity={0.88}
-                  onPress={() => onOpenChat()}
+                  onPress={() => onOpenChat(conv.deviceId)}
                   style={styles.chatCard}
                   accessibilityRole="button"
-                  accessibilityLabel={`Open conversation with ${partnerName}`}
+                  accessibilityLabel={`Open conversation with ${conv.name}`}
                 >
                   <View style={styles.avatarWrap}>
-                    <View style={[styles.avatarRing, onlineNow && styles.avatarRingOnline]}>
+                    <View style={[styles.avatarRing, convOnline && styles.avatarRingOnline]}>
                       <LinearGradient
                         colors={['#FF4B9E', '#A855F7']}
                         start={{ x: 0, y: 0 }}
                         end={{ x: 1, y: 1 }}
                         style={styles.avatarCircle}
                       >
-                        {partnerPhoto ? (
+                        {conv.isLegacyPartner && partnerPhoto ? (
                           <Image
                             source={{ uri: partnerPhoto }}
                             style={{ width: '100%', height: '100%', borderRadius: 999 }}
                             contentFit="cover"
                           />
                         ) : (
-                          <Text style={styles.avatarText}>{partnerInitials}</Text>
+                          <Text style={styles.avatarText}>{convInitials}</Text>
                         )}
                       </LinearGradient>
                     </View>
                     <View
                       style={[
                         styles.presenceDot,
-                        { backgroundColor: onlineNow ? '#5EEAD4' : '#7E5A82' },
+                        { backgroundColor: convOnline ? '#5EEAD4' : '#7E5A82' },
                       ]}
                     />
                   </View>
@@ -510,13 +594,8 @@ export function MessengerInboxView({
                     <View style={styles.cardTopRow}>
                       <View style={styles.nameBadgeRow}>
                         <Text numberOfLines={1} style={styles.partnerName}>
-                          {partnerName}
+                          {conv.name}
                         </Text>
-                        {extraLinkedCount > 0 ? (
-                          <View style={[styles.e2eeTag, { paddingHorizontal: 6, paddingVertical: 1 }]}>
-                            <Text style={[styles.e2eeTagText, { fontSize: 10 }]}>+{extraLinkedCount}</Text>
-                          </View>
-                        ) : null}
                         {conversationPinned ? (
                           <Ionicons name="pin" size={12} color="#FDE68A" />
                         ) : null}
@@ -525,20 +604,20 @@ export function MessengerInboxView({
                         ) : null}
                       </View>
                       <Text style={styles.timestampText}>
-                        {latestMessage ? formatInboxTime(latestMessage.clientCreatedAt) : 'New'}
+                        {conv.latestMessage ? formatInboxTime(conv.latestMessage.clientCreatedAt) : 'New'}
                       </Text>
                     </View>
 
                     <View style={styles.cardBottomRow}>
                       <Text numberOfLines={2} style={styles.previewText}>
-                        {previewLine.isDraft ? (
-                          <Text style={styles.draftTag}>{previewLine.prefix}</Text>
-                        ) : previewLine.prefix ? (
-                          <Text style={styles.youTag}>{previewLine.prefix}</Text>
+                        {convPreview.isDraft ? (
+                          <Text style={styles.draftTag}>{convPreview.prefix}</Text>
+                        ) : convPreview.prefix ? (
+                          <Text style={styles.youTag}>{convPreview.prefix}</Text>
                         ) : null}
-                        {previewLine.text}
+                        {convPreview.text}
                       </Text>
-                      {unreadCount > 0 ? (
+                      {conv.unreadCount > 0 ? (
                         <View
                           style={[
                             styles.unreadBadge,
@@ -546,7 +625,7 @@ export function MessengerInboxView({
                           ]}
                         >
                           <Text style={styles.unreadText}>
-                            {unreadCount > 99 ? '99+' : unreadCount}
+                            {conv.unreadCount > 99 ? '99+' : conv.unreadCount}
                           </Text>
                         </View>
                       ) : null}
@@ -556,11 +635,11 @@ export function MessengerInboxView({
                       <View style={styles.e2eeTag}>
                         <Ionicons name="lock-closed" size={10} color="#5EEAD4" />
                         <Text style={styles.e2eeTagText}>
-                          {partnerSubtitle ?? 'PQXDH Signal E2EE'}
+                          {conv.isLegacyPartner && partnerSubtitle ? partnerSubtitle : 'PQXDH Signal E2EE'}
                         </Text>
                       </View>
                       <View style={styles.cardActionsRow}>
-                        {onStartVoiceCall ? (
+                        {conv.canCall && onStartVoiceCall ? (
                           <TouchableOpacity
                             onPress={(e) => {
                               e.stopPropagation();
@@ -568,13 +647,13 @@ export function MessengerInboxView({
                             }}
                             style={styles.quickCallBtn}
                             accessibilityRole="button"
-                            accessibilityLabel={`Voice call ${partnerName}`}
+                            accessibilityLabel={`Voice call ${conv.name}`}
                             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                           >
                             <Ionicons name="call" size={13} color="#5EEAD4" />
                           </TouchableOpacity>
                         ) : null}
-                        {onStartVideoCall ? (
+                        {conv.canCall && onStartVideoCall ? (
                           <TouchableOpacity
                             onPress={(e) => {
                               e.stopPropagation();
@@ -582,7 +661,7 @@ export function MessengerInboxView({
                             }}
                             style={styles.quickCallBtn}
                             accessibilityRole="button"
-                            accessibilityLabel={`Video call ${partnerName}`}
+                            accessibilityLabel={`Video call ${conv.name}`}
                             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                           >
                             <Ionicons name="videocam" size={13} color="#FF9CD0" />
@@ -606,6 +685,8 @@ export function MessengerInboxView({
                   </View>
                 </TouchableOpacity>
               </LinearGradient>
+                );
+              })
             ) : !searchQuery.trim() ? (
               <View style={styles.emptyCard}>
                 <Ionicons
@@ -641,14 +722,18 @@ export function MessengerInboxView({
         }
         renderItem={({ item }) => {
           const mine = Boolean(myDeviceId && item.senderDeviceId === myDeviceId);
+          const partnerDeviceId = resolveChatPartnerDeviceId(item, myDeviceId, legacyPartnerDeviceId);
+          const partnerLabel = partnerDeviceId
+            ? conversations.find((c) => c.deviceId === partnerDeviceId)?.name ?? partnerName
+            : partnerName;
           return (
             <TouchableOpacity
-              onPress={() => onOpenChat(item.id)}
+              onPress={() => onOpenChat(partnerDeviceId ?? undefined, item.id)}
               style={styles.searchHitCard}
             >
               <View style={styles.cardTopRow}>
                 <Text style={styles.searchHitAuthor}>
-                  {mine ? resolvedMyName || 'You' : partnerName}
+                  {mine ? resolvedMyName || 'You' : partnerLabel}
                 </Text>
                 <Text style={styles.timestampText}>{formatInboxTime(item.clientCreatedAt)}</Text>
               </View>

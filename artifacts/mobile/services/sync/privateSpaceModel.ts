@@ -189,6 +189,8 @@ export interface LocalChatMessage {
   seq: number | null;
   senderDeviceId: string;
   senderRole: PairRole;
+  /** Device this message was encrypted for. Only used for messages I sent. */
+  recipientDeviceId?: string | null;
   clientCreatedAt: string;
   protocolVersion?: 1 | 2;
   messageKind?: ChatMessageKind;
@@ -639,6 +641,60 @@ export function computeUnreadChatCount(
     if (!(myDeviceId in msg.readBy)) {
       unread += 1;
     }
+  }
+  return unread;
+}
+
+/**
+ * Which remote device a message belongs to from this device's point of view.
+ * Incoming messages belong to the sender. Outgoing messages belong to the
+ * device they were encrypted for. Older broadcast messages without a recipient
+ * stay in the legacy single-partner conversation.
+ */
+export function resolveChatPartnerDeviceId(
+  msg: Pick<LocalChatMessage, 'senderDeviceId' | 'recipientDeviceId'>,
+  myDeviceId: string | null,
+  legacyPartnerDeviceId?: string | null,
+): string | null {
+  if (!myDeviceId) return null;
+  if (msg.senderDeviceId.toLowerCase() !== myDeviceId.toLowerCase()) {
+    return msg.senderDeviceId;
+  }
+  return msg.recipientDeviceId ?? legacyPartnerDeviceId ?? null;
+}
+
+/** Keep only the messages that belong to one private conversation. */
+export function filterChatMessagesForPartner(
+  messages: LocalChatMessage[],
+  myDeviceId: string | null,
+  partnerDeviceId: string | null,
+  legacyPartnerDeviceId?: string | null,
+): LocalChatMessage[] {
+  if (!myDeviceId || !partnerDeviceId) return messages;
+  const target = partnerDeviceId.toLowerCase();
+  return messages.filter((msg) => {
+    const partner = resolveChatPartnerDeviceId(msg, myDeviceId, legacyPartnerDeviceId);
+    return partner?.toLowerCase() === target;
+  });
+}
+
+/** Unread incoming messages for one private conversation. */
+export function computeUnreadChatCountForPartner(
+  messages: LocalChatMessage[],
+  myDeviceId: string | null,
+  partnerDeviceId: string | null,
+  legacyPartnerDeviceId?: string | null,
+): number {
+  if (!myDeviceId || !partnerDeviceId) return 0;
+  const target = partnerDeviceId.toLowerCase();
+  let unread = 0;
+  for (const msg of messages) {
+    if (msg.deletedAt) continue;
+    if (msg.messageKind === 'system' || msg.systemEvent) continue;
+    if (msg.senderDeviceId.toLowerCase() === myDeviceId.toLowerCase()) continue;
+    const partner = resolveChatPartnerDeviceId(msg, myDeviceId, legacyPartnerDeviceId);
+    if (partner?.toLowerCase() !== target) continue;
+    if (!(myDeviceId in msg.readBy)) unread += 1;
   }
   return unread;
 }

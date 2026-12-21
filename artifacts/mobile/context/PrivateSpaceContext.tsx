@@ -240,6 +240,8 @@ interface PrivateSpaceContextValue {
       contactCard?: ChatContactCardPayload | null;
       postcard?: ChatPostcardPayload | null;
       capsuleUnlockAt?: string | null;
+      /** Encrypt only for this remote device (plus this device). */
+      targetDeviceId?: string | null;
     },
   ) => Promise<void>;
   sendAttachmentMessage: (params: {
@@ -252,6 +254,7 @@ interface PrivateSpaceContextValue {
     height?: number;
     caption?: string;
     replyTo?: { id: string; excerpt: string } | null;
+    targetDeviceId?: string | null;
   }) => Promise<void>;
   downloadAttachmentMedia: (messageId: string) => Promise<string | null>;
   downloadDiaryMediaAttachment: (
@@ -715,7 +718,11 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       selfDeviceId: string,
       plaintextBase64: string,
       associatedData: string,
-      options?: { onlyRoles?: PairRole[]; tolerateMissingPartner?: boolean },
+      options?: {
+        onlyRoles?: PairRole[];
+        onlyDeviceIds?: string[];
+        tolerateMissingPartner?: boolean;
+      },
     ) => {
       let devices = activeDevicesRef.current;
       let sigMap = signalDevicesRef.current;
@@ -729,10 +736,12 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       }
 
       const targets: SignalRecipientTarget[] = [{ deviceId: selfDeviceId }];
+      const onlyDeviceIds = options?.onlyDeviceIds?.map((id) => id.toLowerCase());
       const otherDevices = devices.filter(
         (d) =>
           d.device_id.toLowerCase() !== selfDeviceId.toLowerCase() &&
-          (!options?.onlyRoles || options.onlyRoles.includes(d.role)),
+          (!options?.onlyRoles || options.onlyRoles.includes(d.role)) &&
+          (!onlyDeviceIds || onlyDeviceIds.includes(d.device_id.toLowerCase())),
       );
 
       for (const dev of otherDevices) {
@@ -922,28 +931,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
 
         if (protocolVersion === 2) {
           if (!row.envelope) {
-            return {
-              id: row.id,
-              seq: Number(row.seq),
-              senderDeviceId: row.sender_device_id,
-              senderRole: row.sender_role,
-              clientCreatedAt: row.client_created_at,
-              protocolVersion: 2,
-              messageKind: row.message_kind ?? 'text',
-              text: '',
-              replyToId: null,
-              replyToExcerpt: null,
-              pinnedAt: row.pinned_at ?? null,
-              editedAt: remoteEdited,
-              decryptionError:
-                'Encrypted before this device linked its Signal keys. History stays only on prior devices.',
-              deliveredTo: row.delivered_to ?? {},
-              readBy: row.read_by ?? {},
-              deletedAt: row.deleted_at,
-              createdAt: row.created_at,
-              updatedAt: row.updated_at,
-              localStatus: 'read',
-            };
+            // Messages encrypted for other devices are not part of this device's chats.
+            return null;
           }
           const plainB64 = await PrivateVault.decryptSignalEnvelope(
             row.envelope.sender_device_id,
@@ -1182,6 +1171,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                 deviceId,
                 utf8ToBase64(JSON.stringify(chatPayload)),
                 buildChatAad(vaultId, msg.id),
+                msg.recipientDeviceId ? { onlyDeviceIds: [msg.recipientDeviceId] } : undefined,
               );
               const res = await sendEncryptedChatMessage(vaultId, deviceId, {
                 messageId: msg.id,
@@ -1275,15 +1265,20 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             const excerpt =
               msg.text?.trim() ||
               (msg.attachment ? `Sent ${msg.attachment.fileName || 'a file'}` : 'New message');
+            const senderName =
+              authorsRef.current[msg.senderDeviceId]?.displayName?.trim() ||
+              (msg.senderRole === 'primary'
+                ? pi?.primaryPermanentName || 'Anup'
+                : partnerName);
             const body =
               mode === 'preview'
                 ? excerpt.slice(0, 140)
                 : mode === 'sender_only'
-                  ? `New message from ${partnerName}`
+                  ? `New message from ${senderName}`
                   : 'You have a new private message';
             await Notifications.scheduleNotificationAsync({
               content: {
-                title: mode === 'generic' ? 'Private Message' : partnerName,
+                title: mode === 'generic' ? 'Private Message' : senderName,
                 body,
                 sound: true,
                 data: { type: 'chat_message', messageId: msg.id },
@@ -1404,6 +1399,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           const prelimPaired = remotePairIdentity?.pairedPermanentName || null;
           setPairIdentity({ primaryPermanentName: prelimPrimary, pairedPermanentName: prelimPaired });
           const prelimProfileMap = new Map(profiles.map((p) => [p.device_id, p]));
+          const prelimPairedCount = devices.filter((d) => d.role === 'paired').length;
           const prelimAuthors: Record<string, PairAuthorInfo> = {};
           for (const dev of devices) {
             const prof = prelimProfileMap.get(dev.device_id);
@@ -1415,7 +1411,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
               displayName:
                 dev.role === 'primary'
                   ? prelimPrimary
-                  : prof?.permanent_name?.trim() || prelimPaired || null,
+                  : prof?.permanent_name?.trim() ||
+                    (prelimPairedCount <= 1 ? prelimPaired || null : null),
               signalIdentityKey: sigDev?.identity_key ?? null,
               signalFingerprint: sigDev?.identity_fingerprint ?? null,
               signalLastSeenAt: sigDev?.last_seen_at ?? null,
@@ -1472,6 +1469,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
 
         const profileMap = new Map(profiles.map((p) => [p.device_id, p]));
         const myRemoteProfile = profileMap.get(id.deviceId);
+        const pairedDeviceCount = activeDevicesRef.current.filter((d) => d.role === 'paired').length;
 
         if (id.role === 'primary') {
           if (
@@ -1491,54 +1489,73 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             );
             await updatePairProfile(id.vaultId, id.deviceId, ct, canonicalPrimaryName).catch(() => undefined);
           }
-        } else if (id.role === 'paired' && canonicalPairedName) {
-          await SecureStore.deleteItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY).catch(() => undefined);
-          if (
-            snapshotRef.current.myDisplayName !== canonicalPairedName ||
-            !snapshotRef.current.myPermanentNameLocked
-          ) {
-            updateSnapshot((prev) => ({
-              ...prev,
-              myDisplayName: canonicalPairedName,
-              myPermanentNameLocked: true,
-            }));
-          }
-          if (!myRemoteProfile?.permanent_name) {
+        } else if (id.role === 'paired') {
+          // Each paired phone owns its own permanent name. Only a single partnered
+          // phone keeps the classic shared partner name automatically.
+          const ownProfileName = myRemoteProfile?.permanent_name?.trim() || null;
+          if (ownProfileName) {
+            await SecureStore.deleteItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY).catch(() => undefined);
+            if (
+              snapshotRef.current.myDisplayName !== ownProfileName ||
+              !snapshotRef.current.myPermanentNameLocked
+            ) {
+              updateSnapshot((prev) => ({
+                ...prev,
+                myDisplayName: ownProfileName,
+                myPermanentNameLocked: true,
+              }));
+            }
+          } else if (pairedDeviceCount <= 1 && canonicalPairedName) {
+            await SecureStore.deleteItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY).catch(() => undefined);
+            if (
+              snapshotRef.current.myDisplayName !== canonicalPairedName ||
+              !snapshotRef.current.myPermanentNameLocked
+            ) {
+              updateSnapshot((prev) => ({
+                ...prev,
+                myDisplayName: canonicalPairedName,
+                myPermanentNameLocked: true,
+              }));
+            }
             const ct = await PrivateVault.encryptText(
               JSON.stringify({ displayName: canonicalPairedName }),
               buildProfileAad(id.vaultId, id.deviceId),
             );
             await updatePairProfile(id.vaultId, id.deviceId, ct, canonicalPairedName).catch(() => undefined);
-          }
-        } else if (id.role === 'paired' && !canonicalPairedName) {
-          const savedPendingName = await SecureStore.getItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY).catch(() => null);
-          const candidateName =
-            savedPendingName?.trim() ||
-            (!snapshotRef.current.myPermanentNameLocked && snapshotRef.current.myDisplayName?.trim()) ||
-            '';
-          if (candidateName) {
-            const nameCheck = validatePermanentDisplayName('paired', candidateName);
-            if (nameCheck.valid) {
-              try {
-                const ct = await PrivateVault.encryptText(
-                  JSON.stringify({ displayName: nameCheck.normalized }),
-                  buildProfileAad(id.vaultId, id.deviceId),
-                );
-                const reg = await updatePairProfile(id.vaultId, id.deviceId, ct, nameCheck.normalized);
-                const resolvedCanonical = reg.permanentName || nameCheck.normalized;
-                canonicalPairedName = resolvedCanonical;
-                setPairIdentity({
-                  primaryPermanentName: canonicalPrimaryName,
-                  pairedPermanentName: resolvedCanonical,
-                });
-                await SecureStore.deleteItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY).catch(() => undefined);
-                updateSnapshot((prev) => ({
-                  ...prev,
-                  myDisplayName: resolvedCanonical,
-                  myPermanentNameLocked: true,
-                }));
-              } catch {
-                // Retry automatically on next sync
+          } else {
+            // Extra paired phone without its own name yet: register the pending name
+            // the user typed, otherwise keep the name prompt visible.
+            const savedPendingName = await SecureStore.getItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY).catch(() => null);
+            const candidateName =
+              savedPendingName?.trim() ||
+              (!snapshotRef.current.myPermanentNameLocked && snapshotRef.current.myDisplayName?.trim()) ||
+              '';
+            if (candidateName) {
+              const nameCheck = validatePermanentDisplayName('paired', candidateName);
+              if (nameCheck.valid) {
+                try {
+                  const ct = await PrivateVault.encryptText(
+                    JSON.stringify({ displayName: nameCheck.normalized }),
+                    buildProfileAad(id.vaultId, id.deviceId),
+                  );
+                  const reg = await updatePairProfile(id.vaultId, id.deviceId, ct, nameCheck.normalized);
+                  const resolvedName = reg.permanentName || nameCheck.normalized;
+                  if (!canonicalPairedName) {
+                    canonicalPairedName = resolvedName;
+                    setPairIdentity({
+                      primaryPermanentName: canonicalPrimaryName,
+                      pairedPermanentName: resolvedName,
+                    });
+                  }
+                  await SecureStore.deleteItemAsync(PENDING_PAIRED_DISPLAY_NAME_KEY).catch(() => undefined);
+                  updateSnapshot((prev) => ({
+                    ...prev,
+                    myDisplayName: resolvedName,
+                    myPermanentNameLocked: true,
+                  }));
+                } catch {
+                  // Retry automatically on next sync
+                }
               }
             }
           }
@@ -1551,7 +1568,9 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           if (dev.role === 'primary') {
             displayName = canonicalPrimaryName;
           } else {
-            displayName = p?.permanent_name?.trim() || canonicalPairedName || null;
+            displayName =
+              p?.permanent_name?.trim() ||
+              (pairedDeviceCount <= 1 ? canonicalPairedName || null : null);
             if (!displayName && p) {
               try {
                 const raw = await PrivateVault.decryptText(
@@ -2533,6 +2552,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         contactCard?: ChatContactCardPayload | null;
         postcard?: ChatPostcardPayload | null;
         capsuleUnlockAt?: string | null;
+        targetDeviceId?: string | null;
       },
     ) => {
       const trimmed = text.trim();
@@ -2552,6 +2572,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         seq: null,
         senderDeviceId: id.deviceId,
         senderRole: id.role === 'paired' ? 'paired' : 'primary',
+        recipientDeviceId: extras?.targetDeviceId ?? null,
         clientCreatedAt: nowIso,
         protocolVersion: 2,
         messageKind: extras?.messageKind ?? 'text',
@@ -2603,6 +2624,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       height?: number;
       caption?: string;
       replyTo?: { id: string; excerpt: string } | null;
+      targetDeviceId?: string | null;
     }) => {
       const id = identityRef.current;
       if (!unlocked || !id) return;
@@ -2706,6 +2728,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         seq: null,
         senderDeviceId: id.deviceId,
         senderRole: id.role === 'paired' ? 'paired' : 'primary',
+        recipientDeviceId: params.targetDeviceId ?? null,
         clientCreatedAt: nowIso,
         protocolVersion: 2,
         messageKind: params.messageKind ?? (params.isImage ? 'media' : 'file'),
@@ -2813,6 +2836,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         id.deviceId,
         utf8ToBase64(JSON.stringify(payload)),
         buildChatAad(id.vaultId, messageId),
+        existing.recipientDeviceId ? { onlyDeviceIds: [existing.recipientDeviceId] } : undefined,
       );
       const res = await editEncryptedChatMessage(id.vaultId, id.deviceId, {
         messageId,
@@ -2878,6 +2902,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         seq: null,
         senderDeviceId: id.deviceId,
         senderRole: id.role === 'paired' ? 'paired' : 'primary',
+        recipientDeviceId:
+          target.senderDeviceId !== id.deviceId ? target.senderDeviceId : target.recipientDeviceId ?? null,
         clientCreatedAt: nowIso,
         protocolVersion: 2,
         messageKind: 'system',
