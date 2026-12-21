@@ -398,9 +398,7 @@ function HomeScreenContent() {
         {/* Cake Section */}
         <View style={styles.section} onLayout={(event) => setCakeTop(event.nativeEvent.layout.y)}>
           <View style={styles.cakeTitleRow}>
-            <AppIcon name="gift" size={18} color="#FFD700" />
-            <Text style={styles.sectionTitle}>Cut the Birthday Cake!</Text>
-            <AppIcon name="gift" size={18} color="#FFD700" />
+            <Text style={styles.sectionTitle}>Cut the Birthday Cake</Text>
           </View>
           <Text style={styles.sectionSubtitle}>Tap below to celebrate your special day</Text>
           {cakeReady && <CakeAnimation active={isFocused} />}
