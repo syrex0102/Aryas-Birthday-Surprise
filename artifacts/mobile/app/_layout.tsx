@@ -99,14 +99,6 @@ function RootLayoutNav() {
           name="avatar-studio"
           options={{ headerShown: false, animation: 'slide_from_bottom' }}
         />
-        <Stack.Screen
-          name="love-story"
-          options={{ headerShown: false, animation: 'fade' }}
-        />
-        <Stack.Screen
-          name="mini-world"
-          options={{ headerShown: false, animation: 'fade' }}
-        />
       </Stack>
     </>
   );

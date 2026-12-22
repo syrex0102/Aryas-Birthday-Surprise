@@ -2,8 +2,6 @@
  * Unified Couple Avatar data model shared across:
  *   - Together Mode hub
  *   - Avatar Studio customizer
- *   - Cooperative Interactive Love Story
- *   - Shared Mini-World environments
  */
 
 export type AvatarSlot = 'anup' | 'arya';

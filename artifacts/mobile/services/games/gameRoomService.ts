@@ -4,7 +4,7 @@
  * Memory Cards, and Tic-Tac-Toe.
  *
  * Also exposes reusable client helpers for the Couples Universe backend
- * (Together Mode activities, Couple Avatars, Interactive Love Story, Shared Mini-World)
+ * (Together Mode activities and Couple Avatars)
  * routed through the single authenticated `game-rooms` Supabase Edge Function.
  */
 import { invokeVaultEdgeAction, isVaultSyncConfigured } from '@/modules/private-vault/VaultSyncService';
@@ -80,7 +80,7 @@ export interface SharedActivityRow {
   device_id: string;
   role: 'primary' | 'paired';
   actor_name: string;
-  activity_type: 'idle' | 'game' | 'melody' | 'memories' | 'story' | 'world' | 'messenger';
+  activity_type: 'idle' | 'game' | 'melody' | 'memories' | 'messenger';
   activity_ref: string | null;
   activity_title: string;
   status: 'active' | 'ended';
@@ -98,64 +98,6 @@ export interface CoupleAvatarRow {
   config_json: Record<string, unknown>;
   pose: string;
   expression: string;
-  version: number;
-  updated_at: string;
-}
-
-export interface StoryProgressRow {
-  id: string;
-  vault_id: string;
-  story_id: string;
-  current_chapter_id: string;
-  current_scene_id: string;
-  unlocked_chapters: string[];
-  unlocked_scenes: string[];
-  affinity_score: number;
-  ending_id: string | null;
-  state_json: Record<string, unknown>;
-  version: number;
-  updated_at: string;
-}
-
-export interface StoryDecisionRow {
-  id: string;
-  vault_id: string;
-  story_id: string;
-  scene_id: string;
-  choice_a_device_id: string | null;
-  choice_a_role: string | null;
-  choice_a_id: string | null;
-  choice_a_at: string | null;
-  choice_b_device_id: string | null;
-  choice_b_role: string | null;
-  choice_b_id: string | null;
-  choice_b_at: string | null;
-  resolution_status: 'waiting' | 'matched' | 'needs_consensus' | 'resolved';
-  resolved_choice_id: string | null;
-  resolution_rule: string | null;
-  resolved_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface WorldSessionRow {
-  id: string;
-  vault_id: string;
-  location_id: 'sunset' | 'garden' | 'music' | 'rooftop';
-  time_of_day: 'dawn' | 'day' | 'golden' | 'twilight' | 'starlight';
-  ambient_sound_enabled: boolean;
-  shared_track_id: string | null;
-  shared_interaction_json: Record<string, unknown>;
-  player_a_device_id: string | null;
-  player_a_x: number;
-  player_a_y: number;
-  player_a_pose: string;
-  player_a_online_at: string | null;
-  player_b_device_id: string | null;
-  player_b_x: number;
-  player_b_y: number;
-  player_b_pose: string;
-  player_b_online_at: string | null;
   version: number;
   updated_at: string;
 }
@@ -387,76 +329,4 @@ export async function saveCoupleAvatar(params: {
   expression?: string;
 }): Promise<{ avatar: CoupleAvatarRow }> {
   return callRoomAction('avatar-save', params);
-}
-
-// ---------------------------------------------------------------------------
-// Cooperative Interactive Love Story (M4)
-// ---------------------------------------------------------------------------
-export async function fetchStoryState(params: {
-  vaultId: string;
-  deviceId: string;
-  storyId?: string;
-}): Promise<{ progress: StoryProgressRow | null; decisions: StoryDecisionRow[] }> {
-  return callRoomAction('story-get', params);
-}
-
-export async function submitStoryDecision(params: {
-  vaultId: string;
-  deviceId: string;
-  storyId?: string;
-  sceneId: string;
-  choiceId: string;
-}): Promise<{ decision: StoryDecisionRow }> {
-  return callRoomAction('story-submit-decision', params);
-}
-
-export async function resolveStoryDecision(params: {
-  vaultId: string;
-  deviceId: string;
-  storyId?: string;
-  sceneId: string;
-  resolvedChoiceId: string;
-  resolutionRule?: string;
-}): Promise<{ decision: StoryDecisionRow }> {
-  return callRoomAction('story-resolve-decision', params);
-}
-
-export async function advanceStoryProgress(params: {
-  vaultId: string;
-  deviceId: string;
-  storyId?: string;
-  chapterId: string;
-  sceneId: string;
-  unlockedChapters: string[];
-  unlockedScenes: string[];
-  affinityScore: number;
-  endingId?: string | null;
-  state?: Record<string, unknown>;
-}): Promise<{ progress: StoryProgressRow }> {
-  return callRoomAction('story-advance', params);
-}
-
-// ---------------------------------------------------------------------------
-// Shared Mini-World Sessions (M5)
-// ---------------------------------------------------------------------------
-export async function fetchWorldSession(params: {
-  vaultId: string;
-  deviceId: string;
-}): Promise<{ session: WorldSessionRow }> {
-  return callRoomAction('world-get', params);
-}
-
-export async function updateWorldSession(params: {
-  vaultId: string;
-  deviceId: string;
-  locationId?: WorldSessionRow['location_id'];
-  timeOfDay?: WorldSessionRow['time_of_day'];
-  ambientSoundEnabled?: boolean;
-  sharedTrackId?: string | null;
-  interaction?: Record<string, unknown>;
-  x?: number;
-  y?: number;
-  pose?: string;
-}): Promise<{ session: WorldSessionRow }> {
-  return callRoomAction('world-update', params);
 }

@@ -2108,10 +2108,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             table === 'game_invites' ||
             table === 'game_rooms' ||
             table === 'shared_activities' ||
-            table === 'couple_avatars' ||
-            table === 'story_progress' ||
-            table === 'story_decisions' ||
-            table === 'world_sessions'
+            table === 'couple_avatars'
           ) {
             spaceTableListenersRef.current.forEach((cb) => cb(table));
             return;

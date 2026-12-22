@@ -363,7 +363,7 @@ function HomeScreenContent() {
             </View>
             <View style={styles.quickWideTextCol}>
               <Text style={styles.quickTitle}>Together Mode</Text>
-              <Text style={styles.quickSub}>Avatars, Love Story, Mini-World &amp; shared play</Text>
+              <Text style={styles.quickSub}>Avatars, Games, Melody &amp; Memories</Text>
             </View>
             <AppIcon name="chevron-right" size={18} color="#FDE68A" />
           </LinearGradient>

@@ -33,8 +33,6 @@ function routeForActivity(act: SharedActivityRow): string {
         : '/games';
     case 'melody': return '/(tabs)/melody';
     case 'memories': return '/(tabs)/gallery';
-    case 'story': return '/love-story';
-    case 'world': return '/mini-world';
     case 'messenger': return '/messenger';
     default: return '/together';
   }
@@ -45,8 +43,6 @@ function iconForActivity(type: SharedActivityRow['activity_type']): keyof typeof
     case 'game': return 'game-controller';
     case 'melody': return 'musical-notes';
     case 'memories': return 'images';
-    case 'story': return 'book';
-    case 'world': return 'planet';
     case 'messenger': return 'chatbubbles';
     default: return 'sparkles';
   }
@@ -231,30 +227,6 @@ export default function TogetherModeScreen() {
         {/* Featured Universe Destinations */}
         <Text style={styles.sectionLabel}>SHARED EXPERIENCES</Text>
         <View style={styles.grid}>
-          <TouchableOpacity
-            activeOpacity={0.88}
-            onPress={() => openExperience('world', 'Shared Mini-World', '/mini-world', 'sunset')}
-            style={styles.gridCardOuter}
-          >
-            <LinearGradient colors={['#7C2D12', '#831843', '#2E1065']} style={styles.gridCard}>
-              <Ionicons name="sunny" size={28} color="#FDE68A" />
-              <Text style={styles.gridTitle}>Mini-World</Text>
-              <Text style={styles.gridSub}>Sunset, Garden, Music &amp; Rooftop</Text>
-            </LinearGradient>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            activeOpacity={0.88}
-            onPress={() => openExperience('story', 'Interactive Love Story', '/love-story', 'moonlit-promise')}
-            style={styles.gridCardOuter}
-          >
-            <LinearGradient colors={['#4C1D95', '#831843', '#1E0836']} style={styles.gridCard}>
-              <Ionicons name="book" size={28} color="#F9A8D4" />
-              <Text style={styles.gridTitle}>Love Story</Text>
-              <Text style={styles.gridSub}>Co-op chapters &amp; joint choices</Text>
-            </LinearGradient>
-          </TouchableOpacity>
-
           <TouchableOpacity
             activeOpacity={0.88}
             onPress={() => openExperience('game', 'Game Lounge', '/games')}
