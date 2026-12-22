@@ -68,6 +68,7 @@ export default function MiniWorldScreen() {
 
   const floatAnim = useRef(new Animated.Value(0)).current;
   const pulseAnim = useRef(new Animated.Value(0)).current;
+  const lastVersionRef = useRef(0);
 
   useEffect(() => {
     const loop = Animated.loop(
@@ -81,6 +82,8 @@ export default function MiniWorldScreen() {
   }, [floatAnim]);
 
   const applySession = useCallback((s: WorldSessionRow) => {
+    if (s.version < lastVersionRef.current) return;
+    lastVersionRef.current = s.version;
     setLocationId(s.location_id);
     setTimeOfDay(s.time_of_day);
     setPlayerAX(s.player_a_x);
@@ -319,11 +322,16 @@ export default function MiniWorldScreen() {
           pointerEvents="none"
           style={{
             position: 'absolute',
+            alignItems: 'center',
             left: Math.round(playerAX * stageW - avatarSize / 2),
             top: Math.round(playerAY * stageH - avatarH * 0.78),
           }}
         >
           <CoupleAvatar3D config={universe.avatars.anup} size={avatarSize} poseOverride={playerAPose} facing="right" />
+          <View style={styles.nameTag}>
+            <View style={[styles.nameDot, { backgroundColor: mySlot === 'a' || universe.partnerOnline ? '#4ADE80' : '#94A3B8' }]} />
+            <Text style={styles.nameTagText}>{universe.avatars.anup.displayName}</Text>
+          </View>
         </View>
 
         {/* Player B (Arya) Avatar */}
@@ -331,11 +339,16 @@ export default function MiniWorldScreen() {
           pointerEvents="none"
           style={{
             position: 'absolute',
+            alignItems: 'center',
             left: Math.round(playerBX * stageW - avatarSize / 2),
             top: Math.round(playerBY * stageH - avatarH * 0.78),
           }}
         >
           <CoupleAvatar3D config={universe.avatars.arya} size={avatarSize} poseOverride={playerBPose} facing="left" />
+          <View style={styles.nameTag}>
+            <View style={[styles.nameDot, { backgroundColor: mySlot === 'b' || universe.partnerOnline ? '#4ADE80' : '#94A3B8' }]} />
+            <Text style={styles.nameTagText}>{universe.avatars.arya.displayName}</Text>
+          </View>
         </View>
 
         {/* Subtle scene hint */}
@@ -371,12 +384,20 @@ export default function MiniWorldScreen() {
 
           <TouchableOpacity
             onPress={() => void music.togglePlayPause()}
+            onLongPress={() => void music.toggleListeningTogether()}
             style={styles.musicBtn}
           >
             <Ionicons name={music.isPlaying ? 'pause' : 'play'} size={15} color="#FFF5FA" />
             <Text style={styles.musicText} numberOfLines={1}>
               {music.currentTrack.title}
             </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => void music.toggleListeningTogether()}
+            style={[styles.syncMusicBtn, music.listeningTogetherOn && styles.syncMusicBtnActive]}
+            accessibilityLabel="Sync music together"
+          >
+            <Ionicons name="radio" size={14} color={music.listeningTogetherOn ? '#180427' : '#FDE68A'} />
           </TouchableOpacity>
         </View>
 
@@ -463,4 +484,16 @@ const styles = StyleSheet.create({
   smallChipActive: { backgroundColor: 'rgba(244,114,182,0.3)', borderColor: '#F9A8D4' },
   timeChipActive: { backgroundColor: 'rgba(245,210,138,0.26)', borderColor: '#FDE68A' },
   smallChipText: { color: '#FFF5FA', fontSize: 10.5, fontWeight: '800' },
+  nameTag: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: -8,
+    paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999,
+    backgroundColor: 'rgba(10,2,20,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)',
+  },
+  nameDot: { width: 6, height: 6, borderRadius: 3 },
+  nameTagText: { color: '#FFF5FA', fontSize: 10, fontWeight: '800' },
+  syncMusicBtn: {
+    width: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: 'rgba(245,210,138,0.45)',
+  },
+  syncMusicBtnActive: { backgroundColor: '#FDE047', borderColor: '#FEF08A' },
 });

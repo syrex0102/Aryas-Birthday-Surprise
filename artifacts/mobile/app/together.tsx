@@ -1,6 +1,7 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -20,9 +21,16 @@ import type { SharedActivityRow } from '@/services/games/gameRoomService';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
+const SAFE_GAME_ROUTES = new Set([
+  'carrom', 'ludo', 'snakes', 'rope', 'dots', 'connect4', 'cardmatch', 'tictactoe',
+]);
+
 function routeForActivity(act: SharedActivityRow): string {
   switch (act.activity_type) {
-    case 'game': return act.activity_ref ? `/${act.activity_ref}` : '/games';
+    case 'game':
+      return act.activity_ref && SAFE_GAME_ROUTES.has(act.activity_ref)
+        ? `/${act.activity_ref}`
+        : '/games';
     case 'melody': return '/(tabs)/melody';
     case 'memories': return '/(tabs)/gallery';
     case 'story': return '/love-story';
@@ -52,11 +60,33 @@ export default function TogetherModeScreen() {
   const arcade = useOptionalCarrom();
 
   const { refreshAvatars, refreshActivities } = universe;
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleManualRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        refreshAvatars(),
+        refreshActivities(),
+        arcade?.refreshAuthoritativeInvites(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [arcade, refreshActivities, refreshAvatars]);
+
   useFocusEffect(
     useCallback(() => {
       void refreshAvatars();
       void refreshActivities();
-    }, [refreshActivities, refreshAvatars]),
+      void arcade?.refreshAuthoritativeInvites();
+      // Safety-net sync every 8s while Together Mode is actively open on screen
+      const timer = setInterval(() => {
+        void refreshAvatars();
+        void refreshActivities();
+      }, 8000);
+      return () => clearInterval(timer);
+    }, [arcade, refreshActivities, refreshAvatars]),
   );
 
   const openExperience = (
@@ -82,6 +112,14 @@ export default function TogetherModeScreen() {
           { paddingTop: Math.max(insets.top, 14) + 8, paddingBottom: Math.max(insets.bottom, 22) + 28 },
         ]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleManualRefresh()}
+            tintColor="#F5D28A"
+            colors={['#F5D28A']}
+          />
+        }
       >
         {/* Header */}
         <View style={styles.header}>

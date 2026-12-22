@@ -71,6 +71,9 @@ export function CouplesUniverseProvider({ children }: { children: React.ReactNod
   }));
   const [activities, setActivities] = useState<SharedActivityRow[]>([]);
   const mountedRef = useRef(true);
+  const avatarSaveTimersRef = useRef<Partial<Record<AvatarSlot, ReturnType<typeof setTimeout>>>>({});
+  const avatarVersionsRef = useRef<Partial<Record<AvatarSlot, number>>>({});
+  const pendingAvatarRef = useRef<Partial<Record<AvatarSlot, CoupleAvatarConfig>>>({});
 
   useEffect(() => {
     mountedRef.current = true;
@@ -96,6 +99,9 @@ export function CouplesUniverseProvider({ children }: { children: React.ReactNod
 
     return () => {
       mountedRef.current = false;
+      Object.values(avatarSaveTimersRef.current).forEach((t) => {
+        if (t) clearTimeout(t);
+      });
     };
   }, []);
 
@@ -108,6 +114,11 @@ export function CouplesUniverseProvider({ children }: { children: React.ReactNod
         const next: Record<AvatarSlot, CoupleAvatarConfig> = { ...prev };
         for (const row of res.avatars) {
           if (row.avatar_slot === 'anup' || row.avatar_slot === 'arya') {
+            // Skip stale server snapshots when a newer local edit is pending sync or version is older
+            if (pendingAvatarRef.current[row.avatar_slot]) continue;
+            const prevVer = avatarVersionsRef.current[row.avatar_slot] ?? 0;
+            if (row.version < prevVer) continue;
+            avatarVersionsRef.current[row.avatar_slot] = row.version;
             next[row.avatar_slot] = sanitizeAvatarConfig(row.avatar_slot, {
               ...row.config_json,
               pose: row.pose || (row.config_json?.pose as string | undefined),
@@ -126,21 +137,43 @@ export function CouplesUniverseProvider({ children }: { children: React.ReactNod
   const updateAvatar = useCallback(
     async (slot: AvatarSlot, nextConfig: CoupleAvatarConfig) => {
       const cleaned = sanitizeAvatarConfig(slot, nextConfig);
+      pendingAvatarRef.current[slot] = cleaned;
       setAvatars((prev) => {
         const merged = { ...prev, [slot]: cleaned };
         void AsyncStorage.setItem(AVATAR_CACHE_KEY, JSON.stringify(merged)).catch(() => undefined);
         return merged;
       });
-      if (!vaultId || !deviceId || !isVaultSyncConfigured()) return;
-      await saveCoupleAvatar({
-        vaultId,
-        deviceId,
-        avatarSlot: slot,
-        ownerName: cleaned.displayName,
-        config: cleaned as unknown as Record<string, unknown>,
-        pose: cleaned.pose,
-        expression: cleaned.expression,
-      }).catch(() => undefined);
+      if (!vaultId || !deviceId || !isVaultSyncConfigured()) {
+        delete pendingAvatarRef.current[slot];
+        return;
+      }
+      // Debounce rapid customization taps so HTTP responses never race out-of-order
+      const existingTimer = avatarSaveTimersRef.current[slot];
+      if (existingTimer) clearTimeout(existingTimer);
+      avatarSaveTimersRef.current[slot] = setTimeout(() => {
+        const latest = pendingAvatarRef.current[slot];
+        if (!latest) return;
+        void saveCoupleAvatar({
+          vaultId,
+          deviceId,
+          avatarSlot: slot,
+          ownerName: latest.displayName,
+          config: latest as unknown as Record<string, unknown>,
+          pose: latest.pose,
+          expression: latest.expression,
+        })
+          .then((res) => {
+            if (res?.avatar?.version) {
+              avatarVersionsRef.current[slot] = res.avatar.version;
+            }
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            if (pendingAvatarRef.current[slot] === latest) {
+              delete pendingAvatarRef.current[slot];
+            }
+          });
+      }, 280);
     },
     [deviceId, vaultId],
   );
@@ -197,26 +230,52 @@ export function CouplesUniverseProvider({ children }: { children: React.ReactNod
     });
   }, [deviceId, privateSpace?.registerSpaceTableListener, refreshActivities, refreshAvatars, vaultId]);
 
-  const partnerOnline = useMemo(() => {
-    const map = privateSpace?.livePresenceByDeviceId;
-    if (!map || !deviceId) return false;
-    const now = Date.now();
-    return Object.entries(map).some(
-      ([dev, info]) =>
-        dev.toLowerCase() !== deviceId.toLowerCase() &&
-        info.online &&
-        now - info.atMs < 90_000,
-    );
-  }, [deviceId, privateSpace?.livePresenceByDeviceId]);
-
   const partnerActivity = useMemo(() => {
     if (!deviceId) return null;
+    const cutoff = Date.now() - 15 * 60_000;
     return (
       activities.find(
-        (a) => a.status === 'active' && a.device_id.toLowerCase() !== deviceId.toLowerCase(),
+        (a) =>
+          a.status === 'active' &&
+          a.device_id.toLowerCase() !== deviceId.toLowerCase() &&
+          (Date.parse(a.updated_at) || 0) >= cutoff,
       ) ?? null
     );
   }, [activities, deviceId]);
+
+  const partnerOnline = useMemo(() => {
+    if (!deviceId) return false;
+    const now = Date.now();
+    // 1. Live realtime channel presence (authoritative when partner sent online: true)
+    const map = privateSpace?.livePresenceByDeviceId;
+    if (map) {
+      const liveHit = Object.entries(map).some(
+        ([dev, info]) =>
+          dev.toLowerCase() !== deviceId.toLowerCase() &&
+          info.online === true &&
+          now - info.atMs < 10 * 60_000,
+      );
+      if (liveHit) return true;
+    }
+    // 2. Fallback to author presence status / active DB ping within last 3 minutes
+    const authors = privateSpace?.authorsByDeviceId;
+    if (authors) {
+      const dbHit = Object.values(authors).some((a) => {
+        if (a.deviceId.toLowerCase() === deviceId.toLowerCase()) return false;
+        if (a.isOnline) return true;
+        const ts = a.liveLastSeenAt || a.signalLastSeenAt;
+        const lastMs = ts ? Date.parse(ts) : 0;
+        return Number.isFinite(lastMs) && now - lastMs < 3 * 60_000;
+      });
+      if (dbHit) return true;
+    }
+    // 3. Fallback to partner activity updated in last 3 minutes
+    if (partnerActivity) {
+      const actMs = Date.parse(partnerActivity.updated_at) || 0;
+      if (now - actMs < 3 * 60_000) return true;
+    }
+    return false;
+  }, [deviceId, partnerActivity, privateSpace?.authorsByDeviceId, privateSpace?.livePresenceByDeviceId]);
 
   const value = useMemo<CouplesUniverseContextValue>(
     () => ({
