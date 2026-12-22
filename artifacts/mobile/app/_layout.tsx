@@ -24,6 +24,7 @@ import { AppDialogHost } from '@/components/AppDialogHost';
 import { SharedMusicSyncCoordinator } from '@/components/audio/SharedMusicSyncCoordinator';
 import { ProfileAvatarSyncCoordinator } from '@/services/profile/profileAvatarSync';
 import { CarromProvider } from '@/context/CarromContext';
+import { CouplesUniverseProvider } from '@/context/CouplesUniverseContext';
 import { CarromInviteBanner } from '@/components/carrom/CarromInviteBanner';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { enableFreeze } from 'react-native-screens';
@@ -176,6 +177,7 @@ export default function RootLayout() {
                     <LettersExperienceProvider>
                       <PrivateSpaceProvider>
                         <CarromProvider>
+                          <CouplesUniverseProvider>
                           <CallManagerProvider>
                             <VaultSyncProvider>
                               <KeyboardProvider>
@@ -190,6 +192,7 @@ export default function RootLayout() {
                               </KeyboardProvider>
                             </VaultSyncProvider>
                           </CallManagerProvider>
+                          </CouplesUniverseProvider>
                         </CarromProvider>
                       </PrivateSpaceProvider>
                     </LettersExperienceProvider>
