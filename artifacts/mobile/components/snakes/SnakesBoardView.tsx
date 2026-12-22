@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, {
   Circle,
@@ -23,6 +23,8 @@ import { PinTokenSvg } from '@/components/games/WhiteDice';
 
 interface SnakesBoardViewProps {
   players: SnakesPlayer[];
+  movingPlayerId?: string | null;
+  slideKind?: 'ladder' | 'snake' | null;
   size: number;
 }
 
@@ -38,13 +40,15 @@ const SNAKE_PALETTES: Array<{ body: string; belly: string; stripe: string; dark:
   { body: '#D97706', belly: '#FEF3C7', stripe: '#FDE68A', dark: '#78350F' },
 ];
 
-/** Classic alternating royal Snakes & Ladders tile colors */
 const CELL_PALETTE = ['#FFFBEB', '#BAE6FD', '#FEF08A', '#BBF7D0', '#FDE68A'];
 
+const VIEW_PAD = 26;
+const VIEW_TOTAL = 1000 + VIEW_PAD * 2;
+
 const StaticSnakesBoard = React.memo(function StaticSnakesBoard({ size }: { size: number }) {
-  const squares = Array.from({ length: 100 }, (_, i) => i + 1);
+  const squares = useMemo(() => Array.from({ length: 100 }, (_, i) => i + 1), []);
   return (
-    <Svg width={size} height={size} viewBox="-26 -26 1052 1052" style={StyleSheet.absoluteFill}>
+    <Svg width={size} height={size} viewBox={`-${VIEW_PAD} -${VIEW_PAD} ${VIEW_TOTAL} ${VIEW_TOTAL}`} style={StyleSheet.absoluteFill} pointerEvents="none">
       <Defs>
         <SvgLinearGradient id="snkWood" x1="0%" y1="0%" x2="100%" y2="100%">
           <Stop offset="0%" stopColor="#854D0E" />
@@ -53,11 +57,9 @@ const StaticSnakesBoard = React.memo(function StaticSnakesBoard({ size }: { size
         </SvgLinearGradient>
       </Defs>
 
-      {/* Polished wood frame */}
-      <Rect x={-26} y={-26} width={1052} height={1052} rx={24} fill="url(#snkWood)" stroke="#FDE047" strokeWidth={4} />
+      <Rect x={-VIEW_PAD} y={-VIEW_PAD} width={VIEW_TOTAL} height={VIEW_TOTAL} rx={24} fill="url(#snkWood)" stroke="#FDE047" strokeWidth={4} />
       <Rect x={-4} y={-4} width={1008} height={1008} rx={6} fill="#3F210D" />
 
-      {/* 10x10 Serpentine Classic Grid */}
       {squares.map((num) => {
         const { row, col } = squareToGridCoords(num);
         const x = col * 100;
@@ -98,7 +100,7 @@ const StaticSnakesBoard = React.memo(function StaticSnakesBoard({ size }: { size
         );
       })}
 
-      {/* Realistic 3D Bamboo / Wood Ladders */}
+      {/* 3D Wood & Rope Ladders */}
       {SNAKES_LADDERS.map((l, idx) => {
         const a = squareToBoardCenter(l.from);
         const b = squareToBoardCenter(l.to);
@@ -111,10 +113,8 @@ const StaticSnakesBoard = React.memo(function StaticSnakesBoard({ size }: { size
 
         return (
           <G key={`lad-${idx}`}>
-            {/* Ground shadow */}
             <Line x1={a.x + nx + 5} y1={a.y + ny + 7} x2={b.x + nx + 5} y2={b.y + ny + 7} stroke="rgba(15,23,42,0.28)" strokeWidth={13} strokeLinecap="round" />
             <Line x1={a.x - nx + 5} y1={a.y - ny + 7} x2={b.x - nx + 5} y2={b.y - ny + 7} stroke="rgba(15,23,42,0.28)" strokeWidth={13} strokeLinecap="round" />
-            {/* Rungs with wood shading & rope ties */}
             {Array.from({ length: steps - 1 }).map((_, si) => {
               const t = (si + 1) / steps;
               const mx = a.x + dx * t;
@@ -129,7 +129,6 @@ const StaticSnakesBoard = React.memo(function StaticSnakesBoard({ size }: { size
                 </G>
               );
             })}
-            {/* Twin outer rails with glossy wood highlight */}
             <Line x1={a.x + nx} y1={a.y + ny} x2={b.x + nx} y2={b.y + ny} stroke="#78350F" strokeWidth={13} strokeLinecap="round" />
             <Line x1={a.x - nx} y1={a.y - ny} x2={b.x - nx} y2={b.y - ny} stroke="#78350F" strokeWidth={13} strokeLinecap="round" />
             <Line x1={a.x + nx - 1.5} y1={a.y + ny - 1.5} x2={b.x + nx - 1.5} y2={b.y + ny - 1.5} stroke="#F59E0B" strokeWidth={4.5} strokeLinecap="round" />
@@ -138,7 +137,7 @@ const StaticSnakesBoard = React.memo(function StaticSnakesBoard({ size }: { size
         );
       })}
 
-      {/* Expressive Curved Glossy Snakes */}
+      {/* Expressive Curved Snakes */}
       {SNAKES_SLIDES.map((s, idx) => {
         const head = squareToBoardCenter(s.from);
         const tail = squareToBoardCenter(s.to);
@@ -151,29 +150,18 @@ const StaticSnakesBoard = React.memo(function StaticSnakesBoard({ size }: { size
         const c2y = (tail.y + midY) / 2;
         const pal = SNAKE_PALETTES[idx % SNAKE_PALETTES.length];
         const path = `M ${head.x} ${head.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${tail.x} ${tail.y}`;
-
-        // Compute head orientation toward curve start
         const ang = (Math.atan2(c1y - head.y, c1x - head.x) * 180) / Math.PI;
 
         return (
           <G key={`snk-${idx}`}>
-            {/* Drop shadow */}
             <Path d={path} fill="none" stroke="rgba(15,23,42,0.28)" strokeWidth={28} strokeLinecap="round" transform="translate(5,6)" />
-            {/* Dark outer outline */}
             <Path d={path} fill="none" stroke={pal.dark} strokeWidth={27} strokeLinecap="round" />
-            {/* Rich main body */}
             <Path d={path} fill="none" stroke={pal.body} strokeWidth={21} strokeLinecap="round" />
-            {/* Diamond pattern stripes */}
             <Path d={path} fill="none" stroke={pal.stripe} strokeWidth={9} strokeDasharray="10 18" strokeLinecap="round" opacity={0.88} />
-            {/* Specular sheen */}
             <Path d={path} fill="none" stroke="#FFFFFF" strokeWidth={3.5} strokeLinecap="round" opacity={0.28} transform="translate(-2,-2)" />
-            {/* Coiled Head + forked tongue + glossy eyes */}
             <G transform={`translate(${head.x}, ${head.y}) rotate(${ang + 180})`}>
-              {/* Forked red tongue */}
               <Path d="M 18 0 L 34 0 L 42 -6 M 34 0 L 42 6" fill="none" stroke="#EF4444" strokeWidth={3.5} strokeLinecap="round" />
-              {/* Head shape */}
               <Path d="M -18 -14 Q 10 -22 24 0 Q 10 22 -18 14 Q -24 0 -18 -14 Z" fill={pal.body} stroke={pal.dark} strokeWidth={3.5} />
-              {/* Eyes */}
               <Circle cx={4} cy={-8} r={6} fill="#FFFFFF" stroke={pal.dark} strokeWidth={1.5} />
               <Circle cx={4} cy={8} r={6} fill="#FFFFFF" stroke={pal.dark} strokeWidth={1.5} />
               <Circle cx={6} cy={-8} r={2.8} fill="#0F172A" />
@@ -190,10 +178,15 @@ const StaticSnakesBoard = React.memo(function StaticSnakesBoard({ size }: { size
 
 export const SnakesBoardView = React.memo(function SnakesBoardView({
   players,
+  movingPlayerId = null,
+  slideKind = null,
   size,
 }: SnakesBoardViewProps) {
+  const pxPerUnit = size / VIEW_TOTAL;
+
   const grouped = new Map<number, SnakesPlayer[]>();
   players.forEach((p) => {
+    if (p.position <= 0) return;
     const list = grouped.get(p.position) ?? [];
     list.push(p);
     grouped.set(p.position, list);
@@ -202,37 +195,69 @@ export const SnakesBoardView = React.memo(function SnakesBoardView({
   return (
     <View style={[styles.wrap, { width: size, height: size }]}>
       <StaticSnakesBoard size={size} />
-      <Svg
-        width={size}
-        height={size}
-        viewBox="-26 -26 1052 1052"
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      >
-        {/* Teardrop Map-Pin Player Pieces matching Ludo King! */}
-        {Array.from(grouped.entries()).map(([pos, stack]) => {
-          const base = squareToBoardCenter(pos);
-          return stack.map((p, i) => {
-            const spread = stack.length > 1 ? 22 : 0;
-            const ang = (i * Math.PI * 2) / stack.length;
-            const cx = base.x + (stack.length > 1 ? Math.cos(ang) * spread : 0);
-            const cy = base.y + (stack.length > 1 ? Math.sin(ang) * spread : 0);
-            return (
+
+      {/* GPU-positioned native token overlay — zero static SVG re-render during hops! */}
+      {Array.from(grouped.entries()).map(([pos, stack]) => {
+        const base = squareToBoardCenter(pos);
+        return stack.map((p, i) => {
+          const count = stack.length;
+          const spread = count > 1 ? 24 : 0;
+          const ang = (i * Math.PI * 2) / count;
+          const bx = base.x + (count > 1 ? Math.cos(ang) * spread : 0);
+          const by = base.y + (count > 1 ? Math.sin(ang) * spread : 0);
+          const sx = (bx + VIEW_PAD) * pxPerUnit;
+          const sy = (by + VIEW_PAD) * pxPerUnit;
+          const isMoving = movingPlayerId === p.id;
+          const tokenSize = Math.round((count > 1 ? 30 : 36) * (size / 370));
+          const ringColor =
+            isMoving && slideKind === 'ladder'
+              ? '#4ADE80'
+              : isMoving && slideKind === 'snake'
+                ? '#F87171'
+                : '#FDE047';
+
+          return (
+            <View
+              key={p.id}
+              pointerEvents="none"
+              style={[
+                styles.tokenPos,
+                {
+                  left: sx - tokenSize / 2,
+                  top: sy - tokenSize * 0.7,
+                  width: tokenSize,
+                  height: tokenSize,
+                  zIndex: isMoving ? 30 : 12,
+                  transform: [{ scale: isMoving ? 1.24 : 1 }],
+                },
+              ]}
+            >
+              {isMoving && (
+                <View
+                  style={{
+                    position: 'absolute',
+                    width: tokenSize * 1.12,
+                    height: tokenSize * 1.12,
+                    borderRadius: tokenSize * 0.56,
+                    borderWidth: 2.5,
+                    borderColor: ringColor,
+                    backgroundColor: `${ringColor}33`,
+                    top: tokenSize * 0.14,
+                  }}
+                />
+              )}
               <PinTokenSvg
-                key={p.id}
                 color={p.color}
                 darkColor="#0F172A"
                 lightColor={p.accent}
-                cx={cx}
-                cy={cy}
-                scale={stack.length > 1 ? 0.85 : 1.05}
-                embedded
+                size={tokenSize}
                 showBaseRing
+                selected={isMoving}
               />
-            );
-          });
-        })}
-      </Svg>
+            </View>
+          );
+        });
+      })}
     </View>
   );
 });
@@ -241,10 +266,16 @@ const styles = StyleSheet.create({
   wrap: {
     borderRadius: 16,
     overflow: 'hidden',
+    backgroundColor: '#3B1A06',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 14 },
     shadowOpacity: 0.5,
     shadowRadius: 22,
     elevation: 18,
+  },
+  tokenPos: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

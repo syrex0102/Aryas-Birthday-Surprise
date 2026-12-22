@@ -10,6 +10,8 @@ import {
   computeAimPreview,
   countRemainingByKind,
   createInitialGameState,
+  getSeatPieceColor,
+  getSeatRemainingCoins,
   isStrikerPlacementValid,
   resolveCarromTurn,
   stepCarromPhysics,
@@ -186,4 +188,53 @@ test('baseline validation, aim preview, and AI shot generator work accurately', 
   const aiShot = computeAiShot(fresh, 1, 'pro');
   assert.ok(Number.isFinite(aiShot.strikerX));
   assert.ok(Math.hypot(aiShot.vx, aiShot.vy) > 100);
+});
+
+test('authoritative player ownership mapping never credits opponent coins', () => {
+  const state = createInitialGameState('carrom', 0);
+  assert.equal(getSeatPieceColor(state, 0), 'white');
+  assert.equal(getSeatPieceColor(state, 1), 'black');
+  assert.equal(getSeatRemainingCoins(state, 0), 9);
+  assert.equal(getSeatRemainingCoins(state, 1), 9);
+
+  // Player 0 (white) pockets a BLACK coin -> counts for seat 1 (black), turn passes!
+  const blackCoin = state.pieces.find((p) => p.kind === 'black');
+  assert.ok(blackCoin);
+  blackCoin.pocketed = true;
+  const r1 = resolveCarromTurn(state, state.pieces, [blackCoin.id]);
+  assert.equal(r1.nextState.scores[0], 0, 'Seat 0 must NOT gain points for opponent black coin');
+  assert.equal(r1.nextState.scores[1], 1, 'Seat 1 (black owner) owns the pocketed black coin');
+  assert.equal(r1.summary.extraTurn, false, 'Pocketing opponent coin must NOT grant extra turn');
+  assert.equal(r1.nextState.turn, 1);
+
+  // Player 1 (black) pockets a WHITE coin -> counts for seat 0 (white), turn passes back!
+  const whiteCoin = r1.nextState.pieces.find((p) => p.kind === 'white');
+  assert.ok(whiteCoin);
+  whiteCoin.pocketed = true;
+  const r2 = resolveCarromTurn(r1.nextState, r1.nextState.pieces, [whiteCoin.id]);
+  assert.equal(r2.nextState.scores[0], 1, 'Seat 0 (white owner) owns the pocketed white coin');
+  assert.equal(r2.nextState.scores[1], 1, 'Seat 1 must NOT gain points for opponent white coin');
+  assert.equal(r2.summary.extraTurn, false);
+  assert.equal(r2.nextState.turn, 0);
+});
+
+test('fast Miniclip Carrom physics breaks powerfully and settles promptly without slow-motion', () => {
+  const state = createInitialGameState('carrom', 0);
+  const striker = state.pieces.find((p) => p.kind === 'striker');
+  assert.ok(striker);
+  striker.vx = 0;
+  striker.vy = -2400;
+
+  let hitTick = -1;
+  let settleTick = -1;
+  for (let tick = 1; tick <= 240; tick += 1) {
+    const ev = stepCarromPhysics(state.pieces, 1 / 60, 6);
+    if (hitTick === -1 && ev.coinHitStrength > 0.2) hitTick = tick;
+    if (hitTick !== -1 && arePiecesSettled(state.pieces)) {
+      settleTick = tick;
+      break;
+    }
+  }
+  assert.ok(hitTick > 0 && hitTick <= 16, `Break should hit cluster fast (got tick ${hitTick})`);
+  assert.ok(settleTick > hitTick && settleTick <= 240, `Pieces should settle crisply within 4s (got tick ${settleTick})`);
 });

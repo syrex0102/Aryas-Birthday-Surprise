@@ -11,6 +11,7 @@ export type LudoColor = 'red' | 'green' | 'yellow' | 'blue';
 export type LudoSeatController = 'anup' | 'arya' | 'bot' | 'off';
 export type LudoTeamId = 'A' | 'B' | null;
 export type LudoPresetId = 'duel' | 'ffa4' | 'team_couples' | 'team_mixed' | 'custom';
+export type LudoAiDifficulty = 'easy' | 'medium' | 'hard';
 
 export interface LudoColorPalette {
   id: LudoColor;
@@ -206,24 +207,63 @@ export function getRingIndex(color: LudoColor, progress: number): number | null 
   return (LUDO_COLORS[color].startIndex + progress - 1) % 52;
 }
 
-export function getTokenGridCoords(token: LudoToken): readonly [number, number] {
-  if (token.progress === 0) {
-    return LUDO_YARD_SLOTS[token.color][token.slotIndex];
+export function getTokenProgressCoords(
+  color: LudoColor,
+  progress: number,
+  slotIndex = 0,
+): readonly [number, number] {
+  if (progress === 0) {
+    return LUDO_YARD_SLOTS[color][slotIndex] ?? LUDO_YARD_SLOTS[color][0];
   }
-  if (token.progress >= LUDO_HOME_STEP) {
+  if (progress >= LUDO_HOME_STEP) {
     const centerMap: Record<LudoColor, readonly [number, number]> = {
       red: [7.8, 7],
       green: [7, 6.2],
       yellow: [6.2, 7],
       blue: [7, 7.8],
     };
-    return centerMap[token.color];
+    return centerMap[color];
   }
-  if (token.progress <= 51) {
-    const idx = getRingIndex(token.color, token.progress)!;
+  if (progress <= 51) {
+    const idx = getRingIndex(color, progress)!;
     return LUDO_MAIN_PATH[idx];
   }
-  return LUDO_HOME_COLUMNS[token.color][token.progress - 52];
+  return LUDO_HOME_COLUMNS[color][progress - 52];
+}
+
+export function getTokenGridCoords(token: LudoToken): readonly [number, number] {
+  return getTokenProgressCoords(token.color, token.progress, token.slotIndex);
+}
+
+/**
+ * Returns the ordered sequence of intermediate progress numbers a token hops
+ * through during a legal move (e.g., yard 0 -> [1], or 10 + 4 -> [11, 12, 13, 14]).
+ */
+export function getTokenMoveProgressSteps(token: LudoToken, dice: number): number[] {
+  if (token.progress >= LUDO_HOME_STEP) return [];
+  if (token.progress === 0) {
+    return dice === 6 ? [1] : [];
+  }
+  const target = token.progress + dice;
+  if (target > LUDO_HOME_STEP) return [];
+  const steps: number[] = [];
+  for (let p = token.progress + 1; p <= target; p += 1) {
+    steps.push(p);
+  }
+  return steps;
+}
+
+export interface LudoMoveEvents {
+  nextState: LudoGameState;
+  movedTokenId: string;
+  moverColor: LudoColor;
+  progressSteps: number[];
+  capturedTokenIds: string[];
+  reachedHome: boolean;
+  enteredSafeZone: boolean;
+  enteredHomeColumn: boolean;
+  extraTurn: boolean;
+  winnerText: string | null;
 }
 
 export function createInitialLudoState(
@@ -347,12 +387,15 @@ export function applyLudoRoll(state: LudoGameState, rolledValue: number): LudoGa
   };
 }
 
-export function applyLudoMove(state: LudoGameState, tokenId: string): LudoGameState {
-  if (state.phase !== 'move' || !state.diceValue) return state;
+export function applyLudoMoveWithEvents(state: LudoGameState, tokenId: string): LudoMoveEvents | null {
+  if (state.phase !== 'move' || !state.diceValue) return null;
   const dice = state.diceValue;
   const legal = getLegalMoves(state, dice);
   const chosen = legal.find((t) => t.id === tokenId);
-  if (!chosen) return state;
+  if (!chosen) return null;
+
+  const progressSteps = getTokenMoveProgressSteps(chosen, dice);
+  const prevProgress = chosen.progress;
 
   const tokens = state.tokens.map((t) => ({ ...t }));
   const mover = tokens.find((t) => t.id === tokenId)!;
@@ -363,13 +406,23 @@ export function applyLudoMove(state: LudoGameState, tokenId: string): LudoGameSt
   mover.progress = Math.min(LUDO_HOME_STEP, nextProgress);
 
   let captured = false;
-  let reachedHome = mover.progress >= LUDO_HOME_STEP;
+  const capturedTokenIds: string[] = [];
+  const reachedHome = mover.progress >= LUDO_HOME_STEP;
+  const enteredHomeColumn = prevProgress <= 51 && mover.progress >= 52 && mover.progress < LUDO_HOME_STEP;
+  let enteredSafeZone = false;
   let eventMsg: string | null = null;
 
-  // Check capture on outer ring
+  // Check capture or safe zone on outer ring
   if (mover.progress >= 1 && mover.progress <= 51) {
     const destRing = getRingIndex(mover.color, mover.progress)!;
-    if (!LUDO_SAFE_INDICES.has(destRing)) {
+    if (LUDO_SAFE_INDICES.has(destRing)) {
+      enteredSafeZone = true;
+      if (prevProgress === 0) {
+        eventMsg = `${LUDO_COLORS[mover.color].label} entered the board!`;
+      } else {
+        eventMsg = `★ Safe Zone!`;
+      }
+    } else {
       const occupants = tokens.filter(
         (t) =>
           t.id !== mover.id &&
@@ -387,16 +440,19 @@ export function applyLudoMove(state: LudoGameState, tokenId: string): LudoGameSt
       enemies.forEach((e) => {
         if (state.rules.safeBlockades && (colorCounts.get(e.color) ?? 0) >= 2) return;
         e.progress = 0;
+        capturedTokenIds.push(e.id);
         captured = true;
       });
       if (captured) {
-        eventMsg = `⚔️ ${LUDO_COLORS[mover.color].label} captured a token! Extra turn`;
+        eventMsg = `${LUDO_COLORS[mover.color].label} captured a token! Extra turn`;
       }
     }
   }
 
   if (reachedHome) {
-    eventMsg = `🏠 ${LUDO_COLORS[mover.color].label} token reached home! Extra turn`;
+    eventMsg = `${LUDO_COLORS[mover.color].label} token reached home! Extra turn`;
+  } else if (enteredHomeColumn && !eventMsg) {
+    eventMsg = `Entering home stretch!`;
   }
 
   const finishOrder = [...state.finishOrder];
@@ -442,7 +498,7 @@ export function applyLudoMove(state: LudoGameState, tokenId: string): LudoGameSt
         ? state.turnColor
         : getNextTurnColor(tempState, state.turnColor);
 
-  return {
+  const nextState: LudoGameState = {
     ...state,
     tokens,
     finishOrder,
@@ -454,15 +510,39 @@ export function applyLudoMove(state: LudoGameState, tokenId: string): LudoGameSt
     winningTeam,
     lastEvent: winnerText ?? eventMsg ?? (dice === 6 ? 'Rolled 6 · Extra turn!' : null),
   };
+
+  return {
+    nextState,
+    movedTokenId: mover.id,
+    moverColor: mover.color,
+    progressSteps,
+    capturedTokenIds,
+    reachedHome,
+    enteredSafeZone,
+    enteredHomeColumn,
+    extraTurn: getsExtraTurn,
+    winnerText,
+  };
 }
 
-/** Strategic Master-level Ludo AI move selector (captures, escapes danger, builds blockades, protects team) */
-export function chooseBestLudoMove(state: LudoGameState): string | null {
+export function applyLudoMove(state: LudoGameState, tokenId: string): LudoGameState {
+  return applyLudoMoveWithEvents(state, tokenId)?.nextState ?? state;
+}
+
+/** Strategic Ludo AI move selector with Easy / Medium / Hard difficulty tiers */
+export function chooseBestLudoMove(
+  state: LudoGameState,
+  difficulty: LudoAiDifficulty = 'hard',
+): string | null {
   if (state.phase !== 'move' || !state.diceValue) return null;
   const dice = state.diceValue;
   const legal = getLegalMoves(state, dice);
   if (legal.length === 0) return null;
   if (legal.length === 1) return legal[0].id;
+
+  if (difficulty === 'easy') {
+    return legal[Math.floor(Math.random() * legal.length)].id;
+  }
 
   const moverSeat = state.seats.find((s) => s.color === legal[0].color);
   const moverTeam = moverSeat?.team ?? null;

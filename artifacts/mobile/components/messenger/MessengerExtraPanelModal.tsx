@@ -24,10 +24,12 @@ import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { PrivateVault } from '@/modules/private-vault/src';
 import { deriveSanctuaryArchiveKey } from '@/services/privacy/SanctuaryVaultAndPrefs';
 import type { LocalChatMessage, NotificationPrivacyMode } from '@/services/sync/privateSpaceModel';
+import { ChatWallpaperPattern } from './ChatWallpaperPattern';
 import {
   CHAT_WALLPAPERS,
   extractDistinctMessageDates,
   filterMessagesLocally,
+  getChatTheme,
   HONEST_TRANSLATION_NOTE,
   HONEST_VOICE_TRANSCRIPTION_NOTE,
   NOTIFICATION_SOUNDS,
@@ -103,6 +105,19 @@ export function MessengerExtraPanelModal({
   const [timelineDate, setTimelineDate] = useState<string | null>(null);
   const [backupPassphrase, setBackupPassphrase] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
+  const [themeCategory, setThemeCategory] = useState<'all' | 'romantic' | 'cosmic' | 'nature' | 'luxury'>('all');
+
+  const filteredThemes = useMemo(() => {
+    if (themeCategory === 'all') return CHAT_WALLPAPERS;
+    const matchers: Record<Exclude<typeof themeCategory, 'all'>, readonly string[]> = {
+      romantic: ['hearts', 'sakura', 'butterflies', 'lanterns', 'origami'],
+      cosmic: ['cosmic', 'aurora', 'arcade', 'clouds'],
+      nature: ['garden', 'leaves', 'waves', 'rain', 'frost'],
+      luxury: ['diamonds', 'festive', 'music', 'home'],
+    };
+    const allowed = matchers[themeCategory];
+    return CHAT_WALLPAPERS.filter((wp) => allowed.includes(wp.pattern));
+  }, [themeCategory]);
 
   const savedSet = useMemo(() => new Set(savedMessageIds), [savedMessageIds]);
   const dates = useMemo(() => extractDistinctMessageDates(messages), [messages]);
@@ -257,25 +272,33 @@ export function MessengerExtraPanelModal({
             </TouchableOpacity>
           </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
-            {(
-              [
-                ['gallery', 'Shared Media'],
-                ['saved', `Saved (${savedList.length})`],
-                ['timeline', 'Timeline'],
-                ['customize', 'Appearance'],
-                ['backup', 'Encrypted Backup'],
-              ] as const
-            ).map(([k, label]) => (
-              <TouchableOpacity
-                key={k}
-                onPress={() => setTab(k)}
-                style={[styles.tabPill, tab === k && styles.tabPillActive]}
-              >
-                <Text style={[styles.tabTxt, tab === k && styles.tabTxtActive]}>{label}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+          <View style={styles.tabBarWrap}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.tabRow}
+            >
+              {(
+                [
+                  ['gallery', 'Media'],
+                  ['saved', `Saved (${savedList.length})`],
+                  ['timeline', 'Timeline'],
+                  ['customize', 'Appearance'],
+                  ['backup', 'Backup'],
+                ] as const
+              ).map(([k, label]) => (
+                <TouchableOpacity
+                  key={k}
+                  onPress={() => setTab(k)}
+                  style={[styles.tabPill, tab === k && styles.tabPillActive]}
+                >
+                  <Text numberOfLines={1} style={[styles.tabTxt, tab === k && styles.tabTxtActive]}>
+                    {label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
 
           {tab === 'gallery' ? (
             <View style={{ flex: 1 }}>
@@ -316,7 +339,7 @@ export function MessengerExtraPanelModal({
                     }}
                     style={styles.itemCard}
                   >
-                    {item.attachment?.localUri && item.attachment.mimeType.startsWith('image/') ? (
+                    {item.attachment?.localUri && (item.attachment.mimeType ?? '').startsWith('image/') ? (
                       <Image source={{ uri: item.attachment.localUri }} style={styles.thumb} contentFit="cover" />
                     ) : (
                       <View style={styles.thumbIcon}>
@@ -437,79 +460,148 @@ export function MessengerExtraPanelModal({
 
           {tab === 'customize' ? (
             <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 28 }}>
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>Chat Themes (Telegram Style)</Text>
-                <Text style={styles.muted}>
-                  Changes chat wallpaper, message bubbles, accents, and checkmarks right away.
-                </Text>
-                <View style={styles.swatchRow}>
-                  {CHAT_WALLPAPERS.map((wp) => {
-                    const selected = chatWallpaperId === wp.id;
-                    return (
+              {(() => {
+                const selectedTheme = getChatTheme(chatWallpaperId);
+                return (
+                  <View style={styles.card}>
+                    <View style={styles.themeHeaderRow}>
+                      <Text style={styles.cardTitle}>Chat Themes &amp; Wallpapers</Text>
+                      <View style={styles.themeCountBadge}>
+                        <Text style={styles.themeCountBadgeTxt}>{CHAT_WALLPAPERS.length} Themes</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.muted}>
+                      Tap any theme to switch the patterned wallpaper, chat bubbles, accents, and checkmarks immediately.
+                    </Text>
+
+                    {/* Theme Category Filter Pills */}
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.themeCatRow}>
+                      {(
+                        [
+                          ['all', 'All'],
+                          ['romantic', 'Romantic'],
+                          ['cosmic', 'Cosmic'],
+                          ['nature', 'Nature'],
+                          ['luxury', 'Luxury'],
+                        ] as const
+                      ).map(([catId, label]) => {
+                        const active = themeCategory === catId;
+                        return (
+                          <TouchableOpacity
+                            key={catId}
+                            onPress={() => setThemeCategory(catId)}
+                            style={[styles.themeCatPill, active && styles.themeCatPillActive]}
+                          >
+                            <Text style={[styles.themeCatTxt, active && styles.themeCatTxtActive]}>{label}</Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+
+                    {/* 3-Column Patterned Theme Grid */}
+                    <View style={styles.swatchRow}>
+                      {filteredThemes.map((wp) => {
+                        const selected = chatWallpaperId === wp.id;
+                        return (
+                          <TouchableOpacity
+                            key={wp.id}
+                            activeOpacity={0.85}
+                            onPress={() => onSetWallpaper(wp.id)}
+                            style={[
+                              styles.themeCard,
+                              {
+                                borderColor: selected ? wp.accent : 'rgba(255,255,255,0.14)',
+                                borderWidth: selected ? 2 : 1,
+                              },
+                            ]}
+                          >
+                            <LinearGradient colors={wp.colors} style={styles.themePreviewBox}>
+                              <ChatWallpaperPattern pattern={wp.pattern} color={wp.patternColor} opacity={0.38} />
+                              <LinearGradient
+                                colors={wp.myBubbleColors}
+                                start={{ x: 0, y: 0 }}
+                                end={{ x: 1, y: 1 }}
+                                style={styles.miniBubbleMe}
+                              />
+                              <View
+                                style={[
+                                  styles.miniBubblePartner,
+                                  { backgroundColor: wp.partnerBubbleColors[0] },
+                                ]}
+                              />
+                              <Text style={styles.themeBadgeEmoji}>{wp.badge}</Text>
+                              {selected ? (
+                                <View style={[styles.themeCheckBadge, { backgroundColor: wp.accent }]}>
+                                  <Ionicons name="checkmark" size={11} color="#0A0412" />
+                                </View>
+                              ) : null}
+                            </LinearGradient>
+                            <View style={styles.themeLabelBox}>
+                              <Text style={styles.swatchTxt} numberOfLines={1}>{wp.label}</Text>
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })}
                       <TouchableOpacity
-                        key={wp.id}
                         activeOpacity={0.85}
-                        onPress={() => onSetWallpaper(wp.id)}
+                        onPress={() => void handlePickCustomWallpaper()}
                         style={[
                           styles.themeCard,
                           {
-                            borderColor: selected ? wp.accent : 'rgba(255,255,255,0.14)',
-                            borderWidth: selected ? 2 : 1,
+                            borderColor:
+                              chatWallpaperId === 'custom' && customWallpaperUri
+                                ? '#FF72B6'
+                                : 'rgba(255,255,255,0.16)',
+                            borderWidth: chatWallpaperId === 'custom' && customWallpaperUri ? 2 : 1,
                           },
                         ]}
                       >
-                        <LinearGradient
-                          colors={wp.colors}
-                          style={styles.themePreviewBox}
-                        >
-                          <View
-                            style={[
-                              styles.miniBubblePartner,
-                              { backgroundColor: wp.partnerBubbleColors[0] },
-                            ]}
-                          />
-                          <LinearGradient
-                            colors={wp.myBubbleColors}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={styles.miniBubbleMe}
-                          />
-                        </LinearGradient>
-                        <View style={styles.themeLabelRow}>
-                          <View style={[styles.themeDot, { backgroundColor: wp.swatch }]} />
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.swatchTxt} numberOfLines={1}>{wp.label}</Text>
-                            <Text style={styles.themeSubTxt} numberOfLines={1}>{wp.subtitle}</Text>
-                          </View>
-                          {selected ? (
-                            <Ionicons name="checkmark-circle" size={16} color={wp.accent} />
-                          ) : null}
+                        <View style={styles.customPhotoBox}>
+                          <Ionicons name="image-outline" size={24} color="#FF9CD0" />
+                        </View>
+                        <View style={styles.themeLabelBox}>
+                          <Text style={styles.swatchTxt} numberOfLines={1}>
+                            {chatWallpaperId === 'custom' && customWallpaperUri ? 'Photo ✓' : 'My Photo'}
+                          </Text>
                         </View>
                       </TouchableOpacity>
-                    );
-                  })}
-                  <TouchableOpacity
-                    onPress={() => void handlePickCustomWallpaper()}
-                    style={[
-                      styles.themeCard,
-                      {
-                        borderColor:
-                          chatWallpaperId === 'custom' && customWallpaperUri
-                            ? '#FF72B6'
-                            : 'rgba(255,255,255,0.14)',
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        paddingVertical: 18,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="image-outline" size={22} color="#FF9CD0" />
-                    <Text style={[styles.swatchTxt, { marginTop: 6 }]}>
-                      {chatWallpaperId === 'custom' && customWallpaperUri ? 'Custom Photo ✓' : 'Custom Photo…'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
+                    </View>
+
+                    {/* Live Chat Wallpaper & Bubble Preview */}
+                    <LinearGradient colors={selectedTheme.colors} style={styles.liveChatPreview}>
+                      <ChatWallpaperPattern
+                        pattern={selectedTheme.pattern}
+                        color={selectedTheme.patternColor}
+                        opacity={0.34}
+                      />
+                      <View
+                        style={[
+                          styles.previewIncoming,
+                          {
+                            backgroundColor: selectedTheme.partnerBubbleColors[0],
+                            borderColor: selectedTheme.bubbleBorder,
+                          },
+                        ]}
+                      >
+                        <Text style={styles.previewMsgTxt}>Good morning! ✨</Text>
+                        <Text style={styles.previewTime}>9:41 AM</Text>
+                      </View>
+                      <LinearGradient
+                        colors={selectedTheme.myBubbleColors}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={styles.previewOutgoing}
+                      >
+                        <Text style={styles.previewMsgTxt}>Miss you already 💖</Text>
+                        <View style={styles.previewMetaRow}>
+                          <Text style={styles.previewTime}>9:42 AM</Text>
+                          <Ionicons name="checkmark-done" size={13} color={selectedTheme.seenColor} />
+                        </View>
+                      </LinearGradient>
+                    </LinearGradient>
+                  </View>
+                );
+              })()}
 
               <View style={styles.card}>
                 <Text style={styles.cardTitle}>Notification Sound & Lock Screen Privacy</Text>
@@ -660,27 +752,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  tabBarWrap: {
+    flexGrow: 0,
+    flexShrink: 0,
+    marginBottom: 12,
+  },
   tabRow: {
     gap: 8,
-    paddingBottom: 12,
-    maxHeight: 48,
+    alignItems: 'center',
+    paddingVertical: 2,
+    paddingRight: 8,
   },
   tabPill: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 16,
+    minHeight: 38,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 19,
     backgroundColor: 'rgba(255,255,255,0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabPillActive: {
-    backgroundColor: 'rgba(217, 45, 138, 0.3)',
+    backgroundColor: 'rgba(217, 45, 138, 0.32)',
     borderColor: '#FF72B6',
   },
   tabTxt: {
     color: '#BA96B7',
     fontSize: 12.5,
+    lineHeight: 16,
     fontWeight: '700',
+    includeFontPadding: false,
   },
   tabTxtActive: {
     color: '#FFFFFF',
@@ -761,61 +864,163 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
+  themeHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  themeCountBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(244, 114, 182, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 114, 182, 0.36)',
+  },
+  themeCountBadgeTxt: {
+    color: '#FBCFE8',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  themeCatRow: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  themeCatPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+  },
+  themeCatPillActive: {
+    backgroundColor: 'rgba(217, 45, 138, 0.38)',
+    borderColor: '#FF8CCB',
+  },
+  themeCatTxt: {
+    color: '#C79EC4',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  themeCatTxtActive: {
+    color: '#FFFFFF',
+  },
   swatchRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: 8,
+    justifyContent: 'flex-start',
   },
   themeCard: {
-    width: '48%',
+    width: '31.5%',
     borderRadius: 14,
     overflow: 'hidden',
-    backgroundColor: 'rgba(13, 3, 24, 0.72)',
+    backgroundColor: 'rgba(13, 3, 24, 0.78)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.14)',
   },
   themePreviewBox: {
-    height: 62,
-    padding: 8,
-    justifyContent: 'space-between',
+    height: 92,
+    padding: 7,
+    justifyContent: 'center',
+    gap: 7,
+    position: 'relative',
+    overflow: 'hidden',
   },
-  miniBubblePartner: {
-    width: '58%',
-    height: 16,
-    borderRadius: 8,
-    borderBottomLeftRadius: 3,
-    alignSelf: 'flex-start',
-    borderWidth: 0.75,
-    borderColor: 'rgba(255,255,255,0.16)',
+  customPhotoBox: {
+    height: 92,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.05)',
   },
   miniBubbleMe: {
-    width: '62%',
-    height: 18,
+    width: '68%',
+    height: 15,
     borderRadius: 8,
     borderBottomRightRadius: 3,
     alignSelf: 'flex-end',
   },
-  themeLabelRow: {
-    flexDirection: 'row',
+  miniBubblePartner: {
+    width: '62%',
+    height: 14,
+    borderRadius: 8,
+    borderBottomLeftRadius: 3,
+    alignSelf: 'flex-start',
+    borderWidth: 0.75,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  themeBadgeEmoji: {
+    position: 'absolute',
+    bottom: 4,
+    alignSelf: 'center',
+    fontSize: 17,
+  },
+  themeCheckBadge: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 9,
-    paddingVertical: 8,
+    justifyContent: 'center',
   },
-  themeDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-  themeSubTxt: {
-    color: '#A988AD',
-    fontSize: 9.5,
-    marginTop: 1,
+  themeLabelBox: {
+    paddingHorizontal: 5,
+    paddingVertical: 6,
+    alignItems: 'center',
+    backgroundColor: 'rgba(10, 2, 18, 0.85)',
   },
   swatchTxt: {
+    color: '#FFF4FA',
+    fontSize: 10.5,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  liveChatPreview: {
+    borderRadius: 16,
+    padding: 12,
+    gap: 8,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    marginTop: 4,
+  },
+  previewIncoming: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 14,
+    borderBottomLeftRadius: 4,
+    borderWidth: 1,
+    maxWidth: '78%',
+  },
+  previewOutgoing: {
+    alignSelf: 'flex-end',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 14,
+    borderBottomRightRadius: 4,
+    maxWidth: '82%',
+  },
+  previewMsgTxt: {
     color: '#FFFFFF',
-    fontSize: 11.5,
-    fontWeight: '700',
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  previewMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+    marginTop: 2,
+  },
+  previewTime: {
+    color: 'rgba(255,255,255,0.66)',
+    fontSize: 9.5,
+    marginTop: 1,
   },
   choiceRow: {
     flexDirection: 'row',

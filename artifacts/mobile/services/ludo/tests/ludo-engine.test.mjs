@@ -6,6 +6,7 @@ import {
   LUDO_HOME_STEP,
   LUDO_MAIN_PATH,
   applyLudoMove,
+  applyLudoMoveWithEvents,
   applyLudoRoll,
   buildSeatsForPreset,
   chooseBestLudoMove,
@@ -13,6 +14,7 @@ import {
   getControllableColor,
   getLegalMoves,
   getRingIndex,
+  getTokenMoveProgressSteps,
 } from '../ludoEngine.ts';
 
 test('main path has 52 unique outer coordinates and valid presets', () => {
@@ -95,4 +97,32 @@ test('Team Up allows finished player to control partner tokens and wins together
   state = applyLudoMove(state, best);
   assert.equal(state.phase, 'gameover');
   assert.equal(state.winningTeam, 'A');
+});
+
+test('step-by-step path, move events, and difficulty AI stay strictly legal', () => {
+  let state = createInitialLudoState(buildSeatsForPreset('duel'), DEFAULT_LUDO_RULES, 'duel');
+  // Token in yard needs a 6 to open -> 1 step [1]
+  assert.deepEqual(getTokenMoveProgressSteps(state.tokens[0], 4), []);
+  assert.deepEqual(getTokenMoveProgressSteps(state.tokens[0], 6), [1]);
+
+  state = applyLudoRoll(state, 6);
+  const openEvents = applyLudoMoveWithEvents(state, 'red-0');
+  assert.ok(openEvents);
+  assert.deepEqual(openEvents.progressSteps, [1]);
+  assert.equal(openEvents.enteredSafeZone, true);
+  assert.equal(openEvents.extraTurn, true);
+
+  // Move forward 4 cells -> [2, 3, 4, 5]
+  const s2 = applyLudoRoll(openEvents.nextState, 4);
+  const moveEvents = applyLudoMoveWithEvents(s2, 'red-0');
+  assert.ok(moveEvents);
+  assert.deepEqual(moveEvents.progressSteps, [2, 3, 4, 5]);
+  assert.equal(moveEvents.nextState.tokens.find((t) => t.id === 'red-0')?.progress, 5);
+
+  // Easy/medium/hard AI all return strictly legal tokens
+  const s3 = applyLudoRoll(moveEvents.nextState, 6);
+  for (const diff of ['easy', 'medium', 'hard']) {
+    const pick = chooseBestLudoMove(s3, diff);
+    assert.ok(pick && getLegalMoves(s3, 6).some((t) => t.id === pick));
+  }
 });

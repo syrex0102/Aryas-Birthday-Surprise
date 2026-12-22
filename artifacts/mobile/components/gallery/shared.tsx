@@ -77,7 +77,7 @@ export const Photo = React.memo(function Photo({
         {Platform.OS !== 'android' && (
           <PrivateVaultImage
             assetId={item.assetId}
-            style={[StyleSheet.absoluteFill, { opacity: 0.30 }]}
+            style={[StyleSheet.absoluteFill, { opacity: 0.34 }]}
             contentFit="cover"
             blurRadius={28}
             priority="low"
@@ -205,7 +205,10 @@ export const SectionHeading = React.memo(function SectionHeading({
 }) {
   return (
     <View style={styles.heading}>
-      <Text style={styles.eyebrow}>{eyebrow}</Text>
+      <View style={styles.eyebrowRow}>
+        <Text style={styles.eyebrowStar}>✦</Text>
+        <Text style={styles.eyebrow}>{eyebrow}</Text>
+      </View>
       <Text style={styles.title}>
         {title}
         {accent ? <Text style={styles.titleAccent}> {accent}</Text> : null}
@@ -217,14 +220,14 @@ export const SectionHeading = React.memo(function SectionHeading({
 
 const styles = StyleSheet.create({
   photoBackground: {
-    backgroundColor: '#241327',
+    backgroundColor: '#1B0726',
   },
   photoFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     padding: 16,
-    backgroundColor: '#241327',
+    backgroundColor: '#1B0726',
   },
   photoFallbackText: {
     color: '#FFEAF3',
@@ -233,29 +236,40 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   heading: {
-    gap: 4,
+    gap: 5,
+    paddingHorizontal: 2,
+  },
+  eyebrowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  eyebrowStar: {
+    color: '#F5D28A',
+    fontSize: 9,
   },
   eyebrow: {
-    color: '#F0AFCB',
+    color: '#F5D28A',
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 1.8,
+    letterSpacing: 2,
   },
   title: {
-    color: '#FFF6FA',
-    fontSize: 22,
-    lineHeight: 28,
+    color: '#FFF8F2',
+    fontSize: 25,
+    lineHeight: 31,
     fontWeight: '700',
     fontFamily: SERIF,
+    letterSpacing: -0.2,
   },
   titleAccent: {
-    color: '#FF8AB8',
+    color: '#FF9AC8',
     fontStyle: 'italic',
   },
   note: {
-    color: '#C9AFC0',
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 2,
+    color: 'rgba(232, 206, 224, 0.72)',
+    fontSize: 12.5,
+    lineHeight: 18.5,
+    marginTop: 1,
   },
 });

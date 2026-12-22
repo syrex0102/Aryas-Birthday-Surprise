@@ -319,6 +319,8 @@ interface PrivateSpaceContextValue {
     onlyRole?: PairRole,
   ) => Promise<Array<{ recipientDeviceId: string; ciphertextType: number; ciphertext: string }>>;
   registerCallSignalListener: (listener: () => void) => () => void;
+  registerSpaceTableListener: (listener: (table: string) => void) => () => void;
+  livePresenceByDeviceId: Record<string, { online: boolean; atMs: number; iso: string }>;
   registerListenSyncListener: (listener: (payload: LiveListenSyncPayload) => void) => () => void;
   broadcastListenSync: (payload: LiveListenSyncPayload, persist?: boolean) => Promise<void>;
   registerCarromEventListener: (listener: (payload: Record<string, unknown>) => void) => () => void;
@@ -665,6 +667,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   } | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const callSignalListenersRef = useRef<Set<() => void>>(new Set());
+  const spaceTableListenersRef = useRef<Set<(table: string) => void>>(new Set());
   const listenSyncListenersRef = useRef<Set<(payload: LiveListenSyncPayload) => void>>(new Set());
   const carromEventListenersRef = useRef<Set<(payload: Record<string, unknown>) => void>>(new Set());
 
@@ -2101,6 +2104,18 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             callSignalListenersRef.current.forEach((cb) => cb());
             return;
           }
+          if (
+            table === 'game_invites' ||
+            table === 'game_rooms' ||
+            table === 'shared_activities' ||
+            table === 'couple_avatars' ||
+            table === 'story_progress' ||
+            table === 'story_decisions' ||
+            table === 'world_sessions'
+          ) {
+            spaceTableListenersRef.current.forEach((cb) => cb(table));
+            return;
+          }
           if (table === 'private_chat_messages' && signalReadyRef.current) {
             void pullChatDeltas(devIdentity.vaultId, devIdentity.deviceId).catch((err) => {
               if (isRevokedError(err)) {
@@ -3296,6 +3311,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     };
   }, []);
 
+  const registerSpaceTableListener = useCallback((listener: (table: string) => void) => {
+    spaceTableListenersRef.current.add(listener);
+    return () => {
+      spaceTableListenersRef.current.delete(listener);
+    };
+  }, []);
+
   const registerListenSyncListener = useCallback(
     (listener: (payload: LiveListenSyncPayload) => void) => {
       listenSyncListenersRef.current.add(listener);
@@ -3770,6 +3792,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       rotateSignalPreKeys,
       wrapSignalPayloadForDevices,
       registerCallSignalListener,
+      registerSpaceTableListener,
+      livePresenceByDeviceId,
       registerListenSyncListener,
       broadcastListenSync,
       registerCarromEventListener,
@@ -3812,6 +3836,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       pinChatMessage,
       refreshCallHistory,
       registerCallSignalListener,
+      registerSpaceTableListener,
+      livePresenceByDeviceId,
       registerCarromEventListener,
       registerListenSyncListener,
       resolveDiaryConflictKeepBoth,

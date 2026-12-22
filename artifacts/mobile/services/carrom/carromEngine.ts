@@ -53,15 +53,16 @@ export const COIN_RADIUS = 23;
 export const STRIKER_RADIUS = 30;
 export const POCKET_OFFSET = 58;
 export const POCKET_RADIUS = 50;
-export const POCKET_CAPTURE_RADIUS = 50;
-export const POCKET_PULL_RADIUS = 80;
+export const POCKET_CAPTURE_RADIUS = 56;
+export const POCKET_PULL_RADIUS = 92;
 export const BASELINE_BOTTOM_Y = 824;
 export const BASELINE_TOP_Y = 176;
 export const BASELINE_MIN_X = 186;
 export const BASELINE_MAX_X = 814;
 export const MAX_PULL_DISTANCE = 165;
-export const MAX_LAUNCH_SPEED = 1850;
-export const MIN_LAUNCH_SPEED = 170;
+// Fast, snappy Miniclip Carrom speeds (real-time, zero slow-motion)
+export const MAX_LAUNCH_SPEED = 2650;
+export const MIN_LAUNCH_SPEED = 260;
 export const FREESTYLE_TARGET_SCORE = 120;
 
 export const POCKETS: ReadonlyArray<{ id: number; x: number; y: number }> = [
@@ -135,6 +136,19 @@ export interface CarromAimPreview {
 
 export function getBaselineY(seat: CarromSeat): number {
   return seat === 0 ? BASELINE_BOTTOM_Y : BASELINE_TOP_Y;
+}
+
+/**
+ * Single authoritative ownership mapping between player seat ID and coin color.
+ * Seat 0 is ALWAYS White; Seat 1 is ALWAYS Black. Never depends on board rotation.
+ */
+export function getSeatPieceColor(state: Pick<CarromGameState, 'seatColor'>, seat: CarromSeat): 'white' | 'black' {
+  return state.seatColor[seat];
+}
+
+export function getSeatRemainingCoins(state: CarromGameState, seat: CarromSeat): number {
+  const color = getSeatPieceColor(state, seat);
+  return countRemainingByKind(state.pieces, color);
 }
 
 export function clampStrikerX(x: number): number {
@@ -320,16 +334,16 @@ export function stepCarromPhysics(
     impactPoint: null,
   };
 
-  const clampedDt = Math.min(Math.max(dtSeconds, 0.001), 0.06);
+  const clampedDt = Math.min(Math.max(dtSeconds, 0.001), 0.085);
   const h = clampedDt / substeps;
-  // Balanced, smooth, realistic Miniclip wooden carrom board physics
-  const linearDragPerSec = 1.05;
-  const minStopSpeed = 12;
-  const restitutionCoin = 0.91;
-  const restitutionWall = 0.80;
+  // Crisp, fast, Miniclip Carrom powder physics: instant break, punchy rebounds, quick settle
+  const linearDragPerSec = 1.45;
+  const minStopSpeed = 28;
+  const restitutionCoin = 0.93;
+  const restitutionWall = 0.86;
 
   for (let step = 0; step < substeps; step += 1) {
-    // 1. Move & apply smooth powder friction
+    // 1. Move & apply fast smooth powder friction
     for (const p of pieces) {
       if (p.pocketed) continue;
       const speed = Math.hypot(p.vx, p.vy);
@@ -337,9 +351,9 @@ export function stepCarromPhysics(
         p.x += p.vx * h;
         p.y += p.vy * h;
 
-        // Realistic glide & settling so shots feel weighty and controlled
+        // Snappy glide with decisive settle — no endless slow crawl
         const expFactor = Math.exp(-linearDragPerSec * h);
-        const coulombDecel = 105 * h;
+        const coulombDecel = 260 * h;
         const nextSpeed = Math.max(0, speed * expFactor - coulombDecel);
         if (nextSpeed < minStopSpeed) {
           p.vx = 0;
@@ -371,10 +385,10 @@ export function stepCarromPhysics(
           break;
         }
         if (dist < POCKET_PULL_RADIUS && dist > 1) {
-          // Gentle gravity lip pulls discs near the rim cleanly into the pocket
+          // Crisp gravity lip pulls discs near the rim cleanly into the pocket
           const speed = Math.hypot(p.vx, p.vy);
-          if (speed < 1150) {
-            const pull = ((POCKET_PULL_RADIUS - dist) / POCKET_PULL_RADIUS) * 2400 * h;
+          if (speed < 1650) {
+            const pull = ((POCKET_PULL_RADIUS - dist) / POCKET_PULL_RADIUS) * 4200 * h;
             p.vx += (dx / dist) * pull;
             p.vy += (dy / dist) * pull;
           }
@@ -390,7 +404,14 @@ export function stepCarromPhysics(
 
       // Let pieces near corners glide smoothly into pocket rather than bouncing off invisible square corners
       const nearCorner = POCKETS.some((pk) => Math.hypot(p.x - pk.x, p.y - pk.y) < POCKET_PULL_RADIUS * 1.15);
-      if (nearCorner) continue;
+      if (nearCorner) {
+        // Hard outer frame safety clamp so fast corner ricochets never escape the board
+        if (p.x < 8) { p.x = 8; p.vx = Math.abs(p.vx) * 0.5; }
+        else if (p.x > BOARD_SIZE - 8) { p.x = BOARD_SIZE - 8; p.vx = -Math.abs(p.vx) * 0.5; }
+        if (p.y < 8) { p.y = 8; p.vy = Math.abs(p.vy) * 0.5; }
+        else if (p.y > BOARD_SIZE - 8) { p.y = BOARD_SIZE - 8; p.vy = -Math.abs(p.vy) * 0.5; }
+        continue;
+      }
 
       if (p.x < min) {
         p.x = min;
@@ -433,8 +454,8 @@ export function stepCarromPhysics(
         const nx = dx / dist;
         const ny = dy / dist;
 
-        const massA = a.kind === 'striker' ? 2.4 : 1.0;
-        const massB = b.kind === 'striker' ? 2.4 : 1.0;
+        const massA = a.kind === 'striker' ? 2.6 : 1.0;
+        const massB = b.kind === 'striker' ? 2.6 : 1.0;
         const invMassA = 1 / massA;
         const invMassB = 1 / massB;
         const totalInvMass = invMassA + invMassB;

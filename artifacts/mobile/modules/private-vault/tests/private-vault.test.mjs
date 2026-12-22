@@ -254,7 +254,7 @@ test('galleryItems has unique ids, non-empty unique titles and captions, and mat
     'utf8',
   );
 
-  assert.equal(galleryItems.length, 18);
+  assert.equal(galleryItems.length, 19);
 
   const ids = new Set();
   const titles = new Set();

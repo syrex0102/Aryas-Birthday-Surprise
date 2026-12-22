@@ -1,25 +1,39 @@
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useOptionalCarrom } from '@/context/CarromContext';
+import { describeMatchStage } from '@/services/games/matchStateMachine';
 
 /**
- * Shared lobby banner showing live outgoing invite status ("Waiting for partner…"),
- * cancel action, and transient invite feedback across all 5 multiplayer games!
+ * Shared lobby banner showing live authoritative outgoing invite state
+ * (Sending → Delivered → Accepted → Match Created → Both Ready → Launching)
+ * across all 8 multiplayer games.
  */
 export function GameInviteStatusBar() {
   const arcade = useOptionalCarrom();
   if (!arcade) return null;
 
+  const out = arcade.outgoingInvite;
+  const stageText = out
+    ? describeMatchStage(arcade.matchStage, true) || 'Waiting for partner to accept…'
+    : null;
+
   return (
     <View style={styles.stack}>
-      {arcade.outgoingInvite && (
+      {out && (
         <View style={styles.waitingCard}>
-          <Ionicons name="radio" size={16} color="#FDE047" />
+          {arcade.matchStage === 'BOTH_PLAYERS_JOINED' ||
+          arcade.matchStage === 'BOTH_PLAYERS_READY' ||
+          arcade.matchStage === 'ACCEPTED' ||
+          arcade.matchStage === 'MATCH_CREATED' ? (
+            <ActivityIndicator size="small" color="#4ADE80" />
+          ) : (
+            <Ionicons name="radio" size={16} color="#FDE047" />
+          )}
           <View style={{ flex: 1 }}>
-            <Text style={styles.waitingTitle}>Waiting for partner to accept…</Text>
+            <Text style={styles.waitingTitle}>{stageText}</Text>
             <Text style={styles.waitingSub} numberOfLines={1}>
-              Invite sent ({arcade.outgoingInvite.game?.toUpperCase() ?? 'GAME'})
+              {out.label ?? out.game?.toUpperCase() ?? 'GAME'} · {arcade.matchStage.replace(/_/g, ' ')}
             </Text>
           </View>
           <TouchableOpacity onPress={() => arcade.cancelOutgoingInvite()} style={styles.cancelBtn}>
@@ -27,7 +41,7 @@ export function GameInviteStatusBar() {
           </TouchableOpacity>
         </View>
       )}
-      {arcade.inviteFeedback && !arcade.outgoingInvite && (
+      {arcade.inviteFeedback && !out && (
         <View style={styles.feedbackBar}>
           <Ionicons name="sparkles" size={14} color="#FDE047" />
           <Text style={styles.feedbackText}>{arcade.inviteFeedback}</Text>

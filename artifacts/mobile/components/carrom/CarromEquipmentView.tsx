@@ -114,7 +114,7 @@ export function CarromEquipmentView({
 
   return (
     <View style={styles.root}>
-      {/* Collection Power Banner — exact Screenshots 1-7 */}
+      {/* Collection Power Banner — 100% Free, zero coins/diamonds/player level */}
       <LinearGradient
         colors={['#4E210C', '#2E1105']}
         style={styles.powerBanner}
@@ -122,6 +122,7 @@ export function CarromEquipmentView({
         <View style={{ flex: 1, gap: 6 }}>
           <View style={styles.powerBannerTop}>
             <Text style={styles.powerHeading}>Collection Power</Text>
+            <Text style={styles.powerFreeTag}>FREE</Text>
           </View>
           <View style={styles.powerBarRow}>
             <Text style={styles.powerSub}>Upgrade to unlock powers!</Text>
@@ -141,7 +142,7 @@ export function CarromEquipmentView({
           </View>
         </View>
         <View style={styles.powerLotusBadge}>
-          <Text style={styles.powerLotusNum}>{milestone.level}</Text>
+          <Ionicons name="flash" size={24} color="#FDE047" />
         </View>
       </LinearGradient>
 
@@ -170,7 +171,7 @@ export function CarromEquipmentView({
       {infoTip && (
         <View style={styles.infoStrip}>
           <Text style={styles.infoStripText}>
-            Collect and upgrade strikers to raise your Collection Power and unlock new powers!
+            Everything is 100% free — no coins or diamonds! Upgrade strikers to raise Collection Power and boost Force, Aim &amp; Time.
           </Text>
         </View>
       )}
@@ -185,7 +186,7 @@ export function CarromEquipmentView({
           <>
             <View style={styles.sortRow}>
               <Text style={styles.sortTitle}>
-                Sort Strikers by {sortBy === 'rarity' ? 'Rarity' : 'Level'}
+                Sort Strikers by {sortBy === 'rarity' ? 'Rarity' : 'Power'}
               </Text>
               <TouchableOpacity
                 onPress={() => setSortBy((s) => (s === 'rarity' ? 'level' : 'rarity'))}
@@ -241,21 +242,16 @@ export function CarromEquipmentView({
                           </View>
                         </View>
 
-                        <View style={styles.levelRow}>
-                          <View style={styles.levelBadge}>
-                            <Text style={styles.levelNum}>{level}</Text>
-                          </View>
-                          <View style={styles.levelBarBg}>
-                            <View
-                              style={[
-                                styles.levelBarFill,
-                                { width: `${Math.min(100, (level / s.maxLevel) * 100)}%` },
-                              ]}
-                            />
-                            <Text style={styles.levelBarText}>
-                              {isMax ? 'MAX' : `${level}/${s.maxLevel}`}
-                            </Text>
-                          </View>
+                        <View style={styles.levelBarBg}>
+                          <View
+                            style={[
+                              styles.levelBarFill,
+                              { width: `${Math.min(100, (level / s.maxLevel) * 100)}%` },
+                            ]}
+                          />
+                          <Text style={styles.levelBarText}>
+                            {isMax ? 'MAXED' : `Tier ${level}/${s.maxLevel}`}
+                          </Text>
                         </View>
                       </LinearGradient>
                     </TouchableOpacity>
@@ -675,24 +671,11 @@ const styles = StyleSheet.create({
   statLine: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   statLbl: { color: '#FFF7ED', fontSize: 8, fontWeight: '800', width: 25 },
   bonusTxt: { color: '#38BDF8', fontSize: 10.5, fontWeight: '900', width: 20, textAlign: 'right' },
-  levelRow: { flexDirection: 'row', alignItems: 'center', width: '100%', marginTop: 4 },
-  levelBadge: {
-    width: 19,
-    height: 19,
-    borderRadius: 9.5,
-    backgroundColor: '#FACC15',
-    borderWidth: 1.5,
-    borderColor: '#78350F',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 2,
-  },
-  levelNum: { color: '#451A03', fontSize: 10, fontWeight: '900' },
   levelBarBg: {
-    flex: 1,
-    height: 13,
-    marginLeft: -5,
-    borderRadius: 6,
+    width: '100%',
+    height: 14,
+    marginTop: 4,
+    borderRadius: 7,
     backgroundColor: '#1E0E06',
     overflow: 'hidden',
     justifyContent: 'center',

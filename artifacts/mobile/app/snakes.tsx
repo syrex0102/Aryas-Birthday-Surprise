@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
-  Dimensions,
+  AppState,
   Modal,
   Platform,
   ScrollView,
@@ -10,6 +10,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, G, Rect } from 'react-native-svg';
@@ -18,21 +19,38 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useCarrom } from '@/context/CarromContext';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
+import { GameRoomModal } from '@/components/games/GameRoomModal';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
+import {
+  isGameSfxMuted,
+  loadGameSfxMuted,
+  playGameSfx,
+  setGameSfxMuted,
+} from '@/services/games/gameSfx';
+import {
+  leaveGameRoom,
+  makeIdempotencyKey,
+  sendGameRoomAction,
+  sendGameRoomHeartbeat,
+  type GameRoomRow,
+} from '@/services/games/gameRoomService';
 import { SnakesBoardView } from '@/components/snakes/SnakesBoardView';
 import { PinTokenSvg, WhiteDice } from '@/components/games/WhiteDice';
 import {
   SNAKES_PRESETS,
   applySnakesRoll,
   createInitialSnakesState,
+  getSnakesStepPath,
   type SnakesGameState,
+  type SnakesPlayer,
   type SnakesPresetId,
 } from '@/services/snakes/snakesEngine';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
-/** Classic royal emerald/teal geometric patterned background */
 const SnakesPatternBg = React.memo(function SnakesPatternBg() {
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -59,23 +77,69 @@ const SnakesPatternBg = React.memo(function SnakesPatternBg() {
 export default function SnakesScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { width: winW, height: winH } = useWindowDimensions();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
-  const onlineMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
-  const localSeat = params.seat === '1' ? 1 : 0;
+  const { appForeground, tier } = useAdaptivePerformance();
+  const privateSpace = useOptionalPrivateSpace();
+  const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
+  const inviteSeat: 0 | 1 = params.seat === '1' ? 1 : 0;
 
   const [preset, setPreset] = useState<SnakesPresetId>('duel');
   const [exactFinish, setExactFinish] = useState(true);
+  const [sixToStart, setSixToStart] = useState(false);
   const [gameState, setGameState] = useState<SnakesGameState | null>(null);
+  const [displayPlayers, setDisplayPlayers] = useState<SnakesPlayer[] | null>(null);
+  const [movingPlayerId, setMovingPlayerId] = useState<string | null>(null);
+  const [slideKind, setSlideKind] = useState<'ladder' | 'snake' | null>(null);
   const [rolling, setRolling] = useState(false);
   const [diceFace, setDiceFace] = useState(1);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [roomModalOpen, setRoomModalOpen] = useState(false);
+  const [sfxMuted, setSfxMuted] = useState(() => isGameSfxMuted());
+
+  const [activeRoom, setActiveRoom] = useState<GameRoomRow | null>(null);
+  const [roomSeat, setRoomSeat] = useState<0 | 1>(inviteSeat);
+  const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+
   const arrowAnim = useRef(new Animated.Value(0)).current;
   const stateRef = useRef<SnakesGameState | null>(null);
   stateRef.current = gameState;
+  const isAnimatingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const animTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const rollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordedWinRef = useRef(false);
+  const lastRemoteSeqRef = useRef(0);
+
+  const onlineMatchId = activeRoom?.id ?? inviteMatchId;
+  const isOnline = Boolean(onlineMatchId);
+  const localSeat: 0 | 1 = activeRoom ? roomSeat : inviteSeat;
+
+  const clearTimers = useCallback(() => {
+    animTimersRef.current.forEach((t) => clearTimeout(t));
+    animTimersRef.current = [];
+    if (rollIntervalRef.current) {
+      clearInterval(rollIntervalRef.current);
+      rollIntervalRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
+    void loadGameSfxMuted().then(setSfxMuted);
+    return () => {
+      mountedRef.current = false;
+      clearTimers();
+    };
+  }, [clearTimers]);
+
+  useEffect(() => {
+    if (!appForeground || (Platform.OS === 'android' && tier === 'low')) {
+      arrowAnim.setValue(0);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(arrowAnim, { toValue: 6, duration: 420, useNativeDriver: true }),
@@ -83,78 +147,301 @@ export default function SnakesScreen() {
       ]),
     );
     loop.start();
-    return () => loop.stop();
-  }, [arrowAnim]);
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') loop.start();
+      else loop.stop();
+    });
+    return () => {
+      loop.stop();
+      sub.remove();
+    };
+  }, [appForeground, arrowAnim, tier]);
+
+  const boardSize = useMemo(() => {
+    const maxByWidth = winW - 14;
+    const maxByHeight = winH - insets.top - insets.bottom - 240;
+    return Math.max(260, Math.min(maxByWidth, maxByHeight, 440));
+  }, [insets.bottom, insets.top, winH, winW]);
+
+  const animateMove = useCallback((basePlayers: SnakesPlayer[], nextState: SnakesGameState, onDone: () => void) => {
+    const move = nextState.lastMove;
+    if (!move || (move.kind === 'blocked' || move.kind === 'need_six')) {
+      onDone();
+      return;
+    }
+    const steps = getSnakesStepPath(move.from, move.landed);
+    if (steps.length === 0) {
+      onDone();
+      return;
+    }
+
+    isAnimatingRef.current = true;
+    setMovingPlayerId(move.playerId);
+    setSlideKind(null);
+    const working = basePlayers.map((p) => ({ ...p }));
+    setDisplayPlayers(working.map((p) => ({ ...p })));
+
+    const stepMs = 155;
+    steps.forEach((sq, idx) => {
+      const t = setTimeout(() => {
+        if (!mountedRef.current) return;
+        const mover = working.find((p) => p.id === move.playerId);
+        if (mover) {
+          mover.position = sq;
+          playGameSfx('token_step', 0.52, 50);
+          setDisplayPlayers(working.map((p) => ({ ...p })));
+        }
+        if (idx === steps.length - 1) {
+          if (move.kind === 'ladder' || move.kind === 'snake') {
+            setSlideKind(move.kind);
+            const slideTimer = setTimeout(() => {
+              if (!mountedRef.current) return;
+              playGameSfx(move.kind === 'ladder' ? 'ladder' : 'snake', 0.78, 40);
+              const m2 = working.find((p) => p.id === move.playerId);
+              if (m2) {
+                m2.position = move.finalPos;
+                setDisplayPlayers(working.map((p) => ({ ...p })));
+              }
+              const doneTimer = setTimeout(() => {
+                if (!mountedRef.current) return;
+                isAnimatingRef.current = false;
+                setMovingPlayerId(null);
+                setSlideKind(null);
+                setDisplayPlayers(null);
+                onDone();
+              }, 340);
+              animTimersRef.current.push(doneTimer);
+            }, 220);
+            animTimersRef.current.push(slideTimer);
+          } else {
+            if (move.kind === 'win') playGameSfx('victory', 0.9, 20);
+            const doneTimer = setTimeout(() => {
+              if (!mountedRef.current) return;
+              isAnimatingRef.current = false;
+              setMovingPlayerId(null);
+              setSlideKind(null);
+              setDisplayPlayers(null);
+              onDone();
+            }, 140);
+            animTimersRef.current.push(doneTimer);
+          }
+        }
+      }, (idx + 1) * stepMs);
+      animTimersRef.current.push(t);
+    });
+  }, []);
 
   useEffect(() => {
-    if (!onlineMatchId) return;
+    if (!inviteMatchId || activeRoom) return;
     const modeParam = (params.mode as SnakesPresetId) || 'duel';
     setPreset(modeParam);
     recordedWinRef.current = false;
-    setGameState(createInitialSnakesState(modeParam, exactFinish));
+    setGameState(createInitialSnakesState(modeParam, exactFinish, sixToStart));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onlineMatchId]);
+  }, [inviteMatchId]);
 
   useEffect(() => {
     if (!onlineMatchId) return;
     return arcade.registerGameStateListener('snakes', (mid, incoming) => {
       if (mid !== onlineMatchId) return;
-      setGameState(incoming as unknown as SnakesGameState);
+      const incomingSeq = typeof incoming._seq === 'number' ? incoming._seq : 0;
+      if (incomingSeq > 0 && incomingSeq <= lastRemoteSeqRef.current) return;
+      if (incomingSeq > 0) lastRemoteSeqRef.current = incomingSeq;
+      const next = incoming as unknown as SnakesGameState;
+      if (next.lastDice) setDiceFace(next.lastDice);
+      setGameState(next);
     });
   }, [arcade, onlineMatchId]);
 
+  // Heartbeat for persisted rooms
   useEffect(() => {
-    if (!gameState || gameState.phase !== 'gameover' || !gameState.winner || recordedWinRef.current) return;
+    if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
+    const vaultId = privateSpace.identity.vaultId;
+    const deviceId = privateSpace.identity.deviceId;
+    const roomId = activeRoom.id;
+
+    const tick = () => {
+      void sendGameRoomHeartbeat({ vaultId, deviceId, roomId })
+        .then((res) => {
+          if (!mountedRef.current) return;
+          setReconnecting(false);
+          setOpponentOfflineSec(res.opponentOfflineSec);
+          setActiveRoom(res.room);
+          if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.players)) {
+            lastRemoteSeqRef.current = res.room.seq;
+            setGameState(res.room.state_json as unknown as SnakesGameState);
+          }
+        })
+        .catch(() => {
+          if (mountedRef.current) setReconnecting(true);
+        });
+    };
+    tick();
+    const interval = setInterval(tick, 4500);
+    return () => clearInterval(interval);
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+
+  useEffect(() => {
+    if (!gameState || gameState.phase !== 'gameover' || !gameState.winner || recordedWinRef.current || !onlineMatchId) return;
     recordedWinRef.current = true;
     const name = gameState.winner.name.toLowerCase();
-    void recordArcadeMatchWin('snakes', name.includes('bot') ? 'bot' : name.includes('arya') ? 'arya' : 'anup');
-  }, [gameState]);
+    void recordArcadeMatchWin('snakes', name.includes('arya') ? 'arya' : 'anup');
+  }, [gameState, onlineMatchId]);
 
-  const boardSize = Math.min(Dimensions.get('window').width - 14, 410);
-
-  const handleRestart = () => {
-    recordedWinRef.current = false;
-    setMenuOpen(false);
-    const next = createInitialSnakesState(preset, exactFinish);
-    setGameState(next);
-    if (onlineMatchId) {
-      arcade.broadcastGameState('snakes', onlineMatchId, next as unknown as Record<string, unknown>);
-    }
+  const toggleMute = () => {
+    const next = !sfxMuted;
+    setSfxMuted(next);
+    void setGameSfxMuted(next);
   };
 
-  const handleRoll = useCallback(() => {
+  const broadcastState = useCallback(
+    (next: SnakesGameState, seq?: number) => {
+      if (!onlineMatchId) return;
+      arcade.broadcastGameState('snakes', onlineMatchId, {
+        ...(next as unknown as Record<string, unknown>),
+        _seq: seq ?? Date.now(),
+      });
+    },
+    [arcade, onlineMatchId],
+  );
+
+  const handleRestart = () => {
+    clearTimers();
+    isAnimatingRef.current = false;
+    recordedWinRef.current = false;
+    setMenuOpen(false);
+    setActiveRoom(null);
+    setDisplayPlayers(null);
+    setMovingPlayerId(null);
+    setSlideKind(null);
+    const next = createInitialSnakesState(preset, exactFinish, sixToStart);
+    setGameState(next);
+    if (onlineMatchId) broadcastState(next);
+  };
+
+  const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
+    setRoomModalOpen(false);
+    setActiveRoom(room);
+    setRoomSeat(seat);
+    recordedWinRef.current = false;
+    lastRemoteSeqRef.current = room.seq;
+    const rs = room.state_json as unknown as SnakesGameState;
+    if (rs && Array.isArray(rs.players) && rs.players.length > 0) {
+      setGameState(rs);
+    } else {
+      setGameState(createInitialSnakesState((room.mode as SnakesPresetId) || 'duel', exactFinish, sixToStart));
+    }
+  }, [exactFinish, sixToStart]);
+
+  const handleExitMatch = () => {
+    clearTimers();
+    isAnimatingRef.current = false;
+    setMenuOpen(false);
+    if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+      void leaveGameRoom({
+        vaultId: privateSpace.identity.vaultId,
+        deviceId: privateSpace.identity.deviceId,
+        roomId: activeRoom.id,
+      }).catch(() => undefined);
+    }
+    setActiveRoom(null);
+    setGameState(null);
+  };
+
+  const handleRoll = useCallback(async () => {
     const cur = stateRef.current;
-    if (!cur || cur.phase !== 'roll' || rolling) return;
+    if (!cur || cur.phase !== 'roll' || rolling || isAnimatingRef.current) return;
+    if (isOnline && cur.turnIndex !== localSeat) return;
+
     setRolling(true);
+    playGameSfx('dice_roll', 0.72, 120);
     if (Platform.OS !== 'web') {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     }
+
+    let serverRoll: number | null = null;
+    if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+      try {
+        const res = await sendGameRoomAction({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: activeRoom.id,
+          actionType: 'roll',
+          expectedSeq: activeRoom.seq,
+          idempotencyKey: makeIdempotencyKey('snakes-roll'),
+          payload: {},
+        });
+        if (res.conflict) {
+          setRolling(false);
+          setActiveRoom(res.room);
+          if (Array.isArray(res.room.state_json?.players)) {
+            setGameState(res.room.state_json as unknown as SnakesGameState);
+          }
+          return;
+        }
+        if (typeof res.action?.diceValue === 'number') serverRoll = res.action.diceValue;
+        setActiveRoom(res.room);
+        lastRemoteSeqRef.current = res.room.seq;
+      } catch {
+        setReconnecting(true);
+      }
+    }
+
     let ticks = 0;
-    const interval = setInterval(() => {
+    if (rollIntervalRef.current) clearInterval(rollIntervalRef.current);
+    rollIntervalRef.current = setInterval(() => {
       ticks += 1;
       setDiceFace(Math.floor(Math.random() * 6) + 1);
-      if (ticks >= 7) {
-        clearInterval(interval);
-        const value = Math.floor(Math.random() * 6) + 1;
+      if (ticks >= 8) {
+        if (rollIntervalRef.current) {
+          clearInterval(rollIntervalRef.current);
+          rollIntervalRef.current = null;
+        }
+        const value = serverRoll ?? Math.floor(Math.random() * 6) + 1;
         setDiceFace(value);
         setRolling(false);
-        setGameState((prev) => {
-          if (!prev) return prev;
-          const next = applySnakesRoll(prev, value);
-          if (onlineMatchId) arcade.broadcastGameState('snakes', onlineMatchId, next as unknown as Record<string, unknown>);
-          return next;
+        const latest = stateRef.current;
+        if (!latest || latest.phase !== 'roll') return;
+        const next = applySnakesRoll(latest, value);
+        animateMove(latest.players, next, () => {
+          setGameState(next);
+          if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+            void sendGameRoomAction({
+              vaultId: privateSpace.identity.vaultId,
+              deviceId: privateSpace.identity.deviceId,
+              roomId: activeRoom.id,
+              actionType: 'move',
+              expectedSeq: activeRoom.seq,
+              idempotencyKey: makeIdempotencyKey('snakes-move'),
+              payload: {
+                nextState: next,
+                nextTurnSeat: next.turnIndex === 1 ? 1 : 0,
+                finished: next.phase === 'gameover',
+                winnerSeat: next.phase === 'gameover' ? (next.winner?.id === 'p1' ? 1 : 0) : null,
+                winnerLabel: next.winner?.name ?? null,
+              },
+            })
+              .then((res) => {
+                setActiveRoom(res.room);
+                lastRemoteSeqRef.current = res.room.seq;
+                broadcastState(next, res.room.seq);
+              })
+              .catch(() => broadcastState(next));
+          } else if (onlineMatchId) {
+            broadcastState(next);
+          }
         });
       }
-    }, 60);
-  }, [arcade, onlineMatchId, rolling]);
+    }, 62);
+  }, [activeRoom, animateMove, broadcastState, isOnline, localSeat, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, rolling]);
 
   useEffect(() => {
-    if (!gameState || gameState.phase !== 'roll' || rolling) return;
+    if (!gameState || gameState.phase !== 'roll' || rolling || isAnimatingRef.current || isOnline) return;
     const player = gameState.players[gameState.turnIndex];
     if (!player || player.controller !== 'bot') return;
-    const t = setTimeout(() => handleRoll(), 620);
+    const t = setTimeout(() => void handleRoll(), 620);
     return () => clearTimeout(t);
-  }, [gameState, handleRoll, rolling]);
+  }, [gameState, handleRoll, isOnline, rolling]);
 
   // =========================================================================
   // LOBBY
@@ -170,7 +457,7 @@ export default function SnakesScreen() {
           ]}
         >
           <View style={styles.headerRow}>
-            <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
+            <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/games'))} style={styles.iconBtn}>
               <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>
@@ -209,6 +496,18 @@ export default function SnakesScreen() {
             <Switch value={exactFinish} onValueChange={setExactFinish} trackColor={{ true: '#4ADE80' }} />
           </View>
 
+          <View style={styles.ruleCard}>
+            <Text style={styles.ruleText}>Require a 6 to enter board</Text>
+            <Switch value={sixToStart} onValueChange={setSixToStart} trackColor={{ true: '#4ADE80' }} />
+          </View>
+
+          <TouchableOpacity onPress={() => setRoomModalOpen(true)} activeOpacity={0.86} style={styles.startBtnOuter}>
+            <LinearGradient colors={['#38BDF8', '#0284C7']} style={styles.startBtn}>
+              <Ionicons name="key" size={18} color="#082F49" />
+              <Text style={[styles.startBtnText, { color: '#082F49' }]}>Online Room / Join Code</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+
           <TouchableOpacity
             onPress={() => {
               const pInfo = SNAKES_PRESETS.find((x) => x.id === preset);
@@ -226,20 +525,32 @@ export default function SnakesScreen() {
           <TouchableOpacity onPress={handleRestart} activeOpacity={0.86} style={styles.startBtnOuter}>
             <LinearGradient colors={['#FDE047', '#F59E0B']} style={styles.startBtn}>
               <Ionicons name="play" size={20} color="#451A03" />
-              <Text style={[styles.startBtnText, { color: '#451A03' }]}>Play Snakes &amp; Ladders</Text>
+              <Text style={[styles.startBtnText, { color: '#451A03' }]}>Play Now</Text>
             </LinearGradient>
           </TouchableOpacity>
         </ScrollView>
+
+        <GameRoomModal
+          visible={roomModalOpen}
+          gameType="snakes"
+          mode={preset}
+          gameLabel="Snakes & Ladders"
+          rules={{ exactFinish, sixToStart }}
+          initialState={createInitialSnakesState(preset, exactFinish, sixToStart) as unknown as Record<string, unknown>}
+          onClose={() => setRoomModalOpen(false)}
+          onEnterMatch={handleEnterRoom}
+        />
       </View>
     );
   }
 
   // =========================================================================
-  // ACTIVE ARENA (Matching Professional White Dice & Pin Pieces!)
+  // ACTIVE ARENA
   // =========================================================================
   const activePlayer = gameState.players[gameState.turnIndex];
-  const isBotTurn = activePlayer.controller === 'bot';
-  const isRemoteTurn = Boolean(onlineMatchId && gameState.turnIndex !== localSeat);
+  const isBotTurn = !isOnline && activePlayer.controller === 'bot';
+  const isRemoteTurn = Boolean(isOnline && gameState.turnIndex !== localSeat);
+  const canRoll = gameState.phase === 'roll' && !isBotTurn && !isRemoteTurn && !rolling && !isAnimatingRef.current;
 
   return (
     <View style={styles.root}>
@@ -248,26 +559,38 @@ export default function SnakesScreen() {
       <View
         style={[
           styles.arenaWrap,
-          { paddingTop: Math.max(insets.top, 8) + 6, paddingBottom: Math.max(insets.bottom, 12) + 8 },
+          { paddingTop: Math.max(insets.top, 8) + 4, paddingBottom: Math.max(insets.bottom, 10) + 6 },
         ]}
       >
-        {/* Top Player Positions Strip */}
+        {isOnline && (
+          <View style={styles.onlineStrip}>
+            <View style={[styles.onlineDot, { backgroundColor: reconnecting ? '#FACC15' : '#4ADE80' }]} />
+            <Text style={styles.onlineStripText}>
+              {reconnecting
+                ? 'Reconnecting…'
+                : activeRoom
+                  ? `Room ${activeRoom.room_code}${opponentOfflineSec !== null && opponentOfflineSec > 12 ? ` · Opponent offline ${opponentOfflineSec}s` : ' · Live'}`
+                  : 'Online 1v1 Live'}
+            </Text>
+          </View>
+        )}
+
         <View style={styles.scoreRow}>
           {gameState.players.map((p, idx) => {
             const active = idx === gameState.turnIndex;
+            const livePos = (displayPlayers ?? gameState.players).find((x) => x.id === p.id)?.position ?? p.position;
             return (
               <View key={p.id} style={[styles.miniScore, active && styles.miniScoreActive]}>
-                <PinTokenSvg color={p.color} darkColor="#0F172A" lightColor={p.accent} size={26} showBaseRing={false} />
+                <PinTokenSvg color={p.color} darkColor="#0F172A" lightColor={p.accent} size={24} showBaseRing={false} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.miniName} numberOfLines={1}>{p.name}</Text>
-                  <Text style={styles.miniPos}>Sq {p.position}</Text>
+                  <Text style={styles.miniPos}>{livePos === 0 ? 'Start (6)' : `Sq ${livePos}`}</Text>
                 </View>
               </View>
             );
           })}
         </View>
 
-        {/* Event Banner */}
         <View style={styles.statusSlot}>
           {gameState.lastEvent ? (
             <View style={styles.eventPill}>
@@ -278,56 +601,57 @@ export default function SnakesScreen() {
           )}
         </View>
 
-        {/* Royal Snakes & Ladders Board */}
-        <SnakesBoardView players={gameState.players} size={boardSize} />
+        <SnakesBoardView
+          players={displayPlayers ?? gameState.players}
+          movingPlayerId={movingPlayerId}
+          slideKind={slideKind}
+          size={boardSize}
+        />
 
-        {/* Bottom Dock: Golden Menu + Active Player Cream White-Dice Card */}
         <View style={styles.bottomBar}>
-          <TouchableOpacity onPress={() => setMenuOpen(true)} activeOpacity={0.85} style={styles.goldMenuBtn}>
-            <LinearGradient colors={['#FEF08A', '#F59E0B', '#B45309']} style={styles.goldMenuGrad}>
-              <Ionicons name="list" size={24} color="#FFFFFF" />
-            </LinearGradient>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity onPress={() => setMenuOpen(true)} activeOpacity={0.85} style={styles.goldMenuBtn}>
+              <LinearGradient colors={['#FEF08A', '#F59E0B', '#B45309']} style={styles.goldMenuGrad}>
+                <Ionicons name="list" size={22} color="#FFFFFF" />
+              </LinearGradient>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={toggleMute} activeOpacity={0.85} style={styles.soundBtn}>
+              <Ionicons name={sfxMuted ? 'volume-mute' : 'volume-high'} size={18} color="#FEF08A" />
+            </TouchableOpacity>
+          </View>
 
           <View style={styles.diceBadgeRow}>
             <TouchableOpacity
-              disabled={isBotTurn || isRemoteTurn || rolling}
-              onPress={handleRoll}
+              disabled={!canRoll}
+              onPress={() => void handleRoll()}
               activeOpacity={0.86}
-              style={[styles.diceCard, !isBotTurn && !isRemoteTurn && styles.diceCardActive]}
+              style={[styles.diceCard, canRoll && styles.diceCardActive]}
             >
-              <PinTokenSvg
-                color={activePlayer.color}
-                darkColor="#0F172A"
-                lightColor={activePlayer.accent}
-                size={34}
-                showBaseRing={false}
-              />
+              <PinTokenSvg color={activePlayer.color} darkColor="#0F172A" lightColor={activePlayer.accent} size={32} showBaseRing={false} />
               <View style={styles.creamDiceBox}>
                 <WhiteDice
                   value={gameState.lastDice ?? diceFace}
-                  size={48}
+                  size={44}
                   rolling={rolling}
-                  dimmed={isBotTurn || isRemoteTurn}
+                  dimmed={!canRoll}
                 />
               </View>
-              <View style={{ minWidth: 90 }}>
+              <View style={{ minWidth: 84 }}>
                 <Text style={styles.dicePlayerName} numberOfLines={1}>{activePlayer.name}</Text>
                 <Text style={styles.diceSub}>
-                  {rolling ? 'Rolling…' : isBotTurn ? 'Bot turn…' : isRemoteTurn ? 'Partner turn…' : 'Tap to Roll!'}
+                  {rolling ? 'Rolling…' : isAnimatingRef.current ? 'Moving…' : isBotTurn ? 'Bot turn…' : isRemoteTurn ? 'Opponent…' : 'Tap to Roll'}
                 </Text>
               </View>
             </TouchableOpacity>
-            {!isBotTurn && !isRemoteTurn && !rolling && (
+            {canRoll && (
               <Animated.View style={{ transform: [{ translateX: arrowAnim }] }}>
-                <Ionicons name="caret-back" size={30} color="#FDE047" />
+                <Ionicons name="caret-back" size={26} color="#FDE047" />
               </Animated.View>
             )}
           </View>
         </View>
       </View>
 
-      {/* Menu Modal */}
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <LinearGradient colors={['#14532D', '#052E16']} style={styles.menuCard}>
@@ -335,25 +659,26 @@ export default function SnakesScreen() {
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.menuOptGreen}>
               <Text style={styles.menuOptText}>Resume</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={handleRestart} style={styles.menuOptGold}>
-              <Text style={[styles.menuOptText, { color: '#451A03' }]}>Restart Match</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => { setMenuOpen(false); setGameState(null); }} style={styles.menuOptRed}>
+            {!isOnline && (
+              <TouchableOpacity onPress={handleRestart} style={styles.menuOptGold}>
+                <Text style={[styles.menuOptText, { color: '#451A03' }]}>Restart Match</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity onPress={handleExitMatch} style={styles.menuOptRed}>
               <Text style={styles.menuOptText}>Back to Lobby</Text>
             </TouchableOpacity>
           </LinearGradient>
         </View>
       </Modal>
 
-      {/* Victory Modal */}
       <Modal visible={gameState.phase === 'gameover'} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <LinearGradient colors={['#14532D', '#052E16']} style={styles.winCard}>
-            <Text style={{ fontSize: 48 }}>👑</Text>
+            <Ionicons name="trophy" size={56} color="#FACC15" />
             <Text style={styles.eyebrow}>RACE COMPLETE</Text>
             <Text style={styles.winTitle}>{gameState.winner?.name} Reached 100!</Text>
             <View style={{ flexDirection: 'row', gap: 10, width: '100%', marginTop: 10 }}>
-              <TouchableOpacity onPress={() => setGameState(null)} style={styles.ghostBtn}>
+              <TouchableOpacity onPress={handleExitMatch} style={styles.ghostBtn}>
                 <Text style={styles.ghostBtnText}>Setup</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={handleRestart} style={styles.primaryBtn}>
@@ -369,8 +694,8 @@ export default function SnakesScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0A3320' },
-  lobbyContent: { paddingHorizontal: 18, gap: 12 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 },
+  lobbyContent: { paddingHorizontal: 18, gap: 11 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 2 },
   iconBtn: {
     width: 38,
     height: 38,
@@ -387,7 +712,7 @@ const styles = StyleSheet.create({
   presetCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
+    padding: 13,
     borderRadius: 16,
     backgroundColor: 'rgba(5, 46, 22, 0.58)',
     borderWidth: 2,
@@ -400,7 +725,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     borderRadius: 16,
     backgroundColor: 'rgba(5, 46, 22, 0.62)',
     borderWidth: 1.5,
@@ -408,15 +734,28 @@ const styles = StyleSheet.create({
   },
   ruleText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
   startBtnOuter: { borderRadius: 16, overflow: 'hidden', borderWidth: 2, borderColor: '#FFFFFF' },
-  startBtn: { height: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  startBtn: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   startBtnText: { color: '#FFFFFF', fontSize: 15.5, fontWeight: '900' },
   arenaWrap: { flex: 1, alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
-  scoreRow: { width: '100%', flexDirection: 'row', gap: 6, paddingHorizontal: 4 },
+  onlineStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(5, 46, 22, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+  },
+  onlineDot: { width: 7, height: 7, borderRadius: 3.5 },
+  onlineStripText: { color: '#DCFCE7', fontSize: 10.5, fontWeight: '800' },
+  scoreRow: { width: '100%', flexDirection: 'row', gap: 6, paddingHorizontal: 2 },
   miniScore: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     paddingHorizontal: 7,
     paddingVertical: 6,
     borderRadius: 12,
@@ -426,13 +765,13 @@ const styles = StyleSheet.create({
   },
   miniScoreActive: { borderColor: '#FDE047', backgroundColor: '#166534' },
   miniName: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
-  miniPos: { color: '#FDE047', fontSize: 11, fontWeight: '800' },
+  miniPos: { color: '#FDE047', fontSize: 10.5, fontWeight: '800' },
   statusSlot: { minHeight: 28, alignItems: 'center', justifyContent: 'center' },
   eventPill: {
     paddingHorizontal: 14,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: 'rgba(5, 46, 22, 0.85)',
+    backgroundColor: 'rgba(5, 46, 22, 0.88)',
     borderWidth: 1.5,
     borderColor: '#FDE047',
   },
@@ -443,18 +782,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 10,
+    paddingHorizontal: 6,
   },
   goldMenuBtn: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    borderWidth: 3,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 2.5,
     borderColor: '#FEF9C3',
     overflow: 'hidden',
     elevation: 8,
   },
   goldMenuGrad: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  soundBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: 'rgba(5, 46, 22, 0.74)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   diceBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   diceCard: {
     flexDirection: 'row',
@@ -464,22 +813,22 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 2.5,
     borderColor: '#86EFAC',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
   },
   diceCardActive: { borderColor: '#FDE047', elevation: 8 },
   creamDiceBox: {
-    width: 56,
-    height: 56,
+    width: 52,
+    height: 52,
     borderRadius: 11,
-    backgroundColor: '#F3D2CE',
+    backgroundColor: '#FDE8E8',
     borderWidth: 2,
     borderColor: '#FDE047',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dicePlayerName: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
-  diceSub: { color: '#FEF08A', fontSize: 11.5, fontWeight: '800' },
+  dicePlayerName: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '900' },
+  diceSub: { color: '#FEF08A', fontSize: 11, fontWeight: '800' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   menuCard: { width: '100%', maxWidth: 300, borderRadius: 22, padding: 20, gap: 10, borderWidth: 2, borderColor: '#FDE047' },
   menuTitle: { color: '#FEF08A', fontSize: 22, fontWeight: '900', textAlign: 'center', marginBottom: 4 },
@@ -487,7 +836,7 @@ const styles = StyleSheet.create({
   menuOptGold: { paddingVertical: 13, borderRadius: 12, backgroundColor: '#FACC15', alignItems: 'center' },
   menuOptRed: { paddingVertical: 13, borderRadius: 12, backgroundColor: '#DC2626', alignItems: 'center' },
   menuOptText: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
-  winCard: { width: '100%', borderRadius: 26, padding: 26, alignItems: 'center', gap: 8, borderWidth: 2, borderColor: '#FDE047' },
+  winCard: { width: '100%', maxWidth: 330, borderRadius: 26, padding: 26, alignItems: 'center', gap: 8, borderWidth: 2, borderColor: '#FDE047' },
   winTitle: { color: '#FFFFFF', fontSize: 24, fontWeight: '900', fontFamily: SERIF, textAlign: 'center' },
   ghostBtn: { flex: 1, height: 44, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' },
   ghostBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },

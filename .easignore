@@ -6,6 +6,11 @@ artifacts/mobile/android/
 artifacts/mobile/ios/
 artifacts/mobile/.expo/
 artifacts/mobile/dist/
+artifacts/mobile/dist/**
+**/dist/
+**/dist/**
+attached_assets/
+attached_assets/**
 artifacts/mobile/web-build/
 artifacts/mobile/static-build/
 artifacts/mobile/static-build/**

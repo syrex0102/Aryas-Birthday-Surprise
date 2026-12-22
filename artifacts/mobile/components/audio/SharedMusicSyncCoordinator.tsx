@@ -14,6 +14,7 @@ import {
 } from '@/services/audio/soundtrackCatalog';
 import { PRIMARY_PERMANENT_DISPLAY_NAME } from '@/services/sync/privateSpaceModel';
 import {
+  LISTEN_DRIFT_SEEK_COOLDOWN_MS,
   MUSIC_PLAYBACK_RECORD_ID,
   MUSIC_PLAYBACK_RECORD_TYPE,
   MUSIC_PLAYLIST_RECORD_ID,
@@ -27,8 +28,8 @@ import {
   type ListenSyncOrderState,
 } from '@/services/audio/sharedMusicModel';
 
-const DRIFT_PULSE_INTERVAL_MS = 3000;
-const REMOTE_APPLY_SUPPRESS_MS = 1400;
+const DRIFT_PULSE_INTERVAL_MS = 4500;
+const REMOTE_APPLY_SUPPRESS_MS = 2200;
 const STORED_STATE_MAX_AGE_MS = 180_000;
 const STORED_STATE_MAX_AGE_FOR_JOIN_MS = 10 * 60_000;
 
@@ -107,6 +108,8 @@ export function SharedMusicSyncCoordinator() {
   const lastPublishedStopRevisionRef = useRef(stopRevision);
   const lastLocalPublishAtRef = useRef(0);
   const lastRemoteSnapshotRef = useRef<{ trackId: string; isPlaying: boolean } | null>(null);
+  const lastRemoteSeekAtRef = useRef(0);
+  const lastPublishedSeekRevisionRef = useRef(seekRevision);
   const userLeftAtRef = useRef(0);
 
   const resolveSenderName = useCallback(
@@ -325,10 +328,17 @@ export function SharedMusicSyncCoordinator() {
         }
 
         const livePos = livePositionRef.current();
-        if (!isPlayingTarget || shouldSeekForDrift(livePos, targetPos)) {
-          if (Math.abs(livePos - targetPos) > (isPlayingTarget ? 0.45 : 0.35)) {
+        const driftTooLarge = shouldSeekForDrift(livePos, targetPos);
+        const cooldownElapsed = Date.now() - lastRemoteSeekAtRef.current >= LISTEN_DRIFT_SEEK_COOLDOWN_MS;
+        // Never interrupt smooth local playback with micro-seeks on Android ExoPlayer!
+        if (!isPlayingTarget) {
+          if (Math.abs(livePos - targetPos) > 0.75) {
+            lastRemoteSeekAtRef.current = Date.now();
             await seekTo(targetPos);
           }
+        } else if (driftTooLarge && cooldownElapsed) {
+          lastRemoteSeekAtRef.current = Date.now();
+          await seekTo(targetPos);
         }
         return true;
       } finally {
@@ -487,29 +497,41 @@ export function SharedMusicSyncCoordinator() {
   ]);
 
   // Push local track / play / pause / stop / seek updates immediately while Sync is ON.
-  // Remote-applied state is skipped, but a real local action inside that window is still sent.
+  // Remote-applied state & remote-applied seeks are skipped so phones never ping-pong!
   useEffect(() => {
     if (!listeningTogetherOn || !unlocked || !identity || !broadcastListenSync) {
       lastPublishedStopRevisionRef.current = stopRevision;
+      lastPublishedSeekRevisionRef.current = seekRevision;
       return;
     }
-    if (applyingRemoteCountRef.current > 0) return;
+    if (applyingRemoteCountRef.current > 0) {
+      lastPublishedSeekRevisionRef.current = seekRevision;
+      return;
+    }
 
     const kind: ListenSyncKind =
       stopRevision !== lastPublishedStopRevisionRef.current ? 'stop' : 'state';
+    const seekChanged = seekRevision !== lastPublishedSeekRevisionRef.current;
 
     const lastRemote = lastRemoteAppliedRef.current;
+    const withinRemoteWindow =
+      lastRemote !== null && Date.now() - lastRemote.atMs < REMOTE_APPLY_SUPPRESS_MS;
     const matchesRemoteEcho =
-      lastRemote !== null &&
-      Date.now() - lastRemote.atMs < REMOTE_APPLY_SUPPRESS_MS &&
+      withinRemoteWindow &&
       lastRemote.trackId === currentTrackId &&
       lastRemote.isPlaying === isPlaying;
-    if (matchesRemoteEcho) {
+    // Ignore echo caused by a remote seek triggering seekRevision right after applyingRemoteCount drops to 0
+    const isRemoteSeekEcho =
+      seekChanged && Date.now() - lastRemoteSeekAtRef.current < REMOTE_APPLY_SUPPRESS_MS;
+
+    if (matchesRemoteEcho || isRemoteSeekEcho) {
       lastPublishedStopRevisionRef.current = stopRevision;
+      lastPublishedSeekRevisionRef.current = seekRevision;
       return;
     }
 
     lastPublishedStopRevisionRef.current = stopRevision;
+    lastPublishedSeekRevisionRef.current = seekRevision;
     const payload = buildPayload(true, kind);
     if (!payload) return;
     lastLocalPublishAtRef.current = Date.now();
@@ -519,7 +541,6 @@ export function SharedMusicSyncCoordinator() {
     broadcastListenSync,
     buildPayload,
     currentTrackId,
-    favoriteTrackIds,
     identity,
     isPlaying,
     listeningTogetherOn,

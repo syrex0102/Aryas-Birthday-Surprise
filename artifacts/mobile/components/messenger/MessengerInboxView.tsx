@@ -76,7 +76,7 @@ function buildPreviewLine(
   if (latestMessage.attachment && !latestMessage.text) {
     return {
       prefix,
-      text: `Encrypted ${latestMessage.attachment.mimeType.startsWith('image/') ? 'photo' : 'file'} · ${latestMessage.attachment.fileName}`,
+      text: `Encrypted ${(latestMessage.attachment.mimeType ?? '').startsWith('image/') ? 'photo' : 'file'} · ${latestMessage.attachment.fileName ?? 'attachment'}`,
       isDraft: false,
     };
   }
@@ -239,8 +239,8 @@ export function MessengerInboxView({
       .filter((m) => !m.deletedAt && m.messageKind !== 'system')
       .filter(
         (m) =>
-          m.text.toLowerCase().includes(q) ||
-          (m.attachment?.fileName.toLowerCase().includes(q) ?? false),
+          (m.text ?? '').toLowerCase().includes(q) ||
+          (m.attachment?.fileName ?? '').toLowerCase().includes(q),
       )
       .slice(-30)
       .reverse();
@@ -275,7 +275,7 @@ export function MessengerInboxView({
     if (latestMessage.attachment && !latestMessage.text) {
       return {
         prefix,
-        text: `Encrypted ${latestMessage.attachment.mimeType.startsWith('image/') ? 'photo' : 'file'} · ${latestMessage.attachment.fileName}`,
+        text: `Encrypted ${(latestMessage.attachment.mimeType ?? '').startsWith('image/') ? 'photo' : 'file'} · ${latestMessage.attachment.fileName ?? 'attachment'}`,
         isDraft: false,
       };
     }

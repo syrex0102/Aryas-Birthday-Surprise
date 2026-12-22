@@ -82,16 +82,6 @@ export const GlassView = React.memo(function GlassView({
           round,
         ]}
       />
-      {renderSheenGradients && (
-        <LinearGradient
-          pointerEvents="none"
-          colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.92)', 'rgba(255,210,238,0.75)', 'rgba(255,255,255,0)']}
-          locations={[0, 0.35, 0.65, 1]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={[styles.topHighlight, { left: radius * 0.35, right: radius * 0.35 }]}
-        />
-      )}
       {children}
     </View>
   );
@@ -106,8 +96,7 @@ const styles = StyleSheet.create({
   },
   androidRim: {
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.28)',
-    borderTopColor: 'rgba(255, 224, 242, 0.48)',
+    borderColor: 'rgba(255, 198, 228, 0.24)',
   },
   floating: isWeb
     ? ({

@@ -465,8 +465,8 @@ export function createDefaultEquipmentState(): CarromEquipmentState {
   const levels: Record<string, number> = {};
   for (const s of CARROM_STRIKERS) levels[s.id] = 1;
   return {
-    equippedStrikerId: 'spirit',
-    equippedPowerId: 'spirit_pwr',
+    equippedStrikerId: 'sunshine',
+    equippedPowerId: 'solaris',
     equippedPuckId: 'white',
     equippedTrailId: 'none',
     equippedPocketId: 'none',

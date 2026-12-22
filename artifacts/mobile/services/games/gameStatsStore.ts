@@ -1,6 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export type ArcadeGameId = 'carrom' | 'ludo' | 'snakes' | 'rope' | 'dots';
+export type ArcadeGameId =
+  | 'carrom'
+  | 'ludo'
+  | 'snakes'
+  | 'rope'
+  | 'dots'
+  | 'connect4'
+  | 'cardmatch'
+  | 'tictactoe';
 export type ArcadeWinnerKey = 'anup' | 'arya' | 'bot' | 'draw';
 
 export interface PerGameWinStats {
@@ -17,10 +25,23 @@ export interface ArcadeStatsSnapshot {
   snakes: PerGameWinStats;
   rope: PerGameWinStats;
   dots: PerGameWinStats;
+  connect4: PerGameWinStats;
+  cardmatch: PerGameWinStats;
+  tictactoe: PerGameWinStats;
   currentStreak: { winner: 'anup' | 'arya' | null; count: number };
 }
 
-const STORAGE_KEY = 'arya_arcade_stats_v1';
+const STORAGE_KEY = 'arya_arcade_stats_v2';
+const GAME_IDS: ArcadeGameId[] = [
+  'carrom',
+  'ludo',
+  'snakes',
+  'rope',
+  'dots',
+  'connect4',
+  'cardmatch',
+  'tictactoe',
+];
 
 const EMPTY_GAME = (): PerGameWinStats => ({
   anup: 0,
@@ -37,6 +58,9 @@ export function createEmptyArcadeStats(): ArcadeStatsSnapshot {
     snakes: EMPTY_GAME(),
     rope: EMPTY_GAME(),
     dots: EMPTY_GAME(),
+    connect4: EMPTY_GAME(),
+    cardmatch: EMPTY_GAME(),
+    tictactoe: EMPTY_GAME(),
     currentStreak: { winner: null, count: 0 },
   };
 }
@@ -74,17 +98,17 @@ export function getOverallTotals(stats: ArcadeStatsSnapshot): {
   bot: number;
   totalMatches: number;
 } {
-  return {
-    anup: stats.carrom.anup + stats.ludo.anup + stats.snakes.anup + stats.rope.anup + stats.dots.anup,
-    arya: stats.carrom.arya + stats.ludo.arya + stats.snakes.arya + stats.rope.arya + stats.dots.arya,
-    bot: stats.carrom.bot + stats.ludo.bot + stats.snakes.bot + stats.rope.bot + stats.dots.bot,
-    totalMatches:
-      stats.carrom.totalMatches +
-      stats.ludo.totalMatches +
-      stats.snakes.totalMatches +
-      stats.rope.totalMatches +
-      stats.dots.totalMatches,
-  };
+  let anup = 0;
+  let arya = 0;
+  let bot = 0;
+  let totalMatches = 0;
+  for (const id of GAME_IDS) {
+    anup += stats[id].anup;
+    arya += stats[id].arya;
+    bot += stats[id].bot;
+    totalMatches += stats[id].totalMatches;
+  }
+  return { anup, arya, bot, totalMatches };
 }
 
 export async function loadArcadeStats(): Promise<ArcadeStatsSnapshot> {
@@ -98,6 +122,9 @@ export async function loadArcadeStats(): Promise<ArcadeStatsSnapshot> {
       snakes: { ...EMPTY_GAME(), ...(parsed.snakes ?? {}) },
       rope: { ...EMPTY_GAME(), ...(parsed.rope ?? {}) },
       dots: { ...EMPTY_GAME(), ...(parsed.dots ?? {}) },
+      connect4: { ...EMPTY_GAME(), ...(parsed.connect4 ?? {}) },
+      cardmatch: { ...EMPTY_GAME(), ...(parsed.cardmatch ?? {}) },
+      tictactoe: { ...EMPTY_GAME(), ...(parsed.tictactoe ?? {}) },
       currentStreak: parsed.currentStreak ?? { winner: null, count: 0 },
     };
   } catch {
@@ -113,4 +140,10 @@ export async function recordArcadeMatchWin(
   const next = applyMatchResult(current, game, winner);
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
   return next;
+}
+
+export async function resetArcadeStats(): Promise<ArcadeStatsSnapshot> {
+  const empty = createEmptyArcadeStats();
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(empty)).catch(() => undefined);
+  return empty;
 }

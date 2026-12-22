@@ -14,6 +14,7 @@ export const encryptedImageModules: Record<string, number> = {
   "13": require('../../assets/private-vault/photo-13.enc') as number,
   "5": require('../../assets/private-vault/photo-5.enc') as number,
   "10": require('../../assets/private-vault/photo-10.enc') as number,
+  "19": require('../../assets/private-vault/photo-19.enc') as number,
   "6": require('../../assets/private-vault/photo-6.enc') as number,
   "11": require('../../assets/private-vault/photo-11.enc') as number,
   "7": require('../../assets/private-vault/photo-7.enc') as number,

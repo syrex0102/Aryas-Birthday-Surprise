@@ -244,7 +244,7 @@ export default function CallSettingsScreen() {
       >
         <View style={styles.headerRow}>
           <TouchableOpacity
-            onPress={() => router.back()}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/messenger'))}
             style={styles.backBtn}
             accessibilityRole="button"
             accessibilityLabel="Go back"

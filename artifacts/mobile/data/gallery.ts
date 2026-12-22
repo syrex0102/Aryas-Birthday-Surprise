@@ -137,6 +137,15 @@ export const galleryItems: GalleryItem[] = [
     focus: '24%',
   },
   {
+    id: 19,
+    source: require('../assets/images/photo19.jpg'),
+    title: 'Quiet Cafe, Warmest Smile',
+    caption: 'Teal paneled walls, soft cafe light, and your calm little smile behind those glasses. Sitting across from you feels like the safest, sweetest corner in the whole world.',
+    category: 'Portraits',
+    aspect: 1280 / 720,
+    focus: '48%',
+  },
+  {
     id: 6,
     source: require('../assets/images/photo6.jpg'),
     title: 'Anup & Arya',

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
+import { Animated, Easing, StyleSheet, View } from 'react-native';
 import Svg, {
   Circle,
   Defs,
@@ -21,7 +21,7 @@ const PIP_MAP: Record<number, Array<[number, number]>> = {
 };
 
 /**
- * Crisp white 3D rounded die with pure black pips — exact match to Screenshot 8!
+ * Crisp 3D rounded white die with smooth tumbling roll animation.
  */
 export const WhiteDice = React.memo(function WhiteDice({
   value,
@@ -35,21 +35,56 @@ export const WhiteDice = React.memo(function WhiteDice({
   dimmed?: boolean;
 }) {
   const spinAnim = useRef(new Animated.Value(0)).current;
+  const bounceAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (!rolling) {
-      spinAnim.setValue(0);
+      spinAnim.stopAnimation();
+      bounceAnim.stopAnimation();
+      Animated.parallel([
+        Animated.spring(spinAnim, {
+          toValue: 0,
+          friction: 6,
+          tension: 140,
+          useNativeDriver: true,
+        }),
+        Animated.sequence([
+          Animated.timing(bounceAnim, {
+            toValue: 0.25,
+            duration: 90,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.spring(bounceAnim, {
+            toValue: 0,
+            friction: 5,
+            tension: 160,
+            useNativeDriver: true,
+          }),
+        ]),
+      ]).start();
       return;
     }
-    const loop = Animated.loop(
+
+    const spinLoop = Animated.loop(
       Animated.sequence([
-        Animated.timing(spinAnim, { toValue: 1, duration: 110, useNativeDriver: true }),
-        Animated.timing(spinAnim, { toValue: -1, duration: 110, useNativeDriver: true }),
+        Animated.timing(spinAnim, { toValue: 1, duration: 95, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(spinAnim, { toValue: -1, duration: 95, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
       ]),
     );
-    loop.start();
-    return () => loop.stop();
-  }, [rolling, spinAnim]);
+    const hopLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(bounceAnim, { toValue: 1, duration: 120, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+        Animated.timing(bounceAnim, { toValue: 0, duration: 120, easing: Easing.in(Easing.quad), useNativeDriver: true }),
+      ]),
+    );
+    spinLoop.start();
+    hopLoop.start();
+    return () => {
+      spinLoop.stop();
+      hopLoop.stop();
+    };
+  }, [rolling, spinAnim, bounceAnim]);
 
   const clamped = Math.max(1, Math.min(6, Math.round(value || 1)));
   const pips = PIP_MAP[clamped] ?? PIP_MAP[1];
@@ -57,11 +92,15 @@ export const WhiteDice = React.memo(function WhiteDice({
 
   const rotate = spinAnim.interpolate({
     inputRange: [-1, 1],
-    outputRange: ['-18deg', '18deg'],
+    outputRange: ['-24deg', '24deg'],
   });
-  const scale = spinAnim.interpolate({
-    inputRange: [-1, 0, 1],
-    outputRange: [1.08, 1, 1.08],
+  const scale = bounceAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.18],
+  });
+  const translateY = bounceAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -5],
   });
 
   return (
@@ -71,8 +110,8 @@ export const WhiteDice = React.memo(function WhiteDice({
         {
           width: size,
           height: size,
-          opacity: dimmed ? 0.55 : 1,
-          transform: rolling ? [{ rotate }, { scale }] : [],
+          opacity: dimmed ? 0.52 : 1,
+          transform: [{ translateY }, { rotate }, { scale }],
         },
       ]}
     >
@@ -89,20 +128,15 @@ export const WhiteDice = React.memo(function WhiteDice({
             <Stop offset="100%" stopColor="#E2E8F0" />
           </RadialGradient>
         </Defs>
-        {/* Soft drop shadow inside box */}
-        <Rect x={6} y={9} width={88} height={86} rx={18} fill="rgba(15,23,42,0.2)" />
-        {/* Rounded 3D white body */}
+        <Rect x={6} y={9} width={88} height={86} rx={18} fill="rgba(15,23,42,0.22)" />
         <Rect x={5} y={4} width={90} height={88} rx={18} fill="url(#diceBody)" stroke="#94A3B8" strokeWidth={3} />
-        {/* Recessed crisp white face */}
         <Rect x={12} y={10} width={76} height={74} rx={14} fill="url(#diceFace)" />
-        {/* Glossy top sheen */}
-        <Rect x={18} y={13} width={64} height={14} rx={7} fill="#FFFFFF" opacity={0.75} />
-        {/* Jet black pips */}
+        <Rect x={18} y={13} width={64} height={14} rx={7} fill="#FFFFFF" opacity={0.78} />
         {pips.map(([px, py], i) => (
           <G key={i}>
-            <Circle cx={px} cy={py + 1.2} r={pipRadius} fill="rgba(0,0,0,0.2)" />
-            <Circle cx={px} cy={py} r={pipRadius} fill={clamped === 1 ? '#111827' : '#18181B'} />
-            <Circle cx={px - pipRadius * 0.25} cy={py - pipRadius * 0.25} r={pipRadius * 0.24} fill="#52525B" opacity={0.5} />
+            <Circle cx={px} cy={py + 1.2} r={pipRadius} fill="rgba(0,0,0,0.18)" />
+            <Circle cx={px} cy={py} r={pipRadius} fill={clamped === 1 ? '#DC2626' : '#18181B'} />
+            <Circle cx={px - pipRadius * 0.25} cy={py - pipRadius * 0.25} r={pipRadius * 0.24} fill="#FFFFFF" opacity={0.35} />
           </G>
         ))}
       </Svg>
@@ -111,20 +145,23 @@ export const WhiteDice = React.memo(function WhiteDice({
 });
 
 /**
- * Glossy Teardrop / Map-Pin Board Game Piece — exact match to Screenshot 8!
- * Can be used embedded inside board <Svg> (embedded=true) OR standalone as a player badge icon!
+ * Perfectly centered glossy board-game pin token.
+ * The base pedestal & optional selection ring are anchored strictly around (0, 0)
+ * so the visual token, selection indicator, and native touch hitbox NEVER drift apart.
  */
 export const PinTokenSvg = React.memo(function PinTokenSvg({
   color,
   darkColor,
   lightColor,
-  cx = 50,
-  cy = 50,
+  cx,
+  cy,
   scale = 1,
   size = 34,
   embedded = false,
   showBaseRing = true,
   highlight = false,
+  selected = false,
+  dimmed = false,
 }: {
   color: string;
   darkColor: string;
@@ -136,50 +173,54 @@ export const PinTokenSvg = React.memo(function PinTokenSvg({
   embedded?: boolean;
   showBaseRing?: boolean;
   highlight?: boolean;
+  selected?: boolean;
+  dimmed?: boolean;
 }) {
+  // In standalone 100x100 viewBox:
+  // - With pedestal ring, base sits at (50, 70) so head + shadow fit comfortably inside 0..100.
+  // - Without pedestal ring (HUD/card badges), center the teardrop vertically around y=50.
+  const effCx = cx ?? (embedded ? 0 : 50);
+  const effCy = cy ?? (embedded ? 0 : showBaseRing ? 70 : 84);
+  const effScale = embedded ? scale : scale * (showBaseRing ? 0.92 : 1.06);
+
   const pinGroup = (
-    <G transform={`translate(${cx}, ${cy}) scale(${scale})`}>
-      {/* Pulsing white halo for movable pieces */}
-      {highlight && (
-        <Circle cx={0} cy={4} r={46} fill="rgba(255,255,255,0.26)" stroke="#FFFFFF" strokeWidth={7} strokeDasharray="14 10" />
+    <G transform={`translate(${effCx}, ${effCy}) scale(${effScale})`} opacity={dimmed ? 0.62 : 1}>
+      {/* Contact shadow centered on tile */}
+      {showBaseRing && (
+        <Circle cx={0} cy={4} r={24} fill="rgba(15,23,42,0.28)" />
       )}
-      {/* Colored base ring pedestal beneath the pin (exact Screenshot 8 style!) */}
+      {/* Colored base ring pedestal centered at (0, 0) */}
       {showBaseRing && (
         <>
-          <Circle cx={0} cy={22} r={28} fill="rgba(15,23,42,0.26)" />
-          <Circle cx={0} cy={18} r={26} fill={color} stroke={darkColor} strokeWidth={4} />
-          <Circle cx={0} cy={18} r={16} fill="#FFFFFF" opacity={0.85} />
+          <Circle cx={0} cy={0} r={22} fill={color} stroke={darkColor} strokeWidth={3.5} />
+          <Circle cx={0} cy={0} r={14} fill="#FFFFFF" opacity={0.92} />
         </>
       )}
-      {/* Metallic drop shadow */}
+      {/* Crisp teardrop pin silhouette rising cleanly from (0, 0) */}
       <Path
-        d="M0 19 C-18 -2 -30 -16 -30 -31 A30 30 0 1 1 30 -31 C30 -16 18 -2 0 19 Z"
-        fill="rgba(15,23,42,0.28)"
-        transform="translate(2, 4)"
+        d="M0 3 C-16 -14 -27 -27 -27 -40 A27 27 0 1 1 27 -40 C27 -27 16 -14 0 3 Z"
+        fill="rgba(15,23,42,0.22)"
+        transform="translate(2, 3)"
       />
-      {/* Crisp white/silver outer teardrop rim */}
       <Path
-        d="M0 18 C-18 -3 -30 -17 -30 -32 A30 30 0 1 1 30 -32 C30 -17 18 -3 0 18 Z"
+        d="M0 2 C-16 -15 -27 -28 -27 -41 A27 27 0 1 1 27 -41 C27 -28 16 -15 0 2 Z"
         fill="#FFFFFF"
-        stroke="#475569"
-        strokeWidth={3.5}
+        stroke={selected ? '#FACC15' : highlight ? '#0F172A' : '#475569'}
+        strokeWidth={selected ? 5 : 3.2}
       />
-      {/* Inner glossy colored teardrop jewel */}
-      <Circle cx={0} cy={-32} r={20} fill={color} stroke={darkColor} strokeWidth={3} />
-      <Circle cx={0} cy={-32} r={13} fill={darkColor} opacity={0.22} />
-      {/* Top crisp specular highlight */}
-      <Circle cx={-7} cy={-39} r={6} fill={lightColor} opacity={0.9} />
-      <Circle cx={-8} cy={-40} r={3} fill="#FFFFFF" opacity={0.95} />
+      {/* Inner glossy jewel */}
+      <Circle cx={0} cy={-41} r={18.5} fill={color} stroke={darkColor} strokeWidth={2.8} />
+      <Circle cx={0} cy={-41} r={11.5} fill={darkColor} opacity={0.22} />
+      <Circle cx={-6.5} cy={-47.5} r={5.5} fill={lightColor} opacity={0.92} />
+      <Circle cx={-7.5} cy={-48.5} r={2.5} fill="#FFFFFF" opacity={0.95} />
     </G>
   );
 
   if (embedded) return pinGroup;
   return (
-    <View style={{ width: size, height: size }}>
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
       <Svg width={size} height={size} viewBox="0 0 100 100">
-        <G transform="translate(50, 74) scale(0.92)">
-          {pinGroup}
-        </G>
+        {pinGroup}
       </Svg>
     </View>
   );

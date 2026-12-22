@@ -10,7 +10,8 @@ export interface ListenSyncOrderState {
   origin?: ListenSyncOrigin;
 }
 
-export const LISTEN_DRIFT_SEEK_THRESHOLD_SEC = 0.45;
+export const LISTEN_DRIFT_SEEK_THRESHOLD_SEC = 2.5;
+export const LISTEN_DRIFT_SEEK_COOLDOWN_MS = 8000;
 export const LISTEN_LATENCY_COMP_SEC = 0.12;
 
 /**

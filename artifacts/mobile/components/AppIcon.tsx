@@ -26,6 +26,7 @@ export type AppIconName =
   | 'maximize'
   | 'mic'
   | 'mic-off'
+  | 'minus'
   | 'phone'
   | 'phone-off'
   | 'pin'
@@ -64,7 +65,8 @@ export type AppIconName =
   | 'volume-x'
   | 'wifi-off'
   | 'x'
-  | 'x-circle';
+  | 'x-circle'
+  | 'zoom-in';
 
 interface AppIconProps {
   name: AppIconName;
@@ -316,6 +318,15 @@ export default function AppIcon({ name, size = 20, color, style }: AppIconProps)
         <>
           <Line x1={12} y1={5} x2={12} y2={19} />
           <Line x1={5} y1={12} x2={19} y2={12} />
+        </>
+      )}
+      {iconName === 'minus' && <Line x1={5} y1={12} x2={19} y2={12} />}
+      {iconName === 'zoom-in' && (
+        <>
+          <Circle cx={11} cy={11} r={7} />
+          <Path d="m20 20-4-4" />
+          <Line x1={11} y1={8} x2={11} y2={14} />
+          <Line x1={8} y1={11} x2={14} y2={11} />
         </>
       )}
       {iconName === 'trash-2' && (

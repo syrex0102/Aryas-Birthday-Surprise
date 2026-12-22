@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import AppIcon from '@/components/AppIcon';
-import { GlassView } from '@/components/Glass';
 import { SERIF, SectionHeading } from '@/components/gallery/shared';
 import type { GalleryViewMode } from './GalleryViewContext';
 
@@ -78,40 +78,154 @@ export default function EmotionalLines({ width, mode }: { width: number; mode: G
 
   return (
     <View style={{ width, gap: 14 }}>
-      <SectionHeading eyebrow={copy.eyebrow} title={copy.title} accent={copy.accent} note={copy.note} />
+      <SectionHeading
+        eyebrow={copy.eyebrow}
+        title={copy.title}
+        accent={copy.accent}
+        note={copy.note}
+      />
 
       {copy.lines.map((line, index) => (
-        <GlassView
+        <LinearGradient
           key={line.label}
-          radius={24}
-          intensity={40}
-          tintColor={index % 2 === 0 ? 'rgba(255,90,150,0.14)' : 'rgba(150,90,255,0.14)'}
+          colors={
+            index % 2 === 0
+              ? ['rgba(74, 22, 68, 0.72)', 'rgba(26, 7, 38, 0.94)']
+              : ['rgba(56, 20, 74, 0.72)', 'rgba(22, 6, 36, 0.94)']
+          }
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
           style={styles.card}
         >
           <View style={styles.cardTop}>
-            <AppIcon name="heart" size={14} color="#FF8DBA" />
+            <Text style={styles.labelStar}>✦</Text>
             <Text style={styles.label}>{line.label}</Text>
           </View>
-          <Text style={styles.text}>{line.text}</Text>
-        </GlassView>
+          <Text style={styles.text}>“{line.text}”</Text>
+        </LinearGradient>
       ))}
 
-      <GlassView radius={28} intensity={50} floating tintColor="rgba(255,120,175,0.22)" style={styles.letter}>
-        <Text style={styles.letterTitle}>Dear Arya,</Text>
-        <Text style={styles.letterBody}>{copy.letter}</Text>
-        <Text style={styles.signature}>FOREVER YOURS, ANUP</Text>
-      </GlassView>
+      <LinearGradient
+        colors={['rgba(92, 24, 72, 0.88)', 'rgba(42, 10, 48, 0.96)', 'rgba(20, 4, 28, 0.98)']}
+        locations={[0, 0.55, 1]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.letterOuter}
+      >
+        <View style={styles.letterInner}>
+          <View style={styles.letterCrest}>
+            <View style={styles.crestLine} />
+            <View style={styles.crestSeal}>
+              <AppIcon name="heart-filled" size={13} color="#FCE8D5" />
+            </View>
+            <View style={styles.crestLine} />
+          </View>
+          <Text style={styles.letterTitle}>Dearest Arya,</Text>
+          <Text style={styles.letterBody}>{copy.letter}</Text>
+          <View style={styles.signatureRow}>
+            <View style={styles.sigDash} />
+            <Text style={styles.signature}>FOREVER YOURS, ANUP</Text>
+          </View>
+        </View>
+      </LinearGradient>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { padding: 18, gap: 10 },
-  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  label: { color: '#FFA6C9', fontSize: 11, fontWeight: '700', letterSpacing: 2 },
-  text: { color: '#FFF3F8', fontSize: 18, lineHeight: 27, fontFamily: SERIF, fontStyle: 'italic' },
-  letter: { padding: 22, gap: 12, marginTop: 4 },
-  letterTitle: { color: '#FFD84D', fontSize: 24, fontFamily: SERIF, fontWeight: '700' },
-  letterBody: { color: '#FFEFF6', fontSize: 15.5, lineHeight: 25 },
-  signature: { color: '#FF8DBA', fontSize: 12, fontWeight: '700', letterSpacing: 2.4, marginTop: 4 },
+  card: {
+    paddingHorizontal: 18,
+    paddingVertical: 18,
+    borderRadius: 22,
+    gap: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.16)',
+  },
+  cardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  labelStar: {
+    color: '#F5D28A',
+    fontSize: 9,
+  },
+  label: {
+    color: '#F5D28A',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.9,
+  },
+  text: {
+    color: '#FFF4EA',
+    fontSize: 17.5,
+    lineHeight: 27,
+    fontFamily: SERIF,
+    fontStyle: 'italic',
+  },
+  letterOuter: {
+    borderRadius: 26,
+    padding: 6,
+    marginTop: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.34)',
+  },
+  letterInner: {
+    borderRadius: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 22,
+    gap: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.24)',
+  },
+  letterCrest: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 2,
+  },
+  crestLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(245, 210, 138, 0.34)',
+  },
+  crestSeal: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#9E1F50',
+    borderWidth: 1,
+    borderColor: '#F5D28A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  letterTitle: {
+    color: '#FFF2E0',
+    fontSize: 25,
+    fontFamily: SERIF,
+    fontStyle: 'italic',
+    fontWeight: '700',
+  },
+  letterBody: {
+    color: 'rgba(255, 238, 245, 0.92)',
+    fontSize: 15,
+    lineHeight: 25,
+  },
+  signatureRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
+  sigDash: {
+    width: 22,
+    height: 1,
+    backgroundColor: 'rgba(245, 210, 138, 0.6)',
+  },
+  signature: {
+    color: '#F5D28A',
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 2.2,
+  },
 });

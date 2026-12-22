@@ -203,6 +203,24 @@ function MessengerBubbleInner({
     [message.text],
   );
 
+  // MUST stay above the `if (message.deletedAt)` early return so React hook order
+  // never changes when a message is unsent for everyone (otherwise React throws
+  // "Rendered fewer hooks than expected", crashing the root ErrorBoundary and
+  // resetting the vault back to the disguised start screen).
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(Boolean(onSwipeReply) && !selectionMode && !message.deletedAt)
+        .activeOffsetX([24, 999])
+        .failOffsetY([-12, 12])
+        .onEnd((e) => {
+          if (e.translationX > 42 && onSwipeReply) {
+            runOnJS(onSwipeReply)(message);
+          }
+        }),
+    [message, onSwipeReply, selectionMode],
+  );
+
   const triggerDoubleTapHeart = () => {
     setShowHeartBurst(true);
     heartBurst.setValue(0);
@@ -227,16 +245,18 @@ function MessengerBubbleInner({
   }
 
   const attachment = message.attachment;
+  const safeMime = (attachment?.mimeType ?? '').toLowerCase();
+  const safeExt = (attachment?.fileExtension ?? '').toLowerCase();
   const isImageAttachment =
     attachment &&
-    (attachment.mimeType.startsWith('image/') ||
-      ['jpg', 'jpeg', 'png', 'webp'].includes(attachment.fileExtension.toLowerCase()));
+    (safeMime.startsWith('image/') ||
+      ['jpg', 'jpeg', 'png', 'webp'].includes(safeExt));
   const isVideoAttachment =
     attachment &&
-    (message.messageKind === 'video' || attachment.mimeType.startsWith('video/'));
+    (message.messageKind === 'video' || safeMime.startsWith('video/'));
   const isVoiceAttachment =
     attachment &&
-    (message.messageKind === 'voice' || attachment.mimeType.startsWith('audio/'));
+    (message.messageKind === 'voice' || safeMime.startsWith('audio/'));
   const isStickerMessage = message.messageKind === 'sticker' && isImageAttachment;
 
   const capsuleUnlocked = isCapsuleUnlockedForViewer(message.capsuleUnlockAt, isMe);
@@ -272,20 +292,6 @@ function MessengerBubbleInner({
       });
     }
   };
-
-  const panGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .enabled(Boolean(onSwipeReply) && !selectionMode)
-        .activeOffsetX([24, 999])
-        .failOffsetY([-12, 12])
-        .onEnd((e) => {
-          if (e.translationX > 42 && onSwipeReply) {
-            runOnJS(onSwipeReply)(message);
-          }
-        }),
-    [message, onSwipeReply, selectionMode],
-  );
 
   const reactionEntries = Object.entries(message.reactions ?? {}).filter(
     ([, senders]) => senders.length > 0,
@@ -497,7 +503,13 @@ function MessengerBubbleInner({
                           ? 'PULL THE ROPE INVITE'
                           : carromInvite.game === 'dots'
                             ? 'DOTS & BOXES INVITE'
-                            : 'CARROM INVITATION'}
+                            : carromInvite.game === 'connect4'
+                              ? 'CONNECT 4 INVITE'
+                              : carromInvite.game === 'cardmatch'
+                                ? 'MEMORY CARDS INVITE'
+                                : carromInvite.game === 'tictactoe'
+                                  ? 'TIC-TAC-TOE INVITE'
+                                  : 'CARROM INVITATION'}
                   </Text>
                   <Text style={styles.carromInviteTitle}>{carromInvite.label}</Text>
                 </View>
@@ -507,6 +519,7 @@ function MessengerBubbleInner({
                 onPress={() => {
                   if (carrom && !isMe) {
                     carrom.acceptIncomingInvite({
+                      inviteId: carromInvite.matchId,
                       matchId: carromInvite.matchId,
                       game: carromInvite.game,
                       mode: carromInvite.mode,

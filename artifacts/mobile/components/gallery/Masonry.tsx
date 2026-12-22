@@ -3,7 +3,7 @@ import { Platform, StyleSheet, View } from 'react-native';
 import type { GalleryItem } from '@/modules/private-vault/types';
 import PhotoTile from './PhotoTile';
 
-const GAP = 10;
+const GAP = 12;
 
 type Props = {
   items: GalleryItem[];
@@ -44,7 +44,9 @@ const MasonryTile = React.memo(function MasonryTile({
       item={item}
       width={width}
       height={height}
+      radius={22}
       compact
+      containPortraits={false}
       priority={index < 4 ? 'high' : index < 8 ? 'normal' : 'low'}
       transition={Platform.OS === 'android' ? 0 : 220}
       liked={liked}
@@ -103,6 +105,6 @@ const styles = StyleSheet.create({
     gap: GAP,
   },
   offsetColumn: {
-    marginTop: 28,
+    marginTop: 24,
   },
 });

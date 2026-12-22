@@ -6,6 +6,7 @@ import {
   SNAKES_SLIDES,
   applySnakesRoll,
   createInitialSnakesState,
+  getSnakesStepPath,
   squareToGridCoords,
 } from '../snakesEngine.ts';
 
@@ -61,4 +62,21 @@ test('rolling onto ladder climbs, snake slides, 6 grants extra roll, exact 100 w
   state = applySnakesRoll(state, 2);
   assert.equal(state.phase, 'gameover');
   assert.equal(state.winner?.id, 'p0');
+});
+
+test('six-to-start rule and step-by-step cell path work accurately', () => {
+  let state = createInitialSnakesState('duel', true, true);
+  assert.equal(state.players[0].position, 0);
+  state = applySnakesRoll(state, 4);
+  assert.equal(state.players[0].position, 0);
+  assert.equal(state.lastMove?.kind, 'need_six');
+  assert.equal(state.turnIndex, 1);
+
+  state = applySnakesRoll(state, 6);
+  assert.equal(state.players[1].position, 1);
+  assert.equal(state.lastMove?.kind, 'enter');
+  assert.equal(state.turnIndex, 1); // bonus roll on 6!
+
+  assert.deepEqual(getSnakesStepPath(0, 1), [1]);
+  assert.deepEqual(getSnakesStepPath(4, 8), [5, 6, 7, 8]);
 });

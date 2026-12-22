@@ -337,8 +337,8 @@ function HomeScreenContent() {
           accessibilityRole="button"
           accessibilityLabel="Open our gallery"
         >
-          <LinearGradient colors={['rgba(255, 64, 160, 0.18)', 'rgba(48, 12, 70, 0.72)']} style={styles.quickWideInner}>
-            <View style={[styles.quickIconWrap, { borderColor: 'rgba(255, 170, 220, 0.36)' }]}>
+          <LinearGradient colors={['rgba(255, 64, 160, 0.22)', 'rgba(54, 12, 76, 0.78)']} style={styles.quickWideInner}>
+            <View style={[styles.quickIconWrap, { borderColor: 'rgba(255, 190, 224, 0.44)' }]}>
               <AppIcon name="image" size={18} color="#FF9AD2" />
             </View>
             <View style={styles.quickWideTextCol}>
@@ -348,6 +348,41 @@ function HomeScreenContent() {
             <AppIcon name="chevron-right" size={18} color="#FFB3D9" />
           </LinearGradient>
         </TouchableOpacity>
+
+        {/* Secondary Luxury Quick Grid: Game Lounge + Melody */}
+        <View style={[styles.quickGrid, { marginTop: 12 }]}>
+          <TouchableOpacity
+            activeOpacity={0.84}
+            style={styles.quickTile}
+            onPress={() => router.push('/games' as never)}
+            accessibilityRole="button"
+            accessibilityLabel="Open Game Lounge"
+          >
+            <LinearGradient colors={['rgba(244, 201, 122, 0.22)', 'rgba(62, 18, 52, 0.78)']} style={styles.quickTileInner}>
+              <View style={[styles.quickIconWrap, { borderColor: 'rgba(244, 201, 122, 0.48)' }]}>
+                <AppIcon name="grid" size={18} color="#FDE68A" />
+              </View>
+              <Text style={styles.quickTitle}>Game Lounge</Text>
+              <Text style={styles.quickSub}>Carrom, Ludo &amp; 6 more</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.84}
+            style={styles.quickTile}
+            onPress={() => router.navigate('/(tabs)/melody')}
+            accessibilityRole="button"
+            accessibilityLabel="Open Melody Soundtrack"
+          >
+            <LinearGradient colors={['rgba(167, 139, 250, 0.24)', 'rgba(42, 14, 78, 0.78)']} style={styles.quickTileInner}>
+              <View style={[styles.quickIconWrap, { borderColor: 'rgba(196, 181, 253, 0.45)' }]}>
+                <AppIcon name="music" size={18} color="#DDD6FE" />
+              </View>
+              <Text style={styles.quickTitle}>Our Melody</Text>
+              <Text style={styles.quickSub}>Songs made for us</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
 
         {unlocked && (
           <TouchableOpacity

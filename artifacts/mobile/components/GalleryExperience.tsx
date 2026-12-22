@@ -8,11 +8,8 @@ import {
   Text,
   View,
   useWindowDimensions,
-  type LayoutChangeEvent,
-  type ViewStyle,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming, Easing } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useGalleryView, type GalleryViewMode } from '@/components/gallery/GalleryViewContext';
 import { useScreenFocused } from '@/components/TabScene';
@@ -48,8 +45,8 @@ const MODES: { value: GalleryViewMode; label: string; icon: AppIconName }[] = [
 ];
 
 const MODE_GUTTER = 5;
-const MODE_GAP = 2;
-const MODE_SETTLE_MS = 135;
+const MODE_GAP = 0;
+const MODE_SETTLE_MS = 210;
 const MODE_SETTLE_EASING = Easing.out(Easing.cubic);
 const HAPTIC_THROTTLE_MS = 35;
 
@@ -115,9 +112,21 @@ export default function GalleryExperience() {
   const barHeight = 60;
   const barWidth = Math.min(contentWidth, 400);
 
-  const initialAvailableWidth = barWidth - MODE_GUTTER * 2 - MODE_GAP * (MODES.length - 1);
-  const initialSegmentWidth = Math.max(0, initialAvailableWidth / MODES.length);
-  const initialSegmentStep = initialSegmentWidth + MODE_GAP;
+  const initialAvailableWidth = barWidth - MODE_GUTTER * 2;
+  const segmentWidth = Math.max(0, initialAvailableWidth / MODES.length);
+  const activeModeIndex = Math.max(0, MODES.findIndex((entry) => entry.value === mode));
+  const pillTranslateX = useSharedValue(activeModeIndex * segmentWidth);
+
+  useEffect(() => {
+    pillTranslateX.value = withTiming(activeModeIndex * segmentWidth, {
+      duration: MODE_SETTLE_MS,
+      easing: MODE_SETTLE_EASING,
+    });
+  }, [activeModeIndex, pillTranslateX, segmentWidth]);
+
+  const activePillStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: pillTranslateX.value }],
+  }));
 
   const items = useMemo(() => {
     if (filter === 'All') return galleryItems;
@@ -164,45 +173,9 @@ export default function GalleryExperience() {
     }
     setViewer(null);
   }, []);
-  const modeCount = MODES.length;
-  const activeModeIndex = MODES.findIndex((entry) => entry.value === mode);
-  const [modePillWidth, setModePillWidth] = useState(initialSegmentWidth);
-  const modeSegmentStep = useSharedValue(initialSegmentStep);
-  const modePosition = useSharedValue(activeModeIndex);
-  const dragStartModePos = useSharedValue(activeModeIndex);
-  const lastHapticMode = useSharedValue(activeModeIndex);
-  const didStartPan = useSharedValue(false);
-  const isDraggingRef = useRef(false);
-  const activeModeIndexRef = useRef(activeModeIndex);
-  activeModeIndexRef.current = activeModeIndex;
-  const pendingModeIndexRef = useRef<number | null>(null);
   const lastHapticAtRef = useRef(0);
   const setModeRef = useRef(setMode);
   setModeRef.current = setMode;
-
-  useEffect(() => {
-    if (isDraggingRef.current) return;
-    if (pendingModeIndexRef.current !== null) {
-      if (pendingModeIndexRef.current === activeModeIndex) {
-        pendingModeIndexRef.current = null;
-      }
-      return;
-    }
-    modePosition.value = withTiming(activeModeIndex, {
-      duration: MODE_SETTLE_MS,
-      easing: MODE_SETTLE_EASING,
-    });
-  }, [activeModeIndex, modePosition]);
-
-  const onModeTrackLayout = useCallback((event: LayoutChangeEvent) => {
-    const layoutW = event.nativeEvent.layout.width;
-    if (layoutW > 0) {
-      const availableWidth = layoutW - MODE_GUTTER * 2 - MODE_GAP * (modeCount - 1);
-      const segmentWidth = Math.max(0, availableWidth / modeCount);
-      modeSegmentStep.value = segmentWidth + MODE_GAP;
-      setModePillWidth((current) => (Math.abs(current - segmentWidth) > 0.5 ? segmentWidth : current));
-    }
-  }, [modeCount, modeSegmentStep]);
 
   const triggerThrottledHaptic = useCallback(() => {
     const now = Date.now();
@@ -210,134 +183,6 @@ export default function GalleryExperience() {
     lastHapticAtRef.current = now;
     selectionFeedback();
   }, []);
-
-  const commitModeIndex = useCallback((index: number) => {
-    const entry = MODES[index];
-    if (!entry) return;
-    const currentTarget = pendingModeIndexRef.current ?? activeModeIndexRef.current;
-    if (index === currentTarget) return;
-    pendingModeIndexRef.current = index === activeModeIndexRef.current ? null : index;
-    triggerThrottledHaptic();
-    setModeRef.current(entry.value);
-  }, [triggerThrottledHaptic]);
-
-  const markModeDragStart = useCallback(() => {
-    isDraggingRef.current = true;
-    pendingModeIndexRef.current = null;
-    triggerThrottledHaptic();
-  }, [triggerThrottledHaptic]);
-
-  const completeModeDrag = useCallback((index: number) => {
-    isDraggingRef.current = false;
-    commitModeIndex(index);
-  }, [commitModeIndex]);
-
-  const cancelModeDrag = useCallback(() => {
-    isDraggingRef.current = false;
-    const settleIndex = pendingModeIndexRef.current ?? activeModeIndexRef.current;
-    modePosition.value = withTiming(settleIndex, {
-      duration: MODE_SETTLE_MS,
-      easing: MODE_SETTLE_EASING,
-    });
-  }, [modePosition]);
-
-  const onWebModePress = useCallback((index: number) => {
-    if (isDraggingRef.current) return;
-    modePosition.value = withTiming(index, {
-      duration: MODE_SETTLE_MS,
-      easing: MODE_SETTLE_EASING,
-    });
-    commitModeIndex(index);
-  }, [commitModeIndex, modePosition]);
-
-  const modeGesture = useMemo(() => {
-    const panGesture = Gesture.Pan()
-      .activeOffsetX([-8, 8])
-      .failOffsetY([-12, 12])
-      .onStart(() => {
-        didStartPan.value = true;
-        dragStartModePos.value = modePosition.value;
-        lastHapticMode.value = Math.round(modePosition.value);
-        runOnJS(markModeDragStart)();
-      })
-      .onUpdate((event) => {
-        const step = modeSegmentStep.value;
-        if (step <= 0) return;
-
-        // Direct 1:1 translation tracking from exact grab point with zero lag
-        const rawPos = dragStartModePos.value + event.translationX / step;
-        const clampedPos = Math.max(0, Math.min(modeCount - 1, rawPos));
-        modePosition.value = clampedPos;
-
-        const hoverIndex = Math.max(0, Math.min(modeCount - 1, Math.round(clampedPos)));
-        if (hoverIndex !== lastHapticMode.value) {
-          lastHapticMode.value = hoverIndex;
-          runOnJS(triggerThrottledHaptic)();
-        }
-      })
-      .onEnd((event) => {
-        didStartPan.value = false;
-        const step = modeSegmentStep.value;
-        if (step <= 0) {
-          runOnJS(cancelModeDrag)();
-          return;
-        }
-
-        const velocityBonus = Math.max(-0.6, Math.min(0.6, event.velocityX / 2200));
-        const nextIndex = Math.max(0, Math.min(modeCount - 1, Math.round(modePosition.value + velocityBonus)));
-
-        modePosition.value = withTiming(nextIndex, {
-          duration: MODE_SETTLE_MS,
-          easing: MODE_SETTLE_EASING,
-        });
-        runOnJS(completeModeDrag)(nextIndex);
-      })
-      .onFinalize((_event, success) => {
-        if (!didStartPan.value) return;
-        didStartPan.value = false;
-        if (!success) {
-          runOnJS(cancelModeDrag)();
-        }
-      });
-
-    if (Platform.OS === 'web') {
-      return panGesture;
-    }
-
-    const tapGesture = Gesture.Tap()
-      .maxDuration(250)
-      .maxDistance(12)
-      .onEnd((event, success) => {
-        if (!success) return;
-        const step = modeSegmentStep.value;
-        if (step <= 0) return;
-        const rawIndex = Math.floor((event.x - MODE_GUTTER) / step);
-        const nextIndex = Math.max(0, Math.min(modeCount - 1, rawIndex));
-        modePosition.value = withTiming(nextIndex, {
-          duration: MODE_SETTLE_MS,
-          easing: MODE_SETTLE_EASING,
-        });
-        runOnJS(commitModeIndex)(nextIndex);
-      });
-
-    return Gesture.Race(panGesture, tapGesture);
-  }, [
-    cancelModeDrag,
-    commitModeIndex,
-    completeModeDrag,
-    didStartPan,
-    dragStartModePos,
-    lastHapticMode,
-    markModeDragStart,
-    modeCount,
-    modePosition,
-    modeSegmentStep,
-    triggerThrottledHaptic,
-  ]);
-
-  const modeIndicatorStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: modePosition.value * modeSegmentStep.value }],
-  }));
 
   const copy = SECTION_COPY[mode];
 
@@ -360,7 +205,10 @@ export default function GalleryExperience() {
         <View style={[styles.page, { width: pageWidth, gap: isShortScreen ? 10 : 16 }]}>
           <View style={styles.masthead}>
             <View style={styles.mastheadTop}>
-              <Text style={styles.mastheadBrand}>ANUP × ARYA</Text>
+              <View style={styles.mastheadBrandRow}>
+                <Text style={styles.mastheadStar}>✦</Text>
+                <Text style={styles.mastheadBrand}>ANUP × ARYA</Text>
+              </View>
               <View style={styles.mastheadCountPill}>
                 <View style={styles.mastheadDot} />
                 <Text style={styles.mastheadCount}>{galleryItems.length} MOMENTS</Text>
@@ -371,7 +219,12 @@ export default function GalleryExperience() {
               <Text style={styles.mastheadAccent}>in frames.</Text>
             </Text>
             {!isShortScreen && (
-              <Text style={styles.mastheadQuote}>“In every little moment, I find my forever with you.”</Text>
+              <View style={styles.mastheadQuoteWrap}>
+                <View style={styles.mastheadQuoteAccent} />
+                <Text style={styles.mastheadQuote}>
+                  “In every little moment, I find my forever with you.”
+                </Text>
+              </View>
             )}
             <View style={styles.mastheadRule} />
           </View>
@@ -455,7 +308,7 @@ export default function GalleryExperience() {
           <View style={[styles.page, { width: pageWidth, gap: isShortScreen ? 10 : 16 }]}>
             {mode === 'slideshow' && (
               <Slideshow
-                key={filter + items.length}
+                key={filter}
                 items={items}
                 width={contentWidth}
                 isLiked={checkLiked}
@@ -480,8 +333,13 @@ export default function GalleryExperience() {
         </View>
 
         <View style={[styles.page, styles.closing, { width: pageWidth }]}>
+          <View style={styles.closingDivider}>
+            <View style={styles.closingLine} />
+            <AppIcon name="heart-filled" size={13} color="#F5D28A" />
+            <View style={styles.closingLine} />
+          </View>
           <Text style={styles.closingQuote}>Every picture is a little piece of forever.</Text>
-          <Text style={styles.closingSignature}>WITH LOVE, ANUP</Text>
+          <Text style={styles.closingSignature}>WITH ALL MY LOVE, ANUP</Text>
         </View>
       </ScrollView>
 
@@ -493,79 +351,67 @@ export default function GalleryExperience() {
       />
 
       <View style={[styles.floatingBar, { top: barTop }]} pointerEvents="box-none">
-        <GlassView
-          radius={30}
-          intensity={50}
-          floating
-          tintColor="rgba(255,255,255,0.06)"
-          style={[styles.modeBar, { width: Math.min(contentWidth, 400), height: barHeight }]}
-        >
-          <GestureDetector gesture={modeGesture}>
+        <View style={[styles.modeBarShell, { width: barWidth, height: barHeight }]}>
+          <GlassView
+            radius={30}
+            intensity={50}
+            floating
+            tintColor="rgba(24, 6, 40, 0.78)"
+            style={StyleSheet.absoluteFill}
+          />
+          <View collapsable={false} style={styles.modeTrack}>
             <Animated.View
+              pointerEvents="none"
               collapsable={false}
-              onLayout={onModeTrackLayout}
-              style={styles.modeTrack}
+              style={[
+                styles.activeModePill,
+                { width: segmentWidth, height: barHeight - MODE_GUTTER * 2 },
+                activePillStyle,
+              ]}
             >
-              <Animated.View
-                pointerEvents="none"
-                style={[styles.modeIndicator, { width: modePillWidth }, modeIndicatorStyle]}
-              >
-                <LinearGradient
-                  colors={['rgba(255, 130, 192, 0.92)', 'rgba(216, 56, 148, 0.90)']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={StyleSheet.absoluteFillObject}
-                />
-                <View pointerEvents="none" style={styles.modeIndicatorRim} />
-                <View pointerEvents="none" style={styles.modeIndicatorHighlight} />
-              </Animated.View>
-              {MODES.map((entry, index) => {
-                const selected = entry.value === mode;
-                const iconColor = selected ? '#FFFFFF' : '#F3CBDF';
-                const label = (
-                  <>
-                    <AppIcon name={entry.icon} size={16} color={iconColor} />
-                    <Text style={[styles.modeLabel, selected && { color: '#FFFFFF' }]}>{entry.label}</Text>
-                  </>
-                );
-
-                if (Platform.OS === 'web') {
-                  return (
-                    <Pressable
-                      key={entry.value}
-                      onPress={() => onWebModePress(index)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      accessibilityLabel={`${entry.label} view`}
-                      style={({ pressed }) => [styles.modeButton, pressed && { opacity: 0.8 }]}
-                    >
-                      {label}
-                    </Pressable>
-                  );
-                }
-
-                return (
-                  <View
-                    key={entry.value}
-                    accessible
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    accessibilityLabel={`${entry.label} view`}
-                    accessibilityActions={[{ name: 'activate' }]}
-                    onAccessibilityAction={(event) => {
-                      if (event.nativeEvent.actionName === 'activate') {
-                        commitModeIndex(index);
-                      }
-                    }}
-                    style={styles.modeButton}
-                  >
-                    {label}
-                  </View>
-                );
-              })}
+              <LinearGradient
+                colors={['#F472B6', '#C92A82']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
             </Animated.View>
-          </GestureDetector>
-        </GlassView>
+            {MODES.map((entry) => {
+              const selected = entry.value === mode;
+              const iconColor = selected ? '#FFFFFF' : '#F3CBDF';
+              return (
+                <Pressable
+                  key={entry.value}
+                  collapsable={false}
+                  onPress={() => {
+                    if (!selected) {
+                      triggerThrottledHaptic();
+                      setModeRef.current(entry.value);
+                    }
+                  }}
+                  android_disableSound
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${entry.label} view`}
+                  style={[styles.modeButton, { width: segmentWidth }]}
+                >
+                  <View collapsable={false} style={styles.modeButtonContent}>
+                    <AppIcon name={entry.icon} size={16} color={iconColor} />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.modeLabel,
+                        selected ? styles.modeLabelSelected : styles.modeLabelUnselected,
+                      ]}
+                    >
+                      {entry.label}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
       </View>
 
 
@@ -606,8 +452,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  mastheadBrandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  mastheadStar: {
+    color: '#F5D28A',
+    fontSize: 9.5,
+  },
   mastheadBrand: {
-    color: '#FFB8D3',
+    color: '#F5D28A',
     fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 2.6,
@@ -616,48 +471,61 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: 'rgba(245, 210, 138, 0.08)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 214, 236, 0.18)',
+    borderColor: 'rgba(245, 210, 138, 0.28)',
   },
   mastheadDot: {
     width: 5,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: '#FF6BB0',
+    backgroundColor: '#F5D28A',
   },
   mastheadCount: {
-    color: 'rgba(255,240,247,0.78)',
+    color: '#FFF2E0',
     fontSize: 9.5,
     fontWeight: '800',
     letterSpacing: 1.5,
+    fontVariant: ['tabular-nums'],
   },
   mastheadTitle: {
-    color: '#FFF8FB',
-    fontSize: 34,
-    lineHeight: 40,
+    color: '#FFF8F2',
+    fontSize: 38,
+    lineHeight: 44,
     fontWeight: '700',
     fontFamily: SERIF,
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
   },
   mastheadAccent: {
-    color: '#FF8AB8',
+    color: '#FF9AC8',
     fontStyle: 'italic',
   },
+  mastheadQuoteWrap: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 10,
+    marginTop: 2,
+  },
+  mastheadQuoteAccent: {
+    width: 2,
+    borderRadius: 2,
+    backgroundColor: 'rgba(245, 210, 138, 0.56)',
+  },
   mastheadQuote: {
-    color: 'rgba(255,240,247,0.74)',
-    fontSize: 13,
+    flex: 1,
+    color: 'rgba(255, 236, 245, 0.78)',
+    fontSize: 13.5,
     lineHeight: 20,
     fontStyle: 'italic',
     maxWidth: 340,
   },
   mastheadRule: {
     height: 1,
-    backgroundColor: 'rgba(255, 200, 230, 0.14)',
-    marginTop: 4,
+    backgroundColor: 'rgba(245, 210, 138, 0.16)',
+    marginTop: 6,
   },
   filters: {
     gap: 8,
@@ -737,21 +605,34 @@ const styles = StyleSheet.create({
   },
   closing: {
     alignItems: 'center',
-    gap: 6,
-    paddingTop: 8,
+    gap: 8,
+    paddingTop: 12,
+    paddingBottom: 6,
+  },
+  closingDivider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    width: 160,
+    marginBottom: 4,
+  },
+  closingLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(245, 210, 138, 0.36)',
   },
   closingQuote: {
-    color: 'rgba(255,240,247,0.85)',
-    fontSize: 15,
+    color: '#FFF4EA',
+    fontSize: 16,
     fontStyle: 'italic',
     fontFamily: SERIF,
     textAlign: 'center',
   },
   closingSignature: {
-    color: '#FF8AB8',
+    color: '#F5D28A',
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 2,
+    letterSpacing: 2.2,
   },
   topScrim: {
     position: 'absolute',
@@ -766,62 +647,50 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: 10,
   },
-  modeBar: {
-    alignItems: 'stretch',
+  modeBarShell: {
+    position: 'relative',
+    borderRadius: 30,
     justifyContent: 'center',
-    padding: 0,
   },
   modeTrack: {
     flex: 1,
     width: '100%',
     position: 'relative',
     flexDirection: 'row',
-    alignItems: 'stretch',
-    gap: MODE_GAP,
+    alignItems: 'center',
     padding: MODE_GUTTER,
   },
-  modeIndicator: {
+  activeModePill: {
     position: 'absolute',
     left: MODE_GUTTER,
     top: MODE_GUTTER,
-    bottom: MODE_GUTTER,
-    zIndex: 0,
+    borderRadius: 25,
     overflow: 'hidden',
-    borderRadius: 25,
     borderWidth: 1,
-    borderColor: 'rgba(255, 235, 248, 0.55)',
-  },
-  modeIndicatorRim: {
-    ...StyleSheet.absoluteFillObject,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
-    borderRadius: 25,
-  },
-  modeIndicatorHighlight: {
-    position: 'absolute',
-    left: '14%',
-    right: '14%',
-    top: 2,
-    height: 1.5,
-    borderRadius: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    borderColor: 'rgba(255, 206, 232, 0.48)',
   },
   modeButton: {
-    zIndex: 1,
-    minWidth: 44,
-    flex: 1,
-    borderRadius: 25,
-    overflow: 'hidden',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
+  },
+  modeButtonContent: {
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
   },
   modeLabel: {
-    color: '#F3CBDF',
     fontSize: 11,
     fontWeight: '800',
     textShadowColor: 'rgba(20,0,30,0.55)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
+  },
+  modeLabelSelected: {
+    color: '#FFFFFF',
+  },
+  modeLabelUnselected: {
+    color: '#F3CBDF',
   },
 });

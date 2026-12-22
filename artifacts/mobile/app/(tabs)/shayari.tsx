@@ -70,6 +70,18 @@ const ShayariCard = React.memo(function ShayariCard({
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
     >
       <GlassGradient colors={colors} style={styles.cardInner}>
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 18,
+            right: 18,
+            height: 1.5,
+            borderRadius: 1,
+            backgroundColor: 'rgba(245, 210, 138, 0.34)',
+          }}
+        />
         <View style={styles.cardHeader}>
           <Text style={styles.cardNum}>#{item.id}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

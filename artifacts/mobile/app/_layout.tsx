@@ -78,6 +78,34 @@ function RootLayoutNav() {
           name="dots"
           options={{ headerShown: false, animation: 'slide_from_bottom' }}
         />
+        <Stack.Screen
+          name="connect4"
+          options={{ headerShown: false, animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen
+          name="cardmatch"
+          options={{ headerShown: false, animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen
+          name="tictactoe"
+          options={{ headerShown: false, animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen
+          name="together"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="avatar-studio"
+          options={{ headerShown: false, animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen
+          name="love-story"
+          options={{ headerShown: false, animation: 'fade' }}
+        />
+        <Stack.Screen
+          name="mini-world"
+          options={{ headerShown: false, animation: 'fade' }}
+        />
       </Stack>
     </>
   );
@@ -97,12 +125,20 @@ export default function RootLayout() {
     void AppDisguise.syncTaskDescription().catch(() => undefined);
   }, []);
 
-  // Open the Messenger screen when the user taps a private message notification.
+  // Open the Messenger or Game Lounge screen when the user taps a notification.
   useEffect(() => {
     let handled = false;
     const openFromResponse = (response: Notifications.NotificationResponse | null) => {
       if (!response || handled) return;
-      const data = response.notification.request.content.data as { type?: string } | null;
+      const data = response.notification.request.content.data as {
+        type?: string;
+        gameType?: string;
+      } | null;
+      if (data?.type === 'game_invite') {
+        handled = true;
+        router.push('/games' as never);
+        return;
+      }
       if (data?.type !== 'chat_message' && data?.type !== 'incoming_call') return;
       handled = true;
       router.push('/messenger');

@@ -320,6 +320,7 @@ async function callEdgeActionOnce<T>(
   supabase: SupabaseClient,
   action: string,
   values: Record<string, unknown>,
+  functionName = 'private-vault',
 ) {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {
@@ -329,7 +330,7 @@ async function callEdgeActionOnce<T>(
   });
   try {
     return await Promise.race([
-      supabase.functions.invoke<FunctionEnvelope<T>>('private-vault', {
+      supabase.functions.invoke<FunctionEnvelope<T>>(functionName, {
         body: { action, ...values },
       }),
       timeoutPromise,
@@ -343,12 +344,13 @@ async function callEdgeAction<T>(
   supabase: SupabaseClient,
   action: string,
   values: Record<string, unknown>,
+  functionName = 'private-vault',
 ) {
   // Cold-start edge requests can take longer than the old 18s limit. Retry one
   // timeout once so a slow first sync on app launch does not show an error.
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await callEdgeActionOnce<T>(supabase, action, values);
+      return await callEdgeActionOnce<T>(supabase, action, values, functionName);
     } catch (err) {
       const isTimeout = err instanceof Error && err.message.toLowerCase().includes('timed out');
       if (attempt === 0 && isTimeout) {
@@ -360,21 +362,30 @@ async function callEdgeAction<T>(
   }
 }
 
+export async function invokeVaultEdgeAction<T>(
+  action: string,
+  values: Record<string, unknown> = {},
+  functionName = 'private-vault',
+): Promise<T> {
+  return invokeFunction<T>(action, values, { functionName });
+}
+
 async function invokeFunction<T>(
   action: string,
   values: Record<string, unknown> = {},
-  options: { allowSessionRecovery?: boolean } = {},
+  options: { allowSessionRecovery?: boolean; functionName?: string } = {},
 ): Promise<T> {
+  const fnName = options.functionName ?? 'private-vault';
   const supabase = getClient();
   await ensureAnonymousSession(supabase);
-  let { data, error } = await callEdgeAction<T>(supabase, action, values);
+  let { data, error } = await callEdgeAction<T>(supabase, action, values, fnName);
 
   if (error && options.allowSessionRecovery !== false) {
     const info = await extractInvokeErrorInfo(error);
     if (isRecoverableAuthFailure(action, info.message, info.status)) {
       const recovered = await attemptSessionRecovery(supabase, info.status === 401);
       if (recovered) {
-        const retried = await callEdgeAction<T>(supabase, action, values);
+        const retried = await callEdgeAction<T>(supabase, action, values, fnName);
         data = retried.data;
         error = retried.error;
       }

@@ -31,6 +31,7 @@ import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { usePrivateSpace } from '@/context/PrivateSpaceContext';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { MessengerBubble } from '@/components/messenger/MessengerBubble';
 import { MessengerInboxView } from '@/components/messenger/MessengerInboxView';
 import { ReactionPopupModal, type PopupMenuAction } from '@/components/messenger/ReactionPopupModal';
@@ -45,6 +46,7 @@ import {
   MessengerComposerExtrasModal,
   type StagedAttachmentDraft,
 } from '@/components/messenger/MessengerComposerExtrasModal';
+import { ChatWallpaperPattern } from '@/components/messenger/ChatWallpaperPattern';
 import {
   CHAT_WALLPAPERS,
   filterMessagesLocally,
@@ -895,7 +897,7 @@ function MessengerWorkspace() {
           hasIdentityWarning={changedIdentityDevices.length > 0}
           isLoaded={isLoaded}
           partnerMood={partnerMood}
-          onBack={() => router.back()}
+          onBack={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
           onOpenChat={openConversation}
           onOpenSecurity={() => setSecurityModalOpen(true)}
           onOpenDevices={openDeviceManagement}
@@ -920,7 +922,13 @@ function MessengerWorkspace() {
               style={[StyleSheet.absoluteFill, { opacity: 0.24 }]}
               contentFit="cover"
             />
-          ) : null}
+          ) : (
+            <ChatWallpaperPattern
+              pattern={activeChatTheme.pattern}
+              color={activeChatTheme.patternColor}
+              opacity={0.22}
+            />
+          )}
           {/* Conversation Header */}
           <LinearGradient
             colors={['#1E0838', '#150528', '#10031E']}
@@ -1719,7 +1727,10 @@ function MessengerWorkspace() {
                   label: 'Delete for Me',
                   icon: 'eye-off-outline',
                   destructive: true,
-                  onPress: () => deleteChatMessageForSelf(actionMessage.id),
+                  onPress: () => {
+                    const targetId = actionMessage.id;
+                    deleteChatMessageForSelf(targetId);
+                  },
                 },
                 ...(identity && actionMessage.senderDeviceId === identity.deviceId
                   ? [
@@ -1728,7 +1739,10 @@ function MessengerWorkspace() {
                         label: 'Unsend for Everyone',
                         icon: 'trash-outline' as const,
                         destructive: true,
-                        onPress: () => void deleteChatMessage(actionMessage.id),
+                        onPress: () => {
+                          const targetId = actionMessage.id;
+                          void deleteChatMessage(targetId);
+                        },
                       },
                     ]
                   : []),
@@ -1959,7 +1973,9 @@ function MessengerWorkspace() {
 export default function MessengerScreen() {
   return (
     <PrivateContentGate sectionLabel="Private Messenger">
-      <MessengerWorkspace />
+      <ErrorBoundary>
+        <MessengerWorkspace />
+      </ErrorBoundary>
     </PrivateContentGate>
   );
 }

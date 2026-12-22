@@ -1,14 +1,16 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
-  Dimensions,
+  Easing,
   Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, {
@@ -28,8 +30,22 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useCarrom } from '@/context/CarromContext';
+import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
+import { GameRoomModal } from '@/components/games/GameRoomModal';
+import {
+  makeIdempotencyKey,
+  sendGameRoomAction,
+  sendGameRoomHeartbeat,
+  type GameRoomRow,
+} from '@/services/games/gameRoomService';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
+import {
+  isGameSfxMuted,
+  loadGameSfxMuted,
+  playGameSfx,
+  setGameSfxMuted,
+} from '@/services/games/gameSfx';
 import {
   ROPE_DIFFICULTIES,
   ROPE_WIN_THRESHOLD,
@@ -45,190 +61,370 @@ import {
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
 /**
- * Clean Championship Horizontal Stadium Tug-of-War Stage SVG (no power cards!)
+ * Static memoized stadium backdrop SVG — NEVER re-renders on rapid taps.
  */
-const StadiumRopeStage = React.memo(function StadiumRopeStage({
+const StadiumBackdrop = React.memo(function StadiumBackdrop({
   width,
   height,
-  ropePos,
 }: {
   width: number;
   height: number;
-  ropePos: number;
 }) {
-  const cy = height * 0.56;
+  const cy = height * 0.58;
   const cx = width / 2;
-  const maxTravel = width * 0.27;
-  const knotX = cx - (ropePos / ROPE_WIN_THRESHOLD) * maxTravel;
-  const leftAthleteX = Math.max(46, knotX - width * 0.23);
-  const rightAthleteX = Math.min(width - 46, knotX + width * 0.23);
+  const maxTravel = width * 0.28;
 
-  const ropeLeft = leftAthleteX + 14;
-  const ropeRight = rightAthleteX - 14;
-  const segCount = Math.max(10, Math.round((ropeRight - ropeLeft) / 16));
+  return (
+    <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
+      <Defs>
+        <SvgLinearGradient id="arenaBg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <Stop offset="0%" stopColor="#3B0B24" />
+          <Stop offset="48%" stopColor="#0D1428" />
+          <Stop offset="100%" stopColor="#082F49" />
+        </SvgLinearGradient>
+        <SvgLinearGradient id="spotLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+          <Stop offset="0%" stopColor="#FB7185" stopOpacity="0.28" />
+          <Stop offset="100%" stopColor="#FB7185" stopOpacity="0" />
+        </SvgLinearGradient>
+        <SvgLinearGradient id="spotRight" x1="100%" y1="0%" x2="0%" y2="100%">
+          <Stop offset="0%" stopColor="#38BDF8" stopOpacity="0.28" />
+          <Stop offset="100%" stopColor="#38BDF8" stopOpacity="0" />
+        </SvgLinearGradient>
+        <SvgLinearGradient id="turf" x1="0%" y1="0%" x2="0%" y2="100%">
+          <Stop offset="0%" stopColor="#1E293B" />
+          <Stop offset="100%" stopColor="#070B14" />
+        </SvgLinearGradient>
+      </Defs>
+
+      <Rect x={0} y={0} width={width} height={height} rx={26} fill="url(#arenaBg)" />
+
+      {/* Diagonal arena spotlight beams */}
+      <Polygon points={`0,0 ${width * 0.48},0 ${cx - 12},${height} 0,${height}`} fill="url(#spotLeft)" />
+      <Polygon points={`${width},0 ${width * 0.52},0 ${cx + 12},${height} ${width},${height}`} fill="url(#spotRight)" />
+
+      {/* Danger / Win Zone Tints */}
+      <Rect x={0} y={0} width={cx - maxTravel} height={height} fill="rgba(251,113,133,0.09)" />
+      <Rect x={cx + maxTravel} y={0} width={width - (cx + maxTravel)} height={height} fill="rgba(56,189,248,0.09)" />
+
+      {/* Stadium floor */}
+      <Rect x={10} y={cy + 34} width={width - 20} height={height - (cy + 44)} rx={12} fill="url(#turf)" />
+      <Line x1={16} y1={cy + 34} x2={width - 16} y2={cy + 34} stroke="rgba(255,255,255,0.2)" strokeWidth={1.5} />
+
+      {/* Chalk lines */}
+      <Line x1={cx - maxTravel} y1={24} x2={cx - maxTravel} y2={height - 16} stroke="#FB7185" strokeWidth={3} strokeDasharray="8 6" opacity={0.9} />
+      <Line x1={cx} y1={18} x2={cx} y2={height - 14} stroke="#FDE047" strokeWidth={2.5} opacity={0.85} />
+      <Line x1={cx + maxTravel} y1={24} x2={cx + maxTravel} y2={height - 16} stroke="#38BDF8" strokeWidth={3} strokeDasharray="8 6" opacity={0.9} />
+
+      {/* Center chalk circle */}
+      <Ellipse cx={cx} cy={cy + 46} rx={36} ry={9} fill="none" stroke="rgba(253,224,71,0.35)" strokeWidth={2} />
+    </Svg>
+  );
+});
+
+/**
+ * Memoized tug assembly SVG (athletes + braided golden rope + pennant).
+ * Rendered ONCE and moved purely on the GPU via Animated.View translateX!
+ */
+const TugAssemblySvg = React.memo(function TugAssemblySvg({
+  assemblyWidth,
+  height,
+}: {
+  assemblyWidth: number;
+  height: number;
+}) {
+  const cy = height * 0.58;
+  const cx = assemblyWidth / 2;
+  const athleteOffset = Math.min(118, assemblyWidth * 0.25);
+  const leftX = cx - athleteOffset;
+  const rightX = cx + athleteOffset;
+  const ropeLeft = leftX + 12;
+  const ropeRight = rightX - 12;
+  const segCount = Math.max(10, Math.round((ropeRight - ropeLeft) / 14));
   const segW = (ropeRight - ropeLeft) / segCount;
 
-  const renderAthlete = (x: number, isLeft: boolean, jersey: string, straining: boolean) => {
+  const renderAthlete = (x: number, isLeft: boolean, jersey: string, accent: string, gradId: string) => {
     const face = isLeft ? 1 : -1;
-    const gradId = isLeft ? 'athRose' : 'athCyan';
     return (
       <G transform={`translate(${x}, ${cy})`}>
-        <Ellipse cx={0} cy={40} rx={30} ry={9} fill="rgba(0,0,0,0.44)" />
-        {straining && (
-          <G transform={`translate(${-face * 20}, -40)`}>
-            <Path d="M0 0 C-5 -10 5 -10 0 0 Z" fill="#38BDF8" />
-            <Path d="M10 6 C6 -2 14 -2 10 6 Z" fill="#BAE6FD" />
-          </G>
-        )}
+        <Ellipse cx={0} cy={43} rx={30} ry={9} fill="rgba(0,0,0,0.48)" />
         <G transform={`scale(${face}, 1)`}>
-          <Line x1={-6} y1={14} x2={-18} y2={37} stroke="#0F172A" strokeWidth={11} strokeLinecap="round" />
-          <Line x1={-6} y1={14} x2={-18} y2={37} stroke="#334155" strokeWidth={6} strokeLinecap="round" />
-          <Line x1={4} y1={14} x2={13} y2={37} stroke="#0F172A" strokeWidth={11} strokeLinecap="round" />
-          <Line x1={4} y1={14} x2={13} y2={37} stroke="#334155" strokeWidth={6} strokeLinecap="round" />
-          <Ellipse cx={-16} cy={38} rx={9.5} ry={4.8} fill="#FFFFFF" stroke="#0F172A" strokeWidth={2} />
-          <Ellipse cx={15} cy={38} rx={9.5} ry={4.8} fill="#FFFFFF" stroke="#0F172A" strokeWidth={2} />
+          {/* Legs leaning back in tug stance */}
+          <Line x1={-6} y1={15} x2={-20} y2={39} stroke="#090D16" strokeWidth={12} strokeLinecap="round" />
+          <Line x1={-6} y1={15} x2={-20} y2={39} stroke="#334155" strokeWidth={6.5} strokeLinecap="round" />
+          <Line x1={5} y1={15} x2={15} y2={39} stroke="#090D16" strokeWidth={12} strokeLinecap="round" />
+          <Line x1={5} y1={15} x2={15} y2={39} stroke="#334155" strokeWidth={6.5} strokeLinecap="round" />
+          {/* Sneakers */}
+          <Ellipse cx={-18} cy={40} rx={10} ry={5} fill="#FFFFFF" stroke="#090D16" strokeWidth={2} />
+          <Ellipse cx={17} cy={40} rx={10} ry={5} fill="#FFFFFF" stroke="#090D16" strokeWidth={2} />
+          {/* Torso */}
           <Path
-            d="M -14 -16 C -18 0 -10 14 4 16 L 14 10 C 14 -4 8 -18 -6 -22 Z"
+            d="M -15 -16 C -19 1 -10 15 4 17 L 15 10 C 14 -5 9 -19 -6 -23 Z"
             fill={`url(#${gradId})`}
-            stroke="#0F172A"
-            strokeWidth={3.5}
+            stroke="#090D16"
+            strokeWidth={3.2}
           />
-          <Line x1={2} y1={-8} x2={18} y2={0} stroke={jersey} strokeWidth={8.5} strokeLinecap="round" />
-          <Circle cx={19} cy={0} r={5.8} fill="#FDE1C3" stroke="#0F172A" strokeWidth={2.2} />
-          <Circle cx={-10} cy={-26} r={14.5} fill="#FDE1C3" stroke="#0F172A" strokeWidth={3} />
+          {/* Jersey stripe */}
+          <Line x1={-7} y1={-12} x2={7} y2={6} stroke={accent} strokeWidth={3} strokeLinecap="round" opacity={0.6} />
+          {/* Gripping arm */}
+          <Line x1={2} y1={-8} x2={18} y2={0} stroke={jersey} strokeWidth={9} strokeLinecap="round" />
+          <Circle cx={19} cy={0} r={6} fill="#FDE1C3" stroke="#090D16" strokeWidth={2.2} />
+          {/* Head */}
+          <Circle cx={-10} cy={-26} r={14.5} fill="#FDE1C3" stroke="#090D16" strokeWidth={3} />
+          {/* Hair + headband */}
           <Path d="M -24 -28 C -24 -44 4 -44 4 -28 C -4 -33 -16 -33 -24 -28 Z" fill="#1E293B" />
           <Rect x={-23} y={-32} width={26} height={4.5} rx={2} fill={jersey} />
+          {/* Determined eyes */}
           <Circle cx={-4} cy={-24} r={2} fill="#0F172A" />
+          <Line x1={-8} y1={-28} x2={-2} y2={-26} stroke="#0F172A" strokeWidth={1.8} strokeLinecap="round" />
         </G>
       </G>
     );
   };
 
   return (
-    <Svg width={width} height={height}>
+    <Svg width={assemblyWidth} height={height}>
       <Defs>
-        <SvgLinearGradient id="stBg" x1="0%" y1="0%" x2="100%" y2="0%">
-          <Stop offset="0%" stopColor="#881337" stopOpacity="0.52" />
-          <Stop offset="50%" stopColor="#0F172A" stopOpacity="0.76" />
-          <Stop offset="100%" stopColor="#075985" stopOpacity="0.52" />
-        </SvgLinearGradient>
-        <SvgLinearGradient id="stFloor" x1="0%" y1="0%" x2="0%" y2="100%">
-          <Stop offset="0%" stopColor="#1E293B" />
-          <Stop offset="100%" stopColor="#090D16" />
-        </SvgLinearGradient>
-        <SvgLinearGradient id="athRose" x1="0%" y1="0%" x2="100%" y2="100%">
-          <Stop offset="0%" stopColor="#FB7185" />
+        <SvgLinearGradient id="athLeftGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <Stop offset="0%" stopColor="#FF7BA8" />
           <Stop offset="100%" stopColor="#BE123C" />
         </SvgLinearGradient>
-        <SvgLinearGradient id="athCyan" x1="0%" y1="0%" x2="100%" y2="100%">
-          <Stop offset="0%" stopColor="#38BDF8" />
-          <Stop offset="100%" stopColor="#0369A1" />
+        <SvgLinearGradient id="athRightGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <Stop offset="0%" stopColor="#5EEAD4" />
+          <Stop offset="100%" stopColor="#0284C7" />
         </SvgLinearGradient>
       </Defs>
 
-      <Rect x={2} y={2} width={width - 4} height={height - 4} rx={26} fill="url(#stBg)" stroke="rgba(255,255,255,0.22)" strokeWidth={2} />
-      <Rect x={14} y={cy + 30} width={width - 28} height={height - (cy + 42)} rx={10} fill="url(#stFloor)" />
-
-      {/* Goal lines */}
-      <Line x1={cx - maxTravel} y1={28} x2={cx - maxTravel} y2={height - 20} stroke="#FB7185" strokeWidth={3} strokeDasharray="8 6" />
-      <Line x1={cx} y1={20} x2={cx} y2={height - 18} stroke="#FACC15" strokeWidth={3} opacity={0.85} />
-      <Line x1={cx + maxTravel} y1={28} x2={cx + maxTravel} y2={height - 20} stroke="#38BDF8" strokeWidth={3} strokeDasharray="8 6" />
-
-      {/* Top tug advantage meter */}
-      <Rect x={cx - maxTravel} y={24} width={maxTravel * 2} height={9} rx={4.5} fill="rgba(255,255,255,0.12)" />
-      {ropePos > 0 ? (
-        <Rect x={knotX} y={24} width={cx - knotX} height={9} rx={4.5} fill="#FB7185" />
-      ) : (
-        <Rect x={cx} y={24} width={knotX - cx} height={9} rx={4.5} fill="#38BDF8" />
-      )}
-
-      {/* Braided Golden Hemp Rope */}
-      <Line x1={ropeLeft} y1={cy + 4} x2={ropeRight} y2={cy + 4} stroke="rgba(0,0,0,0.45)" strokeWidth={13} strokeLinecap="round" />
+      {/* Rope shadow + body */}
+      <Line x1={ropeLeft} y1={cy + 5} x2={ropeRight} y2={cy + 5} stroke="rgba(0,0,0,0.45)" strokeWidth={13} strokeLinecap="round" />
       <Line x1={ropeLeft} y1={cy} x2={ropeRight} y2={cy} stroke="#0F172A" strokeWidth={13} strokeLinecap="round" />
       <Line x1={ropeLeft} y1={cy} x2={ropeRight} y2={cy} stroke="#F59E0B" strokeWidth={8} strokeLinecap="round" />
       {Array.from({ length: segCount }).map((_, i) => {
         const sx = ropeLeft + i * segW;
         return (
           <Line
-            key={`tw-${i}`}
+            key={i}
             x1={sx + 2}
             y1={cy - 4}
             x2={sx + segW - 2}
             y2={cy + 4}
             stroke={i % 2 === 0 ? '#FEF08A' : '#92400E'}
             strokeWidth={2.2}
-            opacity={0.78}
+            opacity={0.82}
           />
         );
       })}
 
       {/* Center Pennant Knot */}
-      <G transform={`translate(${knotX}, ${cy})`}>
-        <Polygon points="0,0 -12,-26 12,-26" fill="#EF4444" stroke="#FDE047" strokeWidth={2} />
-        <Polygon points="0,0 -10,21 10,21" fill="#FACC15" stroke="#0F172A" strokeWidth={2} />
-        <Circle cx={0} cy={0} r={7.5} fill="#FACC15" stroke="#0F172A" strokeWidth={2.5} />
+      <G transform={`translate(${cx}, ${cy})`}>
+        <Polygon points="0,0 -13,-28 13,-28" fill="#EF4444" stroke="#FDE047" strokeWidth={2.2} />
+        <Polygon points="0,0 -9,20 9,20" fill="#FDE047" stroke="#0F172A" strokeWidth={2} />
+        <Circle cx={0} cy={0} r={7.5} fill="#FDE047" stroke="#0F172A" strokeWidth={2.5} />
       </G>
 
-      {renderAthlete(leftAthleteX, true, '#FB7185', ropePos < -12)}
-      {renderAthlete(rightAthleteX, false, '#38BDF8', ropePos > 12)}
+      {renderAthlete(leftX, true, '#FB7185', '#FFE4E6', 'athLeftGrad')}
+      {renderAthlete(rightX, false, '#38BDF8', '#E0F2FE', 'athRightGrad')}
     </Svg>
   );
 });
 
-function WinPips({ won, total, color }: { won: number; total: number; color: string }) {
+const WinPips = React.memo(function WinPips({
+  won,
+  total,
+  color,
+}: {
+  won: number;
+  total: number;
+  color: string;
+}) {
   return (
-    <View style={{ flexDirection: 'row', gap: 5 }}>
+    <View style={styles.pipsRow}>
       {Array.from({ length: total }).map((_, i) => (
         <View
           key={i}
-          style={{
-            width: 11,
-            height: 11,
-            borderRadius: 5.5,
-            backgroundColor: i < won ? color : 'rgba(255,255,255,0.16)',
-            borderWidth: 1.5,
-            borderColor: i < won ? '#FFFFFF' : 'rgba(255,255,255,0.32)',
-          }}
+          style={[
+            styles.pip,
+            {
+              backgroundColor: i < won ? color : 'rgba(255,255,255,0.14)',
+              borderColor: i < won ? '#FFFFFF' : 'rgba(255,255,255,0.32)',
+            },
+          ]}
         />
       ))}
     </View>
   );
-}
+});
 
 export default function RopeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { width: screenW, height: screenH } = useWindowDimensions();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
-  const onlineMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
-  const localSeat: RopePlayerIdx = params.seat === '1' ? 1 : 0;
+  const privateSpace = useOptionalPrivateSpace();
+  const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
+  const inviteSeat: RopePlayerIdx = params.seat === '1' ? 1 : 0;
 
   const [mode, setMode] = useState<'online' | 'anup_bot' | 'arya_bot' | 'local'>('anup_bot');
   const [difficulty, setDifficulty] = useState<RopeDifficulty>('pro');
   const [state, setState] = useState<RopeGameState | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const shakeAnim = useRef(new Animated.Value(0)).current;
+  const [roomModalOpen, setRoomModalOpen] = useState(false);
+  const [activeRoom, setActiveRoom] = useState<GameRoomRow | null>(null);
+  const [roomSeat, setRoomSeat] = useState<RopePlayerIdx>(0);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
+  const [sfxMuted, setSfxMuted] = useState(() => isGameSfxMuted());
+  const [tapBurst, setTapBurst] = useState(0);
+
+  const onlineMatchId = activeRoom?.id ?? inviteMatchId;
+  const localSeat: RopePlayerIdx = activeRoom ? roomSeat : inviteSeat;
+
+  // GPU-only native driver animations for 60fps rapid tapping
+  const ropeAnim = useRef(new Animated.Value(0)).current;
+  const btnScaleAnim = useRef(new Animated.Value(1)).current;
+  const stageBumpAnim = useRef(new Animated.Value(0)).current;
+
   const recordedRef = useRef(false);
   const stateRef = useRef<RopeGameState | null>(null);
+  const mountedRef = useRef(true);
+  const lastRemoteSeqRef = useRef(0);
+  const lastRoomSyncAtRef = useRef(0);
+  const tapTimesRef = useRef<number[]>([]);
   stateRef.current = state;
 
-  const triggerPullBump = useCallback(() => {
-    shakeAnim.setValue(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    void loadGameSfxMuted().then(setSfxMuted);
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const stageW = Math.min(screenW - 22, 420);
+  const isLocalSplit = !onlineMatchId && state?.mode === 'local';
+  const stageH = isLocalSplit ? Math.min(205, Math.round(screenH * 0.25)) : Math.min(278, Math.round(screenH * 0.34));
+  const maxTravelPx = stageW * 0.28;
+  const assemblyW = Math.round(stageW * 1.18);
+
+  const myIdx: RopePlayerIdx = onlineMatchId ? localSeat : 0;
+  const oppIdx: RopePlayerIdx = myIdx === 0 ? 1 : 0;
+  const currentRopePos = state?.ropePos ?? 0;
+  const displayRopePos = myIdx === 1 ? -currentRopePos : currentRopePos;
+
+  // Smoothly interpolate rope & athletes on GPU without re-rendering SVG!
+  useEffect(() => {
+    const targetPx = -(displayRopePos / ROPE_WIN_THRESHOLD) * maxTravelPx;
+    Animated.timing(ropeAnim, {
+      toValue: targetPx,
+      duration: 65,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    }).start();
+  }, [displayRopePos, maxTravelPx, ropeAnim]);
+
+  const triggerPullJuice = useCallback(() => {
+    stageBumpAnim.setValue(0);
     Animated.sequence([
-      Animated.timing(shakeAnim, { toValue: -3, duration: 25, useNativeDriver: true }),
-      Animated.timing(shakeAnim, { toValue: 0, duration: 35, useNativeDriver: true }),
+      Animated.timing(stageBumpAnim, { toValue: -3.5, duration: 24, useNativeDriver: true }),
+      Animated.timing(stageBumpAnim, { toValue: 0, duration: 38, useNativeDriver: true }),
     ]).start();
-  }, [shakeAnim]);
+    btnScaleAnim.setValue(0.94);
+    Animated.timing(btnScaleAnim, { toValue: 1, duration: 80, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+
+    const now = Date.now();
+    const recent = tapTimesRef.current.filter((t) => now - t < 1000);
+    recent.push(now);
+    tapTimesRef.current = recent;
+    setTapBurst(recent.length);
+  }, [btnScaleAnim, stageBumpAnim]);
 
   useEffect(() => {
-    if (!onlineMatchId) return;
+    if (!inviteMatchId || activeRoom) return;
     recordedRef.current = false;
     setMode('online');
     const initial = createInitialRopeState('local', 'pro', ROPE_WINS_TO_MATCH);
     initial.players[0].name = 'Anup';
     initial.players[1].name = 'Arya';
     setState(initial);
-  }, [onlineMatchId]);
+  }, [activeRoom, inviteMatchId]);
+
+  const persistRopeState = useCallback(
+    (next: RopeGameState, force = false) => {
+      if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
+      const now = Date.now();
+      if (!force && now - lastRoomSyncAtRef.current < 1200) return;
+      lastRoomSyncAtRef.current = now;
+      const winnerIdx = next.phase === 'gameover' ? (next.matchWinner ?? 0) : null;
+      void sendGameRoomAction({
+        vaultId: privateSpace.identity.vaultId,
+        deviceId: privateSpace.identity.deviceId,
+        roomId: activeRoom.id,
+        actionType: 'pull',
+        expectedSeq: activeRoom.seq,
+        idempotencyKey: makeIdempotencyKey('rope'),
+        payload: {
+          nextState: next as unknown as Record<string, unknown>,
+          finished: next.phase === 'gameover',
+          winnerSeat: winnerIdx,
+          winnerLabel: winnerIdx !== null ? next.players[winnerIdx]?.name : undefined,
+        },
+      })
+        .then((res) => {
+          if (!mountedRef.current) return;
+          if (res.room.seq > lastRemoteSeqRef.current) {
+            lastRemoteSeqRef.current = res.room.seq;
+          }
+          setActiveRoom(res.room);
+        })
+        .catch(() => undefined);
+    },
+    [activeRoom, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
+  );
+
+  useEffect(() => {
+    if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
+    const vaultId = privateSpace.identity.vaultId;
+    const deviceId = privateSpace.identity.deviceId;
+    const roomId = activeRoom.id;
+
+    const tick = () => {
+      void sendGameRoomHeartbeat({ vaultId, deviceId, roomId })
+        .then((res) => {
+          if (!mountedRef.current) return;
+          setReconnecting(false);
+          setOpponentOfflineSec(res.opponentOfflineSec);
+          setActiveRoom(res.room);
+          if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.players)) {
+            lastRemoteSeqRef.current = res.room.seq;
+            setState(res.room.state_json as unknown as RopeGameState);
+          }
+        })
+        .catch(() => {
+          if (mountedRef.current) setReconnecting(true);
+        });
+    };
+    tick();
+    const interval = setInterval(tick, 4500);
+    return () => clearInterval(interval);
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+
+  const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
+    setRoomModalOpen(false);
+    setActiveRoom(room);
+    setRoomSeat(seat);
+    setMode('online');
+    recordedRef.current = false;
+    lastRemoteSeqRef.current = room.seq;
+    const rs = room.state_json as unknown as RopeGameState;
+    if (rs && Array.isArray(rs.players) && rs.players.length === 2) {
+      setState(rs);
+    } else {
+      const fresh = createInitialRopeState('local', 'pro', ROPE_WINS_TO_MATCH);
+      fresh.players[0].name = room.host_name || 'Anup';
+      fresh.players[1].name = room.guest_name || 'Arya';
+      setState(fresh);
+    }
+  }, []);
 
   useEffect(() => {
     if (!onlineMatchId) return;
@@ -239,18 +435,21 @@ export default function RopeScreen() {
       if (type === 'tap') {
         setState((prev) => (prev ? applyRopeTap(prev, seat) : prev));
       } else if (type === 'next_round') {
+        tapTimesRef.current = [];
+        setTapBurst(0);
         setState((prev) => (prev ? startNextRopeRound(prev) : prev));
       } else if (type === 'rematch') {
         recordedRef.current = false;
+        tapTimesRef.current = [];
+        setTapBurst(0);
         const fresh = createInitialRopeState('local', 'pro', ROPE_WINS_TO_MATCH);
-        fresh.players[0].name = 'Anup';
-        fresh.players[1].name = 'Arya';
+        fresh.players[0].name = activeRoom?.host_name || 'Anup';
+        fresh.players[1].name = activeRoom?.guest_name || 'Arya';
         setState(fresh);
       }
     });
-  }, [arcade, onlineMatchId]);
+  }, [activeRoom?.guest_name, activeRoom?.host_name, arcade, onlineMatchId]);
 
-  // Relentless Bot pull loop (HACKER fires every 85ms with 7.5 pull power!)
   useEffect(() => {
     if (!state || state.phase !== 'playing' || state.mode !== 'bot') return;
     const cfg = ROPE_DIFFICULTIES.find((d) => d.id === difficulty) ?? ROPE_DIFFICULTIES[1];
@@ -270,86 +469,149 @@ export default function RopeScreen() {
   }, [difficulty, state?.mode, state?.phase, state?.round]);
 
   useEffect(() => {
-    if (!state || state.phase !== 'gameover' || recordedRef.current) return;
-    recordedRef.current = true;
-    const winName = (state.players[state.matchWinner ?? 0]?.name ?? '').toLowerCase();
-    const key = winName.includes('bot') ? 'bot' : winName.includes('arya') ? 'arya' : 'anup';
-    void recordArcadeMatchWin('rope', key);
-  }, [state]);
+    if (!state) return;
+    if (state.phase === 'round_over') {
+      playGameSfx('victory', 0.55, 100);
+    } else if (state.phase === 'gameover' && !recordedRef.current) {
+      recordedRef.current = true;
+      playGameSfx('victory', 0.9, 60);
+      if (onlineMatchId) {
+        const winName = (state.players[state.matchWinner ?? 0]?.name ?? '').toLowerCase();
+        const key = winName.includes('arya') ? 'arya' : 'anup';
+        void recordArcadeMatchWin('rope', key);
+      }
+    }
+  }, [onlineMatchId, state]);
+
+  const toggleMute = () => {
+    const next = !sfxMuted;
+    setSfxMuted(next);
+    void setGameSfxMuted(next);
+    if (!next) playGameSfx('ui_tap', 0.45, 30);
+  };
 
   const handleStart = () => {
     recordedRef.current = false;
+    tapTimesRef.current = [];
+    setTapBurst(0);
     setMenuOpen(false);
+    playGameSfx('ui_tap', 0.5, 40);
     if (onlineMatchId) {
       const fresh = createInitialRopeState('local', 'pro', ROPE_WINS_TO_MATCH);
-      fresh.players[0].name = 'Anup';
-      fresh.players[1].name = 'Arya';
+      fresh.players[0].name = activeRoom?.host_name || 'Anup';
+      fresh.players[1].name = activeRoom?.guest_name || 'Arya';
+      stateRef.current = fresh;
       setState(fresh);
       arcade.broadcastGameState('rope', onlineMatchId, { type: 'rematch' });
+      persistRopeState(fresh, true);
       return;
     }
     const isBot = mode === 'anup_bot' || mode === 'arya_bot';
     const next = createInitialRopeState(isBot ? 'bot' : 'local', difficulty, ROPE_WINS_TO_MATCH);
     if (mode === 'arya_bot') next.players[0].name = 'Arya';
+    stateRef.current = next;
     setState(next);
   };
 
-  const handlePull = (p: RopePlayerIdx) => {
-    triggerPullBump();
-    if (Platform.OS !== 'web') {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
-    }
-    setState((prev) => (prev ? applyRopeTap(prev, p) : prev));
-    if (onlineMatchId) {
-      arcade.broadcastGameState('rope', onlineMatchId, { type: 'tap', seat: p });
-    }
-  };
+  const handlePull = useCallback(
+    (p: RopePlayerIdx) => {
+      const cur = stateRef.current;
+      if (!cur || cur.phase !== 'playing') return;
+      triggerPullJuice();
+      playGameSfx('ui_tap', 0.25, 95);
+      if (Platform.OS !== 'web') {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+      }
+      const next = applyRopeTap(cur, p);
+      stateRef.current = next;
+      setState(next);
+      if (onlineMatchId) {
+        arcade.broadcastGameState('rope', onlineMatchId, { type: 'tap', seat: p });
+        const phaseEnded = next.phase === 'round_over' || next.phase === 'gameover';
+        persistRopeState(next, phaseEnded);
+      }
+    },
+    [arcade, onlineMatchId, persistRopeState, triggerPullJuice],
+  );
+
+  const initialRoomState = useMemo(() => {
+    const init = createInitialRopeState('local', 'pro', ROPE_WINS_TO_MATCH);
+    init.players[0].name = privateSpace?.myDisplayName?.trim() || 'Anup';
+    init.players[1].name = privateSpace?.pairIdentity?.pairedPermanentName || 'Arya';
+    return init as unknown as Record<string, unknown>;
+  }, [privateSpace?.myDisplayName, privateSpace?.pairIdentity?.pairedPermanentName]);
 
   // =========================================================================
-  // LOBBY
+  // REDESIGNED LOBBY
   // =========================================================================
   if (!state) {
     return (
       <View style={styles.root}>
-        <LinearGradient colors={['#0C1630', '#1B2A52', '#2B1037']} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={['#2A081E', '#0F172A', '#06283D']} style={StyleSheet.absoluteFill} />
         <ScrollView
           contentContainerStyle={[
             styles.lobbyContent,
-            { paddingTop: Math.max(insets.top, 14) + 8, paddingBottom: Math.max(insets.bottom, 22) + 20 },
+            { paddingTop: Math.max(insets.top, 14) + 8, paddingBottom: Math.max(insets.bottom, 22) + 22 },
           ]}
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.headerRow}>
-            <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
+            <TouchableOpacity
+              onPress={() => (router.canGoBack() ? router.back() : router.replace('/games'))}
+              style={styles.iconBtn}
+            >
               <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>
               <Text style={styles.eyebrow}>CHAMPIONSHIP · FIRST TO 3</Text>
               <Text style={styles.title}>Pull the Rope</Text>
             </View>
-            <Ionicons name="trophy" size={30} color="#FDE047" />
+            <TouchableOpacity onPress={toggleMute} style={styles.iconBtn} accessibilityLabel="Toggle sound">
+              <Ionicons name={sfxMuted ? 'volume-mute' : 'volume-high'} size={19} color="#FDE047" />
+            </TouchableOpacity>
           </View>
 
           <GameInviteStatusBar />
+
+          {/* Live Stadium Hero Preview */}
+          <View style={styles.heroCard}>
+            <StadiumBackdrop width={Math.min(screenW - 36, 390)} height={148} />
+            <View style={styles.heroAssembly}>
+              <TugAssemblySvg assemblyWidth={Math.round(Math.min(screenW - 36, 390) * 1.1)} height={148} />
+            </View>
+            <View style={styles.heroCaptionBar}>
+              <Text style={styles.heroTag}>⚡ 60FPS TAP ARENA</Text>
+              <Text style={styles.heroTagGold}>FIRST TO 3 PULLS</Text>
+            </View>
+          </View>
 
           <Text style={styles.sectionLabel}>Battle Mode</Text>
           <View style={styles.modesGrid}>
             {(
               [
-                { id: 'online', title: 'Anup vs Arya', sub: 'Online · Anywhere', icon: 'globe', color: '#4ADE80' },
-                { id: 'anup_bot', title: 'Anup vs Bot', sub: 'I vs Bot', icon: 'hardware-chip', color: '#38BDF8' },
-                { id: 'arya_bot', title: 'Arya vs Bot', sub: 'She vs Bot', icon: 'sparkles', color: '#FB7185' },
-                { id: 'local', title: 'Same Phone', sub: 'Split-Screen', icon: 'people', color: '#FACC15' },
+                { id: 'online', title: 'Online 1v1', sub: 'Room Code / Live', icon: 'globe', color: '#4ADE80' },
+                { id: 'anup_bot', title: 'Anup vs Bot', sub: 'Solo Challenge', icon: 'hardware-chip', color: '#38BDF8' },
+                { id: 'arya_bot', title: 'Arya vs Bot', sub: 'Solo Challenge', icon: 'sparkles', color: '#FB7185' },
+                { id: 'local', title: 'Same Phone', sub: 'Split-Screen Duel', icon: 'people', color: '#FACC15' },
               ] as const
             ).map((m) => {
               const selected = mode === m.id;
               return (
                 <TouchableOpacity
                   key={m.id}
-                  onPress={() => setMode(m.id)}
-                  style={[styles.modeCard, selected && { borderColor: m.color, backgroundColor: `${m.color}1E` }]}
+                  onPress={() => {
+                    playGameSfx('ui_tap', 0.4, 30);
+                    setMode(m.id);
+                  }}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.modeCard,
+                    selected && { borderColor: m.color, backgroundColor: `${m.color}22` },
+                  ]}
                 >
-                  <Ionicons name={m.icon} size={22} color={selected ? m.color : '#CBD5E1'} />
+                  <View style={[styles.modeIconRing, { backgroundColor: `${m.color}22` }]}>
+                    <Ionicons name={m.icon} size={20} color={m.color} />
+                  </View>
                   <Text style={styles.modeTitle}>{m.title}</Text>
                   <Text style={styles.modeSub}>{m.sub}</Text>
                 </TouchableOpacity>
@@ -359,7 +621,7 @@ export default function RopeScreen() {
 
           {(mode === 'anup_bot' || mode === 'arya_bot') && (
             <>
-              <Text style={styles.sectionLabel}>Bot Level</Text>
+              <Text style={styles.sectionLabel}>Bot Difficulty</Text>
               <View style={styles.row4}>
                 {ROPE_DIFFICULTIES.map((d) => {
                   const selected = difficulty === d.id;
@@ -367,6 +629,7 @@ export default function RopeScreen() {
                     <TouchableOpacity
                       key={d.id}
                       onPress={() => setDifficulty(d.id)}
+                      activeOpacity={0.85}
                       style={[
                         styles.diffCard,
                         { borderColor: selected ? d.accent : 'rgba(255,255,255,0.16)' },
@@ -374,6 +637,7 @@ export default function RopeScreen() {
                       ]}
                     >
                       <Text style={[styles.diffLabel, selected && { color: d.accent }]}>{d.label}</Text>
+                      <Text style={styles.diffSpeed}>{(1000 / d.tapMs).toFixed(1)}/s</Text>
                     </TouchableOpacity>
                   );
                 })}
@@ -382,120 +646,214 @@ export default function RopeScreen() {
           )}
 
           {mode === 'online' ? (
-            <TouchableOpacity
-              onPress={() => void arcade.sendGameInvite('rope', 'first3', 'Pull the Rope · First to 3')}
-              activeOpacity={0.86}
-              style={styles.ctaOuter}
-            >
-              <LinearGradient colors={['#4ADE80', '#16A34A']} style={styles.ctaBtn}>
-                <Ionicons name="paper-plane" size={19} color="#052E16" />
-                <Text style={[styles.ctaTxt, { color: '#052E16' }]}>Invite Partner Online</Text>
-              </LinearGradient>
-            </TouchableOpacity>
+            <View style={{ gap: 10, marginTop: 6 }}>
+              <TouchableOpacity
+                onPress={() => setRoomModalOpen(true)}
+                activeOpacity={0.86}
+                style={[styles.ctaOuter, { borderColor: '#FDA4AF' }]}
+              >
+                <LinearGradient colors={['#FB7185', '#E11D48']} style={styles.ctaBtn}>
+                  <Ionicons name="key" size={18} color="#FFFFFF" />
+                  <Text style={styles.ctaTxt}>Private Room Code</Text>
+                </LinearGradient>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => void arcade.sendGameInvite('rope', 'first3', 'Pull the Rope · First to 3')}
+                activeOpacity={0.86}
+                style={[styles.ctaOuter, { borderColor: '#86EFAC' }]}
+              >
+                <LinearGradient colors={['#4ADE80', '#16A34A']} style={styles.ctaBtn}>
+                  <Ionicons name="paper-plane" size={18} color="#052E16" />
+                  <Text style={[styles.ctaTxt, { color: '#052E16' }]}>Invite Partner Live</Text>
+                </LinearGradient>
+              </TouchableOpacity>
+            </View>
           ) : (
             <TouchableOpacity onPress={handleStart} activeOpacity={0.86} style={styles.ctaOuter}>
-              <LinearGradient colors={['#FB7185', '#E11D48']} style={styles.ctaBtn}>
-                <Ionicons name="play" size={20} color="#FFFFFF" />
-                <Text style={styles.ctaTxt}>Start Match (First to 3)</Text>
+              <LinearGradient colors={['#FB7185', '#E11D48', '#BE123C']} style={styles.ctaBtn}>
+                <Ionicons name="flash" size={20} color="#FEF08A" />
+                <Text style={styles.ctaTxt}>Start Tug-of-War</Text>
               </LinearGradient>
             </TouchableOpacity>
           )}
         </ScrollView>
+
+        <GameRoomModal
+          visible={roomModalOpen}
+          gameType="rope"
+          mode="first3"
+          gameLabel="Pull the Rope"
+          initialState={initialRoomState}
+          onClose={() => setRoomModalOpen(false)}
+          onEnterMatch={handleEnterRoom}
+        />
       </View>
     );
   }
 
   // =========================================================================
-  // ACTIVE ARENA (Pure Tap Tug-of-War — Starts 0-0, No Powers, No White ×!)
+  // ACTIVE CHAMPIONSHIP ARENA (GPU-SMOOTH, ZERO SVG REBUILDS PER TAP)
   // =========================================================================
-  const screenW = Dimensions.get('window').width;
-  const stageW = Math.min(screenW - 20, 412);
-  const isLocalSplit = !onlineMatchId && state.mode === 'local';
-  const stageH = isLocalSplit ? 215 : 285;
-  const myIdx: RopePlayerIdx = onlineMatchId ? localSeat : 0;
-  const oppIdx: RopePlayerIdx = myIdx === 0 ? 1 : 0;
   const myP = state.players[myIdx];
   const oppP = state.players[oppIdx];
-  const displayRopePos = myIdx === 1 ? -state.ropePos : state.ropePos;
+  const advPct = Math.round(((displayRopePos + ROPE_WIN_THRESHOLD) / (ROPE_WIN_THRESHOLD * 2)) * 100);
+  const clampedAdv = Math.max(4, Math.min(96, advPct));
+  const momentumLabel = tapBurst >= 9 ? 'ON FIRE!' : tapBurst >= 6 ? 'FAST!' : tapBurst >= 3 ? 'PULLING' : 'TAP FAST!';
+  const momentumColor = tapBurst >= 9 ? '#FDE047' : tapBurst >= 6 ? '#FB7185' : '#CBD5E1';
 
   return (
     <View style={styles.root}>
-      <LinearGradient colors={['#0C1630', '#172A4D', '#2A0E36']} style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={['#24071A', '#0D1428', '#06263A']} style={StyleSheet.absoluteFill} />
 
       <View
         style={[
           styles.arenaWrap,
-          { paddingTop: Math.max(insets.top, 10) + 4, paddingBottom: Math.max(insets.bottom, 14) + 8 },
+          { paddingTop: Math.max(insets.top, 10) + 4, paddingBottom: Math.max(insets.bottom, 14) + 10 },
         ]}
       >
+        {/* Top Navigation Pill Bar */}
         <View style={styles.topBar}>
           <TouchableOpacity onPress={() => setMenuOpen(true)} style={styles.iconBtn}>
             <Ionicons name="menu" size={20} color="#FFFFFF" />
           </TouchableOpacity>
           <View style={styles.roundPill}>
-            <Text style={styles.roundPillTxt}>PULL {state.round} · FIRST TO {state.winsRequired}</Text>
+            <Text style={styles.roundPillTxt}>
+              {activeRoom
+                ? reconnecting
+                  ? 'RECONNECTING…'
+                  : `ROOM ${activeRoom.room_code} · R${state.round}`
+                : `ROUND ${state.round} · FIRST TO ${state.winsRequired}`}
+            </Text>
           </View>
-          <TouchableOpacity onPress={handleStart} style={styles.iconBtn}>
-            <Ionicons name="refresh" size={19} color="#FDE047" />
+          <TouchableOpacity onPress={toggleMute} style={styles.iconBtn}>
+            <Ionicons name={sfxMuted ? 'volume-mute' : 'volume-high'} size={18} color="#FDE047" />
           </TouchableOpacity>
         </View>
 
-        <View style={styles.scoreRow}>
-          <View style={[styles.scoreCard, { borderColor: '#FB7185' }]}>
-            <Text style={styles.scoreName} numberOfLines={1}>{myP.name}</Text>
-            <View style={styles.scoreBottom}>
-              <Text style={[styles.scoreBig, { color: '#FB7185' }]}>{myP.roundsWon}</Text>
-              <WinPips won={myP.roundsWon} total={state.winsRequired} color="#FB7185" />
-            </View>
+        {activeRoom && opponentOfflineSec !== null && opponentOfflineSec >= 12 && (
+          <View style={styles.offlineBanner}>
+            <Ionicons name="cloud-offline" size={14} color="#FDE68A" />
+            <Text style={styles.offlineBannerTxt}>
+              Partner reconnecting… ({opponentOfflineSec}s)
+            </Text>
           </View>
-          <View style={styles.vsBadge}>
-            <Text style={styles.vsTxt}>VS</Text>
-          </View>
-          <View style={[styles.scoreCard, { borderColor: '#38BDF8', alignItems: 'flex-end' }]}>
-            <Text style={styles.scoreName} numberOfLines={1}>{oppP.name}</Text>
-            <View style={styles.scoreBottom}>
-              <WinPips won={oppP.roundsWon} total={state.winsRequired} color="#38BDF8" />
-              <Text style={[styles.scoreBig, { color: '#38BDF8' }]}>{oppP.roundsWon}</Text>
-            </View>
-          </View>
-        </View>
-
-        {isLocalSplit && (
-          <TouchableOpacity
-            activeOpacity={0.72}
-            disabled={state.phase !== 'playing'}
-            onPress={() => handlePull(oppIdx)}
-            style={[styles.pullBtnOuter, { width: '100%', borderColor: '#7DD3FC', transform: [{ rotate: '180deg' }] }]}
-          >
-            <LinearGradient colors={['#38BDF8', '#0284C7', '#0C4A6E']} style={styles.pullBtnLarge}>
-              <Text style={styles.pullBtnTxt}>TAP TO PULL!</Text>
-            </LinearGradient>
-          </TouchableOpacity>
         )}
 
-        <Animated.View style={{ transform: [{ translateX: shakeAnim }] }}>
-          <StadiumRopeStage width={stageW} height={stageH} ropePos={displayRopePos} />
+        {/* Score Cards + Tug Tension Bar */}
+        <View style={{ width: '100%', gap: 8 }}>
+          <View style={styles.scoreRow}>
+            <View style={[styles.scoreCard, { borderColor: '#FB7185' }]}>
+              <Text style={styles.scoreName} numberOfLines={1}>{myP.name}</Text>
+              <View style={styles.scoreBottom}>
+                <Text style={[styles.scoreBig, { color: '#FB7185' }]}>{myP.roundsWon}</Text>
+                <WinPips won={myP.roundsWon} total={state.winsRequired} color="#FB7185" />
+              </View>
+            </View>
+
+            <View style={styles.vsBadge}>
+              <Text style={styles.vsTxt}>VS</Text>
+            </View>
+
+            <View style={[styles.scoreCard, { borderColor: '#38BDF8', alignItems: 'flex-end' }]}>
+              <Text style={styles.scoreName} numberOfLines={1}>{oppP.name}</Text>
+              <View style={styles.scoreBottom}>
+                <WinPips won={oppP.roundsWon} total={state.winsRequired} color="#38BDF8" />
+                <Text style={[styles.scoreBig, { color: '#38BDF8' }]}>{oppP.roundsWon}</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Dynamic Advantage Tension Meter */}
+          <View style={styles.tensionTrack}>
+            <View style={[styles.tensionLeftFill, { width: `${clampedAdv}%` }]} />
+            <View style={styles.tensionCenterTick} />
+          </View>
+        </View>
+
+        {/* Top Opponent Button (Same Phone Split-Screen Only) */}
+        {isLocalSplit && (
+          <Pressable
+            disabled={state.phase !== 'playing'}
+            onPressIn={() => handlePull(oppIdx)}
+            style={({ pressed }) => [
+              styles.pullBtnOuter,
+              { width: '100%', borderColor: '#7DD3FC', transform: [{ rotate: '180deg' }, { scale: pressed ? 0.95 : 1 }] },
+            ]}
+          >
+            <LinearGradient colors={['#38BDF8', '#0284C7', '#0C4A6E']} style={styles.pullBtnSplit}>
+              <Ionicons name="hand-left" size={20} color="#E0F2FE" />
+              <Text style={styles.pullBtnTxt}>PULL!</Text>
+            </LinearGradient>
+          </Pressable>
+        )}
+
+        {/* GPU-Accelerated Stadium Stage */}
+        <Animated.View
+          style={[
+            styles.stageFrame,
+            { width: stageW, height: stageH, transform: [{ translateX: stageBumpAnim }] },
+          ]}
+        >
+          <StadiumBackdrop width={stageW} height={stageH} />
+
+          {/* Moving Rope + Athletes Layer (100% GPU translateX) */}
+          <Animated.View
+            style={[
+              styles.assemblyLayer,
+              {
+                width: assemblyW,
+                left: (stageW - assemblyW) / 2,
+                transform: [{ translateX: ropeAnim }],
+              },
+            ]}
+          >
+            <TugAssemblySvg assemblyWidth={assemblyW} height={stageH} />
+          </Animated.View>
+
+          {/* Corner Zone Labels */}
+          <View pointerEvents="none" style={styles.stageBadgeRow}>
+            <Text style={styles.winZoneLeft}>WIN</Text>
+            <View style={styles.momentumPill}>
+              <Text style={[styles.momentumTxt, { color: momentumColor }]}>
+                {momentumLabel} {tapBurst > 0 ? `· ${tapBurst}/s` : ''}
+              </Text>
+            </View>
+            <Text style={styles.winZoneRight}>WIN</Text>
+          </View>
         </Animated.View>
 
-        <TouchableOpacity
-          activeOpacity={0.7}
-          disabled={state.phase !== 'playing'}
-          onPress={() => handlePull(myIdx)}
-          style={[styles.pullBtnOuter, { width: '100%', borderColor: '#FDA4AF' }]}
-        >
-          <LinearGradient colors={['#FB7185', '#E11D48', '#9F1239']} style={styles.pullBtnLarge}>
-            <Ionicons name="hand-left" size={24} color="#FEF08A" />
-            <Text style={styles.pullBtnTxt}>TAP TO PULL ROPE!</Text>
-          </LinearGradient>
-        </TouchableOpacity>
+        {/* Bottom Primary Instant-Tap Pull Button (fires onPressIn for zero latency!) */}
+        <Animated.View style={{ width: '100%', transform: [{ scale: btnScaleAnim }] }}>
+          <Pressable
+            disabled={state.phase !== 'playing'}
+            onPressIn={() => handlePull(myIdx)}
+            style={[
+              styles.pullBtnOuter,
+              { width: '100%', borderColor: '#FDA4AF', opacity: state.phase === 'playing' ? 1 : 0.5 },
+            ]}
+          >
+            <LinearGradient
+              colors={tapBurst >= 8 ? ['#FDE047', '#F97316', '#E11D48'] : ['#FB7185', '#E11D48', '#9F1239']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={isLocalSplit ? styles.pullBtnSplit : styles.pullBtnLarge}
+            >
+              <Ionicons name={tapBurst >= 8 ? 'flame' : 'hand-left'} size={24} color="#FFFFFF" />
+              <View style={{ alignItems: 'center' }}>
+                <Text style={styles.pullBtnTxt}>TAP TO PULL</Text>
+                {!isLocalSplit && <Text style={styles.pullBtnSub}>Rapid tap for max power!</Text>}
+              </View>
+            </LinearGradient>
+          </Pressable>
+        </Animated.View>
       </View>
 
       {/* Round Over Modal */}
       <Modal visible={state.phase === 'round_over'} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#172A4D', '#0C1630']} style={styles.modalCard}>
+          <LinearGradient colors={['#1E293B', '#0B1120']} style={styles.modalCard}>
             <Text style={{ fontSize: 44 }}>🎉</Text>
-            <Text style={styles.eyebrow}>PULL {state.round} COMPLETE</Text>
+            <Text style={styles.eyebrow}>ROUND {state.round} COMPLETE</Text>
             <Text style={styles.modalTitle}>{state.players[state.roundWinner ?? 0].name} Won!</Text>
             <Text style={styles.modalScore}>
               <Text style={{ color: '#FB7185' }}>{myP.roundsWon}</Text>
@@ -504,14 +862,21 @@ export default function RopeScreen() {
             </Text>
             <TouchableOpacity
               onPress={() => {
-                setState((prev) => (prev ? startNextRopeRound(prev) : prev));
+                const cur = stateRef.current;
+                if (!cur) return;
+                tapTimesRef.current = [];
+                setTapBurst(0);
+                const next = startNextRopeRound(cur);
+                stateRef.current = next;
+                setState(next);
                 if (onlineMatchId) {
                   arcade.broadcastGameState('rope', onlineMatchId, { type: 'next_round' });
+                  persistRopeState(next, true);
                 }
               }}
               style={styles.modalBtnPrimary}
             >
-              <Text style={styles.modalBtnTxt}>Next Pull</Text>
+              <Text style={styles.modalBtnTxt}>Next Round</Text>
             </TouchableOpacity>
           </LinearGradient>
         </View>
@@ -520,9 +885,9 @@ export default function RopeScreen() {
       {/* Match Over Modal */}
       <Modal visible={state.phase === 'gameover'} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#172A4D', '#2A0E36']} style={styles.modalCard}>
+          <LinearGradient colors={['#1E293B', '#2A0E36']} style={styles.modalCard}>
             <Text style={{ fontSize: 48 }}>🏆</Text>
-            <Text style={styles.eyebrow}>CHAMPION · FIRST TO 3</Text>
+            <Text style={styles.eyebrow}>CHAMPION · FIRST TO {state.winsRequired}</Text>
             <Text style={styles.modalTitle}>{state.players[state.matchWinner ?? 0].name} Wins!</Text>
             <Text style={styles.modalScore}>
               <Text style={{ color: '#FB7185' }}>{myP.roundsWon}</Text>
@@ -530,7 +895,13 @@ export default function RopeScreen() {
               <Text style={{ color: '#38BDF8' }}>{oppP.roundsWon}</Text>
             </Text>
             <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
-              <TouchableOpacity onPress={() => setState(null)} style={[styles.modalBtnGhost, { flex: 1 }]}>
+              <TouchableOpacity
+                onPress={() => {
+                  setActiveRoom(null);
+                  setState(null);
+                }}
+                style={[styles.modalBtnGhost, { flex: 1 }]}
+              >
                 <Text style={styles.modalBtnTxt}>Lobby</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={handleStart} style={[styles.modalBtnPrimary, { flex: 1.2 }]}>
@@ -544,7 +915,7 @@ export default function RopeScreen() {
       {/* Menu Modal */}
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#172A4D', '#0C1630']} style={styles.modalCard}>
+          <LinearGradient colors={['#1E293B', '#0B1120']} style={styles.modalCard}>
             <Text style={styles.modalTitle}>Pull the Rope</Text>
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.modalBtnPrimary}>
               <Text style={styles.modalBtnTxt}>Resume</Text>
@@ -552,7 +923,14 @@ export default function RopeScreen() {
             <TouchableOpacity onPress={handleStart} style={styles.modalBtnGhost}>
               <Text style={styles.modalBtnTxt}>Restart</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => { setMenuOpen(false); setState(null); }} style={styles.modalBtnGhost}>
+            <TouchableOpacity
+              onPress={() => {
+                setMenuOpen(false);
+                setActiveRoom(null);
+                setState(null);
+              }}
+              style={styles.modalBtnGhost}
+            >
               <Text style={styles.modalBtnTxt}>Exit to Lobby</Text>
             </TouchableOpacity>
           </LinearGradient>
@@ -563,79 +941,207 @@ export default function RopeScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0C1630' },
-  lobbyContent: { paddingHorizontal: 18, gap: 14 },
+  root: { flex: 1, backgroundColor: '#0D1428' },
+  lobbyContent: { paddingHorizontal: 18, gap: 13 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.1)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  eyebrow: { color: '#FDE047', fontSize: 10, fontWeight: '900', letterSpacing: 1.4 },
+  eyebrow: { color: '#FDE047', fontSize: 10, fontWeight: '900', letterSpacing: 1.5 },
   title: { color: '#FFFFFF', fontSize: 28, fontWeight: '900', fontFamily: SERIF },
-  sectionLabel: { color: '#FDE047', fontSize: 11.5, fontWeight: '900', letterSpacing: 0.9, textTransform: 'uppercase', marginTop: 4 },
+  heroCard: {
+    height: 148,
+    borderRadius: 26,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: 'rgba(253,224,71,0.34)',
+    position: 'relative',
+  },
+  heroAssembly: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: '-5%',
+    right: '-5%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroCaptionBar: {
+    position: 'absolute',
+    top: 10,
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  heroTag: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.52)',
+    color: '#FFFFFF',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+  },
+  heroTagGold: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(253,224,71,0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(253,224,71,0.45)',
+    color: '#FDE047',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+  },
+  sectionLabel: { color: '#FDE047', fontSize: 11, fontWeight: '900', letterSpacing: 1, textTransform: 'uppercase', marginTop: 2 },
   modesGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   modeCard: {
     width: '48.2%',
-    padding: 14,
-    borderRadius: 16,
+    padding: 13,
+    borderRadius: 18,
     backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1.6,
+    borderColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
-    gap: 3,
+    gap: 5,
   },
-  modeTitle: { color: '#FFFFFF', fontSize: 14.5, fontWeight: '900' },
-  modeSub: { color: '#CBD5E1', fontSize: 11 },
+  modeIconRing: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
+  modeSub: { color: '#CBD5E1', fontSize: 10.5 },
   row4: { flexDirection: 'row', gap: 7 },
   diffCard: {
     flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
     backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 2,
+    borderWidth: 1.8,
     alignItems: 'center',
+    gap: 2,
   },
-  diffLabel: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '900' },
-  ctaOuter: { borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: '#FFFFFF', marginTop: 10 },
-  ctaBtn: { height: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  ctaTxt: { color: '#FFFFFF', fontSize: 16.5, fontWeight: '900' },
-  arenaWrap: { flex: 1, alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10 },
+  diffLabel: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
+  diffSpeed: { color: '#94A3B8', fontSize: 9.5, fontWeight: '700' },
+  ctaOuter: { borderRadius: 18, overflow: 'hidden', borderWidth: 1.8, borderColor: '#FFFFFF' },
+  ctaBtn: { height: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  ctaTxt: { color: '#FFFFFF', fontSize: 16, fontWeight: '900', letterSpacing: 0.4 },
+  arenaWrap: { flex: 1, alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 11 },
   topBar: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   roundPill: {
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'rgba(255,255,255,0.09)',
     borderWidth: 1,
-    borderColor: 'rgba(253,224,71,0.5)',
+    borderColor: 'rgba(253,224,71,0.48)',
   },
-  roundPillTxt: { color: '#FEF08A', fontSize: 11.5, fontWeight: '900', letterSpacing: 0.6 },
+  roundPillTxt: { color: '#FEF08A', fontSize: 11, fontWeight: '900', letterSpacing: 0.7 },
+  offlineBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(120, 53, 15, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(253, 230, 138, 0.4)',
+  },
+  offlineBannerTxt: { color: '#FEF3C7', fontSize: 11, fontWeight: '700' },
   scoreRow: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 8 },
   scoreCard: {
     flex: 1,
-    backgroundColor: 'rgba(15,23,42,0.72)',
+    backgroundColor: 'rgba(15,23,42,0.78)',
     borderRadius: 16,
-    borderWidth: 2,
+    borderWidth: 1.8,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    gap: 2,
+    paddingVertical: 8,
+    gap: 1,
   },
   scoreName: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
-  scoreBottom: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  scoreBottom: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   scoreBig: { fontSize: 28, fontWeight: '900', lineHeight: 32 },
-  vsBadge: { paddingHorizontal: 4 },
+  pipsRow: { flexDirection: 'row', gap: 5 },
+  pip: { width: 10, height: 10, borderRadius: 5, borderWidth: 1.5 },
+  vsBadge: { paddingHorizontal: 2 },
   vsTxt: { color: '#FDE047', fontSize: 12, fontWeight: '900' },
-  pullBtnOuter: { borderRadius: 22, overflow: 'hidden', borderWidth: 3 },
-  pullBtnLarge: { height: 74, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
-  pullBtnTxt: { color: '#FFFFFF', fontSize: 19, fontWeight: '900', letterSpacing: 1 },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  modalCard: { width: '100%', maxWidth: 310, borderRadius: 26, padding: 24, borderWidth: 2, borderColor: '#FDE047', alignItems: 'center', gap: 10 },
+  tensionTrack: {
+    width: '100%',
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#0284C7',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    position: 'relative',
+  },
+  tensionLeftFill: {
+    height: '100%',
+    backgroundColor: '#FB7185',
+  },
+  tensionCenterTick: {
+    position: 'absolute',
+    left: '50%',
+    marginLeft: -1,
+    top: 0,
+    bottom: 0,
+    width: 2,
+    backgroundColor: '#FDE047',
+  },
+  stageFrame: {
+    borderRadius: 26,
+    overflow: 'hidden',
+    borderWidth: 1.6,
+    borderColor: 'rgba(255,255,255,0.22)',
+    position: 'relative',
+    backgroundColor: '#0D1428',
+  },
+  assemblyLayer: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+  },
+  stageBadgeRow: {
+    position: 'absolute',
+    top: 10,
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  winZoneLeft: { color: '#FDA4AF', fontSize: 10, fontWeight: '900', letterSpacing: 1 },
+  winZoneRight: { color: '#7DD3FC', fontSize: 10, fontWeight: '900', letterSpacing: 1 },
+  momentumPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.48)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  momentumTxt: { fontSize: 10, fontWeight: '900', letterSpacing: 0.7 },
+  pullBtnOuter: { borderRadius: 22, overflow: 'hidden', borderWidth: 2.5 },
+  pullBtnLarge: { height: 78, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 },
+  pullBtnSplit: { height: 64, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  pullBtnTxt: { color: '#FFFFFF', fontSize: 20, fontWeight: '900', letterSpacing: 1.1 },
+  pullBtnSub: { color: 'rgba(255,255,255,0.82)', fontSize: 10.5, fontWeight: '700' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.78)', alignItems: 'center', justifyContent: 'center', padding: 24 },
+  modalCard: { width: '100%', maxWidth: 320, borderRadius: 26, padding: 24, borderWidth: 2, borderColor: '#FDE047', alignItems: 'center', gap: 10 },
   modalTitle: { color: '#FFFFFF', fontSize: 25, fontWeight: '900', fontFamily: SERIF, textAlign: 'center' },
   modalScore: { color: '#FFFFFF', fontSize: 30, fontWeight: '900' },
   modalBtnPrimary: { width: '100%', paddingVertical: 13, borderRadius: 14, backgroundColor: '#E11D48', alignItems: 'center' },

@@ -18,7 +18,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useCarrom } from '@/context/CarromContext';
+import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
+import { playGameSfx } from '@/services/games/gameSfx';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
+import { GameRoomModal } from '@/components/games/GameRoomModal';
+import {
+  makeIdempotencyKey,
+  sendGameRoomAction,
+  sendGameRoomHeartbeat,
+  type GameRoomRow,
+} from '@/services/games/gameRoomService';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   applyDotsMove,
@@ -57,8 +67,10 @@ export default function DotsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
-  const onlineMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
-  const localSeat: 0 | 1 = params.seat === '1' ? 1 : 0;
+  const { appForeground, tier } = useAdaptivePerformance();
+  const privateSpace = useOptionalPrivateSpace();
+  const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
+  const inviteSeat: 0 | 1 = params.seat === '1' ? 1 : 0;
 
   // Default 6x6 dots (5x5 boxes)
   const [dotsCount, setDotsCount] = useState<4 | 5 | 6>(6);
@@ -66,11 +78,28 @@ export default function DotsScreen() {
   const [difficulty, setDifficulty] = useState<DotsDifficulty>('medium');
   const [state, setState] = useState<DotsGameState | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [roomModalOpen, setRoomModalOpen] = useState(false);
+  const [activeRoom, setActiveRoom] = useState<GameRoomRow | null>(null);
+  const [roomSeat, setRoomSeat] = useState<0 | 1>(0);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
   const [toastText, setToastText] = useState<string | null>(null);
+
+  const onlineMatchId = activeRoom?.id ?? inviteMatchId;
+  const localSeat: 0 | 1 = activeRoom ? roomSeat : inviteSeat;
 
   const recordedRef = useRef(false);
   const stateRef = useRef<DotsGameState | null>(null);
+  const mountedRef = useRef(true);
+  const lastRemoteSeqRef = useRef(0);
   stateRef.current = state;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const toastAnim = useRef(new Animated.Value(0)).current;
@@ -79,8 +108,12 @@ export default function DotsScreen() {
   const { width: winW, height: winH } = useWindowDimensions();
   const boardSize = Math.min(winW - 22, winH - 240, 412);
 
-  // Subtle turn pill pulse
+  // Subtle turn pill pulse (only during active play, skipped on Android low tier)
   useEffect(() => {
+    if (!state || state.phase !== 'playing' || !appForeground || (Platform.OS === 'android' && tier === 'low')) {
+      pulseAnim.setValue(1);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, { toValue: 1.07, duration: 700, useNativeDriver: true }),
@@ -89,7 +122,7 @@ export default function DotsScreen() {
     );
     loop.start();
     return () => loop.stop();
-  }, [pulseAnim]);
+  }, [appForeground, pulseAnim, state?.phase, tier]);
 
   const showToast = useCallback(
     (msg: string) => {
@@ -119,7 +152,7 @@ export default function DotsScreen() {
 
   // Initialize when entering an accepted online match
   useEffect(() => {
-    if (!onlineMatchId) return;
+    if (!inviteMatchId || activeRoom) return;
     const grid = Number(params.mode);
     const n: 4 | 5 | 6 = grid === 4 || grid === 5 ? grid : 6;
     setDotsCount(n);
@@ -127,7 +160,55 @@ export default function DotsScreen() {
     recordedRef.current = false;
     setState(createInitialDotsState(n, 'local', 'medium'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onlineMatchId]);
+  }, [activeRoom, inviteMatchId]);
+
+  // Heartbeat & reconnection sync for private rooms
+  useEffect(() => {
+    if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
+    const vaultId = privateSpace.identity.vaultId;
+    const deviceId = privateSpace.identity.deviceId;
+    const roomId = activeRoom.id;
+
+    const tick = () => {
+      void sendGameRoomHeartbeat({ vaultId, deviceId, roomId })
+        .then((res) => {
+          if (!mountedRef.current) return;
+          setReconnecting(false);
+          setOpponentOfflineSec(res.opponentOfflineSec);
+          setActiveRoom(res.room);
+          if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.hEdges)) {
+            lastRemoteSeqRef.current = res.room.seq;
+            setState(res.room.state_json as unknown as DotsGameState);
+          }
+        })
+        .catch(() => {
+          if (mountedRef.current) setReconnecting(true);
+        });
+    };
+    tick();
+    const interval = setInterval(tick, 4500);
+    return () => clearInterval(interval);
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+
+  const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
+    setRoomModalOpen(false);
+    setActiveRoom(room);
+    setRoomSeat(seat);
+    setLobbyMode('online');
+    recordedRef.current = false;
+    lastRemoteSeqRef.current = room.seq;
+    const grid = Number(room.mode);
+    const n: 4 | 5 | 6 = grid === 4 || grid === 5 ? grid : 6;
+    setDotsCount(n);
+    const rs = room.state_json as unknown as DotsGameState;
+    if (rs && Array.isArray(rs.hEdges) && Array.isArray(rs.vEdges)) {
+      setState(rs);
+    } else {
+      const fresh = createInitialDotsState(n, 'local', 'medium');
+      fresh.playerNames = [room.host_name || 'Anup', room.guest_name || 'Arya'];
+      setState(fresh);
+    }
+  }, []);
 
   // Listen to partner's live moves & rematches over E2EE Supabase Realtime
   useEffect(() => {
@@ -183,6 +264,13 @@ export default function DotsScreen() {
           void Haptics.selectionAsync().catch(() => undefined);
         }
       }
+      if (next.phase === 'gameover') {
+        playGameSfx('victory', 0.85, 60);
+      } else if (gained > 0) {
+        playGameSfx('capture', 0.65, 50);
+      } else {
+        playGameSfx('ui_tap', 0.38, 30);
+      }
 
       if (gained > 0 && next.phase === 'playing') {
         const extraMsg = gained >= 2 ? `+${gained} DOUBLE! EXTRA TURN` : '+1 BOX! EXTRA TURN';
@@ -196,8 +284,42 @@ export default function DotsScreen() {
       if (onlineMatchId) {
         arcade.broadcastGameState('dots', onlineMatchId, next as unknown as Record<string, unknown>);
       }
+
+      if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        const winnerSeat = next.phase === 'gameover' && next.winner !== 'draw' ? next.winner : null;
+        void sendGameRoomAction({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: activeRoom.id,
+          actionType: 'move',
+          expectedSeq: activeRoom.seq,
+          idempotencyKey: makeIdempotencyKey('dots'),
+          payload: {
+            nextState: next as unknown as Record<string, unknown>,
+            nextTurnSeat: next.turn,
+            finished: next.phase === 'gameover',
+            winnerSeat,
+            winnerLabel: winnerSeat !== null ? next.playerNames[winnerSeat] : undefined,
+            endReason: next.winner === 'draw' ? 'draw' : undefined,
+          },
+        })
+          .then((res) => {
+            if (!mountedRef.current) return;
+            if (res.conflict && Array.isArray(res.room.state_json?.hEdges)) {
+              lastRemoteSeqRef.current = res.room.seq;
+              setActiveRoom(res.room);
+              setState(res.room.state_json as unknown as DotsGameState);
+              return;
+            }
+            if (res.room.seq > lastRemoteSeqRef.current) {
+              lastRemoteSeqRef.current = res.room.seq;
+            }
+            setActiveRoom(res.room);
+          })
+          .catch(() => undefined);
+      }
     },
-    [arcade, localSeat, onlineMatchId, showToast],
+    [activeRoom, arcade, localSeat, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, showToast],
   );
 
   // Bot turn automation
@@ -213,14 +335,14 @@ export default function DotsScreen() {
     return () => clearTimeout(t);
   }, [commitMove, state]);
 
-  // Record match stats once
+  // Record match stats once (online partner matches only)
   useEffect(() => {
-    if (!state || state.phase !== 'gameover' || recordedRef.current) return;
+    if (!state || state.phase !== 'gameover' || recordedRef.current || !onlineMatchId) return;
     recordedRef.current = true;
     if (state.winner === 'draw') void recordArcadeMatchWin('dots', 'draw');
     else if (state.winner === 0) void recordArcadeMatchWin('dots', 'anup');
-    else void recordArcadeMatchWin('dots', state.mode === 'bot' ? 'bot' : 'arya');
-  }, [state]);
+    else void recordArcadeMatchWin('dots', 'arya');
+  }, [onlineMatchId, state]);
 
   const startLocalOrBot = useCallback(
     (selectedMode: DotsMode) => {
@@ -264,7 +386,7 @@ export default function DotsScreen() {
           ]}
         >
           <View style={styles.headerRow}>
-            <TouchableOpacity onPress={() => router.back()} style={styles.lobbyBackBtn}>
+            <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/games'))} style={styles.lobbyBackBtn}>
               <Ionicons name="chevron-back" size={22} color="#111827" />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>
@@ -385,6 +507,17 @@ export default function DotsScreen() {
             </Text>
           </TouchableOpacity>
 
+          {lobbyMode === 'online' && (
+            <TouchableOpacity
+              onPress={() => setRoomModalOpen(true)}
+              activeOpacity={0.86}
+              style={styles.secondaryOnlineBtn}
+            >
+              <Ionicons name="key" size={16} color="#FFFFFF" />
+              <Text style={styles.secondaryOnlineTxt}>Private Room Code ({dotsCount - 1}×{dotsCount - 1})</Text>
+            </TouchableOpacity>
+          )}
+
           {lobbyMode !== 'online' && (
             <TouchableOpacity
               onPress={() => {
@@ -402,6 +535,16 @@ export default function DotsScreen() {
             </TouchableOpacity>
           )}
         </ScrollView>
+
+        <GameRoomModal
+          visible={roomModalOpen}
+          gameType="dots"
+          mode={String(dotsCount)}
+          gameLabel={`Dots & Boxes (${dotsCount - 1}×${dotsCount - 1})`}
+          initialState={createInitialDotsState(dotsCount, 'local', 'medium') as unknown as Record<string, unknown>}
+          onClose={() => setRoomModalOpen(false)}
+          onEnterMatch={handleEnterRoom}
+        />
       </View>
     );
   }
@@ -426,12 +569,12 @@ export default function DotsScreen() {
   const p0Label = onlineMatchId
     ? localSeat === 0
       ? 'YOU'
-      : 'ANUP'
+      : (activeRoom?.host_name || 'ANUP').toUpperCase()
     : 'ANUP';
   const p1Label = onlineMatchId
     ? localSeat === 1
       ? 'YOU'
-      : 'ARYA'
+      : (activeRoom?.guest_name || 'ARYA').toUpperCase()
     : state.mode === 'bot'
       ? 'BOT'
       : 'ARYA';
@@ -439,17 +582,21 @@ export default function DotsScreen() {
   const statusText =
     state.phase === 'gameover'
       ? 'MATCH COMPLETE'
-      : onlineMatchId
-        ? isHumanTurn
-          ? 'YOUR TURN'
-          : "PARTNER'S TURN"
-        : state.mode === 'bot'
-          ? state.turn === 0
-            ? 'YOUR TURN'
-            : 'BOT THINKING…'
-          : state.turn === 0
-            ? "ANUP'S TURN"
-            : "ARYA'S TURN";
+      : reconnecting
+        ? 'RECONNECTING…'
+        : opponentOfflineSec !== null && opponentOfflineSec >= 12
+          ? `PARTNER OFFLINE (${opponentOfflineSec}s)`
+          : onlineMatchId
+            ? isHumanTurn
+              ? 'YOUR TURN'
+              : "PARTNER'S TURN"
+            : state.mode === 'bot'
+              ? state.turn === 0
+                ? 'YOUR TURN'
+                : 'BOT THINKING…'
+              : state.turn === 0
+                ? "ANUP'S TURN"
+                : "ARYA'S TURN";
 
   const margin = Math.abs(state.scores[0] - state.scores[1]);
 
@@ -781,7 +928,7 @@ export default function DotsScreen() {
             <TouchableOpacity
               onPress={() => {
                 setMenuOpen(false);
-                if (onlineMatchId) router.back();
+                if (onlineMatchId) { if (router.canGoBack()) router.back(); else router.replace('/games'); }
                 else setState(null);
               }}
               style={styles.menuBtnDark}
@@ -828,12 +975,18 @@ export default function DotsScreen() {
             <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
               <TouchableOpacity
                 onPress={() => {
-                  if (onlineMatchId) router.back();
-                  else setState(null);
+                  if (activeRoom) {
+                    setActiveRoom(null);
+                    setState(null);
+                  } else if (onlineMatchId) {
+                    if (router.canGoBack()) router.back(); else router.replace('/games');
+                  } else {
+                    setState(null);
+                  }
                 }}
                 style={[styles.menuBtnDark, { flex: 1 }]}
               >
-                <Text style={styles.menuBtnTxt}>{onlineMatchId ? 'Back' : 'Lobby'}</Text>
+                <Text style={styles.menuBtnTxt}>{activeRoom ? 'Lobby' : onlineMatchId ? 'Back' : 'Lobby'}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => startLocalOrBot(state.mode)}

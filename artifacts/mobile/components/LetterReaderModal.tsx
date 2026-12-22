@@ -496,7 +496,7 @@ export default function LetterReaderModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(6, 0, 14, 0.92)',
+    backgroundColor: 'rgba(8, 1, 18, 0.96)',
     justifyContent: 'flex-end',
   },
   openingStage: {

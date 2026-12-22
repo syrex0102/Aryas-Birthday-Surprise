@@ -4,6 +4,11 @@ node_modules/
 # Expo
 .expo/
 dist/
+dist/**
+artifacts/mobile/dist/
+artifacts/mobile/dist/**
+attached_assets/
+attached_assets/**
 web-build/
 static-build/
 artifacts/mobile/static-build/

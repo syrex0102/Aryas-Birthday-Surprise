@@ -3,7 +3,6 @@ import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Dimensions,
   FlatList,
   LayoutChangeEvent,
   NativeScrollEvent,
@@ -16,11 +15,12 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
-import GlassGradient from '@/components/GlassGradient';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
@@ -42,27 +42,31 @@ import {
 
 type LettersFilterMode = 'all' | 'recent' | 'saved' | 'liked';
 
-const { width } = Dimensions.get('window');
-const CARD_WIDTH = (width - 56) / 2;
+const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
+const GRID_PADDING = 16;
+const GRID_GAP = 12;
 
 function extractLetterPreview(content: string): string {
   const firstBreak = content.indexOf('\n');
-  if (firstBreak === -1) return `${content.slice(0, 60)}...`;
+  if (firstBreak === -1) return `${content.slice(0, 68)}...`;
   const secondBreak = content.indexOf('\n', firstBreak + 1);
-  if (secondBreak === -1) return `${content.slice(0, 60)}...`;
+  if (secondBreak === -1) return `${content.slice(0, 68)}...`;
   const thirdBreak = content.indexOf('\n', secondBreak + 1);
-  const thirdLine = thirdBreak === -1 ? content.slice(secondBreak + 1) : content.slice(secondBreak + 1, thirdBreak);
-  return thirdLine || `${content.slice(0, 60)}...`;
+  const thirdLine =
+    thirdBreak === -1 ? content.slice(secondBreak + 1) : content.slice(secondBreak + 1, thirdBreak);
+  return thirdLine.trim() || `${content.slice(0, 68)}...`;
 }
 
 const LetterCard = React.memo(function LetterCard({
   letter,
+  cardWidth,
   preview,
   themeId,
   progress,
   onPress,
 }: {
   letter: LoveLetter;
+  cardWidth: number;
   preview: string;
   themeId?: LetterThemeId;
   progress?: LetterReadingProgress;
@@ -81,48 +85,91 @@ const LetterCard = React.memo(function LetterCard({
 
   return (
     <Pressable
-      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+      style={({ pressed }) => [styles.card, { width: cardWidth }, pressed && styles.cardPressed]}
       onPress={handlePress}
+      accessibilityRole="button"
+      accessibilityLabel={`Letter ${letter.id}: ${letter.title}`}
     >
-      <GlassGradient
-        colors={['rgba(255,20,147,0.18)', 'rgba(70,6,92,0.72)']}
+      <LinearGradient
+        colors={['rgba(72, 22, 74, 0.72)', 'rgba(30, 8, 42, 0.94)', 'rgba(18, 4, 28, 0.98)']}
+        locations={[0, 0.58, 1]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
         style={styles.cardGradient}
       >
+        {/* Top Row: subtle letter number & spacious actions */}
         <View style={styles.cardTopRow}>
           <View style={styles.cardMetaLeft}>
-            <Text style={styles.cardNum}>#{letter.id}</Text>
+            <Text style={styles.cardNum}>#{String(letter.id).padStart(2, '0')}</Text>
             {customTheme && (
               <View
                 style={[styles.cardThemeDot, { backgroundColor: customTheme.swatchColor }]}
               />
             )}
-            {progressPct > 0 && (
-              <View style={styles.cardProgressBadge}>
-                <Text style={styles.cardProgressText}>
-                  {progressPct === 100 ? 'Read' : `${progressPct}%`}
-                </Text>
-              </View>
-            )}
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <LikeButton kind="letter" id={letter.id} title={letter.title} iconSize={14} buttonStyle={styles.cardBookmark} />
+          <View style={styles.cardActions}>
+            <LikeButton
+              kind="letter"
+              id={letter.id}
+              title={letter.title}
+              iconSize={13}
+              inactiveColor="rgba(255, 220, 236, 0.72)"
+              buttonStyle={styles.cardActionBtn}
+            />
             <BookmarkButton
               kind="letter"
               id={letter.id}
               title={letter.title}
-              iconSize={14}
-              buttonStyle={styles.cardBookmark}
+              iconSize={13}
+              inactiveColor="rgba(255, 220, 236, 0.72)"
+              buttonStyle={styles.cardActionBtn}
             />
           </View>
         </View>
-        <View style={styles.cardIcon}>
-          <AppIcon name="mail" size={18} color="#F4A8C3" />
+
+        {/* Wax-seal inspired emblem + optional status pill */}
+        <View style={styles.cardEmblemRow}>
+          <View style={styles.cardIconRing}>
+            <View style={styles.cardIconInner}>
+              <AppIcon name="mail" size={14} color="#F7C992" />
+            </View>
+          </View>
+          {progressPct > 0 && (
+            <View
+              style={[
+                styles.cardProgressBadge,
+                progressPct === 100 && styles.cardProgressBadgeDone,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.cardProgressText,
+                  progressPct === 100 && styles.cardProgressTextDone,
+                ]}
+              >
+                {progressPct === 100 ? 'READ' : `${progressPct}%`}
+              </Text>
+            </View>
+          )}
         </View>
-        <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
-        <Text style={styles.cardPreview} numberOfLines={2}>
-          {preview}
-        </Text>
-      </GlassGradient>
+
+        {/* Editorial Serif Title & Preview */}
+        <View style={styles.cardBody}>
+          <Text style={styles.cardTitle} numberOfLines={2}>
+            {letter.title}
+          </Text>
+          <Text style={styles.cardPreview} numberOfLines={3}>
+            {preview}
+          </Text>
+        </View>
+
+        {/* Subtle progress track only when partially read */}
+        {progressPct > 0 && progressPct < 100 && (
+          <View style={styles.cardMiniProgressTrack}>
+            <View style={[styles.cardMiniProgressFill, { width: `${progressPct}%` }]} />
+          </View>
+        )}
+      </LinearGradient>
     </Pressable>
   );
 });
@@ -174,54 +221,67 @@ const LettersListHeader = React.memo(function LettersListHeader({
       <View style={styles.mastheadTop}>
         <View style={styles.mastheadBrandRow}>
           <View style={styles.headerIcon}>
-            <AppIcon name="mail" size={16} color="#FFB6D8" />
+            <AppIcon name="mail" size={14} color="#F5D28A" />
           </View>
-          <Text style={styles.mastheadEyebrow}>FOR ARYA · PRIVATE NOTES</Text>
+          <Text style={styles.mastheadEyebrow}>FOR ARYA · PRIVATE COLLECTION</Text>
         </View>
         <View style={styles.mastheadCountPill}>
-          <Text style={styles.mastheadCountText}>{totalCount} LETTERS</Text>
+          <View style={styles.mastheadDot} />
+          <Text style={styles.mastheadCountText}>{totalCount} NOTES</Text>
         </View>
       </View>
+
       <Text style={styles.headerTitle}>
         Love <Text style={styles.headerTitleAccent}>Letters</Text>
       </Text>
-      <Text style={styles.headerSub}>Every word written just for you, Arya.</Text>
+      <Text style={styles.headerSub}>Every quiet thought and promise, sealed just for you.</Text>
       <View style={styles.mastheadRule} />
+
+      {/* Refined Keepsake Reading Progress Card */}
       <View
         style={styles.readingGoalCard}
         accessible
         accessibilityLabel={`${progressSummary.label}, ${progressSummary.percentText} complete`}
       >
         <View style={styles.readingGoalTop}>
-          <Text style={styles.readingGoalLabel}>{progressSummary.label}</Text>
+          <View style={styles.readingGoalLabelRow}>
+            <AppIcon name="book-open" size={13} color="#F5D28A" />
+            <Text style={styles.readingGoalLabel}>{progressSummary.label}</Text>
+          </View>
           <Text style={styles.readingGoalPct}>{progressSummary.percentText}</Text>
         </View>
         <View style={styles.readingGoalTrack}>
-          <View
+          <LinearGradient
+            colors={['#F5D28A', '#FF7EB6']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
             style={[
               styles.readingGoalFill,
-              { width: `${Math.round(progressSummary.ratio * 100)}%` },
+              { width: `${Math.max(progressSummary.ratio > 0 ? 3 : 0, Math.round(progressSummary.ratio * 100))}%` },
             ]}
           />
         </View>
       </View>
+
+      {/* Velvet Search Bar */}
       <View style={styles.searchBox}>
-        <AppIcon name="search" size={17} color="#FF8CCB" />
+        <AppIcon name="search" size={16} color="#E6A9C6" />
         <TextInput
           value={search}
           onChangeText={onChangeSearch}
-          placeholder="Search by title or text"
-          placeholderTextColor="#A86491"
+          placeholder="Search by title, memory, or phrase..."
+          placeholderTextColor="rgba(214, 174, 200, 0.56)"
           style={styles.searchInput}
           returnKeyType="search"
         />
         {search.length > 0 && (
           <TouchableOpacity onPress={onClearSearch} hitSlop={10}>
-            <AppIcon name="x-circle" size={17} color="#FF8CCB" />
+            <AppIcon name="x-circle" size={16} color="#F5A8CE" />
           </TouchableOpacity>
         )}
       </View>
 
+      {/* Filter Chips with Count Bubbles */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -239,29 +299,53 @@ const LettersListHeader = React.memo(function LettersListHeader({
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
             >
+              {active && (
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={['rgba(244, 114, 182, 0.92)', 'rgba(196, 38, 126, 0.92)']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={[StyleSheet.absoluteFill, { borderRadius: 20 }]}
+                />
+              )}
               <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                {chip.label} ({chip.count})
+                {chip.label}
               </Text>
+              <View style={[styles.filterCountBubble, active && styles.filterCountBubbleActive]}>
+                <Text style={[styles.filterCountText, active && styles.filterChipTextActive]}>
+                  {chip.count}
+                </Text>
+              </View>
             </TouchableOpacity>
           );
         })}
       </ScrollView>
 
+      {/* Sculptural Random Letter CTA */}
       <TouchableOpacity
-        style={styles.surpriseButton}
         onPress={onSurprise}
-        activeOpacity={0.85}
+        activeOpacity={0.86}
         accessibilityRole="button"
         accessibilityLabel="Surprise me with a letter"
+        style={styles.surpriseButtonWrap}
       >
-        <AppIcon name="star" size={15} color="#FFFFFF" />
-        <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
+        <LinearGradient
+          colors={['#EC4899', '#BE185D']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.surpriseButton}
+        >
+          <AppIcon name="star" size={14} color="#FCE8D5" />
+          <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
+          <AppIcon name="chevron-right" size={15} color="rgba(255, 240, 246, 0.85)" />
+        </LinearGradient>
       </TouchableOpacity>
 
+      {/* Recently Opened Keepsake Rail */}
       {filterMode === 'all' && search.trim().length === 0 && recentLetters.length > 0 && (
         <View style={styles.recentSection}>
           <View style={styles.recentHeaderRow}>
-            <Text style={styles.recentHeading}>Recently Opened</Text>
+            <Text style={styles.recentHeading}>✦  RECENTLY OPENED</Text>
             <TouchableOpacity onPress={() => onSelectFilter('recent')}>
               <Text style={styles.recentSeeAll}>View trail →</Text>
             </TouchableOpacity>
@@ -278,14 +362,14 @@ const LettersListHeader = React.memo(function LettersListHeader({
                 <TouchableOpacity
                   key={item.id}
                   onPress={() => onOpenLetter(item)}
-                  activeOpacity={0.85}
+                  activeOpacity={0.84}
                   style={styles.recentMiniCard}
                 >
                   <View style={styles.recentMiniTop}>
-                    <Text style={styles.recentMiniNum}>#{item.id}</Text>
+                    <Text style={styles.recentMiniNum}>#{String(item.id).padStart(2, '0')}</Text>
                     {pct > 0 && (
                       <Text style={styles.recentMiniPct}>
-                        {pct === 100 ? 'Done' : `${pct}%`}
+                        {pct === 100 ? 'Read' : `${pct}%`}
                       </Text>
                     )}
                   </View>
@@ -302,21 +386,29 @@ const LettersListHeader = React.memo(function LettersListHeader({
       <View style={{ width: '100%', marginTop: 14 }}>
         <SectionSoundtrackBar section="letters" />
       </View>
-      <Text style={styles.resultCount}>
-        {filteredCount} {filteredCount === 1 ? 'letter' : 'letters'} found
-      </Text>
+
+      <View style={styles.resultRow}>
+        <Text style={styles.resultEyebrow}>COLLECTION</Text>
+        <Text style={styles.resultCount}>
+          {filteredCount} {filteredCount === 1 ? 'letter' : 'letters'}
+        </Text>
+      </View>
     </View>
   );
 });
 
 function LettersScreenContent() {
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const cardWidth = Math.max(140, Math.floor((screenWidth - GRID_PADDING * 2 - GRID_GAP) / 2));
+
   const { loveLetters } = usePrivateContent();
   const { setActiveSection } = useMusicPlayer();
   const { tier } = useAdaptivePerformance();
   const { bookmarkedIds } = useBookmarks();
   const { likedIds } = useLikes();
-  const { recentlyOpened, themesByLetterId, readingProgress, openedLetterIds } = useLettersExperience();
+  const { recentlyOpened, themesByLetterId, readingProgress, openedLetterIds } =
+    useLettersExperience();
   const isFocused = useScreenFocused();
 
   useEffect(() => {
@@ -337,11 +429,12 @@ function LettersScreenContent() {
   const [listViewportHeight, setListViewportHeight] = useState(0);
   const listRef = useAnimatedRef<FlatList<LoveLetter>>();
   const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
-  const scrollToOffset = useCallback((offset: number) => {
-    listRef.current?.scrollToOffset({ offset, animated: false });
-  }, [listRef]);
-  // Runs on the UI thread while dragging the scrollbar so the list follows the
-  // thumb without waiting for a JS round trip on every frame.
+  const scrollToOffset = useCallback(
+    (offset: number) => {
+      listRef.current?.scrollToOffset({ offset, animated: false });
+    },
+    [listRef],
+  );
   const scrollToOnUI = useCallback(
     (offset: number) => {
       'worklet';
@@ -436,23 +529,29 @@ function LettersScreenContent() {
     if (Platform.OS !== 'web') {
       void Haptics.selectionAsync().catch(() => undefined);
     }
-    // Guard against rapid double-taps resetting an in-progress envelope opening sequence
     setSelected((current) => (current ? current : { letter, isSurprise }));
   }, []);
 
-  const handleCardPress = useCallback((letter: LoveLetter) => {
-    handlePress(letter, false);
-  }, [handlePress]);
+  const handleCardPress = useCallback(
+    (letter: LoveLetter) => {
+      handlePress(letter, false);
+    },
+    [handlePress],
+  );
 
-  const renderItem = useCallback(({ item: letter }: { item: LoveLetter }) => (
-    <LetterCard
-      letter={letter}
-      preview={previewById.get(letter.id) ?? extractLetterPreview(letter.content)}
-      themeId={themesByLetterId[String(letter.id)]}
-      progress={readingProgress[String(letter.id)]}
-      onPress={handleCardPress}
-    />
-  ), [handleCardPress, previewById, readingProgress, themesByLetterId]);
+  const renderItem = useCallback(
+    ({ item: letter }: { item: LoveLetter }) => (
+      <LetterCard
+        letter={letter}
+        cardWidth={cardWidth}
+        preview={previewById.get(letter.id) ?? extractLetterPreview(letter.content)}
+        themeId={themesByLetterId[String(letter.id)]}
+        progress={readingProgress[String(letter.id)]}
+        onPress={handleCardPress}
+      />
+    ),
+    [cardWidth, handleCardPress, previewById, readingProgress, themesByLetterId],
+  );
 
   const openRandomLetter = useCallback(() => {
     const pool = filteredLetters.length > 0 ? filteredLetters : loveLetters;
@@ -468,7 +567,7 @@ function LettersScreenContent() {
       styles.scrollContent,
       {
         paddingTop: Platform.OS === 'web' ? 67 + insets.top : insets.top + 10,
-        paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
+        paddingBottom: insets.bottom + 104 + (Platform.OS === 'web' ? 34 : 0),
       },
     ],
     [insets.bottom, insets.top],
@@ -502,6 +601,7 @@ function LettersScreenContent() {
       likedIds.letter.length,
       loveLetters.length,
       openRandomLetter,
+      openedLetterIds.length,
       readingProgress,
       recentLetters,
       search,
@@ -567,7 +667,7 @@ function LettersScreenContent() {
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <View style={styles.emptyIcon}>
-              <AppIcon name="mail" size={26} color="#F4A8C3" />
+              <AppIcon name="mail" size={26} color="#F5D28A" />
             </View>
             <Text style={styles.emptyTitle}>{emptyMessage.title}</Text>
             <Text style={styles.emptyText}>{emptyMessage.text}</Text>
@@ -616,12 +716,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 16,
+    paddingHorizontal: GRID_PADDING,
   },
   header: {
     alignItems: 'stretch',
     paddingTop: 18,
-    paddingBottom: 12,
+    paddingBottom: 10,
     paddingHorizontal: 2,
   },
   mastheadTop: {
@@ -637,14 +737,14 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   headerIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 11,
+    width: 28,
+    height: 28,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 120, 180, 0.14)',
+    backgroundColor: 'rgba(245, 210, 138, 0.12)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 176, 214, 0.30)',
+    borderColor: 'rgba(245, 210, 138, 0.32)',
   },
   mastheadEyebrow: {
     color: '#FFB8D3',
@@ -654,26 +754,36 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   mastheadCountPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 13,
+    borderRadius: 14,
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 214, 236, 0.18)',
+    borderColor: 'rgba(245, 210, 138, 0.24)',
+  },
+  mastheadDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#F5D28A',
   },
   mastheadCountText: {
-    color: 'rgba(255, 236, 246, 0.78)',
+    color: 'rgba(255, 240, 224, 0.85)',
     fontSize: 9.5,
     fontWeight: '800',
     letterSpacing: 1.2,
+    fontVariant: ['tabular-nums'],
   },
   headerTitle: {
     color: '#FFF8FB',
-    fontSize: 34,
-    lineHeight: 40,
+    fontSize: 36,
+    lineHeight: 42,
     fontWeight: '700',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
-    letterSpacing: -0.2,
+    fontFamily: SERIF,
+    letterSpacing: -0.3,
     marginTop: 12,
   },
   headerTitleAccent: {
@@ -681,281 +791,27 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
   },
   headerSub: {
-    color: 'rgba(255, 236, 246, 0.72)',
+    color: 'rgba(255, 232, 244, 0.72)',
     fontSize: 13,
     lineHeight: 19,
     marginTop: 4,
+    fontStyle: 'italic',
   },
   mastheadRule: {
     height: 1,
-    backgroundColor: 'rgba(255, 200, 230, 0.14)',
+    backgroundColor: 'rgba(245, 210, 138, 0.16)',
     marginTop: 12,
-  },
-  searchBox: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 14,
-    paddingHorizontal: 14,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.045)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 196, 226, 0.20)',
-  },
-  searchInput: {
-    flex: 1,
-    color: '#FFE8F0',
-    fontSize: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
-  },
-  surpriseButton: {
-    marginTop: 12,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 22,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#FF1493',
-    shadowColor: '#FF1493',
-    shadowOpacity: 0.45,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 5,
-  },
-  surpriseButtonText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  filterScroller: {
-    width: '100%',
-    marginTop: 12,
-  },
-  filterScrollContent: {
-    gap: 8,
-    paddingHorizontal: 2,
-  },
-  filterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.045)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 196, 226, 0.18)',
-  },
-  filterChipActive: {
-    backgroundColor: 'rgba(255, 100, 170, 0.88)',
-    borderColor: 'rgba(255, 214, 238, 0.55)',
-  },
-  filterChipText: {
-    color: '#E3C3D6',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  filterChipTextActive: {
-    color: '#FFFFFF',
-  },
-  recentSection: {
-    width: '100%',
-    marginTop: 14,
-  },
-  recentHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  recentHeading: {
-    color: '#FFD700',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-  },
-  recentSeeAll: {
-    color: '#FF8CCB',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  recentRailContent: {
-    gap: 10,
-  },
-  recentMiniCard: {
-    width: 148,
-    padding: 10,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,20,147,0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,215,0,0.24)',
-  },
-  recentMiniTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  recentMiniNum: {
-    color: '#FF8CCB',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  recentMiniPct: {
-    color: '#FFD700',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  recentMiniTitle: {
-    color: '#FFE8F0',
-    fontSize: 12,
-    fontWeight: '700',
-    lineHeight: 16,
-  },
-  cardMetaLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  cardThemeDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.45)',
-  },
-  cardProgressBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,215,0,0.16)',
-  },
-  cardProgressText: {
-    color: '#FFD700',
-    fontSize: 9.5,
-    fontWeight: '800',
-  },
-  emptyResetBtn: {
-    marginTop: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,20,147,0.22)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,105,180,0.4)',
-  },
-  emptyResetText: {
-    color: '#FFE8F0',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  resultCount: {
-    color: '#A86491',
-    fontSize: 11,
-    marginTop: 10,
-  },
-  letterRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  card: {
-    width: CARD_WIDTH,
-    height: 184,
-    borderRadius: 20,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 196, 228, 0.20)',
-    backgroundColor: 'rgba(32, 10, 48, 0.72)',
-    marginBottom: 12,
-    elevation: 0,
-    shadowOpacity: 0,
-  },
-  cardPressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.97 }],
-  },
-  cardGradient: {
-    flex: 1,
-    padding: 14,
-  },
-  cardTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  cardBookmark: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.06)',
-  },
-  cardNum: {
-    color: '#FF1493',
-    fontSize: 11,
-    fontWeight: '700',
-    marginBottom: 6,
-  },
-  cardIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,20,147,0.12)',
-    marginBottom: 8,
-  },
-  cardTitle: {
-    color: '#FFD700',
-    fontWeight: '700',
-    fontSize: 13,
-    lineHeight: 18,
-    marginBottom: 6,
-  },
-  cardPreview: {
-    color: '#CC88AA',
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  emptyState: {
-    alignItems: 'center',
-    paddingVertical: 46,
-    paddingHorizontal: 24,
-  },
-  emptyIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,20,147,0.12)',
-    marginBottom: 10,
-  },
-  emptyTitle: {
-    color: '#FFD700',
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  emptyText: {
-    color: '#CC88AA',
-    fontSize: 13,
-    marginTop: 6,
-    textAlign: 'center',
   },
   readingGoalCard: {
     width: '100%',
-    marginTop: 12,
+    marginTop: 14,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 20, 147, 0.08)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 182, 224, 0.25)',
-    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 16,
+    backgroundColor: 'rgba(42, 12, 54, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.18)',
+    gap: 8,
   },
   readingGoalTop: {
     flexDirection: 'row',
@@ -963,8 +819,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
+  readingGoalLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
   readingGoalLabel: {
-    color: '#FFE4F0',
+    color: '#FCEEF5',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -972,18 +833,370 @@ const styles = StyleSheet.create({
     color: '#F5D28A',
     fontSize: 12,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   readingGoalTrack: {
     width: '100%',
-    height: 6,
+    height: 5,
     borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
     overflow: 'hidden',
   },
   readingGoalFill: {
     height: '100%',
     borderRadius: 999,
-    backgroundColor: '#FF5FA5',
+  },
+  searchBox: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 206, 232, 0.18)',
+  },
+  searchInput: {
+    flex: 1,
+    color: '#FFF2F8',
+    fontSize: 13.5,
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+  },
+  filterScroller: {
+    width: '100%',
+    marginTop: 12,
+  },
+  filterScrollContent: {
+    gap: 8,
+    paddingHorizontal: 1,
+  },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingLeft: 13,
+    paddingRight: 8,
+    paddingVertical: 7,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 210, 234, 0.16)',
+    overflow: 'hidden',
+  },
+  filterChipActive: {
+    borderColor: 'rgba(255, 214, 238, 0.48)',
+  },
+  filterChipText: {
+    color: '#F2CFE0',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF',
+  },
+  filterCountBubble: {
+    minWidth: 22,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  filterCountBubbleActive: {
+    backgroundColor: 'rgba(24, 6, 36, 0.34)',
+  },
+  filterCountText: {
+    color: 'rgba(255, 218, 236, 0.74)',
+    fontSize: 10,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  surpriseButtonWrap: {
+    marginTop: 12,
+    borderRadius: 22,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 224, 200, 0.32)',
+  },
+  surpriseButton: {
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  surpriseButtonText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+  },
+  recentSection: {
+    width: '100%',
+    marginTop: 16,
+  },
+  recentHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 9,
+    paddingHorizontal: 2,
+  },
+  recentHeading: {
+    color: '#F5D28A',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.6,
+  },
+  recentSeeAll: {
+    color: '#FF9AC8',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  recentRailContent: {
+    gap: 10,
+  },
+  recentMiniCard: {
+    width: 152,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(54, 16, 62, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.22)',
+  },
+  recentMiniTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 5,
+  },
+  recentMiniNum: {
+    color: '#F5D28A',
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    fontVariant: ['tabular-nums'],
+  },
+  recentMiniPct: {
+    color: '#FF9AC8',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  recentMiniTitle: {
+    color: '#FFF3E8',
+    fontSize: 13,
+    fontFamily: SERIF,
+    fontWeight: '700',
+    lineHeight: 17,
+  },
+  resultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 16,
+    marginBottom: 6,
+    paddingHorizontal: 2,
+  },
+  resultEyebrow: {
+    color: 'rgba(245, 210, 138, 0.78)',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.8,
+  },
+  resultCount: {
+    color: 'rgba(232, 198, 220, 0.68)',
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  letterRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: GRID_GAP,
+  },
+  card: {
+    height: 194,
+    borderRadius: 22,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.16)',
+    backgroundColor: '#1B0728',
+    marginBottom: 12,
+  },
+  cardPressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.975 }],
+  },
+  cardGradient: {
+    flex: 1,
+    paddingHorizontal: 13,
+    paddingTop: 12,
+    paddingBottom: 13,
+    justifyContent: 'space-between',
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 6,
+  },
+  cardMetaLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  cardNum: {
+    color: '#F5D28A',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    fontVariant: ['tabular-nums'],
+  },
+  cardThemeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.5)',
+  },
+  cardActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  cardActionBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 216, 236, 0.14)',
+  },
+  cardEmblemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  cardIconRing: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    padding: 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 210, 138, 0.34)',
+    backgroundColor: 'rgba(245, 210, 138, 0.06)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardIconInner: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(138, 30, 82, 0.45)',
+  },
+  cardProgressBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255, 138, 184, 0.16)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 138, 184, 0.32)',
+  },
+  cardProgressBadgeDone: {
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
+    borderColor: 'rgba(245, 210, 138, 0.36)',
+  },
+  cardProgressText: {
+    color: '#FFB4D4',
+    fontSize: 8.5,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    fontVariant: ['tabular-nums'],
+  },
+  cardProgressTextDone: {
+    color: '#F5D28A',
+  },
+  cardBody: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    gap: 5,
+    marginTop: 8,
+  },
+  cardTitle: {
+    color: '#FFF2E0',
+    fontFamily: SERIF,
+    fontWeight: '700',
+    fontSize: 14.5,
+    lineHeight: 19,
+  },
+  cardPreview: {
+    color: 'rgba(226, 198, 218, 0.72)',
+    fontSize: 11,
+    lineHeight: 15.5,
+  },
+  cardMiniProgressTrack: {
+    width: '100%',
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+    marginTop: 8,
+    overflow: 'hidden',
+  },
+  cardMiniProgressFill: {
+    height: '100%',
+    borderRadius: 2,
+    backgroundColor: '#F5D28A',
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 50,
+    paddingHorizontal: 24,
+  },
+  emptyIcon: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(245, 210, 138, 0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 210, 138, 0.28)',
+    marginBottom: 12,
+  },
+  emptyTitle: {
+    color: '#FFF2E0',
+    fontFamily: SERIF,
+    fontSize: 19,
+    fontWeight: '700',
+  },
+  emptyText: {
+    color: 'rgba(226, 198, 218, 0.74)',
+    fontSize: 13,
+    marginTop: 6,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  emptyResetBtn: {
+    marginTop: 16,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: 'rgba(244, 114, 182, 0.20)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 190, 224, 0.38)',
+  },
+  emptyResetText: {
+    color: '#FFF2F8',
+    fontSize: 12.5,
+    fontWeight: '700',
   },
 });
 

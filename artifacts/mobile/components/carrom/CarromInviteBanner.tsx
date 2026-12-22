@@ -1,24 +1,84 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useOptionalCarrom } from '@/context/CarromContext';
+import { useOptionalCarrom, type ArcadeInviteGame } from '@/context/CarromContext';
 import { CARROM_MODES } from '@/services/carrom/carromEngine';
+import { isActiveMatchHandshake } from '@/services/games/matchStateMachine';
+
+const GAME_META: Record<
+  ArcadeInviteGame,
+  {
+    title: string;
+    color: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    gradient: [string, string, string];
+  }
+> = {
+  carrom: {
+    title: 'CARROM INVITE',
+    color: '#F4C97A',
+    icon: 'disc',
+    gradient: ['#3E1F10', '#1E0E14', '#140724'],
+  },
+  ludo: {
+    title: 'LUDO INVITE',
+    color: '#25D366',
+    icon: 'cube',
+    gradient: ['#123524', '#0F1B33', '#090D16'],
+  },
+  snakes: {
+    title: 'SNAKES & LADDERS',
+    color: '#38BDF8',
+    icon: 'trending-up',
+    gradient: ['#3B0764', '#0F294E', '#090D16'],
+  },
+  rope: {
+    title: 'PULL THE ROPE',
+    color: '#FB7185',
+    icon: 'flash',
+    gradient: ['#9F1239', '#1E1B4B', '#090D16'],
+  },
+  dots: {
+    title: 'DOTS & BOXES',
+    color: '#FACC15',
+    icon: 'grid',
+    gradient: ['#0C4A6E', '#1E293B', '#090D16'],
+  },
+  connect4: {
+    title: 'CONNECT 4',
+    color: '#F59E0B',
+    icon: 'apps',
+    gradient: ['#1E3A8A', '#312E81', '#090D16'],
+  },
+  cardmatch: {
+    title: 'MEMORY CARDS',
+    color: '#E879F9',
+    icon: 'albums',
+    gradient: ['#6B21A8', '#831843', '#140724'],
+  },
+  tictactoe: {
+    title: 'TIC-TAC-TOE',
+    color: '#2DD4BF',
+    icon: 'close-circle',
+    gradient: ['#0F766E', '#134E4A', '#071F21'],
+  },
+};
 
 /**
  * Global floating game invitation banner shown anywhere in the app when your
- * partner invites you to play an online Carrom match.
+ * partner invites you to play ANY of the 8 authoritative multiplayer games.
  */
 export function CarromInviteBanner() {
   const insets = useSafeAreaInsets();
   const carrom = useOptionalCarrom();
   const invite = carrom?.incomingInvite ?? null;
-  const slideAnim = useRef(new Animated.Value(-140)).current;
+  const slideAnim = useRef(new Animated.Value(-160)).current;
 
   useEffect(() => {
     Animated.spring(slideAnim, {
-      toValue: invite ? 0 : -180,
+      toValue: invite ? 0 : -200,
       friction: 8,
       tension: 70,
       useNativeDriver: true,
@@ -27,38 +87,37 @@ export function CarromInviteBanner() {
 
   if (!invite || !carrom) return null;
 
-  const game = invite.game ?? 'carrom';
+  const game: ArcadeInviteGame = invite.game ?? 'carrom';
+  const meta = GAME_META[game];
   const modeInfo = CARROM_MODES.find((m) => m.id === invite.mode) ?? CARROM_MODES[0];
-  const badgeTitle =
-    game === 'ludo'
-      ? 'LUDO KING INVITE'
-      : game === 'snakes'
-        ? 'SNAKES & LADDERS'
-        : game === 'rope'
-          ? 'PULL THE ROPE'
-          : game === 'dots'
-            ? 'DOTS & BOXES'
-            : 'CARROM INVITE';
+  const waitingForSync =
+    carrom.inviteBusy ||
+    (isActiveMatchHandshake(carrom.matchStage) &&
+      carrom.matchStage !== 'INVITATION_SENT' &&
+      carrom.matchStage !== 'INVITATION_RECEIVED');
+
   const pillText =
     game === 'ludo'
-      ? (invite.subMode === 'team_couples' ? 'TEAM 2V2' : invite.subMode === 'team_mixed' ? 'MIXED 2V2' : invite.subMode === 'ffa4' ? '4-PLAYER' : 'DUEL 1V1')
+      ? invite.subMode === 'team_couples'
+        ? 'TEAM 2V2'
+        : invite.subMode === 'team_mixed'
+          ? 'MIXED 2V2'
+          : invite.subMode === 'ffa4'
+            ? '4-PLAYER'
+            : 'DUEL 1V1'
       : game === 'snakes'
-        ? (invite.subMode === 'ffa4' ? '4-PLAYER' : 'DUEL 1V1')
+        ? invite.subMode === 'ffa4'
+          ? '4-PLAYER'
+          : 'DUEL 1V1'
         : game === 'rope'
           ? 'ONLINE 1V1'
           : game === 'dots'
             ? `${Math.max(3, (Number(invite.subMode) || 6) - 1)}×${Math.max(3, (Number(invite.subMode) || 6) - 1)} GRID`
-            : modeInfo.title.toUpperCase();
-  const pillColor =
-    game === 'ludo'
-      ? '#25D366'
-      : game === 'snakes'
-        ? '#38BDF8'
-        : game === 'rope'
-          ? '#FB7185'
-          : game === 'dots'
-            ? '#FACC15'
-            : modeInfo.accent;
+            : game === 'carrom'
+              ? modeInfo.title.toUpperCase()
+              : (invite.subMode?.toUpperCase() || 'ONLINE 1V1');
+
+  const pillColor = game === 'carrom' ? modeInfo.accent : meta.color;
 
   return (
     <Animated.View
@@ -71,72 +130,49 @@ export function CarromInviteBanner() {
       ]}
       pointerEvents="box-none"
     >
-      <LinearGradient
-        colors={
-          game === 'ludo'
-            ? ['#123524', '#0F1B33', '#090D16']
-            : game === 'snakes'
-              ? ['#3B0764', '#0F294E', '#090D16']
-              : game === 'rope'
-                ? ['#9F1239', '#1E1B4B', '#090D16']
-                : game === 'dots'
-                  ? ['#0C4A6E', '#1E293B', '#090D16']
-                  : ['#3E1F10', '#1E0E14', '#140724']
-        }
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.card}
-      >
+      <LinearGradient colors={meta.gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.card}>
         <View style={styles.topRow}>
           <View style={styles.iconBadge}>
             {game === 'carrom' ? (
               <View style={styles.miniQueen} />
             ) : (
-              <Ionicons
-                name={
-                  game === 'ludo'
-                    ? 'cube'
-                    : game === 'snakes'
-                      ? 'trending-up'
-                      : game === 'rope'
-                        ? 'flash'
-                        : 'grid'
-                }
-                size={22}
-                color="#1E293B"
-              />
+              <Ionicons name={meta.icon} size={22} color="#1E293B" />
             )}
           </View>
           <View style={styles.textCol}>
             <View style={styles.badgeRow}>
-              <Text style={styles.eyebrow}>{badgeTitle}</Text>
+              <Text style={styles.eyebrow}>{meta.title}</Text>
               <View style={[styles.modePill, { borderColor: pillColor }]}>
                 <Text style={[styles.modePillText, { color: pillColor }]}>{pillText}</Text>
               </View>
             </View>
             <Text style={styles.title} numberOfLines={1}>
-              {invite.fromName} invited you to play!
+              {waitingForSync
+                ? 'Syncing match with partner…'
+                : `${invite.fromName} invited you to play!`}
             </Text>
           </View>
         </View>
 
         <View style={styles.btnRow}>
           <TouchableOpacity
+            disabled={waitingForSync}
             onPress={() => carrom.declineIncomingInvite()}
-            style={styles.declineBtn}
+            style={[styles.declineBtn, waitingForSync && { opacity: 0.45 }]}
             activeOpacity={0.82}
             accessibilityRole="button"
-            accessibilityLabel="Decline Carrom invite"
+            accessibilityLabel={`Decline ${meta.title}`}
           >
             <Ionicons name="close" size={16} color="#FCA5A5" />
             <Text style={styles.declineText}>Decline</Text>
           </TouchableOpacity>
           <TouchableOpacity
+            disabled={waitingForSync}
             onPress={() => carrom.acceptIncomingInvite(invite)}
             style={styles.acceptBtnOuter}
             activeOpacity={0.86}
             accessibilityRole="button"
-            accessibilityLabel="Accept Carrom invite and join game"
+            accessibilityLabel={`Accept ${meta.title} and join game`}
           >
             <LinearGradient
               colors={['#25D366', '#128C4A']}
@@ -144,8 +180,17 @@ export function CarromInviteBanner() {
               end={{ x: 1, y: 0 }}
               style={styles.acceptBtn}
             >
-              <Ionicons name="game-controller" size={15} color="#FFFFFF" />
-              <Text style={styles.acceptText}>Accept &amp; Play</Text>
+              {waitingForSync ? (
+                <>
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <Text style={styles.acceptText}>Waiting Ready…</Text>
+                </>
+              ) : (
+                <>
+                  <Ionicons name="game-controller" size={15} color="#FFFFFF" />
+                  <Text style={styles.acceptText}>Accept &amp; Play</Text>
+                </>
+              )}
             </LinearGradient>
           </TouchableOpacity>
         </View>

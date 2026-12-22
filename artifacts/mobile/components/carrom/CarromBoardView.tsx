@@ -1,5 +1,6 @@
 import React, {
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -9,6 +10,7 @@ import {
   Animated,
   PanResponder,
   StyleSheet,
+  Text,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
@@ -160,10 +162,9 @@ const StaticCarromBoard = React.memo(function StaticCarromBoard({
     >
       <Defs>
         <SvgLinearGradient id="cbFrame" x1="0%" y1="0%" x2="100%" y2="100%">
-          <Stop offset="0%" stopColor="#6D2E14" />
-          <Stop offset="35%" stopColor="#421809" />
-          <Stop offset="70%" stopColor="#2A0D04" />
-          <Stop offset="100%" stopColor="#1B0702" />
+          <Stop offset="0%" stopColor={theme.frame[0]} />
+          <Stop offset="50%" stopColor={theme.frame[1]} />
+          <Stop offset="100%" stopColor={theme.frame[2]} />
         </SvgLinearGradient>
         <SvgLinearGradient id="cbGold" x1="0%" y1="0%" x2="100%" y2="100%">
           <Stop offset="0%" stopColor="#FEF08A" />
@@ -176,10 +177,9 @@ const StaticCarromBoard = React.memo(function StaticCarromBoard({
           <Stop offset="100%" stopColor="#3B1A08" stopOpacity="0.16" />
         </SvgLinearGradient>
         <RadialGradient id="cbSurface" cx="48%" cy="42%" r="72%">
-          <Stop offset="0%" stopColor="#FBEBD0" />
-          <Stop offset="48%" stopColor="#E6C38E" />
-          <Stop offset="86%" stopColor="#C99658" />
-          <Stop offset="100%" stopColor="#A9743D" />
+          <Stop offset="0%" stopColor={theme.surface[0]} />
+          <Stop offset="58%" stopColor={theme.surface[1]} />
+          <Stop offset="100%" stopColor={theme.surface[2]} />
         </RadialGradient>
         <RadialGradient id="cbPocket" cx="40%" cy="38%" r="62%">
           <Stop offset="0%" stopColor="#010101" />
@@ -365,7 +365,8 @@ const StaticCarromBoard = React.memo(function StaticCarromBoard({
 });
 
 /**
- * Lightweight 3D Glossy Coin Sprite rendered as a pure native View (GPU fast!).
+ * Authentic classic lathe-turned Carrom coin sprite (crisp Ivory White, Jet Black,
+ * and Royal Crimson+Gold Queen). Unmistakable at a glance on every board theme.
  */
 const CoinDiscSprite = React.memo(function CoinDiscSprite({
   kind,
@@ -376,30 +377,31 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
   diameter: number;
   puck: PuckDef;
 }) {
-  const outer =
+  const isClassic = puck.id === 'white' || puck.id === 'black';
+  const baseColor =
     kind === 'white'
-      ? puck.whiteFill[2]
+      ? (isClassic ? '#FBF3E2' : puck.whiteFill[1])
       : kind === 'black'
-        ? puck.blackFill[2]
-        : '#7F1D1D';
-  const mid =
+        ? (isClassic ? '#1F2329' : puck.blackFill[1])
+        : '#C81E32';
+  const borderColor =
     kind === 'white'
-      ? puck.whiteFill[1]
+      ? '#8B6235'
       : kind === 'black'
-        ? puck.blackFill[1]
-        : '#DC2626';
-  const hi =
+        ? '#090A0C'
+        : '#FEF08A';
+  const ridgeColor =
     kind === 'white'
-      ? puck.whiteFill[0]
+      ? '#C8A574'
       : kind === 'black'
-        ? puck.blackFill[0]
-        : '#FCA5A5';
-  const ring =
+        ? '#525866'
+        : '#FACC15';
+  const centerColor =
     kind === 'white'
-      ? puck.whiteRing
+      ? '#FFFDF7'
       : kind === 'black'
-        ? puck.blackRing
-        : '#FDE68A';
+        ? '#3A404B'
+        : '#FDE047';
 
   return (
     <View
@@ -408,63 +410,50 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
         width: diameter,
         height: diameter,
         borderRadius: diameter / 2,
-        backgroundColor: mid,
-        borderWidth: 2.2,
-        borderColor: kind === 'white' ? '#6E4C28' : kind === 'black' ? '#52525B' : '#FEF08A',
+        backgroundColor: baseColor,
+        borderWidth: 2,
+        borderColor,
         alignItems: 'center',
         justifyContent: 'center',
-        shadowColor: '#000',
-        shadowOffset: { width: 1, height: 2 },
-        shadowOpacity: 0.48,
-        shadowRadius: 3,
-        elevation: 5,
       }}
     >
+      {/* Outer lathe-turned concentric groove */}
       <View
         style={{
-          width: diameter * 0.72,
-          height: diameter * 0.72,
-          borderRadius: (diameter * 0.72) / 2,
-          borderWidth: 1.6,
-          borderColor: ring,
+          width: diameter * 0.74,
+          height: diameter * 0.74,
+          borderRadius: (diameter * 0.74) / 2,
+          borderWidth: 1.5,
+          borderColor: ridgeColor,
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
+        {/* Inner crown / emblem */}
         <View
           style={{
             width: diameter * 0.42,
             height: diameter * 0.42,
             borderRadius: (diameter * 0.42) / 2,
-            backgroundColor: kind === 'queen' ? '#FDE68A' : hi,
-            borderWidth: kind === 'queen' ? 1 : 0,
-            borderColor: '#FFFFFF',
-            opacity: kind === 'queen' ? 0.95 : 0.52,
+            backgroundColor: centerColor,
+            borderWidth: kind === 'queen' ? 1.4 : 1,
+            borderColor: kind === 'queen' ? '#991B1B' : ridgeColor,
+            opacity: kind === 'queen' ? 0.98 : kind === 'black' ? 0.65 : 0.9,
           }}
         />
       </View>
-      {kind === 'white' && puck.previewStripe && (
-        <View
-          style={{
-            position: 'absolute',
-            width: diameter * 0.85,
-            height: Math.max(2.5, diameter * 0.16),
-            backgroundColor: puck.previewStripe,
-            opacity: 0.78,
-            transform: [{ rotate: '28deg' }],
-          }}
-        />
-      )}
+      {/* Glossy top-left specular catchlight */}
       <View
         style={{
           position: 'absolute',
-          top: diameter * 0.14,
-          left: diameter * 0.2,
-          width: diameter * 0.26,
-          height: diameter * 0.16,
+          top: diameter * 0.13,
+          left: diameter * 0.19,
+          width: diameter * 0.3,
+          height: diameter * 0.15,
           borderRadius: diameter * 0.1,
           backgroundColor: '#FFFFFF',
-          opacity: kind === 'black' ? 0.25 : 0.52,
+          opacity: kind === 'black' ? 0.32 : 0.68,
+          transform: [{ rotate: '-22deg' }],
         }}
       />
     </View>
@@ -481,7 +470,7 @@ export const CarromBoardView = React.memo(
       strikerX,
       strikerId = 'spirit',
       powerId = 'spirit_pwr',
-      puckId = 'vervain',
+      puckId = 'white',
       trailId = 'none',
       pocketId = 'none',
       boardTheme = 'classic',
@@ -500,16 +489,33 @@ export const CarromBoardView = React.memo(
       powerRatio: number;
       active: boolean;
     }>({ pullDx: 0, pullDy: 0, aimDx: 0, aimDy: 0, powerRatio: 0, active: false });
-    const [trailPts, setTrailPts] = useState<StrikerTrailPoint[]>([]);
 
-    // GPU-animated shockwave & pocket burst rings
+    // Pre-mounted GPU-animated shockwave & pocket burst rings (ZERO React re-render during physics!)
     const impactAnim = useRef(new Animated.Value(0)).current;
-    const impactPos = useRef({ x: 0, y: 0 });
-    const [impactVisible, setImpactVisible] = useState(false);
+    const impactRef = useRef<View | null>(null);
+    const impactOpacity = useMemo(
+      () => impactAnim.interpolate({ inputRange: [0, 0.05, 1], outputRange: [0, 0.92, 0] }),
+      [impactAnim],
+    );
+    const impactScale = useMemo(
+      () => impactAnim.interpolate({ inputRange: [0, 1], outputRange: [0.4, 2.2] }),
+      [impactAnim],
+    );
 
     const burstAnim = useRef(new Animated.Value(0)).current;
-    const burstPos = useRef({ x: 0, y: 0 });
-    const [burstVisible, setBurstVisible] = useState(false);
+    const burstRef = useRef<View | null>(null);
+    const burstOpacity = useMemo(
+      () => burstAnim.interpolate({ inputRange: [0, 0.05, 1], outputRange: [0, 1, 0] }),
+      [burstAnim],
+    );
+    const burstScale = useMemo(
+      () => burstAnim.interpolate({ inputRange: [0, 1], outputRange: [0.55, 2.15] }),
+      [burstAnim],
+    );
+
+    // Pre-mounted native striker trail dots (ZERO SVG / React re-render per frame!)
+    const TRAIL_SLOT_COUNT = 8;
+    const trailRefs = useRef<Array<View | null>>([]);
 
     // Direct native View refs for every piece (ZERO React re-render during physics ticks!)
     const spriteRefs = useRef<Map<string, View>>(new Map());
@@ -522,6 +528,21 @@ export const CarromBoardView = React.memo(
     const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
     const moveRafRef = useRef<number | null>(null);
     const pendingDragRef = useRef<typeof dragState | null>(null);
+
+    // Immediately cancel any lingering drag/aim preview whenever human loses shoot ownership
+    useEffect(() => {
+      if (canShoot) return;
+      if (moveRafRef.current !== null) {
+        cancelAnimationFrame(moveRafRef.current);
+        moveRafRef.current = null;
+      }
+      dragOriginRef.current = null;
+      pendingDragRef.current = null;
+      currentAimRef.current = { aimDx: 0, aimDy: 0, powerRatio: 0 };
+      setDragState((prev) =>
+        prev.active ? { pullDx: 0, pullDy: 0, aimDx: 0, aimDy: 0, powerRatio: 0, active: false } : prev,
+      );
+    }, [canShoot]);
 
     const theme = useMemo(
       () => CARROM_BOARD_THEMES.find((t) => t.id === boardTheme) ?? CARROM_BOARD_THEMES[0],
@@ -539,6 +560,8 @@ export const CarromBoardView = React.memo(
       () => CARROM_TRAILS.find((t) => t.id === trailId) ?? CARROM_TRAILS[0],
       [trailId],
     );
+    const trailRef = useRef<TrailDef>(trail);
+    trailRef.current = trail;
     const pocket: PocketEffectDef = useMemo(
       () => CARROM_POCKETS.find((p) => p.id === pocketId) ?? CARROM_POCKETS[0],
       [pocketId],
@@ -597,30 +620,62 @@ export const CarromBoardView = React.memo(
         const s = layoutSizeRef.current / VIEW_SIZE;
         const vx = propsRef.current.flipBoard ? BOARD_SIZE - bx : bx;
         const vy = propsRef.current.flipBoard ? BOARD_SIZE - by : by;
-        impactPos.current = { x: (vx - VIEW_MIN) * s, y: (vy - VIEW_MIN) * s };
-        setImpactVisible(true);
+        impactRef.current?.setNativeProps({
+          style: { left: (vx - VIEW_MIN) * s - 18, top: (vy - VIEW_MIN) * s - 18 },
+        });
+        impactAnim.stopAnimation();
         impactAnim.setValue(0);
         Animated.timing(impactAnim, {
           toValue: 1,
           duration: 210,
           useNativeDriver: true,
-        }).start(() => setImpactVisible(false));
+        }).start();
       },
       triggerPocketBurst(bx, by) {
         const s = layoutSizeRef.current / VIEW_SIZE;
         const vx = propsRef.current.flipBoard ? BOARD_SIZE - bx : bx;
         const vy = propsRef.current.flipBoard ? BOARD_SIZE - by : by;
-        burstPos.current = { x: (vx - VIEW_MIN) * s, y: (vy - VIEW_MIN) * s };
-        setBurstVisible(true);
+        burstRef.current?.setNativeProps({
+          style: { left: (vx - VIEW_MIN) * s - 28, top: (vy - VIEW_MIN) * s - 28 },
+        });
+        burstAnim.stopAnimation();
         burstAnim.setValue(0);
         Animated.timing(burstAnim, {
           toValue: 1,
           duration: 420,
           useNativeDriver: true,
-        }).start(() => setBurstVisible(false));
+        }).start();
       },
       syncTrailDirect(points) {
-        setTrailPts(points);
+        const s = layoutSizeRef.current / VIEW_SIZE;
+        const isFlipped = propsRef.current.flipBoard;
+        const activeTrail = trailRef.current;
+        for (let i = 0; i < TRAIL_SLOT_COUNT; i += 1) {
+          const el = trailRefs.current[i];
+          if (!el) continue;
+          const pt = points[points.length - 1 - i];
+          if (!pt || activeTrail.style === 'none') {
+            el.setNativeProps({ style: { opacity: 0 } });
+            continue;
+          }
+          const bx = isFlipped ? BOARD_SIZE - pt.x : pt.x;
+          const by = isFlipped ? BOARD_SIZE - pt.y : pt.y;
+          const ratio = 1 - i / TRAIL_SLOT_COUNT;
+          const dotSize = Math.max(8, (14 + ratio * 28) * s);
+          el.setNativeProps({
+            style: {
+              opacity: ratio * 0.56,
+              width: dotSize,
+              height: dotSize,
+              borderRadius: dotSize / 2,
+              backgroundColor: i < 3 ? activeTrail.colors[0] : activeTrail.colors[1],
+              transform: [
+                { translateX: (bx - VIEW_MIN) * s - dotSize / 2 },
+                { translateY: (by - VIEW_MIN) * s - dotSize / 2 },
+              ],
+            },
+          });
+        }
       },
     }));
 
@@ -636,11 +691,15 @@ export const CarromBoardView = React.memo(
     const panResponder = useMemo(
       () =>
         PanResponder.create({
-          onStartShouldSetPanResponder: () => propsRef.current.canShoot,
-          onMoveShouldSetPanResponder: (_, g) =>
-            propsRef.current.canShoot && Math.hypot(g.dx, g.dy) > 3,
+          onStartShouldSetPanResponder: (evt) =>
+            propsRef.current.canShoot && evt.nativeEvent.touches.length === 1,
+          onMoveShouldSetPanResponder: (evt, g) =>
+            propsRef.current.canShoot &&
+            evt.nativeEvent.touches.length === 1 &&
+            Math.hypot(g.dx, g.dy) > 3,
           onPanResponderTerminationRequest: () => false,
           onPanResponderGrant: (evt) => {
+            if (!propsRef.current.canShoot || evt.nativeEvent.touches.length > 1) return;
             dragOriginRef.current = {
               x: evt.nativeEvent.pageX,
               y: evt.nativeEvent.pageY,
@@ -650,6 +709,11 @@ export const CarromBoardView = React.memo(
           },
           onPanResponderMove: (evt) => {
             if (!propsRef.current.canShoot || !dragOriginRef.current) return;
+            if (evt.nativeEvent.touches.length > 1) {
+              dragOriginRef.current = null;
+              setDragState({ pullDx: 0, pullDy: 0, aimDx: 0, aimDy: 0, powerRatio: 0, active: false });
+              return;
+            }
             const scale = VIEW_SIZE / Math.max(layoutSizeRef.current, 1);
             const rawDx = (evt.nativeEvent.pageX - dragOriginRef.current.x) * scale;
             const rawDy = (evt.nativeEvent.pageY - dragOriginRef.current.y) * scale;
@@ -675,16 +739,17 @@ export const CarromBoardView = React.memo(
               cancelAnimationFrame(moveRafRef.current);
               moveRafRef.current = null;
             }
+            const hadOrigin = dragOriginRef.current !== null;
             dragOriginRef.current = null;
             const { aimDx, aimDy, powerRatio } = currentAimRef.current;
             const { canShoot: allowed, strikerX: sx, onShoot: fire, forceStat: fStat } = propsRef.current;
+            currentAimRef.current = { aimDx: 0, aimDy: 0, powerRatio: 0 };
             setDragState({ pullDx: 0, pullDy: 0, aimDx: 0, aimDy: 0, powerRatio: 0, active: false });
-            if (!allowed || powerRatio < 0.085) return;
-            // Balanced upgraded striker power (up to +22% speed without feeling overly fast)
-            const forceScale = 0.94 + (fStat / 15) * 0.22;
+            if (!hadOrigin || !allowed || powerRatio < 0.085) return;
+            const forceScale = 0.96 + (fStat / 15) * 0.24;
             const speed = Math.max(
               MIN_LAUNCH_SPEED,
-              Math.pow(powerRatio, 1.0) * MAX_LAUNCH_SPEED * forceScale,
+              Math.pow(powerRatio, 0.96) * MAX_LAUNCH_SPEED * forceScale,
             );
             fire(sx, aimDx * speed, aimDy * speed);
           },
@@ -694,6 +759,7 @@ export const CarromBoardView = React.memo(
               moveRafRef.current = null;
             }
             dragOriginRef.current = null;
+            currentAimRef.current = { aimDx: 0, aimDy: 0, powerRatio: 0 };
             setDragState({ pullDx: 0, pullDy: 0, aimDx: 0, aimDy: 0, powerRatio: 0, active: false });
           },
         }),
@@ -762,34 +828,27 @@ export const CarromBoardView = React.memo(
         {/* Layer 1: Static Wood Board SVG (memoized once!) */}
         <StaticCarromBoard size={size} theme={theme} pocket={pocket} />
 
-        {/* Layer 2: Lightweight Live Motion Trail SVG (only active while striker moves) */}
-        {trail.style !== 'none' && trailPts.length >= 2 && (
-          <Svg
-            width={size}
-            height={size}
-            viewBox={`${VIEW_MIN} ${VIEW_MIN} ${VIEW_SIZE} ${VIEW_SIZE}`}
-            style={StyleSheet.absoluteFill}
+        {/* Layer 2: Pre-mounted GPU-Direct Striker Motion Trail (zero React re-render!) */}
+        {Array.from({ length: TRAIL_SLOT_COUNT }).map((_, idx) => (
+          <View
+            key={`tr-${idx}`}
+            ref={(node) => {
+              trailRefs.current[idx] = node;
+            }}
             pointerEvents="none"
-          >
-            {trailPts.slice(0, -1).map((pt, idx) => {
-              const next = trailPts[idx + 1];
-              const progress = (idx + 1) / trailPts.length;
-              return (
-                <Line
-                  key={`tp-${idx}`}
-                  x1={toViewX(pt.x)}
-                  y1={toViewY(pt.y)}
-                  x2={toViewX(next.x)}
-                  y2={toViewY(next.y)}
-                  stroke={progress > 0.5 ? trail.colors[0] : trail.colors[1]}
-                  strokeWidth={8 + progress * 28}
-                  strokeLinecap="round"
-                  opacity={progress * 0.65}
-                />
-              );
-            })}
-          </Svg>
-        )}
+            style={[
+              styles.sprite,
+              {
+                width: 16,
+                height: 16,
+                borderRadius: 8,
+                opacity: 0,
+                backgroundColor: trail.colors[0] === 'transparent' ? '#FFFFFF' : trail.colors[0],
+                zIndex: 5,
+              },
+            ]}
+          />
+        ))}
 
         {/* Layer 3: GPU-Accelerated Native Sprite Layer (60 FPS ZERO SVG REBUILD!) */}
         {pieces.map((p) => {
@@ -901,6 +960,7 @@ export const CarromBoardView = React.memo(
                   stroke={strikerValid ? '#FFFFFF' : '#EF4444'}
                   strokeWidth={3.5}
                 />
+                {/* Subtle ivory/gold target direction indicator (BLUE line completely removed!) */}
                 {aimPreview.targetDir &&
                   Math.hypot(
                     aimEndX - toViewX(aimPreview.hitPoint.x),
@@ -912,16 +972,18 @@ export const CarromBoardView = React.memo(
                       x2={
                         aimEndX +
                         (flipBoard ? -aimPreview.targetDir.x : aimPreview.targetDir.x) *
-                          targetArrowLength
+                          Math.min(targetArrowLength, 140)
                       }
                       y2={
                         aimEndY +
                         (flipBoard ? -aimPreview.targetDir.y : aimPreview.targetDir.y) *
-                          targetArrowLength
+                          Math.min(targetArrowLength, 140)
                       }
-                      stroke="#38BDF8"
-                      strokeWidth={6.5}
+                      stroke="#FEF3C7"
+                      strokeWidth={4.5}
+                      strokeDasharray="9 8"
                       strokeLinecap="round"
+                      opacity={0.86}
                     />
                   )}
                 {aimPreview.reflectDir &&
@@ -951,50 +1013,66 @@ export const CarromBoardView = React.memo(
           </Svg>
         )}
 
-        {/* Layer 5: Shatter Impact Flash Ring */}
-        {impactVisible && (
-          <Animated.View
+        {/* Power % / Cancel Badge while aiming */}
+        {dragState.active && canShoot && (
+          <View
             pointerEvents="none"
-            style={{
-              position: 'absolute',
-              left: impactPos.current.x - 18,
-              top: impactPos.current.y - 18,
-              width: 36,
-              height: 36,
-              borderRadius: 18,
-              borderWidth: 3,
-              borderColor: '#FFFFFF',
-              zIndex: 25,
-              opacity: impactAnim.interpolate({ inputRange: [0, 1], outputRange: [0.95, 0] }),
-              transform: [
-                { scale: impactAnim.interpolate({ inputRange: [0, 1], outputRange: [0.4, 2.3] }) },
-              ],
-            }}
-          />
+            style={[
+              styles.powerBadge,
+              {
+                borderColor: dragState.powerRatio < 0.085 ? '#94A3B8' : powerColor,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.powerBadgeText,
+                { color: dragState.powerRatio < 0.085 ? '#CBD5E1' : powerColor },
+              ]}
+            >
+              {dragState.powerRatio < 0.085 ? 'CANCEL' : `${Math.round(dragState.powerRatio * 100)}%`}
+            </Text>
+          </View>
         )}
 
-        {/* Layer 6: Corner Pocket Effect Burst Ring */}
-        {burstVisible && (
-          <Animated.View
-            pointerEvents="none"
-            style={{
-              position: 'absolute',
-              left: burstPos.current.x - 28,
-              top: burstPos.current.y - 28,
-              width: 56,
-              height: 56,
-              borderRadius: 28,
-              borderWidth: 5,
-              borderColor: pocket.style !== 'none' ? pocket.ringColor : '#FACC15',
-              backgroundColor: pocket.style !== 'none' ? `${pocket.innerColor}33` : 'rgba(250,204,21,0.22)',
-              zIndex: 26,
-              opacity: burstAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
-              transform: [
-                { scale: burstAnim.interpolate({ inputRange: [0, 1], outputRange: [0.6, 2.2] }) },
-              ],
-            }}
-          />
-        )}
+        {/* Layer 5: Pre-mounted Shatter Impact Flash Ring (zero re-render!) */}
+        <Animated.View
+          ref={impactRef}
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: -100,
+            top: -100,
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            borderWidth: 3,
+            borderColor: '#FFFFFF',
+            zIndex: 25,
+            opacity: impactOpacity,
+            transform: [{ scale: impactScale }],
+          }}
+        />
+
+        {/* Layer 6: Pre-mounted Corner Pocket Effect Burst Ring (zero re-render!) */}
+        <Animated.View
+          ref={burstRef}
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: -100,
+            top: -100,
+            width: 56,
+            height: 56,
+            borderRadius: 28,
+            borderWidth: 5,
+            borderColor: pocket.style !== 'none' ? pocket.ringColor : '#FACC15',
+            backgroundColor: pocket.style !== 'none' ? `${pocket.innerColor}33` : 'rgba(250,204,21,0.22)',
+            zIndex: 26,
+            opacity: burstOpacity,
+            transform: [{ scale: burstScale }],
+          }}
+        />
       </View>
     );
   }),
@@ -1020,5 +1098,21 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  powerBadge: {
+    position: 'absolute',
+    top: 12,
+    alignSelf: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15, 23, 42, 0.86)',
+    borderWidth: 1.5,
+    zIndex: 28,
+  },
+  powerBadgeText: {
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.8,
   },
 });

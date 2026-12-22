@@ -69,11 +69,12 @@ export interface SnakesGameState {
     from: number;
     landed: number;
     finalPos: number;
-    kind: 'normal' | 'ladder' | 'snake' | 'blocked' | 'win';
+    kind: 'normal' | 'ladder' | 'snake' | 'blocked' | 'win' | 'need_six' | 'enter';
   } | null;
   phase: 'roll' | 'gameover';
   winner: SnakesPlayer | null;
   exactFinish: boolean;
+  sixToStart?: boolean;
 }
 
 const LADDER_MAP = new Map<number, number>(SNAKES_LADDERS.map((l) => [l.from, l.to]));
@@ -98,23 +99,25 @@ export function squareToBoardCenter(square: number): { x: number; y: number } {
 export function createInitialSnakesState(
   preset: SnakesPresetId = 'duel',
   exactFinish = true,
+  sixToStart = false,
 ): SnakesGameState {
+  const startPos = sixToStart ? 0 : 1;
   const players: SnakesPlayer[] =
     preset === 'vs_bot'
       ? [
-          { id: 'p0', name: 'Anup', controller: 'anup', color: '#F43F8E', accent: '#FDE68A', position: 1 },
-          { id: 'p1', name: 'Royal Bot', controller: 'bot', color: '#38BDF8', accent: '#E0F2FE', position: 1 },
+          { id: 'p0', name: 'Anup', controller: 'anup', color: '#F43F8E', accent: '#FDE68A', position: startPos },
+          { id: 'p1', name: 'Royal Bot', controller: 'bot', color: '#38BDF8', accent: '#E0F2FE', position: startPos },
         ]
       : preset === 'ffa4'
         ? [
-            { id: 'p0', name: 'Anup', controller: 'anup', color: '#EF4444', accent: '#FECACA', position: 1 },
-            { id: 'p1', name: 'Arya', controller: 'arya', color: '#FACC15', accent: '#FEF9C3', position: 1 },
-            { id: 'p2', name: 'Bot 1', controller: 'bot', color: '#22C55E', accent: '#DCFCE7', position: 1 },
-            { id: 'p3', name: 'Bot 2', controller: 'bot', color: '#3B82F6', accent: '#DBEAFE', position: 1 },
+            { id: 'p0', name: 'Anup', controller: 'anup', color: '#EF4444', accent: '#FECACA', position: startPos },
+            { id: 'p1', name: 'Arya', controller: 'arya', color: '#FACC15', accent: '#FEF9C3', position: startPos },
+            { id: 'p2', name: 'Bot 1', controller: 'bot', color: '#22C55E', accent: '#DCFCE7', position: startPos },
+            { id: 'p3', name: 'Bot 2', controller: 'bot', color: '#3B82F6', accent: '#DBEAFE', position: startPos },
           ]
         : [
-            { id: 'p0', name: 'Anup', controller: 'anup', color: '#F43F8E', accent: '#FBCFE8', position: 1 },
-            { id: 'p1', name: 'Arya', controller: 'arya', color: '#F4C97A', accent: '#FEF3C7', position: 1 },
+            { id: 'p0', name: 'Anup', controller: 'anup', color: '#F43F8E', accent: '#FBCFE8', position: startPos },
+            { id: 'p1', name: 'Arya', controller: 'arya', color: '#F4C97A', accent: '#FEF3C7', position: startPos },
           ];
 
   return {
@@ -127,7 +130,17 @@ export function createInitialSnakesState(
     phase: 'roll',
     winner: null,
     exactFinish,
+    sixToStart,
   };
+}
+
+/** Ordered square sequence for smooth step-by-step cell animation. */
+export function getSnakesStepPath(from: number, landed: number): number[] {
+  if (from <= 0 && landed >= 1) return [1];
+  if (landed <= from) return [];
+  const steps: number[] = [];
+  for (let s = from + 1; s <= landed; s += 1) steps.push(s);
+  return steps;
 }
 
 export function applySnakesRoll(state: SnakesGameState, rolledValue: number): SnakesGameState {
@@ -136,6 +149,30 @@ export function applySnakesRoll(state: SnakesGameState, rolledValue: number): Sn
   const players = state.players.map((p) => ({ ...p }));
   const current = players[state.turnIndex];
   const from = current.position;
+
+  // Optional classic six-to-start rule
+  if (from === 0) {
+    if (dice !== 6) {
+      return {
+        ...state,
+        players,
+        lastDice: dice,
+        turnIndex: (state.turnIndex + 1) % players.length,
+        lastEvent: `${current.name} needs a 6 to start!`,
+        lastMove: { playerId: current.id, from: 0, landed: 0, finalPos: 0, kind: 'need_six' },
+      };
+    }
+    current.position = 1;
+    return {
+      ...state,
+      players,
+      lastDice: dice,
+      turnIndex: state.turnIndex,
+      lastEvent: `${current.name} rolled 6 and entered! Roll again`,
+      lastMove: { playerId: current.id, from: 0, landed: 1, finalPos: 1, kind: 'enter' },
+    };
+  }
+
   let target = from + dice;
 
   if (target > 100) {

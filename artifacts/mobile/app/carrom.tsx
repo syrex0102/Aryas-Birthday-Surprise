@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
-  Dimensions,
+  AppState,
   Modal,
   PanResponder,
   Platform,
@@ -10,7 +10,9 @@ import {
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,7 +20,25 @@ import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
+import { useProfilePhoto } from '@/services/profile/profilePhotoStore';
+import { usePartnerAvatar } from '@/services/profile/profileAvatarSync';
+import { PRIMARY_PERMANENT_DISPLAY_NAME } from '@/services/sync/privateSpaceModel';
+import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
+import { GameRoomModal } from '@/components/games/GameRoomModal';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
+import {
+  isGameSfxMuted,
+  loadGameSfxMuted,
+  playGameSfx,
+  setGameSfxMuted,
+} from '@/services/games/gameSfx';
+import {
+  leaveGameRoom,
+  makeIdempotencyKey,
+  sendGameRoomAction,
+  sendGameRoomHeartbeat,
+  type GameRoomRow,
+} from '@/services/games/gameRoomService';
 import {
   CARROM_BOARD_THEMES,
   CarromBoardView,
@@ -47,6 +67,7 @@ import {
   createInitialGameState,
   findNearestValidStrikerX,
   getBaselineY,
+  getSeatPieceColor,
   isStrikerPlacementValid,
   resolveCarromTurn,
   stepCarromPhysics,
@@ -57,24 +78,38 @@ import {
 } from '@/services/carrom/carromEngine';
 
 type PlayType = 'online' | 'ai' | 'local';
-type HubTab = 'home' | 'friends' | 'equipment' | 'events' | 'shop';
 
-const QUICK_EMOTES = ['🔥', '👏', '😂', '❤️', '😍', '😮'] as const;
+const QUICK_EMOTES = ['🔥', '👏', '😂', '❤️', '😍'] as const;
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
 /**
- * Bulletproof Zero-Lag, Zero-Inversion Wooden Striker Slider (Screenshot 9).
- * Uses PURE relative finger delta (pageX - startPageX) from grant:
- *  - Drag RIGHT  -> dx > 0 -> striker ALWAYS moves RIGHT (never flips/inverts!)
- *  - Drag LEFT   -> dx < 0 -> striker ALWAYS moves LEFT
- *  - Updates knob position directly via native ref (no React re-render lag!)
- *  - Never depends on buggy locationX or async measureInWindow!
+ * Authoritative turn-owner check used across UI, slider handlers, and board shot handler.
+ * Never allows a human to control the Bot's striker, an opponent's online striker,
+ * or any striker while physics are running.
  */
-function CarromWoodenSlider({
+function canSeatControlInput(
+  state: CarromGameState | null,
+  sliderOwnerSeat: CarromSeat,
+  playType: PlayType | null,
+  localSeat: CarromSeat,
+): boolean {
+  if (!state || state.phase !== 'aiming' || !playType) return false;
+  if (state.turn !== sliderOwnerSeat) return false;
+  if (playType === 'local') return true;
+  if (playType === 'ai') return sliderOwnerSeat === 0;
+  return sliderOwnerSeat === localSeat;
+}
+
+/**
+ * Strict, zero-leak wooden striker slider with multitouch rejection and explicit
+ * disabled guards on every PanResponder phase (including Release & Terminate).
+ */
+const CarromWoodenSlider = React.memo(function CarromWoodenSlider({
   value,
   disabled,
   invalid,
   width,
+  ownerSeat,
   strikerId,
   onSlideLive,
   onChange,
@@ -83,9 +118,10 @@ function CarromWoodenSlider({
   disabled: boolean;
   invalid: boolean;
   width: number;
+  ownerSeat: CarromSeat;
   strikerId: string;
-  onSlideLive?: (nextVisualX: number) => void;
-  onChange: (nextVisualX: number) => void;
+  onSlideLive?: (ownerSeat: CarromSeat, nextVisualX: number) => void;
+  onChange: (ownerSeat: CarromSeat, nextVisualX: number) => void;
 }) {
   const knobRef = useRef<View | null>(null);
   const pad = 20;
@@ -98,8 +134,15 @@ function CarromWoodenSlider({
     startVal: 500,
     dragging: false,
   });
-  const propsRef = useRef({ disabled, innerW, onSlideLive, onChange });
-  propsRef.current = { disabled, innerW, onSlideLive, onChange };
+  const propsRef = useRef({ disabled, innerW, ownerSeat, onSlideLive, onChange });
+  propsRef.current = { disabled, innerW, ownerSeat, onSlideLive, onChange };
+
+  // Cancel dragging immediately if slider gets disabled mid-gesture
+  useEffect(() => {
+    if (disabled && dragStartRef.current.dragging) {
+      dragStartRef.current.dragging = false;
+    }
+  }, [disabled]);
 
   const valToLeft = (v: number) => {
     const r = (clampStrikerX(v) - BASELINE_MIN_X) / (BASELINE_MAX_X - BASELINE_MIN_X);
@@ -109,10 +152,13 @@ function CarromWoodenSlider({
   const pan = useMemo(
     () =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => !propsRef.current.disabled,
-        onMoveShouldSetPanResponder: () => !propsRef.current.disabled,
+        onStartShouldSetPanResponder: (evt) =>
+          !propsRef.current.disabled && evt.nativeEvent.touches.length === 1,
+        onMoveShouldSetPanResponder: (evt) =>
+          !propsRef.current.disabled && evt.nativeEvent.touches.length === 1,
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: (evt) => {
+          if (propsRef.current.disabled || evt.nativeEvent.touches.length > 1) return;
           dragStartRef.current = {
             pageX: evt.nativeEvent.pageX,
             startVal: currentValRef.current,
@@ -121,6 +167,10 @@ function CarromWoodenSlider({
         },
         onPanResponderMove: (evt) => {
           if (propsRef.current.disabled || !dragStartRef.current.dragging) return;
+          if (evt.nativeEvent.touches.length > 1) {
+            dragStartRef.current.dragging = false;
+            return;
+          }
           const dx = evt.nativeEvent.pageX - dragStartRef.current.pageX;
           const range = BASELINE_MAX_X - BASELINE_MIN_X;
           const nextVisualX = clampStrikerX(
@@ -130,26 +180,31 @@ function CarromWoodenSlider({
           const ratio = (nextVisualX - BASELINE_MIN_X) / range;
           const leftPx = 20 + ratio * propsRef.current.innerW - 20;
           knobRef.current?.setNativeProps({ style: { left: leftPx } });
-          propsRef.current.onSlideLive?.(nextVisualX);
+          propsRef.current.onSlideLive?.(propsRef.current.ownerSeat, nextVisualX);
         },
         onPanResponderRelease: () => {
+          const wasDragging = dragStartRef.current.dragging;
           dragStartRef.current.dragging = false;
-          propsRef.current.onChange(currentValRef.current);
+          if (!wasDragging || propsRef.current.disabled) return;
+          propsRef.current.onChange(propsRef.current.ownerSeat, currentValRef.current);
         },
         onPanResponderTerminate: () => {
+          const wasDragging = dragStartRef.current.dragging;
           dragStartRef.current.dragging = false;
-          propsRef.current.onChange(currentValRef.current);
+          if (!wasDragging || propsRef.current.disabled) return;
+          propsRef.current.onChange(propsRef.current.ownerSeat, currentValRef.current);
         },
       }),
     [],
   );
 
   return (
-    <View style={[styles.woodSliderOuter, { width, opacity: disabled ? 0.52 : 1 }]} {...pan.panHandlers}>
-      <LinearGradient
-        colors={['#6D3418', '#4E220D', '#6D3418']}
-        style={styles.woodSliderTrack}
-      >
+    <View
+      style={[styles.woodSliderOuter, { width, opacity: disabled ? 0.36 : 1 }]}
+      pointerEvents={disabled ? 'none' : 'auto'}
+      {...pan.panHandlers}
+    >
+      <LinearGradient colors={['#6D3418', '#4A1E0A', '#6D3418']} style={styles.woodSliderTrack}>
         <View
           ref={knobRef}
           pointerEvents="none"
@@ -157,72 +212,156 @@ function CarromWoodenSlider({
             styles.woodSliderKnob,
             {
               left: valToLeft(value),
-              borderColor: invalid ? '#EF4444' : 'rgba(255,235,205,0.65)',
+              borderColor: invalid ? '#EF4444' : '#FEF3C7',
             },
           ]}
         >
-          <StrikerDiscSvg id={strikerId} size={34} />
+          <StrikerDiscSvg id={strikerId} size={32} />
         </View>
       </LinearGradient>
     </View>
   );
-}
+});
 
 export default function CarromScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { width: winW, height: winH } = useWindowDimensions();
   const carrom = useCarrom();
   const privateSpace = useOptionalPrivateSpace();
+  const myPhoto = useProfilePhoto();
+  const partnerAvatar = usePartnerAvatar();
 
-  const [hubTab, setHubTab] = useState<HubTab>('home');
+  const myDisplayName = useMemo(() => {
+    const id = privateSpace?.identity;
+    if (id?.role === 'primary') return PRIMARY_PERMANENT_DISPLAY_NAME;
+    return (
+      privateSpace?.myDisplayName?.trim() ||
+      privateSpace?.pairIdentity?.pairedPermanentName ||
+      'You'
+    );
+  }, [privateSpace?.identity, privateSpace?.myDisplayName, privateSpace?.pairIdentity?.pairedPermanentName]);
+
+  const [hubTab, setHubTab] = useState<'play' | 'powers'>('play');
   const [equipment, setEquipment] = useState<CarromEquipmentState>(() => createDefaultEquipmentState());
-  /** Locked snapshot of equipment during an active match (cannot swap mid-match!) */
-  const [matchLoadout, setMatchLoadout] = useState<{
-    strikerId: string;
-    powerId: string;
-    puckId: string;
-    trailId: string;
-    pocketId: string;
-    force: number;
-    aim: number;
-  } | null>(null);
   const [aiDifficulty, setAiDifficulty] = useState<CarromAiDifficulty>('medium');
-  const [boardTheme] = useState<CarromBoardThemeId>('classic');
+  const [boardTheme, setBoardTheme] = useState<CarromBoardThemeId>('classic');
+  const [lobbyMode, setLobbyMode] = useState<CarromMode>('carrom');
   const [playType, setPlayType] = useState<PlayType | null>(null);
   const [gameState, setGameState] = useState<CarromGameState | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [roomModalOpen, setRoomModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [sfxMuted, setSfxMuted] = useState(() => isGameSfxMuted());
   const [floatingEmote, setFloatingEmote] = useState<{ emoji: string; name: string } | null>(null);
   const emoteAnim = useRef(new Animated.Value(0)).current;
 
+  // Persisted online room state
+  const [activeRoom, setActiveRoom] = useState<GameRoomRow | null>(null);
+  const [roomSeat, setRoomSeat] = useState<CarromSeat>(0);
+  const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+
   const boardRef = useRef<CarromBoardViewHandle | null>(null);
   const rafRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const appActiveRef = useRef(true);
   const pocketedThisShotRef = useRef<string[]>([]);
-  const trailRef = useRef<StrikerTrailPoint[]>([]);
-  const trailTickRef = useRef(0);
   const strikerSyncThrottleRef = useRef(0);
   const activeStateRef = useRef<CarromGameState | null>(null);
   activeStateRef.current = gameState;
   const activeMatchRef = useRef(carrom.activeOnlineMatch);
   activeMatchRef.current = carrom.activeOnlineMatch;
+  const activeRoomRef = useRef<GameRoomRow | null>(activeRoom);
+  activeRoomRef.current = activeRoom;
   const startedMatchIdRef = useRef<string | null>(null);
   const playTypeRef = useRef<PlayType | null>(playType);
   playTypeRef.current = playType;
+  const lastRemoteSeqRef = useRef(0);
+  const recordedWinRef = useRef(false);
 
-  // Load saved free-upgraded equipment
+  const localSeat: CarromSeat =
+    playType === 'online'
+      ? activeRoom
+        ? roomSeat
+        : carrom.activeOnlineMatch?.localSeat ?? 0
+      : 0;
+  const flipBoard = playType === 'online' && localSeat === 1;
+  const activeOnlineMatchId = activeRoom?.id ?? carrom.activeOnlineMatch?.matchId ?? null;
+
   useEffect(() => {
+    mountedRef.current = true;
+    void loadGameSfxMuted().then(setSfxMuted);
     void loadCarromEquipment().then(setEquipment);
+    const sub = AppState.addEventListener('change', (s) => {
+      appActiveRef.current = s === 'active';
+    });
+    return () => {
+      mountedRef.current = false;
+      sub.remove();
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
   }, []);
 
   const updateEquipment = useCallback((updater: (prev: CarromEquipmentState) => CarromEquipmentState) => {
-    // Hard guard: equipment cannot be modified while a match is actively in progress
-    if (activeStateRef.current && activeStateRef.current.phase !== 'gameover') return;
     setEquipment((prev) => {
       const next = updater(prev);
       void saveCarromEquipment(next);
       return next;
     });
   }, []);
+
+  const handleEquipStriker = useCallback((id: string) => {
+    playGameSfx('ui_tap', 0.4, 30);
+    updateEquipment((prev) => ({ ...prev, equippedStrikerId: id }));
+  }, [updateEquipment]);
+
+  const handleUpgradeStriker = useCallback((id: string) => {
+    const def = CARROM_STRIKERS.find((s) => s.id === id);
+    if (!def) return;
+    playGameSfx('ui_tap', 0.55, 30);
+    updateEquipment((prev) => {
+      const curLv = prev.strikerLevels[id] ?? 1;
+      if (curLv >= def.maxLevel) return prev;
+      const nextPower = prev.collectionPower + def.powerGainPerUpgrade;
+      const autoUnlocked = CARROM_POWERS.filter((pw) => nextPower >= pw.requiredPower).map((pw) => pw.id);
+      return {
+        ...prev,
+        strikerLevels: { ...prev.strikerLevels, [id]: curLv + 1 },
+        collectionPower: nextPower,
+        unlockedPowerIds: Array.from(new Set([...prev.unlockedPowerIds, ...autoUnlocked])),
+      };
+    });
+  }, [updateEquipment]);
+
+  const handleEquipPower = useCallback((id: string) => {
+    playGameSfx('ui_tap', 0.4, 30);
+    updateEquipment((prev) => ({ ...prev, equippedPowerId: id }));
+  }, [updateEquipment]);
+
+  const handleUnlockPowerFree = useCallback((id: string) => {
+    playGameSfx('ui_tap', 0.55, 30);
+    updateEquipment((prev) => ({
+      ...prev,
+      unlockedPowerIds: Array.from(new Set([...prev.unlockedPowerIds, id])),
+      equippedPowerId: id,
+    }));
+  }, [updateEquipment]);
+
+  const handleEquipPuck = useCallback((id: string) => {
+    playGameSfx('ui_tap', 0.4, 30);
+    updateEquipment((prev) => ({ ...prev, equippedPuckId: id }));
+  }, [updateEquipment]);
+
+  const handleEquipTrail = useCallback((id: string) => {
+    playGameSfx('ui_tap', 0.4, 30);
+    updateEquipment((prev) => ({ ...prev, equippedTrailId: id }));
+  }, [updateEquipment]);
+
+  const handleEquipPocket = useCallback((id: string) => {
+    playGameSfx('ui_tap', 0.4, 30);
+    updateEquipment((prev) => ({ ...prev, equippedPocketId: id }));
+  }, [updateEquipment]);
 
   const equippedStriker = useMemo(
     () => CARROM_STRIKERS.find((s) => s.id === equipment.equippedStrikerId) ?? CARROM_STRIKERS[0],
@@ -232,27 +371,30 @@ export default function CarromScreen() {
     () => CARROM_POWERS.find((p) => p.id === equipment.equippedPowerId) ?? null,
     [equipment.equippedPowerId],
   );
-  const activeStats = useMemo(
+  const equippedStats = useMemo(
     () => getStrikerStats(equippedStriker, equipment.strikerLevels[equippedStriker.id] ?? 1, equippedPower),
     [equippedPower, equippedStriker, equipment.strikerLevels],
   );
 
-  const screenWidth = Dimensions.get('window').width;
-  const boardSize = Math.min(screenWidth - 16, 420);
-
-  const localSeat: CarromSeat =
-    playType === 'online' && carrom.activeOnlineMatch
-      ? carrom.activeOnlineMatch.localSeat
-      : 0;
-  const flipBoard = playType === 'online' && localSeat === 1;
+  // Large, prominent portrait Carrom board sizing
+  const boardSize = useMemo(() => {
+    const maxByWidth = winW - 8;
+    const maxByHeight = winH - insets.top - insets.bottom - 245;
+    return Math.max(270, Math.min(maxByWidth, maxByHeight, 460));
+  }, [insets.bottom, insets.top, winH, winW]);
 
   const playerNames: [string, string] = useMemo(() => {
-    if (playType === 'online' && carrom.activeOnlineMatch) {
-      return [carrom.activeOnlineMatch.hostName, carrom.activeOnlineMatch.guestName];
+    if (playType === 'online') {
+      if (activeRoom) {
+        return [activeRoom.host_name, activeRoom.guest_name ?? 'Opponent'];
+      }
+      if (carrom.activeOnlineMatch) {
+        return [carrom.activeOnlineMatch.hostName, carrom.activeOnlineMatch.guestName];
+      }
     }
-    if (playType === 'ai') return ['Player 1', `Bot (${aiDifficulty.toUpperCase()})`];
-    return ['Player 1', 'Player 2'];
-  }, [aiDifficulty, carrom.activeOnlineMatch, playType]);
+    if (playType === 'ai') return [myDisplayName, `Bot (${aiDifficulty.toUpperCase()})`];
+    return [myDisplayName, 'Player 2'];
+  }, [activeRoom, aiDifficulty, carrom.activeOnlineMatch, myDisplayName, playType]);
 
   const showToast = useCallback((msg: string) => setToast(msg), []);
 
@@ -275,13 +417,7 @@ export default function CarromScreen() {
     [emoteAnim],
   );
 
-  useEffect(() => {
-    return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
-
-  // Auto-enter online match when partner accepts invite
+  // Auto-enter online match when authoritative backend match reaches GAME_STARTED
   useEffect(() => {
     const online = carrom.activeOnlineMatch;
     if (!online) {
@@ -291,22 +427,57 @@ export default function CarromScreen() {
     if (startedMatchIdRef.current === online.matchId) return;
     startedMatchIdRef.current = online.matchId;
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    recordedWinRef.current = false;
+    setRoomSeat(online.localSeat);
+    if (online.authoritativeRoom) {
+      activeRoomRef.current = online.authoritativeRoom;
+      setActiveRoom(online.authoritativeRoom);
+      lastRemoteSeqRef.current = online.authoritativeRoom.seq;
+    } else {
+      activeRoomRef.current = null;
+      setActiveRoom(null);
+    }
     setPlayType('online');
-    const s = CARROM_STRIKERS.find((x) => x.id === equipment.equippedStrikerId) ?? CARROM_STRIKERS[0];
-    const pw = CARROM_POWERS.find((x) => x.id === equipment.equippedPowerId) ?? null;
-    const st = getStrikerStats(s, equipment.strikerLevels[s.id] ?? 1, pw);
-    setMatchLoadout({
-      strikerId: s.id,
-      powerId: equipment.equippedPowerId,
-      puckId: equipment.equippedPuckId,
-      trailId: equipment.equippedTrailId,
-      pocketId: equipment.equippedPocketId,
-      force: st.force,
-      aim: st.aim,
-    });
-    setGameState(createInitialGameState(online.mode, 0));
+    const existingPieces = online.authoritativeRoom?.state_json?.pieces;
+    if (Array.isArray(existingPieces) && existingPieces.length > 0) {
+      setGameState(online.authoritativeRoom!.state_json as unknown as CarromGameState);
+    } else {
+      setGameState(createInitialGameState(online.mode, 0));
+    }
     showToast(`${online.hostName} vs ${online.guestName} · Live!`);
-  }, [carrom.activeOnlineMatch, equipment, showToast]);
+  }, [carrom.activeOnlineMatch, showToast]);
+
+  // Heartbeat & reconnection for persisted room matches
+  useEffect(() => {
+    if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
+    const vaultId = privateSpace.identity.vaultId;
+    const deviceId = privateSpace.identity.deviceId;
+    const roomId = activeRoom.id;
+
+    const tick = () => {
+      void sendGameRoomHeartbeat({ vaultId, deviceId, roomId })
+        .then((res) => {
+          if (!mountedRef.current) return;
+          setReconnecting(false);
+          setOpponentOfflineSec(res.opponentOfflineSec);
+          setActiveRoom(res.room);
+          if (
+            res.room.seq > lastRemoteSeqRef.current &&
+            Array.isArray(res.room.state_json?.pieces) &&
+            rafRef.current === null
+          ) {
+            lastRemoteSeqRef.current = res.room.seq;
+            setGameState(res.room.state_json as unknown as CarromGameState);
+          }
+        })
+        .catch(() => {
+          if (mountedRef.current) setReconnecting(true);
+        });
+    };
+    tick();
+    const interval = setInterval(tick, 4500);
+    return () => clearInterval(interval);
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
 
   const runShotSimulation = useCallback(
     (initialState: CarromGameState, strikerX: number, vx: number, vy: number, isLocalShooter: boolean) => {
@@ -321,14 +492,15 @@ export default function CarromScreen() {
       striker.vy = vy;
 
       pocketedThisShotRef.current = [];
-      trailRef.current = [{ x: striker.x, y: striker.y }];
-      trailTickRef.current = 0;
-      boardRef.current?.syncTrailDirect([{ x: striker.x, y: striker.y }]);
-      let lastHitHaptic = 0;
       let lastImpactFx = 0;
-      let lastFrameMs = Date.now();
+      let lastFrameMs: number | null = null;
+      let elapsedSec = 0;
       let accumulator = 0;
-      const FIXED_DT = 1 / 120;
+      const FIXED_DT = 1 / 60;
+      // Real-time fast Carrom simulation: catch up up to 5 steps on slow frames (never slow-motion!)
+      const MAX_FRAME_DT = 0.085;
+      const MAX_SIM_SEC = 4.2;
+      const trailPoints: StrikerTrailPoint[] = [];
 
       const shootingState: CarromGameState = {
         ...initialState,
@@ -338,16 +510,22 @@ export default function CarromScreen() {
       };
       setGameState(shootingState);
       boardRef.current?.syncPiecesDirect(pieces, flipBoard);
+      boardRef.current?.syncTrailDirect([]);
+      playGameSfx('carrom_shot', 0.72, 80);
 
       if (Platform.OS !== 'web') {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
       }
 
-      const tick = () => {
-        const nowMs = Date.now();
-        // True wall-clock delta ensures 100% real-time explosive break speed even on low-FPS phones!
-        const realDt = Math.min(0.06, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+      const tick = (frameTs: number) => {
+        if (!mountedRef.current) {
+          rafRef.current = null;
+          return;
+        }
+        const nowMs = Number.isFinite(frameTs) ? frameTs : Date.now();
+        const realDt = lastFrameMs === null ? FIXED_DT : Math.min(MAX_FRAME_DT, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
         lastFrameMs = nowMs;
+        elapsedSec += realDt;
         accumulator += realDt;
 
         let maxCoinHit = 0;
@@ -355,64 +533,73 @@ export default function CarromScreen() {
         let bestImpact: { x: number; y: number } | null = null;
         const newlyPocketed: string[] = [];
 
-        while (accumulator >= FIXED_DT) {
-          const events = stepCarromPhysics(pieces, FIXED_DT, 4);
+        let steps = 0;
+        while (accumulator >= FIXED_DT && steps < 5) {
+          const events = stepCarromPhysics(pieces, FIXED_DT, 6);
           accumulator -= FIXED_DT;
-          if (events.pocketedIds.length > 0) {
-            newlyPocketed.push(...events.pocketedIds);
-          }
+          steps += 1;
+          if (events.pocketedIds.length > 0) newlyPocketed.push(...events.pocketedIds);
           if (events.coinHitStrength > maxCoinHit) {
             maxCoinHit = events.coinHitStrength;
             bestImpact = events.impactPoint ?? null;
           }
-          if (events.wallHitStrength > maxWallHit) {
-            maxWallHit = events.wallHitStrength;
+          if (events.wallHitStrength > maxWallHit) maxWallHit = events.wallHitStrength;
+        }
+        // Flush leftover remainder directly at real dt so movement stays 100% real-time on 30-45Hz devices
+        if (steps === 0 && accumulator >= 0.008) {
+          const events = stepCarromPhysics(pieces, accumulator, 4);
+          accumulator = 0;
+          if (events.pocketedIds.length > 0) newlyPocketed.push(...events.pocketedIds);
+          if (events.coinHitStrength > maxCoinHit) {
+            maxCoinHit = events.coinHitStrength;
+            bestImpact = events.impactPoint ?? null;
           }
+          if (events.wallHitStrength > maxWallHit) maxWallHit = events.wallHitStrength;
         }
 
         if (newlyPocketed.length > 0) {
           pocketedThisShotRef.current.push(...newlyPocketed);
+          let hasQueen = false;
           for (const pid of newlyPocketed) {
             const pkPiece = pieces.find((p) => p.id === pid);
-            if (pkPiece) boardRef.current?.triggerPocketBurst(pkPiece.x, pkPiece.y);
+            if (pkPiece) {
+              if (pkPiece.kind === 'queen') hasQueen = true;
+              boardRef.current?.triggerPocketBurst(pkPiece.x, pkPiece.y);
+            }
           }
+          playGameSfx(hasQueen ? 'queen' : 'pocket', 0.85, 60);
           if (Platform.OS !== 'web') {
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
           }
-        } else if (maxCoinHit > 0.28 && nowMs - lastImpactFx > 75) {
+        } else if (maxCoinHit > 0.24 && nowMs - lastImpactFx > 75) {
           lastImpactFx = nowMs;
-          if (bestImpact) {
-            boardRef.current?.triggerImpact(bestImpact.x, bestImpact.y, maxCoinHit);
-          }
-          if (nowMs - lastHitHaptic > 75 && Platform.OS !== 'web') {
-            lastHitHaptic = nowMs;
-            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
-          }
-        } else if (maxWallHit > 0.35 && nowMs - lastHitHaptic > 90 && Platform.OS !== 'web') {
-          lastHitHaptic = nowMs;
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+          playGameSfx('carrom_hit', Math.min(0.8, 0.25 + maxCoinHit * 0.55), 55);
+          if (bestImpact) boardRef.current?.triggerImpact(bestImpact.x, bestImpact.y, maxCoinHit);
+        } else if (maxWallHit > 0.34 && nowMs - lastImpactFx > 95) {
+          lastImpactFx = nowMs;
+          playGameSfx('carrom_hit', 0.35, 80);
         }
 
-        // Direct GPU transform update — ZERO parent React re-render during flight!
+        if (!striker.pocketed && Math.hypot(striker.vx, striker.vy) > 120) {
+          trailPoints.push({ x: striker.x, y: striker.y });
+          if (trailPoints.length > 8) trailPoints.shift();
+          boardRef.current?.syncTrailDirect(trailPoints);
+        } else if (trailPoints.length > 0) {
+          trailPoints.shift();
+          boardRef.current?.syncTrailDirect(trailPoints);
+        }
+
         boardRef.current?.syncPiecesDirect(pieces, flipBoard);
 
-        // Throttled live trail ribbon update inside board view
-        trailTickRef.current += 1;
-        if (trailTickRef.current % 2 === 0) {
-          if (!striker.pocketed && Math.hypot(striker.vx, striker.vy) > 120) {
-            trailRef.current.push({ x: striker.x, y: striker.y });
-            if (trailRef.current.length > 10) trailRef.current.shift();
-            boardRef.current?.syncTrailDirect([...trailRef.current]);
-          } else if (trailRef.current.length > 0) {
-            trailRef.current.shift();
-            boardRef.current?.syncTrailDirect([...trailRef.current]);
+        if (arePiecesSettled(pieces) || elapsedSec >= MAX_SIM_SEC) {
+          if (elapsedSec >= MAX_SIM_SEC) {
+            for (const p of pieces) {
+              p.vx = 0;
+              p.vy = 0;
+            }
           }
-        }
-
-        if (arePiecesSettled(pieces)) {
-          rafRef.current = null;
-          trailRef.current = [];
           boardRef.current?.syncTrailDirect([]);
+          rafRef.current = null;
           const { nextState, summary } = resolveCarromTurn(
             shootingState,
             pieces,
@@ -421,25 +608,52 @@ export default function CarromScreen() {
           setGameState(nextState);
           if (summary.banner) showToast(summary.banner);
 
-          if (nextState.phase === 'gameover') {
-            if (nextState.winner === 'draw') {
-              void recordArcadeMatchWin('carrom', 'draw');
-            } else {
-              const winName = (playerNames[nextState.winner ?? 0] ?? '').toLowerCase();
-              const key = winName.includes('bot')
-                ? 'bot'
-                : winName.includes('arya')
-                  ? 'arya'
-                  : 'anup';
-              void recordArcadeMatchWin('carrom', key);
+          if (nextState.phase === 'gameover' && !recordedWinRef.current) {
+            recordedWinRef.current = true;
+            playGameSfx('victory', 0.9, 20);
+            // Only record real head-to-head online matches so vs-Bot/Pass-&-Play tests never inflate stats
+            if (playTypeRef.current === 'online') {
+              if (nextState.winner === 'draw') {
+                void recordArcadeMatchWin('carrom', 'draw');
+              } else {
+                const winName = (playerNames[nextState.winner ?? 0] ?? '').toLowerCase();
+                const key = winName.includes('arya') ? 'arya' : 'anup';
+                void recordArcadeMatchWin('carrom', key);
+              }
             }
           }
 
-          if (isLocalShooter && playTypeRef.current === 'online' && activeMatchRef.current) {
-            carrom.sendBoardSync({
-              matchId: activeMatchRef.current.matchId,
-              state: nextState,
-            });
+          if (isLocalShooter && playTypeRef.current === 'online') {
+            const liveRoom = activeRoomRef.current;
+            if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+              void sendGameRoomAction({
+                vaultId: privateSpace.identity.vaultId,
+                deviceId: privateSpace.identity.deviceId,
+                roomId: liveRoom.id,
+                actionType: 'settle',
+                expectedSeq: liveRoom.seq,
+                idempotencyKey: makeIdempotencyKey('carrom-settle'),
+                payload: {
+                  nextState,
+                  winnerLabel: nextState.winner === 'draw' ? 'Draw' : playerNames[nextState.winner ?? 0],
+                },
+              })
+                .then((res) => {
+                  activeRoomRef.current = res.room;
+                  setActiveRoom(res.room);
+                  lastRemoteSeqRef.current = res.room.seq;
+                  if (res.conflict && Array.isArray(res.room.state_json?.pieces)) {
+                    setGameState(res.room.state_json as unknown as CarromGameState);
+                  }
+                })
+                .catch(() => undefined);
+            }
+            if (activeMatchRef.current) {
+              carrom.sendBoardSync({
+                matchId: activeMatchRef.current.matchId,
+                state: nextState,
+              });
+            }
           }
           return;
         }
@@ -448,9 +662,10 @@ export default function CarromScreen() {
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [carrom, flipBoard, playerNames, showToast],
+    [activeRoom, carrom, flipBoard, playerNames, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, showToast],
   );
 
+  // Register realtime online handlers
   useEffect(() => {
     return carrom.registerMatchHandlers({
       onRemoteStrikerMove: (ev) => {
@@ -472,6 +687,7 @@ export default function CarromScreen() {
         const match = activeMatchRef.current;
         const cur = activeStateRef.current;
         if (!match || !cur || ev.matchId !== match.matchId) return;
+        if (ev.seat !== cur.turn || cur.phase !== 'aiming') return;
         runShotSimulation(cur, ev.strikerX, ev.vx, ev.vy, false);
       },
       onRemoteBoardSync: (ev) => {
@@ -481,7 +697,6 @@ export default function CarromScreen() {
           cancelAnimationFrame(rafRef.current);
           rafRef.current = null;
         }
-        boardRef.current?.syncTrailDirect([]);
         setGameState(ev.state);
         if (ev.state.lastBanner) showToast(ev.state.lastBanner);
       },
@@ -494,7 +709,7 @@ export default function CarromScreen() {
         const match = activeMatchRef.current;
         if (!match || matchId !== match.matchId) return;
         if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-        boardRef.current?.syncTrailDirect([]);
+        recordedWinRef.current = false;
         setGameState(createInitialGameState(mode, 0));
         showToast('Rematch started!');
       },
@@ -502,7 +717,6 @@ export default function CarromScreen() {
         const match = activeMatchRef.current;
         if (!match || matchId !== match.matchId) return;
         if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-        boardRef.current?.syncTrailDirect([]);
         setPlayType(null);
         setGameState(null);
         showToast(`${fromName} left the match.`);
@@ -510,32 +724,31 @@ export default function CarromScreen() {
     });
   }, [carrom, runShotSimulation, showEmote, showToast]);
 
-  // AI shot trigger
+  // Bot turn execution (strictly seat 1, never accepts human input)
   useEffect(() => {
     if (playType !== 'ai' || !gameState || gameState.phase !== 'aiming' || gameState.turn !== 1) return;
     const t = setTimeout(() => {
+      if (!appActiveRef.current) return;
       const cur = activeStateRef.current;
       if (!cur || cur.phase !== 'aiming' || cur.turn !== 1) return;
       const ai = computeAiShot(cur, 1, aiDifficulty);
       runShotSimulation(cur, ai.strikerX, ai.vx, ai.vy, true);
-    }, 820);
+    }, 460);
     return () => clearTimeout(t);
   }, [aiDifficulty, gameState, playType, runShotSimulation]);
 
-  // Re-sync GPU piece sprites whenever turn/phase/strikerX changes so striker never stays visually stuck
   useEffect(() => {
     if (!gameState || gameState.phase === 'shooting') return;
     boardRef.current?.syncPiecesDirect(gameState.pieces, flipBoard);
   }, [flipBoard, gameState]);
 
   const handleStrikerSlideLive = useCallback(
-    (visualX: number) => {
+    (ownerSeat: CarromSeat, visualX: number) => {
       const cur = activeStateRef.current;
-      if (!cur || cur.phase !== 'aiming') return;
+      if (!canSeatControlInput(cur, ownerSeat, playTypeRef.current, localSeat) || !cur) return;
       const boardX = clampStrikerX(flipBoard ? 1000 - visualX : visualX);
-      // Instant GPU-composited striker move — ZERO React lag during dragging!
       boardRef.current?.syncStrikerXDirect(boardX, cur.turn, flipBoard);
-      if (playType === 'online' && carrom.activeOnlineMatch) {
+      if (playTypeRef.current === 'online' && carrom.activeOnlineMatch) {
         const now = Date.now();
         if (now - strikerSyncThrottleRef.current > 65) {
           strikerSyncThrottleRef.current = now;
@@ -543,20 +756,17 @@ export default function CarromScreen() {
         }
       }
     },
-    [carrom, flipBoard, localSeat, playType],
+    [carrom, flipBoard, localSeat],
   );
 
   const handleStrikerSlide = useCallback(
-    (visualX: number) => {
+    (ownerSeat: CarromSeat, visualX: number) => {
       setGameState((prev) => {
-        if (!prev || prev.phase !== 'aiming') return prev;
-        const canControl =
-          playType === 'local' ||
-          (playType === 'ai' && prev.turn === 0) ||
-          (playType === 'online' && prev.turn === localSeat);
-        if (!canControl) return prev;
+        if (!canSeatControlInput(prev, ownerSeat, playTypeRef.current, localSeat) || !prev) {
+          return prev;
+        }
         const clamped = clampStrikerX(flipBoard ? 1000 - visualX : visualX);
-        if (playType === 'online' && carrom.activeOnlineMatch) {
+        if (playTypeRef.current === 'online' && carrom.activeOnlineMatch) {
           carrom.sendStrikerMove(carrom.activeOnlineMatch.matchId, localSeat, clamped);
         }
         return {
@@ -568,13 +778,13 @@ export default function CarromScreen() {
         };
       });
     },
-    [carrom, flipBoard, localSeat, playType],
+    [carrom, flipBoard, localSeat],
   );
 
   const handleShoot = useCallback(
     (sx: number, vx: number, vy: number) => {
       const cur = activeStateRef.current;
-      if (!cur || cur.phase !== 'aiming') return;
+      if (!cur || !canSeatControlInput(cur, cur.turn, playTypeRef.current, localSeat)) return;
       if (!isStrikerPlacementValid(cur.pieces, sx, cur.turn)) {
         const nearest = findNearestValidStrikerX(cur.pieces, sx, cur.turn);
         setGameState({
@@ -587,50 +797,92 @@ export default function CarromScreen() {
         showToast('Slide striker clear of coins');
         return;
       }
-      if (playType === 'online' && carrom.activeOnlineMatch) {
-        carrom.sendShot({
-          matchId: carrom.activeOnlineMatch.matchId,
-          seq: cur.shotSeq + 1,
-          seat: localSeat,
-          strikerX: sx,
-          vx,
-          vy,
-        });
+
+      if (playTypeRef.current === 'online') {
+        if (activeRoomRef.current && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+          const liveRoom = activeRoomRef.current;
+          void sendGameRoomAction({
+            vaultId: privateSpace.identity.vaultId,
+            deviceId: privateSpace.identity.deviceId,
+            roomId: liveRoom.id,
+            actionType: 'shot',
+            expectedSeq: liveRoom.seq,
+            idempotencyKey: makeIdempotencyKey('carrom-shot'),
+            payload: { strikerX: sx, vx, vy },
+          })
+            .then((res) => {
+              activeRoomRef.current = res.room;
+              setActiveRoom(res.room);
+              lastRemoteSeqRef.current = res.room.seq;
+            })
+            .catch(() => undefined);
+        }
+        if (carrom.activeOnlineMatch) {
+          carrom.sendShot({
+            matchId: carrom.activeOnlineMatch.matchId,
+            seq: cur.shotSeq + 1,
+            seat: localSeat,
+            strikerX: sx,
+            vx,
+            vy,
+          });
+        }
       }
+
       runShotSimulation(cur, sx, vx, vy, true);
     },
-    [carrom, localSeat, playType, runShotSimulation, showToast],
+    [activeRoom, carrom, localSeat, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, runShotSimulation, showToast],
   );
 
-  const snapshotLoadout = useCallback(() => {
-    const s = CARROM_STRIKERS.find((x) => x.id === equipment.equippedStrikerId) ?? CARROM_STRIKERS[0];
-    const pw = CARROM_POWERS.find((x) => x.id === equipment.equippedPowerId) ?? null;
-    const st = getStrikerStats(s, equipment.strikerLevels[s.id] ?? 1, pw);
-    setMatchLoadout({
-      strikerId: s.id,
-      powerId: equipment.equippedPowerId,
-      puckId: equipment.equippedPuckId,
-      trailId: equipment.equippedTrailId,
-      pocketId: equipment.equippedPocketId,
-      force: st.force,
-      aim: st.aim,
-    });
-  }, [equipment]);
+  const toggleMute = () => {
+    const next = !sfxMuted;
+    setSfxMuted(next);
+    void setGameSfxMuted(next);
+  };
 
   const startGame = (mode: CarromMode, type: 'ai' | 'local') => {
+    playGameSfx('ui_tap', 0.45, 40);
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     boardRef.current?.syncTrailDirect([]);
-    snapshotLoadout();
+    recordedWinRef.current = false;
+    activeRoomRef.current = null;
+    setActiveRoom(null);
     setMenuOpen(false);
     setPlayType(type);
     setGameState(createInitialGameState(mode, 0));
   };
 
+  const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
+    setRoomModalOpen(false);
+    setActiveRoom(room);
+    setRoomSeat(seat);
+    setPlayType('online');
+    recordedWinRef.current = false;
+    lastRemoteSeqRef.current = room.seq;
+    const mode = (room.mode as CarromMode) || 'carrom';
+    const rs = room.state_json as unknown as CarromGameState;
+    if (rs && Array.isArray(rs.pieces) && rs.pieces.length > 0) {
+      setGameState(rs);
+    } else {
+      setGameState(createInitialGameState(mode, 0));
+    }
+    showToast(`Room ${room.room_code} · You are ${seat === 0 ? 'White' : 'Black'}`);
+  }, [showToast]);
+
   const handleExitGame = () => {
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     boardRef.current?.syncTrailDirect([]);
     setMenuOpen(false);
-    setMatchLoadout(null);
+    const liveRoom = activeRoomRef.current;
+    if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+      void leaveGameRoom({
+        vaultId: privateSpace.identity.vaultId,
+        deviceId: privateSpace.identity.deviceId,
+        roomId: liveRoom.id,
+      }).catch(() => undefined);
+    }
+    activeRoomRef.current = null;
+    setActiveRoom(null);
     if (playType === 'online') carrom.clearActiveOnlineMatch(true);
     setPlayType(null);
     setGameState(null);
@@ -638,448 +890,421 @@ export default function CarromScreen() {
 
   const handleRematch = () => {
     if (!gameState) return;
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    boardRef.current?.syncTrailDirect([]);
     setMenuOpen(false);
+    recordedWinRef.current = false;
     if (playType === 'online' && carrom.activeOnlineMatch) {
       carrom.sendRematch(carrom.activeOnlineMatch.matchId, gameState.mode);
     }
-    boardRef.current?.syncTrailDirect([]);
-    snapshotLoadout();
     setGameState(createInitialGameState(gameState.mode, 0));
   };
 
   // =========================================================================
-  // LOBBY / HOME / EQUIPMENT HUB (Matches Screenshots 1-7 & 10!)
+  // CLEAN, FREE, PROFILE-ONLY CARROM HUB (NO COINS / DIAMONDS / PLAYER LEVEL)
   // =========================================================================
   if (!gameState || !playType) {
     return (
       <View style={styles.root}>
-        {/* Deep mahogany / burgundy background matching Screenshot 10 */}
-        <LinearGradient colors={['#5A180D', '#7A2411', '#48120A']} style={StyleSheet.absoluteFill} />
-
-        {/* Wooden Top Header Bar */}
-        <LinearGradient
-          colors={['#D7B18A', '#B58458', '#8F5B31']}
-          style={[styles.woodHeader, { paddingTop: Math.max(insets.top, 10) + 6 }]}
+        <LinearGradient colors={['#4B1B0D', '#2D0F07', '#190804']} style={StyleSheet.absoluteFill} />
+        <View
+          style={{
+            flex: 1,
+            paddingTop: Math.max(insets.top, 12) + 8,
+            paddingBottom: hubTab === 'powers' ? Math.max(insets.bottom, 8) : 0,
+          }}
         >
-          <TouchableOpacity onPress={() => router.back()} style={styles.headerBack}>
-            <Ionicons name="chevron-back" size={22} color="#FFF8ED" />
-          </TouchableOpacity>
-
-          {hubTab === 'equipment' ? (
-            <Text style={styles.headerEquipmentTitle}>Equipment</Text>
-          ) : (
-            <View style={styles.profileBadge}>
-              <Ionicons name="person" size={18} color="#38BDF8" />
-              <View style={styles.profileLvBadge}>
-                <Text style={styles.profileLvText}>13</Text>
-              </View>
-            </View>
-          )}
-
-          <View style={styles.currencyRow}>
-            <View style={styles.currencyPill}>
-              <Text style={styles.gemIcon}>💎</Text>
-              <Text style={styles.currencyText}>353</Text>
-              <View style={styles.plusBtn}>
-                <Ionicons name="add" size={12} color="#FFFFFF" />
-              </View>
-            </View>
-            <View style={styles.currencyPill}>
-              <Text style={styles.gemIcon}>🪙</Text>
-              <Text style={styles.currencyText}>48 296</Text>
-              <View style={styles.plusBtn}>
-                <Ionicons name="add" size={12} color="#FFFFFF" />
-              </View>
-            </View>
-          </View>
-        </LinearGradient>
-
-        {/* TAB BODY */}
-        {hubTab === 'equipment' ? (
-          <CarromEquipmentView
-            equipment={equipment}
-            onEquipStriker={(id) => {
-              updateEquipment((p) => ({ ...p, equippedStrikerId: id }));
-              showToast('Striker equipped!');
-            }}
-            onUpgradeStriker={(id) => {
-              const s = CARROM_STRIKERS.find((x) => x.id === id);
-              if (!s) return;
-              updateEquipment((prev) => {
-                const curLv = prev.strikerLevels[id] ?? 1;
-                if (curLv >= s.maxLevel) return prev;
-                const nextPower = prev.collectionPower + s.powerGainPerUpgrade;
-                return {
-                  ...prev,
-                  strikerLevels: { ...prev.strikerLevels, [id]: curLv + 1 },
-                  collectionPower: nextPower,
-                };
-              });
-              if (Platform.OS !== 'web') {
-                void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-              }
-              showToast(`${s.name} upgraded! +${s.powerGainPerUpgrade} Power`);
-            }}
-            onEquipPower={(id) => {
-              updateEquipment((p) => ({ ...p, equippedPowerId: id }));
-              showToast('Power equipped!');
-            }}
-            onUnlockPowerFree={(id) => {
-              updateEquipment((p) => ({
-                ...p,
-                equippedPowerId: id,
-                unlockedPowerIds: Array.from(new Set([...p.unlockedPowerIds, id])),
-              }));
-              showToast('Power unlocked & equipped!');
-            }}
-            onEquipPuck={(id) => {
-              updateEquipment((p) => ({ ...p, equippedPuckId: id }));
-              showToast('Puck style equipped!');
-            }}
-            onEquipTrail={(id) => {
-              updateEquipment((p) => ({ ...p, equippedTrailId: id }));
-              showToast('Trail equipped!');
-            }}
-            onEquipPocket={(id) => {
-              updateEquipment((p) => ({ ...p, equippedPocketId: id }));
-              showToast('Pocket effect equipped!');
-            }}
-          />
-        ) : (
-          <ScrollView
-            contentContainerStyle={styles.homeScroll}
-            showsVerticalScrollIndicator={false}
-          >
-            {/* Top Shortcut Pills matching Screenshot 10 */}
-            <View style={styles.shortcutRow}>
-              <TouchableOpacity
-                onPress={() => {
-                  updateEquipment((p) => ({
-                    ...p,
-                    collectionPower: p.collectionPower + 20,
-                    dailyRewardsClaimed: p.dailyRewardsClaimed + 1,
-                  }));
-                  showToast('Free Power Bonus! +20 Collection Power');
-                }}
-                style={styles.shortcutCard}
-              >
-                <Text style={styles.shortcutIcon}>🎁</Text>
-                <Text style={styles.shortcutTitle}>Free Rewards</Text>
-                <Text style={styles.shortcutSub}>Collect Now!</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => startGame('disc_pool', 'local')}
-                style={styles.shortcutCard}
-              >
-                <Text style={styles.shortcutIcon}>🎯</Text>
-                <Text style={styles.shortcutTitle}>Lucky Shot</Text>
-                <Text style={styles.shortcutSub}>Pass &amp; Play</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setHubTab('equipment')}
-                style={styles.shortcutCard}
-              >
-                <Text style={styles.shortcutIcon}>📊</Text>
-                <Text style={styles.shortcutTitle}>Power Rank</Text>
-                <Text style={styles.shortcutSub}>{equipment.collectionPower} pts</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Golden Collect Rewards Banner matching Screenshot 10 */}
-            <TouchableOpacity
-              activeOpacity={0.86}
-              onPress={() => setHubTab('equipment')}
-              style={styles.goldenBannerWrap}
-            >
-              <LinearGradient
-                colors={['#FEF08A', '#FACC15', '#EAB308']}
-                style={styles.goldenBanner}
-              >
-                <View style={styles.shieldCircle}>
-                  <Ionicons name="shield-checkmark" size={20} color="#7C3AED" />
-                </View>
-                <Text style={styles.goldenBannerText}>Collect Rewards</Text>
-              </LinearGradient>
+          {/* Header with Player Profile Photo & Name ONLY (zero coins, diamonds, or level!) */}
+          <View style={[styles.hubHeader, { paddingHorizontal: 16 }]}>
+            <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/games'))} style={styles.hubBack}>
+              <Ionicons name="chevron-back" size={22} color="#FFF8ED" />
             </TouchableOpacity>
-
-            {/* Pending Invite or Feedback */}
-            {carrom.outgoingInvite && (
-              <View style={styles.waitingCard}>
-                <Text style={styles.waitingTitle}>Waiting for partner to accept…</Text>
-                <TouchableOpacity onPress={() => carrom.cancelOutgoingInvite()} style={styles.cancelBtn}>
-                  <Text style={styles.cancelText}>Cancel</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Bot Difficulty Picker */}
-            <View style={styles.diffStrip}>
-              <Text style={styles.diffLabel}>Bot Difficulty:</Text>
-              {(['easy', 'medium', 'pro'] as CarromAiDifficulty[]).map((d) => (
-                <TouchableOpacity
-                  key={d}
-                  onPress={() => setAiDifficulty(d)}
-                  style={[styles.diffBtn, aiDifficulty === d && styles.diffBtnActive]}
-                >
-                  <Text style={[styles.diffBtnText, aiDifficulty === d && styles.diffBtnTextActive]}>
-                    {d.toUpperCase()}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            {/* Exact 4 Beveled Mode Cards from Screenshot 10! */}
-            <View style={styles.modeButtonsStack}>
-              <TouchableOpacity activeOpacity={0.88} onPress={() => startGame('disc_pool', 'ai')}>
-                <LinearGradient
-                  colors={['#1E40AF', '#1D4ED8', '#172554']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.modeBanner}
-                >
-                  <Text style={styles.modeBannerText}>Play{'\n'}Disc Pool</Text>
-                  <MiniModeBoardIcon mode="disc_pool" />
-                </LinearGradient>
-              </TouchableOpacity>
-
-              <TouchableOpacity activeOpacity={0.88} onPress={() => startGame('carrom', 'ai')}>
-                <LinearGradient
-                  colors={['#15803D', '#16A34A', '#14532D']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.modeBanner}
-                >
-                  <Text style={styles.modeBannerText}>Play{'\n'}Carrom</Text>
-                  <MiniModeBoardIcon mode="carrom" />
-                </LinearGradient>
-              </TouchableOpacity>
-
-              <TouchableOpacity activeOpacity={0.88} onPress={() => startGame('freestyle', 'ai')}>
-                <LinearGradient
-                  colors={['#C2410C', '#EA580C', '#7C2D12']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.modeBanner}
-                >
-                  <Text style={styles.modeBannerText}>Play{'\n'}Freestyle</Text>
-                  <MiniModeBoardIcon mode="freestyle" />
-                </LinearGradient>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                activeOpacity={0.88}
-                onPress={() => void carrom.sendInvite('disc_pool', true)}
-              >
-                <LinearGradient
-                  colors={['#1E3A8A', '#2563EB', '#1E3A8A']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.modeBanner}
-                >
-                  <Text style={styles.modeBannerText}>Invite{'\n'}Partner Live</Text>
-                  <View style={styles.eventEmblem}>
-                    <Ionicons name="paper-plane" size={26} color="#FDE047" />
-                    <Text style={styles.eventEmblemTxt}>1V1 ONLINE</Text>
-                  </View>
-                </LinearGradient>
-              </TouchableOpacity>
-            </View>
-
-            {/* Quick Local Pass & Play */}
-            <TouchableOpacity
-              activeOpacity={0.86}
-              onPress={() => startGame('carrom', 'local')}
-              style={styles.passPlayRow}
-            >
-              <Ionicons name="people" size={18} color="#FDE047" />
-              <Text style={styles.passPlayText}>Pass &amp; Play (2 Players · Same Phone)</Text>
-              <Ionicons name="chevron-forward" size={18} color="#FDE68A" />
-            </TouchableOpacity>
-
-            {/* Quick Equipped Preview */}
-            <TouchableOpacity
-              activeOpacity={0.88}
-              onPress={() => setHubTab('equipment')}
-              style={styles.equippedChip}
-            >
-              <StrikerDiscSvg id={equippedStriker.id} size={42} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.equippedTitle}>
-                  {equippedStriker.name} Lv.{equipment.strikerLevels[equippedStriker.id] ?? 1}
-                </Text>
-                <Text style={styles.equippedSub}>
-                  Force {activeStats.force} · Aim {activeStats.aim} · Tap to upgrade
-                </Text>
-              </View>
-              <View style={styles.upgradeMiniBtn}>
-                <Text style={styles.upgradeMiniTxt}>UPGRADE</Text>
-              </View>
-            </TouchableOpacity>
-          </ScrollView>
-        )}
-
-        {/* Toast Notification */}
-        {toast && (
-          <View pointerEvents="none" style={[styles.lobbyToast, { bottom: Math.max(insets.bottom, 8) + 74 }]}>
-            <Text style={styles.lobbyToastText}>{toast}</Text>
-          </View>
-        )}
-
-        {/* Bottom Navigation Bar matching Screenshot 10! */}
-        <LinearGradient
-          colors={['#A86839', '#6E3C1D']}
-          style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 8) }]}
-        >
-          {(
-            [
-              { id: 'home', label: 'Home', icon: 'home' },
-              { id: 'friends', label: 'Friends', icon: 'people' },
-              { id: 'equipment', label: 'Equipment', icon: 'disc', badge: '5' },
-              { id: 'events', label: 'Events', icon: 'trophy' },
-              { id: 'shop', label: 'Shop', icon: 'cart' },
-            ] as const
-          ).map((item) => {
-            const active =
-              hubTab === item.id ||
-              (item.id === 'events' && hubTab === 'home' && false);
-            return (
-              <TouchableOpacity
-                key={item.id}
-                onPress={() => {
-                  if (item.id === 'friends') {
-                    void carrom.sendInvite('disc_pool', true);
-                    showToast('Sent live invite to partner!');
-                  } else if (item.id === 'shop' || item.id === 'events') {
-                    setHubTab('equipment');
-                  } else {
-                    setHubTab(item.id);
-                  }
-                }}
-                style={[styles.navItem, active && styles.navItemActive]}
-              >
-                <View style={{ position: 'relative' }}>
-                  <Ionicons
-                    name={item.icon as keyof typeof Ionicons.glyphMap}
-                    size={22}
-                    color={active ? '#451A03' : '#FDE6C4'}
-                  />
-                  {'badge' in item && item.badge && (
-                    <View style={styles.navBadge}>
-                      <Text style={styles.navBadgeTxt}>+</Text>
-                    </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.hubEyebrow}>CARROM</Text>
+              <View style={styles.profileStrip}>
+                <View style={styles.profileAvatar}>
+                  {myPhoto ? (
+                    <Image source={{ uri: myPhoto.uri }} style={styles.profileAvatarImg} contentFit="cover" />
+                  ) : (
+                    <Ionicons name="person" size={16} color="#FEF3C7" />
                   )}
                 </View>
-                <Text style={[styles.navLabel, active && styles.navLabelActive]}>
-                  {item.label}
-                </Text>
+                <Text style={styles.hubTitle} numberOfLines={1}>{myDisplayName}</Text>
+              </View>
+            </View>
+            <TouchableOpacity onPress={toggleMute} style={styles.hubBack}>
+              <Ionicons name={sfxMuted ? 'volume-mute' : 'volume-high'} size={20} color="#FDE6C4" />
+            </TouchableOpacity>
+          </View>
+
+          {/* Segmented Play / Powers & Gear Switcher */}
+          <View style={styles.hubTabBar}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setHubTab('play')}
+              style={[styles.hubTabBtn, hubTab === 'play' && styles.hubTabBtnActive]}
+            >
+              <Ionicons name="game-controller" size={15} color={hubTab === 'play' ? '#451A03' : '#FDE6C4'} />
+              <Text style={[styles.hubTabTxt, hubTab === 'play' && styles.hubTabTxtActive]}>Play</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setHubTab('powers')}
+              style={[styles.hubTabBtn, hubTab === 'powers' && styles.hubTabBtnActive]}
+            >
+              <Ionicons name="flash" size={15} color={hubTab === 'powers' ? '#451A03' : '#FDE6C4'} />
+              <Text style={[styles.hubTabTxt, hubTab === 'powers' && styles.hubTabTxtActive]}>Powers &amp; Gear</Text>
+            </TouchableOpacity>
+          </View>
+
+          {hubTab === 'powers' ? (
+            <CarromEquipmentView
+              equipment={equipment}
+              onEquipStriker={handleEquipStriker}
+              onUpgradeStriker={handleUpgradeStriker}
+              onEquipPower={handleEquipPower}
+              onUnlockPowerFree={handleUnlockPowerFree}
+              onEquipPuck={handleEquipPuck}
+              onEquipTrail={handleEquipTrail}
+              onEquipPocket={handleEquipPocket}
+            />
+          ) : (
+            <ScrollView
+              contentContainerStyle={[
+                styles.hubScroll,
+                { paddingTop: 10, paddingBottom: Math.max(insets.bottom, 22) + 20 },
+              ]}
+              showsVerticalScrollIndicator={false}
+            >
+              <GameInviteStatusBar />
+
+              {/* Equipped Power & Striker Quick Summary */}
+              <TouchableOpacity
+                activeOpacity={0.86}
+                onPress={() => setHubTab('powers')}
+                style={styles.equippedSummaryCard}
+              >
+                <StrikerDiscSvg id={equippedStriker.id} size={42} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.equippedTitle}>{equippedStriker.name} · {equippedPower?.name ?? 'No Power'}</Text>
+                  <Text style={styles.equippedStats}>
+                    Force {equippedStats.force}  ·  Aim {equippedStats.aim}  ·  Time {equippedStats.time}
+                  </Text>
+                </View>
+                <View style={styles.equippedGearPill}>
+                  <Text style={styles.equippedGearTxt}>FREE</Text>
+                  <Ionicons name="chevron-forward" size={14} color="#FDE047" />
+                </View>
               </TouchableOpacity>
-            );
-          })}
-        </LinearGradient>
+
+              {/* Clear colour ownership legend */}
+              <View style={styles.legendCard}>
+                <View style={styles.legendItem}>
+                  <View style={styles.pCoinWhite} />
+                  <Text style={styles.legendTxt}>Player 1 · White</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={styles.pCoinBlack} />
+                  <Text style={styles.legendTxt}>Player 2 · Black</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={styles.pCoinQueen} />
+                  <Text style={styles.legendTxt}>Red Queen</Text>
+                </View>
+              </View>
+
+              {/* Board wood finish selector */}
+              <Text style={styles.sectionLabel}>Board Finish</Text>
+              <View style={styles.themeRow}>
+                {CARROM_BOARD_THEMES.map((t) => (
+                  <TouchableOpacity
+                    key={t.id}
+                    onPress={() => setBoardTheme(t.id)}
+                    style={[styles.themeChip, boardTheme === t.id && styles.themeChipActive]}
+                  >
+                    <View style={[styles.themeSwatch, { backgroundColor: t.tableBg[0] }]} />
+                    <Text style={styles.themeChipText}>{t.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Bot Difficulty Picker */}
+              <Text style={styles.sectionLabel}>Bot Difficulty</Text>
+              <View style={styles.diffStrip}>
+                {(['easy', 'medium', 'pro'] as CarromAiDifficulty[]).map((d) => (
+                  <TouchableOpacity
+                    key={d}
+                    onPress={() => setAiDifficulty(d)}
+                    style={[styles.diffBtn, aiDifficulty === d && styles.diffBtnActive]}
+                  >
+                    <Text style={[styles.diffBtnText, aiDifficulty === d && styles.diffBtnTextActive]}>
+                      {d.toUpperCase()}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* 3 Complete Carrom Modes */}
+              <Text style={styles.sectionLabel}>Select Mode</Text>
+              <View style={{ gap: 11 }}>
+                {(
+                  [
+                    {
+                      id: 'carrom' as CarromMode,
+                      title: 'Classic Carrom',
+                      rule: '9 White · 9 Black · Red Queen w/ cover rule',
+                      colors: ['#15803D', '#166534', '#0F3D21'] as const,
+                    },
+                    {
+                      id: 'disc_pool' as CarromMode,
+                      title: 'Disc Pool',
+                      rule: 'Clear all 9 of your discs first · No Queen',
+                      colors: ['#1E40AF', '#1D4ED8', '#172554'] as const,
+                    },
+                    {
+                      id: 'freestyle' as CarromMode,
+                      title: 'Freestyle',
+                      rule: 'White 20 · Black 10 · Queen 50 · First to 120',
+                      colors: ['#C2410C', '#9A3412', '#6C220B'] as const,
+                    },
+                  ]
+                ).map((m) => (
+                  <View key={m.id} style={styles.modeCardWrap}>
+                    <LinearGradient colors={m.colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.modeCard}>
+                      <View style={styles.modeCardTop}>
+                        <View style={{ flex: 1, gap: 3 }}>
+                          <Text style={styles.modeCardTitle}>{m.title}</Text>
+                          <Text style={styles.modeCardRule}>{m.rule}</Text>
+                        </View>
+                        <MiniModeBoardIcon mode={m.id} />
+                      </View>
+                      <View style={styles.modeActionsRow}>
+                        <TouchableOpacity
+                          onPress={() => startGame(m.id, 'ai')}
+                          style={styles.modeActionPrimary}
+                          activeOpacity={0.85}
+                        >
+                          <Ionicons name="hardware-chip-outline" size={15} color="#0F172A" />
+                          <Text style={styles.modeActionPrimaryTxt}>vs Bot</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => startGame(m.id, 'local')}
+                          style={styles.modeActionSecondary}
+                          activeOpacity={0.85}
+                        >
+                          <Ionicons name="people-outline" size={15} color="#FFFFFF" />
+                          <Text style={styles.modeActionSecondaryTxt}>Pass &amp; Play</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => {
+                            setLobbyMode(m.id);
+                            setRoomModalOpen(true);
+                          }}
+                          style={styles.modeActionSecondary}
+                          activeOpacity={0.85}
+                        >
+                          <Ionicons name="key-outline" size={15} color="#FEF08A" />
+                          <Text style={[styles.modeActionSecondaryTxt, { color: '#FEF08A' }]}>Online</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </LinearGradient>
+                  </View>
+                ))}
+              </View>
+
+              {/* Direct Online Invite */}
+              <TouchableOpacity
+                activeOpacity={0.86}
+                onPress={() => void carrom.sendInvite(lobbyMode, true)}
+                style={styles.inviteBtnOuter}
+              >
+                <LinearGradient colors={['#2563EB', '#1D4ED8']} style={styles.inviteBtn}>
+                  <Ionicons name="paper-plane" size={18} color="#FEF08A" />
+                  <Text style={styles.inviteBtnText}>Invite Partner Live (1v1 Online)</Text>
+                </LinearGradient>
+              </TouchableOpacity>
+            </ScrollView>
+          )}
+        </View>
+
+        <GameRoomModal
+          visible={roomModalOpen}
+          gameType="carrom"
+          mode={lobbyMode}
+          gameLabel={`Carrom · ${CARROM_MODES.find((m) => m.id === lobbyMode)?.title ?? lobbyMode}`}
+          initialState={createInitialGameState(lobbyMode, 0) as unknown as Record<string, unknown>}
+          onClose={() => setRoomModalOpen(false)}
+          onEnterMatch={handleEnterRoom}
+        />
       </View>
     );
   }
 
   // =========================================================================
-  // ACTIVE CARROM GAMEPLAY ARENA (Exact Screenshot 9 Match!)
+  // ACTIVE CARROM GAMEPLAY ARENA
   // =========================================================================
-  const canShootNow =
-    gameState.phase === 'aiming' &&
-    (playType === 'local' ||
-      (playType === 'ai' && gameState.turn === 0) ||
-      (playType === 'online' && gameState.turn === localSeat));
+  const bottomSeat: CarromSeat = flipBoard ? 1 : 0;
+  const topSeat: CarromSeat = flipBoard ? 0 : 1;
+
+  const canControlBottom = canSeatControlInput(gameState, bottomSeat, playType, localSeat);
+  const canControlTop = canSeatControlInput(gameState, topSeat, playType, localSeat);
+  const canShootBoard = canControlBottom || canControlTop;
+
+  const bottomColor = getSeatPieceColor(gameState, bottomSeat);
+  const topColor = getSeatPieceColor(gameState, topSeat);
+  const isFreestyle = gameState.mode === 'freestyle';
+
   const strikerValid = isStrikerPlacementValid(gameState.pieces, gameState.strikerX, gameState.turn);
-  const myIdx = flipBoard ? 1 : 0;
-  const oppIdx = flipBoard ? 0 : 1;
   const activeTheme = CARROM_BOARD_THEMES.find((t) => t.id === boardTheme) ?? CARROM_BOARD_THEMES[0];
+
+  const renderColorBadge = (color: 'white' | 'black', isQueenOwner: boolean) => {
+    if (isFreestyle) {
+      return (
+        <View style={styles.freestyleChip}>
+          <Text style={styles.freestyleChipTxt}>PTS</Text>
+          {isQueenOwner && <View style={styles.miniQueenDot} />}
+        </View>
+      );
+    }
+    return (
+      <View style={styles.coinOwnerPill}>
+        <View style={color === 'white' ? styles.pCoinWhite : styles.pCoinBlack} />
+        <Text style={styles.coinOwnerTxt}>{color === 'white' ? 'W' : 'B'}</Text>
+        {isQueenOwner && <View style={styles.miniQueenDot} />}
+      </View>
+    );
+  };
 
   return (
     <View style={styles.root}>
       <LinearGradient
-        colors={[activeTheme.tableBg[0], '#54140B', activeTheme.tableBg[1]]}
+        colors={[activeTheme.tableBg[0], '#45120A', activeTheme.tableBg[1]]}
         style={StyleSheet.absoluteFill}
       />
 
       <View
         style={[
           styles.arenaWrap,
-          { paddingTop: Math.max(insets.top, 8) + 4, paddingBottom: Math.max(insets.bottom, 10) + 6 },
+          { paddingTop: Math.max(insets.top, 6) + 4, paddingBottom: Math.max(insets.bottom, 8) + 4 },
         ]}
       >
-        {/* Top Player HUD matching Screenshot 9 */}
+        {/* Top Player HUD (Player Profile Photo & Name ONLY — zero player level!) */}
         <View style={styles.topPlayersRow}>
-          {/* Player 1 (Left) */}
           <View style={styles.pHud}>
             <LinearGradient
-              colors={gameState.turn === myIdx ? ['#38BDF8', '#0369A1'] : ['#475569', '#1E293B']}
-              style={[styles.pAvatarBox, gameState.turn === myIdx && styles.pAvatarActive]}
+              colors={gameState.turn === bottomSeat ? ['#38BDF8', '#0369A1'] : ['#475569', '#1E293B']}
+              style={[styles.pAvatarBox, gameState.turn === bottomSeat && styles.pAvatarActive]}
             >
-              <Ionicons name="person" size={30} color="#E0F2FE" />
+              {myPhoto ? (
+                <Image source={{ uri: myPhoto.uri }} style={styles.pAvatarImg} contentFit="cover" />
+              ) : (
+                <Ionicons name="person" size={24} color="#E0F2FE" />
+              )}
             </LinearGradient>
-            <Text style={styles.pHudName} numberOfLines={1}>{playerNames[myIdx]}</Text>
-            <View style={styles.pScoreRow}>
-              <Text style={styles.pScoreNum}>{gameState.scores[myIdx]}</Text>
-              <View style={styles.pCoinBlack} />
+            <View style={{ gap: 2 }}>
+              <Text style={styles.pHudName} numberOfLines={1}>{playerNames[bottomSeat]}</Text>
+              <View style={styles.pScoreRow}>
+                <Text style={styles.pScoreNum}>{gameState.scores[bottomSeat]}</Text>
+                {renderColorBadge(bottomColor, gameState.queenOwner === bottomSeat)}
+              </View>
             </View>
           </View>
 
-          {/* Toast / Status Center */}
           <View style={styles.centerStatus}>
             {toast ? (
               <View style={styles.arenaToast}>
                 <Text style={styles.arenaToastText}>{toast}</Text>
               </View>
+            ) : gameState.queenPendingCover !== null ? (
+              <View style={[styles.arenaToast, { borderColor: '#FB7185' }]}>
+                <Text style={[styles.arenaToastText, { color: '#FECDD3' }]}>
+                  Cover the Queen!
+                </Text>
+              </View>
             ) : (
-              <Text style={styles.modeMiniLabel}>
-                {CARROM_MODES.find((m) => m.id === gameState.mode)?.title ?? 'Carrom'}
-              </Text>
+              <View style={{ alignItems: 'center', gap: 2 }}>
+                <Text style={styles.modeMiniLabel}>
+                  {CARROM_MODES.find((m) => m.id === gameState.mode)?.title ?? 'Carrom'}
+                </Text>
+                <View style={styles.turnPill}>
+                  <View style={[styles.turnDot, { backgroundColor: gameState.turn === bottomSeat ? '#4ADE80' : '#FB923C' }]} />
+                  <Text style={styles.turnPillTxt} numberOfLines={1}>
+                    {gameState.phase === 'shooting'
+                      ? 'Rolling…'
+                      : gameState.turn === bottomSeat
+                        ? canControlBottom ? 'Your turn' : `${playerNames[bottomSeat]}`
+                        : `${playerNames[topSeat]}`}
+                  </Text>
+                </View>
+                {activeOnlineMatchId && (
+                  <Text style={styles.onlineMiniTxt}>
+                    {reconnecting
+                      ? 'Reconnecting…'
+                      : opponentOfflineSec !== null && opponentOfflineSec > 12
+                        ? `Opponent offline ${opponentOfflineSec}s`
+                        : activeRoom
+                          ? `Room ${activeRoom.room_code}`
+                          : 'Online'}
+                  </Text>
+                )}
+              </View>
             )}
           </View>
 
-          {/* Player 2 (Right) */}
-          <View style={[styles.pHud, { alignItems: 'flex-end' }]}>
+          <View style={[styles.pHud, { flexDirection: 'row-reverse' }]}>
             <LinearGradient
-              colors={gameState.turn === oppIdx ? ['#FB923C', '#C2410C'] : ['#475569', '#1E293B']}
-              style={[styles.pAvatarBox, gameState.turn === oppIdx && styles.pAvatarActive]}
+              colors={gameState.turn === topSeat ? ['#FB923C', '#C2410C'] : ['#475569', '#1E293B']}
+              style={[styles.pAvatarBox, gameState.turn === topSeat && styles.pAvatarActive]}
             >
-              <Ionicons name="person" size={30} color="#FFEDD5" />
+              {playType === 'online' && partnerAvatar ? (
+                <Image source={{ uri: partnerAvatar }} style={styles.pAvatarImg} contentFit="cover" />
+              ) : (
+                <Ionicons
+                  name={playType === 'ai' ? 'hardware-chip' : 'person'}
+                  size={24}
+                  color="#FFEDD5"
+                />
+              )}
             </LinearGradient>
-            <Text style={styles.pHudName} numberOfLines={1}>{playerNames[oppIdx]}</Text>
-            <View style={styles.pScoreRow}>
-              <View style={styles.pCoinWhite} />
-              <Text style={styles.pScoreNum}>{gameState.scores[oppIdx]}</Text>
+            <View style={{ alignItems: 'flex-end', gap: 2 }}>
+              <Text style={styles.pHudName} numberOfLines={1}>{playerNames[topSeat]}</Text>
+              <View style={styles.pScoreRow}>
+                {renderColorBadge(topColor, gameState.queenOwner === topSeat)}
+                <Text style={styles.pScoreNum}>{gameState.scores[topSeat]}</Text>
+              </View>
             </View>
           </View>
         </View>
 
-        {/* Top Wooden Slider Bar (mirrors opponent's striker position) */}
+        {/* Top Slider: STRICTLY owns topSeat — disabled during Bot / Online / Shooting */}
         <CarromWoodenSlider
-          value={gameState.turn === oppIdx ? (flipBoard ? 1000 - gameState.strikerX : gameState.strikerX) : 500}
-          disabled={playType !== 'local' || gameState.turn !== oppIdx}
-          invalid={!strikerValid && gameState.turn === oppIdx}
+          ownerSeat={topSeat}
+          value={gameState.turn === topSeat ? (flipBoard ? 1000 - gameState.strikerX : gameState.strikerX) : 500}
+          disabled={!canControlTop}
+          invalid={!strikerValid && gameState.turn === topSeat}
           width={boardSize * 0.72}
-          strikerId={matchLoadout?.strikerId ?? equippedStriker.id}
+          strikerId={equippedStriker.id}
           onSlideLive={handleStrikerSlideLive}
           onChange={handleStrikerSlide}
         />
 
-        {/* Authentic Carrom Board (locked to match loadout!) */}
+        {/* Large Premium Wooden Carrom Board */}
         <View style={styles.boardCenter}>
           <CarromBoardView
             ref={boardRef}
             pieces={gameState.pieces}
             activeSeat={gameState.turn}
             flipBoard={flipBoard}
-            canShoot={canShootNow}
+            canShoot={canShootBoard}
             strikerX={gameState.strikerX}
-            strikerId={matchLoadout?.strikerId ?? equippedStriker.id}
-            powerId={matchLoadout?.powerId ?? equipment.equippedPowerId}
-            puckId={matchLoadout?.puckId ?? equipment.equippedPuckId}
-            trailId={matchLoadout?.trailId ?? equipment.equippedTrailId}
-            pocketId={matchLoadout?.pocketId ?? equipment.equippedPocketId}
+            strikerId={equippedStriker.id}
+            powerId={equipment.equippedPowerId}
+            puckId={equipment.equippedPuckId}
+            trailId={equipment.equippedTrailId}
+            pocketId={equipment.equippedPocketId}
             boardTheme={boardTheme}
-            forceStat={matchLoadout?.force ?? activeStats.force}
-            aimStat={matchLoadout?.aim ?? activeStats.aim}
+            forceStat={equippedStats.force}
+            aimStat={equippedStats.aim}
             onShoot={handleShoot}
             size={boardSize}
           />
@@ -1103,21 +1328,22 @@ export default function CarromScreen() {
           )}
         </View>
 
-        {/* Bottom Wooden Slider Bar (exact Screenshot 9 — zero-lag relative delta!) */}
+        {/* Bottom Slider: STRICTLY owns bottomSeat — disabled during Bot / Opponent / Shooting */}
         <CarromWoodenSlider
-          value={flipBoard ? 1000 - gameState.strikerX : gameState.strikerX}
-          disabled={!canShootNow}
-          invalid={!strikerValid && canShootNow}
-          width={boardSize * 0.76}
-          strikerId={matchLoadout?.strikerId ?? equippedStriker.id}
+          ownerSeat={bottomSeat}
+          value={gameState.turn === bottomSeat ? (flipBoard ? 1000 - gameState.strikerX : gameState.strikerX) : 500}
+          disabled={!canControlBottom}
+          invalid={!strikerValid && gameState.turn === bottomSeat}
+          width={boardSize * 0.78}
+          strikerId={equippedStriker.id}
           onSlideLive={handleStrikerSlideLive}
           onChange={handleStrikerSlide}
         />
 
-        {/* Bottom Utility Row with Emotes + Glowing Golden Menu Button (Screenshot 9!) */}
+        {/* Bottom Utility Row */}
         <View style={styles.bottomArenaRow}>
           <View style={styles.emoteRow}>
-            {QUICK_EMOTES.slice(0, 5).map((emoji) => (
+            {QUICK_EMOTES.map((emoji) => (
               <TouchableOpacity
                 key={emoji}
                 onPress={() => {
@@ -1128,28 +1354,29 @@ export default function CarromScreen() {
                 }}
                 style={styles.emoteMini}
               >
-                <Text style={{ fontSize: 18 }}>{emoji}</Text>
+                <Text style={{ fontSize: 17 }}>{emoji}</Text>
               </TouchableOpacity>
             ))}
           </View>
 
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => setMenuOpen(true)}
-            style={styles.goldMenuBtn}
-          >
-            <LinearGradient colors={['#FEF08A', '#F59E0B', '#B45309']} style={styles.goldMenuGrad}>
-              <Ionicons name="menu" size={26} color="#451A03" />
-            </LinearGradient>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <TouchableOpacity onPress={toggleMute} style={styles.soundMiniBtn}>
+              <Ionicons name={sfxMuted ? 'volume-mute' : 'volume-high'} size={18} color="#FEF08A" />
+            </TouchableOpacity>
+            <TouchableOpacity activeOpacity={0.85} onPress={() => setMenuOpen(true)} style={styles.goldMenuBtn}>
+              <LinearGradient colors={['#FEF08A', '#F59E0B', '#B45309']} style={styles.goldMenuGrad}>
+                <Ionicons name="menu" size={24} color="#451A03" />
+              </LinearGradient>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
-      {/* Pause / Menu Modal */}
+      {/* Menu Modal */}
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <LinearGradient colors={['#5A2310', '#2E1106']} style={styles.menuModal}>
-            <Text style={styles.menuModalTitle}>Game Menu</Text>
+            <Text style={styles.menuModalTitle}>Carrom Menu</Text>
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.menuOptGreen}>
               <Text style={styles.menuOptTxt}>Resume Match</Text>
             </TouchableOpacity>
@@ -1167,7 +1394,7 @@ export default function CarromScreen() {
       <Modal visible={gameState.phase === 'gameover'} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <LinearGradient colors={['#5A2310', '#260C04']} style={styles.winCard}>
-            <Text style={{ fontSize: 48 }}>👑</Text>
+            <Ionicons name="trophy" size={56} color="#FACC15" />
             <Text style={styles.winEyebrow}>MATCH COMPLETE</Text>
             <Text style={styles.winTitle}>
               {gameState.winner === 'draw' ? "It's a Draw!" : `${playerNames[gameState.winner ?? 0]} Wins!`}
@@ -1189,302 +1416,246 @@ export default function CarromScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#3A0A05' },
-  woodHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 10,
-    paddingBottom: 10,
-    borderBottomWidth: 3,
-    borderBottomColor: '#4E220D',
-    gap: 8,
-  },
-  headerBack: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: 'rgba(0,0,0,0.28)',
+  root: { flex: 1, backgroundColor: '#2B0D06' },
+  hubScroll: { paddingHorizontal: 16, gap: 13 },
+  hubHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  hubBack: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.1)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerEquipmentTitle: {
-    color: '#FFFFFF',
-    fontSize: 22,
-    fontWeight: '900',
-    flex: 1,
-    textShadowColor: 'rgba(0,0,0,0.4)',
-    textShadowRadius: 3,
-  },
-  profileBadge: {
-    width: 42,
-    height: 42,
-    borderRadius: 8,
-    backgroundColor: '#1E3A5F',
-    borderWidth: 2,
-    borderColor: '#93C5FD',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 'auto',
-  },
-  profileLvBadge: {
-    position: 'absolute',
-    right: -6,
-    top: -4,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#F59E0B',
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  profileLvText: { color: '#FFFFFF', fontSize: 9.5, fontWeight: '900' },
-  currencyRow: { flexDirection: 'row', gap: 6 },
-  currencyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#3A190A',
-    borderRadius: 999,
-    paddingLeft: 6,
-    paddingRight: 3,
-    paddingVertical: 3,
-    borderWidth: 1.5,
-    borderColor: '#C58A54',
-  },
-  gemIcon: { fontSize: 13 },
-  currencyText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '900', paddingHorizontal: 2 },
-  plusBtn: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: '#4ADE80',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  homeScroll: {
-    paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 96,
-    gap: 12,
-  },
-  shortcutRow: { flexDirection: 'row', gap: 8 },
-  shortcutCard: {
-    flex: 1,
-    backgroundColor: '#9B4D20',
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: '#E8A56C',
-    paddingVertical: 8,
-    paddingHorizontal: 6,
-    alignItems: 'center',
-    gap: 2,
-  },
-  shortcutIcon: { fontSize: 20 },
-  shortcutTitle: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '900' },
-  shortcutSub: { color: '#FEF08A', fontSize: 9.5, fontWeight: '800' },
-  goldenBannerWrap: { borderRadius: 14, overflow: 'hidden', borderWidth: 2, borderColor: '#FFFBEB' },
-  goldenBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    paddingVertical: 11,
-  },
-  shieldCircle: {
+  hubEyebrow: { color: '#F4C97A', fontSize: 10, fontWeight: '900', letterSpacing: 1.5 },
+  hubTitle: { color: '#FFF8ED', fontSize: 24, fontWeight: '900', fontFamily: SERIF, flexShrink: 1 },
+  profileStrip: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
+  profileAvatar: {
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1.5,
+    borderColor: '#F4C97A',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
-  goldenBannerText: { color: '#451A03', fontSize: 17, fontWeight: '900' },
-  waitingCard: {
+  profileAvatarImg: { width: '100%', height: '100%' },
+  hubTabBar: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: 'rgba(250,204,21,0.2)',
-    borderWidth: 1,
-    borderColor: '#FACC15',
-  },
-  waitingTitle: { color: '#FEF3C7', fontSize: 12.5, fontWeight: '800' },
-  cancelBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: '#991B1B' },
-  cancelText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
-  diffStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(0,0,0,0.25)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
-  },
-  diffLabel: { color: '#FDE6C4', fontSize: 11, fontWeight: '800', marginRight: 4 },
-  diffBtn: {
-    flex: 1,
-    paddingVertical: 5,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    alignItems: 'center',
-  },
-  diffBtnActive: { backgroundColor: '#FACC15' },
-  diffBtnText: { color: '#EED6B8', fontSize: 10, fontWeight: '900' },
-  diffBtnTextActive: { color: '#451A03' },
-  modeButtonsStack: { gap: 11, paddingHorizontal: 6 },
-  modeBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderRadius: 16,
-    borderWidth: 3,
-    borderColor: '#8B4A23',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  modeBannerText: {
-    color: '#FFFFFF',
-    fontSize: 23,
-    fontWeight: '900',
-    lineHeight: 26,
-    textShadowColor: 'rgba(0,0,0,0.45)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 3,
-  },
-  eventEmblem: { alignItems: 'center', gap: 2 },
-  eventEmblemTxt: { color: '#FDE047', fontSize: 11, fontWeight: '900' },
-  passPlayRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 11,
+    marginHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 4,
+    padding: 4,
     borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.34)',
+    borderWidth: 1,
+    borderColor: 'rgba(244,201,122,0.28)',
+    gap: 6,
+  },
+  hubTabBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  hubTabBtnActive: { backgroundColor: '#FACC15' },
+  hubTabTxt: { color: '#FDE6C4', fontSize: 13, fontWeight: '800' },
+  hubTabTxtActive: { color: '#451A03' },
+  equippedSummaryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    padding: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1.2,
+    borderColor: 'rgba(250,204,21,0.38)',
+  },
+  equippedTitle: { color: '#FFF8ED', fontSize: 14, fontWeight: '900' },
+  equippedStats: { color: '#FDE68A', fontSize: 11.5, fontWeight: '700' },
+  equippedGearPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(74,222,128,0.18)',
+    borderWidth: 1,
+    borderColor: '#4ADE80',
+  },
+  equippedGearTxt: { color: '#DCFCE7', fontSize: 9.5, fontWeight: '900' },
+  legendCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.34)',
+    borderWidth: 1,
+    borderColor: 'rgba(244,201,122,0.3)',
+  },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendTxt: { color: '#FEF3C7', fontSize: 11.5, fontWeight: '800' },
+  sectionLabel: { color: '#FDE68A', fontSize: 11, fontWeight: '900', letterSpacing: 1, textTransform: 'uppercase' },
+  themeRow: { flexDirection: 'row', gap: 8 },
+  themeChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 12,
     backgroundColor: 'rgba(0,0,0,0.28)',
     borderWidth: 1.5,
-    borderColor: 'rgba(253,224,71,0.45)',
+    borderColor: 'rgba(255,255,255,0.16)',
   },
-  passPlayText: { color: '#FEF3C7', fontSize: 13.5, fontWeight: '800' },
-  equippedChip: {
+  themeChipActive: { borderColor: '#FACC15', backgroundColor: 'rgba(250,204,21,0.16)' },
+  themeSwatch: { width: 12, height: 12, borderRadius: 6, borderWidth: 1, borderColor: '#FFF' },
+  themeChipText: { color: '#FEF3C7', fontSize: 10.5, fontWeight: '800' },
+  diffStrip: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#4E220D',
-    borderRadius: 14,
-    borderWidth: 2,
-    borderColor: '#C58A54',
-    padding: 10,
+    gap: 8,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+    padding: 5,
+    borderRadius: 12,
   },
-  equippedTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
-  equippedSub: { color: '#FDE6C4', fontSize: 11, fontWeight: '700' },
-  upgradeMiniBtn: {
-    backgroundColor: '#22C55E',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#A3E635',
-  },
-  upgradeMiniTxt: { color: '#052E16', fontSize: 10, fontWeight: '900' },
-  bottomNav: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    flexDirection: 'row',
-    borderTopWidth: 2,
-    borderTopColor: '#FDBA74',
-    paddingTop: 6,
-  },
-  navItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 4,
-    gap: 2,
-    borderRadius: 10,
-    marginHorizontal: 2,
-  },
-  navItemActive: { backgroundColor: '#FACC15' },
-  navBadge: {
-    position: 'absolute',
-    top: -4,
-    right: -8,
-    width: 15,
-    height: 15,
-    borderRadius: 7.5,
-    backgroundColor: '#22C55E',
-    borderWidth: 1,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  navBadgeTxt: { color: '#FFFFFF', fontSize: 10, fontWeight: '900', lineHeight: 12 },
-  navLabel: { color: '#FDE6C4', fontSize: 10, fontWeight: '800' },
-  navLabelActive: { color: '#451A03' },
-  lobbyToast: {
-    position: 'absolute',
-    alignSelf: 'center',
-    backgroundColor: 'rgba(12, 26, 15, 0.94)',
-    borderRadius: 999,
+  diffBtn: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: 'center' },
+  diffBtnActive: { backgroundColor: '#FACC15' },
+  diffBtnText: { color: '#EED6B8', fontSize: 11.5, fontWeight: '900' },
+  diffBtnTextActive: { color: '#451A03' },
+  modeCardWrap: {
+    borderRadius: 18,
+    overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: '#4ADE80',
-    paddingHorizontal: 16,
-    paddingVertical: 7,
+    borderColor: 'rgba(255,248,237,0.22)',
   },
-  lobbyToastText: { color: '#DCFCE7', fontSize: 12.5, fontWeight: '800' },
-  arenaWrap: {
+  modeCard: { padding: 14, gap: 11 },
+  modeCardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  modeCardTitle: { color: '#FFFFFF', fontSize: 20, fontWeight: '900', fontFamily: SERIF },
+  modeCardRule: { color: 'rgba(255,248,237,0.86)', fontSize: 12, fontWeight: '700' },
+  modeActionsRow: { flexDirection: 'row', gap: 7 },
+  modeActionPrimary: {
     flex: 1,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#FDE047',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  modeActionPrimaryTxt: { color: '#0F172A', fontSize: 12, fontWeight: '900' },
+  modeActionSecondary: {
+    flex: 1,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.34)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.24)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  modeActionSecondaryTxt: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' },
+  inviteBtnOuter: { borderRadius: 16, overflow: 'hidden', borderWidth: 1.5, borderColor: '#93C5FD' },
+  inviteBtn: { height: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  inviteBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
+  arenaWrap: { flex: 1, alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4 },
+  topPlayersRow: {
+    width: '100%',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 8,
   },
-  topPlayersRow: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    paddingHorizontal: 6,
-  },
-  pHud: { width: 92, alignItems: 'flex-start', gap: 3 },
+  pHud: { flexDirection: 'row', alignItems: 'center', gap: 7, maxWidth: '38%' },
   pAvatarBox: {
-    width: 56,
-    height: 56,
+    width: 46,
+    height: 46,
     borderRadius: 10,
     borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.4)',
+    borderColor: 'rgba(255,255,255,0.35)',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
+  pAvatarImg: { width: '100%', height: '100%' },
   pAvatarActive: { borderColor: '#FDE047', borderWidth: 3 },
-  pHudName: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' },
-  pScoreRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  pScoreNum: { color: '#FFFFFF', fontSize: 22, fontWeight: '900' },
-  pCoinBlack: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#18181B', borderWidth: 2, borderColor: '#71717A' },
-  pCoinWhite: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#F5E7CE', borderWidth: 2, borderColor: '#B08952' },
-  centerStatus: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingTop: 14 },
-  modeMiniLabel: { color: 'rgba(255,248,237,0.72)', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.6 },
-  arenaToast: {
-    backgroundColor: 'rgba(0,0,0,0.68)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+  pHudName: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  pScoreRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  pScoreNum: { color: '#FFFFFF', fontSize: 20, fontWeight: '900' },
+  coinOwnerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
     borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.42)',
     borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+  },
+  coinOwnerTxt: { color: '#FEF3C7', fontSize: 9.5, fontWeight: '900' },
+  freestyleChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(249,115,22,0.25)',
+    borderWidth: 1,
+    borderColor: '#FB923C',
+  },
+  freestyleChipTxt: { color: '#FED7AA', fontSize: 9, fontWeight: '900' },
+  miniQueenDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: '#E11D48',
+    borderWidth: 1,
+    borderColor: '#FEF08A',
+  },
+  pCoinBlack: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#1F2329', borderWidth: 1.8, borderColor: '#9CA3AF' },
+  pCoinWhite: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#FBF3E2', borderWidth: 1.8, borderColor: '#B08952' },
+  pCoinQueen: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#C81E32', borderWidth: 1.8, borderColor: '#FEF08A' },
+  centerStatus: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  modeMiniLabel: { color: 'rgba(255,248,237,0.78)', fontSize: 10.5, fontWeight: '900', letterSpacing: 0.5 },
+  turnPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.42)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(253,224,71,0.42)',
+  },
+  turnDot: { width: 6, height: 6, borderRadius: 3 },
+  turnPillTxt: { color: '#FEF08A', fontSize: 9.5, fontWeight: '800' },
+  onlineMiniTxt: { color: '#4ADE80', fontSize: 9.5, fontWeight: '800' },
+  arenaToast: {
+    backgroundColor: 'rgba(0,0,0,0.74)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1.5,
     borderColor: '#FACC15',
   },
-  arenaToastText: { color: '#FEF08A', fontSize: 11, fontWeight: '800', textAlign: 'center' },
-  woodSliderOuter: { height: 42, justifyContent: 'center' },
+  arenaToastText: { color: '#FEF08A', fontSize: 10.5, fontWeight: '800', textAlign: 'center' },
+  woodSliderOuter: { height: 40, justifyContent: 'center' },
   woodSliderTrack: {
-    height: 28,
+    height: 26,
     borderRadius: 999,
     borderWidth: 2,
     borderColor: '#9A5A32',
@@ -1492,11 +1663,11 @@ const styles = StyleSheet.create({
   },
   woodSliderKnob: {
     position: 'absolute',
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     borderWidth: 2,
-    backgroundColor: 'rgba(255,245,230,0.32)',
+    backgroundColor: 'rgba(255,245,230,0.34)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1518,30 +1689,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
   },
-  emoteRow: { flexDirection: 'row', gap: 8 },
+  emoteRow: { flexDirection: 'row', gap: 6 },
   emoteMini: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: 'rgba(0,0,0,0.32)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.2)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  soundMiniBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.38)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(253,224,71,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   goldMenuBtn: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    borderWidth: 3,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 2.5,
     borderColor: '#FEF9C3',
     overflow: 'hidden',
-    shadowColor: '#FACC15',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.7,
-    shadowRadius: 12,
     elevation: 10,
   },
   goldMenuGrad: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -1562,6 +1739,7 @@ const styles = StyleSheet.create({
   menuOptTxt: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
   winCard: {
     width: '100%',
+    maxWidth: 330,
     borderRadius: 26,
     padding: 26,
     alignItems: 'center',
