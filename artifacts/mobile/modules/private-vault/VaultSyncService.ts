@@ -1039,12 +1039,14 @@ export async function subscribePrivateSpaceChannel(
     onTyping?: (deviceId: string, typing: boolean) => void;
     onPresence?: (deviceId: string, online: boolean, lastSeenAt: string) => void;
     onListenSync?: (payloadCiphertext: string) => void;
+    onCarromEvent?: (payloadCiphertext: string) => void;
     onConnected?: () => void;
   },
 ): Promise<{
   sendTyping: (deviceId: string, typing: boolean) => void;
   sendPresence: (deviceId: string, online: boolean) => void;
   sendListenSync: (payloadCiphertext: string) => void;
+  sendCarromEvent: (payloadCiphertext: string) => void;
   unsubscribe: () => void;
 } | null> {
   if (!isVaultSyncConfigured()) return null;
@@ -1094,6 +1096,13 @@ export async function subscribePrivateSpaceChannel(
     }
   });
 
+  channel.on('broadcast', { event: 'carrom_event' }, (msg) => {
+    const cipher = typeof msg?.payload?.c === 'string' ? msg.payload.c : '';
+    if (cipher && handlers.onCarromEvent) {
+      handlers.onCarromEvent(cipher);
+    }
+  });
+
   let subscribedOnce = false;
   channel.subscribe((status) => {
     if (status === 'SUBSCRIBED') {
@@ -1129,6 +1138,15 @@ export async function subscribePrivateSpaceChannel(
         .send({
           type: 'broadcast',
           event: 'listen_sync',
+          payload: { c: payloadCiphertext },
+        })
+        .catch(() => undefined);
+    },
+    sendCarromEvent: (payloadCiphertext: string) => {
+      void channel
+        .send({
+          type: 'broadcast',
+          event: 'carrom_event',
           payload: { c: payloadCiphertext },
         })
         .catch(() => undefined);

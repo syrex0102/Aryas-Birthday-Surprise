@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -12,6 +13,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import { useRouter } from 'expo-router';
 import type { SpaceSyncConnectionState } from '@/context/PrivateSpaceContext';
 import { useProfilePhoto } from '@/services/profile/profilePhotoStore';
 import { usePartnerAvatar } from '@/services/profile/profileAvatarSync';
@@ -29,6 +31,9 @@ const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 export interface InboxConversation {
   deviceId: string;
   name: string;
+  slotIndex?: number;
+  slotLabel?: string;
+  fingerprintSuffix?: string;
   author: PairAuthorInfo;
   latestMessage: LocalChatMessage | null;
   unreadCount: number;
@@ -178,8 +183,9 @@ export function MessengerInboxView({
 }: MessengerInboxViewProps) {
   const myPhoto = useProfilePhoto();
   const partnerPhoto = usePartnerAvatar();
+  const router = useRouter();
   const [searchQuery, setSearchQuery] = useState('');
-  const [showArchivedTab, setShowArchivedTab] = useState(false);
+  const [activeTab, setActiveTab] = useState<'all' | 'unread' | 'archived'>('all');
   const [nameInput, setNameInput] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
   const [savingName, setSavingName] = useState(false);
@@ -294,7 +300,18 @@ export function MessengerInboxView({
     }
   };
 
-  const showConversationCard = showArchivedTab ? conversationArchived : !conversationArchived;
+  const unreadConversationsCount = useMemo(
+    () => conversations.filter((c) => c.unreadCount > 0).length,
+    [conversations],
+  );
+  const visibleConversations = useMemo(() => {
+    if (activeTab === 'archived') return conversationArchived ? conversations : [];
+    if (conversationArchived) return [];
+    if (activeTab === 'unread') return conversations.filter((c) => c.unreadCount > 0);
+    return conversations;
+  }, [activeTab, conversationArchived, conversations]);
+  const showConversationCard =
+    activeTab === 'archived' ? conversationArchived : !conversationArchived;
 
   return (
     <LinearGradient colors={['#090212', '#140624', '#0D0318']} style={styles.root}>
@@ -391,22 +408,52 @@ export function MessengerInboxView({
           ) : null}
         </View>
 
-        <View style={styles.tabRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tabRow}
+        >
           <TouchableOpacity
-            onPress={() => setShowArchivedTab(false)}
-            style={[styles.filterPill, !showArchivedTab && styles.filterPillActive]}
+            onPress={() => setActiveTab('all')}
+            style={[styles.filterPill, activeTab === 'all' && styles.filterPillActive]}
           >
-            <Text style={[styles.filterText, !showArchivedTab && styles.filterTextActive]}>
-              Chats {conversationArchived ? '(0)' : `(${conversations.length})`}
+            <Text style={[styles.filterText, activeTab === 'all' && styles.filterTextActive]}>
+              All {conversationArchived ? '(0)' : `(${conversations.length})`}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            onPress={() => setShowArchivedTab(true)}
-            style={[styles.filterPill, showArchivedTab && styles.filterPillActive]}
+            onPress={() => setActiveTab('unread')}
+            style={[styles.filterPill, activeTab === 'unread' && styles.filterPillActive]}
           >
-            <Text style={[styles.filterText, showArchivedTab && styles.filterTextActive]}>
+            <Text style={[styles.filterText, activeTab === 'unread' && styles.filterTextActive]}>
+              Unread {unreadConversationsCount > 0 ? `(${unreadConversationsCount})` : '(0)'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setActiveTab('archived')}
+            style={[styles.filterPill, activeTab === 'archived' && styles.filterPillActive]}
+          >
+            <Text style={[styles.filterText, activeTab === 'archived' && styles.filterTextActive]}>
               Archived {conversationArchived ? '(1)' : '(0)'}
             </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push('/games' as never)}
+            style={[
+              styles.filterPill,
+              {
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                backgroundColor: 'rgba(255, 215, 0, 0.14)',
+                borderColor: 'rgba(255, 215, 0, 0.42)',
+              },
+            ]}
+            accessibilityRole="tab"
+            accessibilityLabel="Open Games section"
+          >
+            <Ionicons name="game-controller" size={14} color="#FDE68A" />
+            <Text style={[styles.filterText, { color: '#FDE68A', fontWeight: '800' }]}>Games</Text>
           </TouchableOpacity>
           {connectionState === 'offline' ? (
             <TouchableOpacity onPress={() => void onRetrySync()} style={styles.retryPill}>
@@ -414,7 +461,7 @@ export function MessengerInboxView({
               <Text style={styles.retryPillText}>Sync</Text>
             </TouchableOpacity>
           ) : null}
-        </View>
+        </ScrollView>
       </View>
 
       <FlatList
@@ -455,6 +502,24 @@ export function MessengerInboxView({
                     <Text style={styles.filterText} numberOfLines={1}>Tools</Text>
                   </TouchableOpacity>
                 ) : null}
+                <TouchableOpacity
+                  onPress={() => router.push('/games' as never)}
+                  style={[
+                    styles.filterPill,
+                    {
+                      flex: 1,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 5,
+                      borderColor: 'rgba(255, 215, 0, 0.36)',
+                      backgroundColor: 'rgba(255, 215, 0, 0.10)',
+                    },
+                  ]}
+                >
+                  <Ionicons name="game-controller-outline" size={14} color="#FDE68A" />
+                  <Text style={[styles.filterText, { color: '#FDE68A' }]} numberOfLines={1}>Games</Text>
+                </TouchableOpacity>
               </View>
             ) : null}
 
@@ -516,195 +581,231 @@ export function MessengerInboxView({
               </TouchableOpacity>
             ) : null}
 
-            {/* Main Sanctuary Conversation Card */}
+            {/* Paired-Device Stacked Chat List (only active paired devices shown) */}
             {!isLoaded ? (
               <View style={styles.emptyCard}>
                 <ActivityIndicator color="#FF72B6" />
                 <Text style={styles.emptyText}>Decrypting private vault inbox…</Text>
               </View>
             ) : !searchQuery.trim() && showConversationCard ? (
-              conversations.length === 0 ? (
+              visibleConversations.length === 0 ? (
                 <View style={styles.emptyCard}>
-                  <Ionicons name="chatbubbles-outline" size={28} color="#9F789B" />
-                  <Text style={styles.emptyTitle}>No linked devices yet</Text>
+                  <Ionicons
+                    name={activeTab === 'unread' ? 'checkmark-done-circle-outline' : 'chatbubbles-outline'}
+                    size={28}
+                    color="#9F789B"
+                  />
+                  <Text style={styles.emptyTitle}>
+                    {activeTab === 'unread' ? 'All caught up' : 'No paired devices yet'}
+                  </Text>
                   <Text style={styles.emptyText}>
-                    Open the device chip above to pair another phone. Each linked phone gets its own private chat.
+                    {activeTab === 'unread'
+                      ? 'No unread messages from your paired devices right now.'
+                      : 'Open the device chip above to pair another phone. Only active paired devices appear here.'}
                   </Text>
                 </View>
-              ) : conversations.map((conv) => {
-                const convOnline =
-                  Boolean(conv.author.isOnline) || isPartnerRecentlyActive(conv.author.signalLastSeenAt);
-                const convInitials =
-                  conv.name
-                    .split(/\s+/)
-                    .filter(Boolean)
-                    .slice(0, 2)
-                    .map((p) => p[0]?.toUpperCase() ?? '')
-                    .join('') || 'AA';
-                const convPreview = buildPreviewLine(
-                  conv.latestMessage,
-                  myDeviceId,
-                  conv.isLegacyPartner ? chatDraft : '',
-                  conv.isLegacyPartner && partnerTyping,
-                  hidePreview,
-                );
-                return (
-              <LinearGradient
-                key={conv.deviceId}
-                colors={['#250E40', '#18082C', '#120420']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.chatCardGradient}
-              >
-                <TouchableOpacity
-                  activeOpacity={0.88}
-                  onPress={() => onOpenChat(conv.deviceId)}
-                  style={styles.chatCard}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open conversation with ${conv.name}`}
-                >
-                  <View style={styles.avatarWrap}>
-                    <View style={[styles.avatarRing, convOnline && styles.avatarRingOnline]}>
-                      <LinearGradient
-                        colors={['#FF4B9E', '#A855F7']}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={styles.avatarCircle}
-                      >
-                        {conv.isLegacyPartner && partnerPhoto ? (
-                          <Image
-                            source={{ uri: partnerPhoto }}
-                            style={{ width: '100%', height: '100%', borderRadius: 999 }}
-                            contentFit="cover"
-                          />
-                        ) : (
-                          <Text style={styles.avatarText}>{convInitials}</Text>
-                        )}
-                      </LinearGradient>
+              ) : (
+                <View style={{ gap: 8 }}>
+                  <View style={styles.pairedSectionHeader}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                      <Ionicons name="shield-checkmark" size={12} color="#5EEAD4" />
+                      <Text style={styles.pairedSectionTitle}>
+                        PAIRED DEVICES ONLY ({conversations.length})
+                      </Text>
                     </View>
-                    <View
-                      style={[
-                        styles.presenceDot,
-                        { backgroundColor: convOnline ? '#5EEAD4' : '#7E5A82' },
-                      ]}
-                    />
+                    <TouchableOpacity onPress={() => void onOpenDevices()}>
+                      <Text style={styles.pairedSectionManage}>Manage {Math.max(1, activeDeviceCount)}/5</Text>
+                    </TouchableOpacity>
                   </View>
 
-                  <View style={styles.chatCardBody}>
-                    <View style={styles.cardTopRow}>
-                      <View style={styles.nameBadgeRow}>
-                        <Text numberOfLines={1} style={styles.partnerName}>
-                          {conv.name}
-                        </Text>
-                        {conversationPinned ? (
-                          <Ionicons name="pin" size={12} color="#FDE68A" />
-                        ) : null}
-                        {conversationMuted ? (
-                          <Ionicons name="notifications-off-outline" size={12} color="#A67FA2" />
-                        ) : null}
-                      </View>
-                      <Text style={styles.timestampText}>
-                        {conv.latestMessage ? formatInboxTime(conv.latestMessage.clientCreatedAt) : 'New'}
-                      </Text>
-                    </View>
-
-                    <View style={styles.cardBottomRow}>
-                      <Text numberOfLines={2} style={styles.previewText}>
-                        {convPreview.isDraft ? (
-                          <Text style={styles.draftTag}>{convPreview.prefix}</Text>
-                        ) : convPreview.prefix ? (
-                          <Text style={styles.youTag}>{convPreview.prefix}</Text>
-                        ) : null}
-                        {convPreview.text}
-                      </Text>
-                      {conv.unreadCount > 0 ? (
-                        <View
-                          style={[
-                            styles.unreadBadge,
-                            conversationMuted && { backgroundColor: '#5B3D6B' },
-                          ]}
+                  <View style={styles.chatListContainer}>
+                    {visibleConversations.map((conv, rowIdx) => {
+                      const convOnline =
+                        Boolean(conv.author.isOnline) || isPartnerRecentlyActive(conv.author.signalLastSeenAt);
+                      const convInitials =
+                        conv.name
+                          .split(/\s+/)
+                          .filter(Boolean)
+                          .slice(0, 2)
+                          .map((p) => p[0]?.toUpperCase() ?? '')
+                          .join('') || 'AA';
+                      const convPreview = buildPreviewLine(
+                        conv.latestMessage,
+                        myDeviceId,
+                        conv.isLegacyPartner ? chatDraft : '',
+                        conv.isLegacyPartner && partnerTyping,
+                        hidePreview,
+                      );
+                      const isLastRow = rowIdx === visibleConversations.length - 1;
+                      const badgeText = conv.slotLabel || (conv.author.role === 'primary' ? 'Primary' : 'Paired');
+                      return (
+                        <TouchableOpacity
+                          key={conv.deviceId}
+                          activeOpacity={0.82}
+                          onPress={() => onOpenChat(conv.deviceId)}
+                          style={[styles.chatRow, !isLastRow && styles.chatRowDivider]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Open conversation with ${conv.name} (${badgeText})`}
                         >
-                          <Text style={styles.unreadText}>
-                            {conv.unreadCount > 99 ? '99+' : conv.unreadCount}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
+                          <View style={styles.avatarWrap}>
+                            <View style={[styles.avatarRing, convOnline && styles.avatarRingOnline]}>
+                              <LinearGradient
+                                colors={
+                                  conv.isLegacyPartner
+                                    ? ['#FF4B9E', '#A855F7']
+                                    : ['#7E22CE', '#3B0764']
+                                }
+                                start={{ x: 0, y: 0 }}
+                                end={{ x: 1, y: 1 }}
+                                style={styles.avatarCircle}
+                              >
+                                {conv.isLegacyPartner && partnerPhoto ? (
+                                  <Image
+                                    source={{ uri: partnerPhoto }}
+                                    style={{ width: '100%', height: '100%', borderRadius: 999 }}
+                                    contentFit="cover"
+                                  />
+                                ) : (
+                                  <Text style={styles.avatarText}>{convInitials}</Text>
+                                )}
+                              </LinearGradient>
+                            </View>
+                            <View
+                              style={[
+                                styles.presenceDot,
+                                { backgroundColor: convOnline ? '#5EEAD4' : '#7E5A82' },
+                              ]}
+                            />
+                          </View>
 
-                    <View style={styles.cardFooterRow}>
-                      <View style={styles.e2eeTag}>
-                        <Ionicons name="lock-closed" size={10} color="#5EEAD4" />
-                        <Text style={styles.e2eeTagText}>
-                          {conv.isLegacyPartner && partnerSubtitle ? partnerSubtitle : 'PQXDH Signal E2EE'}
-                        </Text>
-                      </View>
-                      <View style={styles.cardActionsRow}>
-                        {conv.canCall && onStartVoiceCall ? (
-                          <TouchableOpacity
-                            onPress={(e) => {
-                              e.stopPropagation();
-                              onStartVoiceCall();
-                            }}
-                            style={styles.quickCallBtn}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Voice call ${conv.name}`}
-                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                          >
-                            <Ionicons name="call" size={13} color="#5EEAD4" />
-                          </TouchableOpacity>
-                        ) : null}
-                        {conv.canCall && onStartVideoCall ? (
-                          <TouchableOpacity
-                            onPress={(e) => {
-                              e.stopPropagation();
-                              onStartVideoCall();
-                            }}
-                            style={styles.quickCallBtn}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Video call ${conv.name}`}
-                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                          >
-                            <Ionicons name="videocam" size={13} color="#FF9CD0" />
-                          </TouchableOpacity>
-                        ) : null}
-                        {conversationArchived ? (
-                          <TouchableOpacity
-                            onPress={(e) => {
-                              e.stopPropagation();
-                              onToggleArchived(false);
-                            }}
-                            style={styles.unarchiveLink}
-                          >
-                            <Text style={styles.unarchiveText}>Unarchive</Text>
-                          </TouchableOpacity>
-                        ) : resolvedMyName ? (
-                          <Text style={styles.signedInAs}>You: {resolvedMyName}</Text>
-                        ) : null}
-                      </View>
-                    </View>
+                          <View style={styles.chatRowBody}>
+                            <View style={styles.cardTopRow}>
+                              <View style={styles.nameBadgeRow}>
+                                <Text numberOfLines={1} style={styles.partnerName}>
+                                  {conv.name}
+                                </Text>
+                                <View style={styles.deviceSlotBadge}>
+                                  <Text style={styles.deviceSlotBadgeText}>{badgeText}</Text>
+                                </View>
+                                {conversationPinned && conv.isLegacyPartner ? (
+                                  <Ionicons name="pin" size={12} color="#FDE68A" />
+                                ) : null}
+                                {conversationMuted && conv.isLegacyPartner ? (
+                                  <Ionicons name="notifications-off-outline" size={12} color="#A67FA2" />
+                                ) : null}
+                              </View>
+                              <Text
+                                style={[
+                                  styles.timestampText,
+                                  conv.unreadCount > 0 && { color: '#FF69B4', fontWeight: '700' },
+                                ]}
+                              >
+                                {conv.latestMessage ? formatInboxTime(conv.latestMessage.clientCreatedAt) : 'New'}
+                              </Text>
+                            </View>
+
+                            <View style={styles.cardBottomRow}>
+                              <Text numberOfLines={1} style={styles.previewText}>
+                                {convPreview.isDraft ? (
+                                  <Text style={styles.draftTag}>{convPreview.prefix}</Text>
+                                ) : convPreview.prefix ? (
+                                  <Text style={styles.youTag}>{convPreview.prefix}</Text>
+                                ) : null}
+                                {convPreview.text}
+                              </Text>
+                              {conv.unreadCount > 0 ? (
+                                <View
+                                  style={[
+                                    styles.unreadBadge,
+                                    conversationMuted && conv.isLegacyPartner && { backgroundColor: '#5B3D6B' },
+                                  ]}
+                                >
+                                  <Text style={styles.unreadText}>
+                                    {conv.unreadCount > 99 ? '99+' : conv.unreadCount}
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+
+                            <View style={styles.cardFooterRow}>
+                              <View style={styles.e2eeTag}>
+                                <Ionicons name="lock-closed" size={9.5} color="#5EEAD4" />
+                                <Text style={styles.e2eeTagText}>
+                                  {conv.isLegacyPartner && partnerSubtitle
+                                    ? partnerSubtitle
+                                    : convOnline
+                                      ? 'Active now · Signal E2EE'
+                                      : 'Signal E2EE'}
+                                  {conv.fingerprintSuffix ? ` · #${conv.fingerprintSuffix}` : ''}
+                                </Text>
+                              </View>
+                              <View style={styles.cardActionsRow}>
+                                {conv.canCall && onStartVoiceCall ? (
+                                  <TouchableOpacity
+                                    onPress={(e) => {
+                                      e.stopPropagation();
+                                      onStartVoiceCall();
+                                    }}
+                                    style={styles.quickCallBtn}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Voice call ${conv.name}`}
+                                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                                  >
+                                    <Ionicons name="call" size={12.5} color="#5EEAD4" />
+                                  </TouchableOpacity>
+                                ) : null}
+                                {conv.canCall && onStartVideoCall ? (
+                                  <TouchableOpacity
+                                    onPress={(e) => {
+                                      e.stopPropagation();
+                                      onStartVideoCall();
+                                    }}
+                                    style={styles.quickCallBtn}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Video call ${conv.name}`}
+                                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                                  >
+                                    <Ionicons name="videocam" size={12.5} color="#FF9CD0" />
+                                  </TouchableOpacity>
+                                ) : null}
+                                {conversationArchived && conv.isLegacyPartner ? (
+                                  <TouchableOpacity
+                                    onPress={(e) => {
+                                      e.stopPropagation();
+                                      onToggleArchived(false);
+                                    }}
+                                    style={styles.unarchiveLink}
+                                  >
+                                    <Text style={styles.unarchiveText}>Unarchive</Text>
+                                  </TouchableOpacity>
+                                ) : null}
+                              </View>
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
                   </View>
-                </TouchableOpacity>
-              </LinearGradient>
-                );
-              })
+                </View>
+              )
             ) : !searchQuery.trim() ? (
               <View style={styles.emptyCard}>
                 <Ionicons
-                  name={showArchivedTab ? 'archive-outline' : 'chatbubbles-outline'}
+                  name={activeTab === 'archived' ? 'archive-outline' : 'chatbubbles-outline'}
                   size={28}
                   color="#9F789B"
                 />
                 <Text style={styles.emptyTitle}>
-                  {showArchivedTab ? 'No Archived Chats' : 'Conversation Archived'}
+                  {activeTab === 'archived' ? 'No Archived Chats' : 'Conversation Archived'}
                 </Text>
                 <Text style={styles.emptyText}>
-                  {showArchivedTab
+                  {activeTab === 'archived'
                     ? 'Muted or archived conversations stay hidden here while remaining encrypted.'
                     : 'Your private conversation is currently inside Archived.'}
                 </Text>
-                {!showArchivedTab && conversationArchived ? (
+                {activeTab !== 'archived' && conversationArchived ? (
                   <TouchableOpacity
-                    onPress={() => setShowArchivedTab(true)}
+                    onPress={() => setActiveTab('archived')}
                     style={styles.openArchivedBtn}
                   >
                     <Text style={styles.openArchivedText}>View Archived</Text>
@@ -941,6 +1042,60 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: '#FDE68A',
     fontWeight: '600',
+  },
+  pairedSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    marginTop: 2,
+  },
+  pairedSectionTitle: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 1.1,
+    color: '#D8B4D8',
+  },
+  pairedSectionManage: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#FFD700',
+  },
+  chatListContainer: {
+    borderRadius: 22,
+    overflow: 'hidden',
+    backgroundColor: '#19082E',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 114, 182, 0.28)',
+  },
+  chatRow: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  chatRowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255, 182, 222, 0.14)',
+  },
+  chatRowBody: {
+    flex: 1,
+    gap: 3,
+  },
+  deviceSlotBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 7,
+    backgroundColor: 'rgba(255, 215, 0, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 215, 0, 0.34)',
+  },
+  deviceSlotBadgeText: {
+    color: '#FFD700',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.3,
   },
   chatCardGradient: {
     borderRadius: 24,

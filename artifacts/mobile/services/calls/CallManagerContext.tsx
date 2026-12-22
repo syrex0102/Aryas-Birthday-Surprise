@@ -482,7 +482,6 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     callRingtonePrefs,
     callState.callId,
     callState.callType,
-    callState.participantName,
     callState.phase,
   ]);
 
@@ -897,15 +896,18 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
                   remoteStreamRef.current = new webrtc.MediaStream();
                 }
                 if (trackEvt.track) {
-                  remoteStreamRef.current.addTrack(trackEvt.track);
+                  const exists = remoteStreamRef.current
+                    .getTracks()
+                    .some((t) => t.id === trackEvt.track?.id);
+                  if (!exists) {
+                    remoteStreamRef.current.addTrack(trackEvt.track);
+                  }
                 }
                 return remoteStreamRef.current;
               })();
         remoteStreamRef.current = stream;
-        setCallState((prev) => ({
-          ...prev,
-          remoteStreamUrl: stream.toURL(),
-        }));
+        const url = stream.toURL();
+        setCallState((prev) => (prev.remoteStreamUrl === url ? prev : { ...prev, remoteStreamUrl: url }));
       };
 
       const handleConnectionProgress = () => {
@@ -948,6 +950,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           void attemptIceRestart(webrtc, 'Connection interrupted, attempting automatic ICE recovery...');
           if (!disconnectTimeoutRef.current) {
             disconnectTimeoutRef.current = setTimeout(() => {
+              if (callIdRef.current !== callId || phaseRef.current === 'idle') return;
               void updateRemoteCallState(identity.vaultId, identity.deviceId, {
                 callId,
                 status: 'failed',
@@ -967,6 +970,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
             );
             if (!disconnectTimeoutRef.current) {
               disconnectTimeoutRef.current = setTimeout(() => {
+                if (callIdRef.current !== callId || phaseRef.current === 'idle') return;
                 if (phaseRef.current !== 'connected') {
                   void updateRemoteCallState(identity.vaultId, identity.deviceId, {
                     callId,
@@ -1043,16 +1047,28 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
 
       const perm = await requestRuntimeCallPermissions(callType);
       if (!perm.ok) {
+        if (cleanupTimerRef.current) clearTimeout(cleanupTimerRef.current);
         setCallState((prev) => ({
           ...prev,
           phase: 'failed',
           callType,
           errorMessage: perm.error ?? 'Permission denied.',
         }));
-        cleanupTimerRef.current = setTimeout(() => setCallState(INITIAL_CALL_STATE), 3000);
+        cleanupTimerRef.current = setTimeout(() => {
+          setCallState((prev) =>
+            prev.phase === 'failed' || prev.phase === 'ended'
+              ? { ...INITIAL_CALL_STATE, pipSupported: prev.pipSupported }
+              : prev,
+          );
+        }, 3000);
         return perm;
       }
 
+      if (cleanupTimerRef.current) {
+        clearTimeout(cleanupTimerRef.current);
+        cleanupTimerRef.current = null;
+      }
+      activeCallRowRef.current = null;
       pauseBackgroundMusic();
       const targetRole: 'primary' | 'paired' = identity.role === 'primary' ? 'paired' : 'primary';
       const participantName = resolveCallParticipantName(targetRole, pairIdentity, authorsByDeviceId);
@@ -1244,6 +1260,10 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       return;
     }
 
+    if (cleanupTimerRef.current) {
+      clearTimeout(cleanupTimerRef.current);
+      cleanupTimerRef.current = null;
+    }
     pauseBackgroundMusic();
     const initialRoute: CallAudioRoute = callType === 'video' ? 'speaker' : 'earpiece';
     setCallState((prev) => ({
@@ -1351,9 +1371,21 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           // Ignore individual candidate decryption/add issues
         }
       }
+      // Drain any ICE candidates that arrived via the polling loop while answering.
+      await flushPendingRemoteIce(webrtc);
+
+      if (incomingActionTokenRef.current !== actionToken || !pcRef.current) {
+        abortAccept();
+        return;
+      }
 
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+
+      if (incomingActionTokenRef.current !== actionToken || !pcRef.current) {
+        abortAccept();
+        return;
+      }
 
       const answerEnvelopes = await wrapSignalPayloadForDevices(
         utf8ToBase64(JSON.stringify({ sdp: answer.sdp, type: answer.type })),
@@ -1390,6 +1422,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     }
   }, [
     finalizeCallUi,
+    flushPendingRemoteIce,
     identity,
     pauseBackgroundMusic,
     requestRuntimeCallPermissions,

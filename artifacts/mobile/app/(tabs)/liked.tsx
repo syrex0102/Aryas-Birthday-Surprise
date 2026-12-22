@@ -3,7 +3,6 @@ import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Dimensions,
   LayoutChangeEvent,
   Modal,
   NativeScrollEvent,
@@ -14,6 +13,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -31,9 +31,6 @@ import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
 import LetterReaderModal from '@/components/LetterReaderModal';
 import Viewer from '@/components/gallery/Viewer';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
-
-const { width } = Dimensions.get('window');
-const CARD_WIDTH = (width - 56) / 2;
 
 const CATEGORY_COLORS: Record<string, [string, string]> = {
   Mohabbat: ['rgba(255,20,147,0.25)', 'rgba(255,20,147,0.08)'],
@@ -109,6 +106,8 @@ type ActiveModal =
 type LikedFilter = 'all' | 'letters' | 'shayaris' | 'photos';
 
 function LikedScreenContent() {
+  const { width: winWidth } = useWindowDimensions();
+  const cardWidth = Math.max(132, Math.floor((winWidth - 56) / 2));
   const insets = useSafeAreaInsets();
   const isFocused = useScreenFocused();
   const { setActiveSection } = useMusicPlayer();
@@ -287,12 +286,14 @@ function LikedScreenContent() {
 
         {showPhotos && likedPhotos.length > 0 && (
           <>
-            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length + likedShayaris.length > 0 ? 20 : 0 }]}>Photos</Text>
+            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length > 0 ? 20 : 0 }]}>
+              Photos <Text style={styles.sectionCount}>({likedPhotos.length})</Text>
+            </Text>
             <View style={styles.grid}>
               {likedPhotos.map((photo, index) => (
                 <TouchableOpacity
                   key={photo.id}
-                  style={styles.photoCard}
+                  style={[styles.photoCard, { width: cardWidth }]}
                   activeOpacity={0.88}
                   onPress={() => setViewerIndex(index)}
                 >
@@ -330,7 +331,7 @@ function LikedScreenContent() {
         {/* Liked Shayaris */}
         {showShayaris && likedShayaris.length > 0 && (
           <>
-            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length > 0 ? 20 : 0 }]}>
+            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length + likedPhotos.length > 0 ? 20 : 0 }]}>
               Shayari <Text style={styles.sectionCount}>({likedShayaris.length})</Text>
             </Text>
             {likedShayaris.map(item => {
@@ -377,7 +378,7 @@ function LikedScreenContent() {
           contentHeight={scrollContentHeight}
           viewportHeight={scrollViewportHeight}
           onScrollTo={scrollToOffset}
-          accessibilityLabel="Scroll through bookmarks"
+          accessibilityLabel="Scroll through liked items"
           style={styles.scrollbar}
         />
       )}
@@ -492,7 +493,6 @@ const styles = StyleSheet.create({
   sectionCount: { color: '#FF8CCB', fontSize: 13, fontWeight: '700' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   photoCard: {
-    width: CARD_WIDTH,
     marginBottom: 12,
     borderRadius: 16,
     overflow: 'hidden',
@@ -520,7 +520,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   card: {
-    width: CARD_WIDTH,
     borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,

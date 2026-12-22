@@ -20,6 +20,7 @@ import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import * as Notifications from 'expo-notifications';
 import { usePrivateSpace } from '@/context/PrivateSpaceContext';
+import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import {
   ensureAndroidNotificationChannels,
   registerDevicePushToken,
@@ -54,6 +55,7 @@ export default function CallSettingsScreen() {
   const [fullScreenBlocked, setFullScreenBlocked] = useState(false);
   const [notificationsBlocked, setNotificationsBlocked] = useState(false);
   const privateSpace = usePrivateSpace();
+  const { pause: pauseBackgroundMusic } = useMusicPlayer();
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -140,6 +142,7 @@ export default function CallSettingsScreen() {
         return;
       }
       stopPreview();
+      pauseBackgroundMusic();
       try {
         const player = createAudioPlayer(resolveRingtonePreviewSource(target));
         previewPlayerRef.current = player;
@@ -150,7 +153,7 @@ export default function CallSettingsScreen() {
         Alert.alert('Preview unavailable', 'This ringtone could not be played on this device.');
       }
     },
-    [previewingId, stopPreview],
+    [pauseBackgroundMusic, previewingId, stopPreview],
   );
 
   const handleSelect = useCallback(

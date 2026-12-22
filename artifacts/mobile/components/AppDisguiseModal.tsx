@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   Platform,
   Pressable,
@@ -278,7 +277,7 @@ export default function AppDisguiseModal({
     setFeedback(null);
   }, []);
 
-  const handleConfirmDone = useCallback(() => {
+  const handleConfirmDone = useCallback(async () => {
     if (applyBusyRef.current) return;
     const targetId = selectedId;
     if (targetId === activeId) {
@@ -288,24 +287,32 @@ export default function AppDisguiseModal({
     applyBusyRef.current = true;
     setApplyingId(targetId);
     setFeedback(null);
-    // Close first, then switch the alias after the modal is gone.
-    onClose();
-    setTimeout(() => {
-      void (async () => {
-        try {
-          const result = await AppDisguise.applyPreset(targetId);
-          onAppliedRef.current(result.activeId);
-          if (!result.success) {
-            Alert.alert('Icon not changed', result.message || 'Your previous icon remains active.');
-          }
-        } catch {
-          Alert.alert('Icon not changed', 'Your previous icon remains active. Please try again.');
-        } finally {
-          applyBusyRef.current = false;
-          setApplyingId(null);
-        }
-      })();
-    }, 350);
+    try {
+      const result = await AppDisguise.applyPreset(targetId);
+      onAppliedRef.current(result.activeId);
+      if (!result.success) {
+        setSelectedId(result.activeId);
+        setFeedback({
+          kind: 'error',
+          text: result.message || 'Could not switch icon. Your previous icon remains active.',
+        });
+        return;
+      }
+      setFeedback({
+        kind: 'success',
+        text: result.message || `Switched to "${getAppDisguisePreset(result.activeId).appName}".`,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      onClose();
+    } catch {
+      setFeedback({
+        kind: 'error',
+        text: 'Your previous icon remains active. Please try again.',
+      });
+    } finally {
+      applyBusyRef.current = false;
+      setApplyingId(null);
+    }
   }, [activeId, onClose, selectedId]);
 
   return (

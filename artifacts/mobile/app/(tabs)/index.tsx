@@ -91,13 +91,20 @@ function HomeScreenContent() {
   useEffect(() => {
     if (!unlocked || !isFocused) return;
     let cancelled = false;
-    void AppDisguise.getState().then((state) => {
-      if (!cancelled) {
-        setActiveDisguiseId(state.activeId);
-      }
+    const refreshDisguise = () => {
+      void AppDisguise.getState().then((state) => {
+        if (!cancelled) {
+          setActiveDisguiseId(state.activeId);
+        }
+      });
+    };
+    refreshDisguise();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshDisguise();
     });
     return () => {
       cancelled = true;
+      sub.remove();
     };
   }, [isFocused, unlocked]);
 

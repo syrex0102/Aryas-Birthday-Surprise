@@ -321,6 +321,8 @@ interface PrivateSpaceContextValue {
   registerCallSignalListener: (listener: () => void) => () => void;
   registerListenSyncListener: (listener: (payload: LiveListenSyncPayload) => void) => () => void;
   broadcastListenSync: (payload: LiveListenSyncPayload, persist?: boolean) => Promise<void>;
+  registerCarromEventListener: (listener: (payload: Record<string, unknown>) => void) => () => void;
+  broadcastCarromEvent: (payload: Record<string, unknown>) => Promise<void>;
 }
 
 const PrivateSpaceContext = createContext<PrivateSpaceContextValue | undefined>(undefined);
@@ -658,11 +660,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     sendTyping: (deviceId: string, typing: boolean) => void;
     sendPresence: (deviceId: string, online: boolean) => void;
     sendListenSync: (payloadCiphertext: string) => void;
+    sendCarromEvent: (payloadCiphertext: string) => void;
     unsubscribe: () => void;
   } | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const callSignalListenersRef = useRef<Set<() => void>>(new Set());
   const listenSyncListenersRef = useRef<Set<(payload: LiveListenSyncPayload) => void>>(new Set());
+  const carromEventListenersRef = useRef<Set<(payload: Record<string, unknown>) => void>>(new Set());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -2155,6 +2159,23 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             })
             .catch(() => undefined);
         },
+        onCarromEvent: (payloadCiphertext) => {
+          const aad = `arya-carrom-sync:${devIdentity.vaultId.toLowerCase()}`;
+          void decryptV2OrLegacySharedPayload(payloadCiphertext, devIdentity.deviceId, aad)
+            .then((rawJson) => {
+              const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+              const senderDev =
+                typeof parsed?.senderDeviceId === 'string' ? parsed.senderDeviceId : '';
+              if (
+                parsed &&
+                typeof parsed.kind === 'string' &&
+                senderDev.toLowerCase() !== devIdentity.deviceId.toLowerCase()
+              ) {
+                carromEventListenersRef.current.forEach((cb) => cb(parsed));
+              }
+            })
+            .catch(() => undefined);
+        },
       }).catch(() => null);
       if (cancelled) {
         sub?.unsubscribe();
@@ -3333,6 +3354,42 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     [buildSignalEnvelopes, unlocked],
   );
 
+  const registerCarromEventListener = useCallback(
+    (listener: (payload: Record<string, unknown>) => void) => {
+      carromEventListenersRef.current.add(listener);
+      return () => {
+        carromEventListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  const broadcastCarromEvent = useCallback(
+    async (payload: Record<string, unknown>) => {
+      const devId = identityRef.current;
+      if (!devId || !isVaultSyncConfigured() || !unlocked) return;
+      const aad = `arya-carrom-sync:${devId.vaultId.toLowerCase()}`;
+      const dek = await PrivateVault.generateRandomKeyBase64();
+      const enriched = {
+        ...payload,
+        senderDeviceId: devId.deviceId,
+        sentAtMs: Date.now(),
+      };
+      const ct = await PrivateVault.encryptTextWithKey(JSON.stringify(enriched), dek, aad);
+      const envelopes = await buildSignalEnvelopes(devId.vaultId, devId.deviceId, dek, aad);
+      const encoded = utf8ToBase64(
+        JSON.stringify({
+          v: 2,
+          senderDeviceId: devId.deviceId,
+          ct,
+          envelopes,
+        }),
+      );
+      channelRef.current?.sendCarromEvent(encoded);
+    },
+    [buildSignalEnvelopes, unlocked],
+  );
+
   const deleteSharedFeature = useCallback(
     async (recordType: SharedRecordType, id: string) => {
       const devId = identityRef.current;
@@ -3715,10 +3772,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       registerCallSignalListener,
       registerListenSyncListener,
       broadcastListenSync,
+      registerCarromEventListener,
+      broadcastCarromEvent,
     }),
     [
       addDiaryComment,
       addDiaryPartnerAddition,
+      broadcastCarromEvent,
       broadcastListenSync,
       callHistory,
       callStats,
@@ -3752,6 +3812,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       pinChatMessage,
       refreshCallHistory,
       registerCallSignalListener,
+      registerCarromEventListener,
       registerListenSyncListener,
       resolveDiaryConflictKeepBoth,
       restoreDiaryVersion,

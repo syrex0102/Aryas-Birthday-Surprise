@@ -1,7 +1,8 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   Linking,
   Pressable,
   StyleSheet,
@@ -17,8 +18,14 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { parseCarromInviteMessage, useOptionalCarrom } from '@/context/CarromContext';
 import type { ChatDeliveryStatus, LocalChatMessage } from '@/services/sync/privateSpaceModel';
-import { isCapsuleUnlockedForViewer, parseFormattedSegments } from './MessengerHelpers';
+import {
+  getChatTheme,
+  isCapsuleUnlockedForViewer,
+  parseFormattedSegments,
+  type ChatWallpaperPreset,
+} from './MessengerHelpers';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
 
 interface MessengerBubbleProps {
@@ -30,6 +37,7 @@ interface MessengerBubbleProps {
   selectionMode?: boolean;
   isSelected?: boolean;
   pollVotesByOption?: Record<number, string[]>;
+  theme?: ChatWallpaperPreset;
   onLongPress: (message: LocalChatMessage) => void;
   onSwipeReply?: (message: LocalChatMessage) => void;
   onToggleSelect?: (messageId: string) => void;
@@ -41,8 +49,6 @@ interface MessengerBubbleProps {
   onReactQuick: (messageId: string, emoji: string) => void;
   onVotePoll?: (pollId: string, optionIdx: number, allowMulti: boolean) => void;
 }
-
-const URL_REGEX = /(https?:\/\/[^\s]+)/gi;
 
 function formatTimeShort(iso: string): string {
   const dt = new Date(iso);
@@ -56,13 +62,13 @@ function formatFileBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function StatusIndicator({ status }: { status: ChatDeliveryStatus }) {
+function StatusIndicator({ status, seenColor = '#5EEAD4' }: { status: ChatDeliveryStatus; seenColor?: string }) {
   switch (status) {
     case 'read':
       return (
         <View style={styles.statusRow} accessibilityLabel="Message seen">
-          <Ionicons name="checkmark-done" size={14} color="#5EEAD4" />
-          <Text style={[styles.statusText, { color: '#5EEAD4' }]}>Seen</Text>
+          <Ionicons name="checkmark-done" size={14} color={seenColor} />
+          <Text style={[styles.statusText, { color: seenColor }]}>Seen</Text>
         </View>
       );
     case 'delivered':
@@ -171,6 +177,7 @@ function MessengerBubbleInner({
   selectionMode,
   isSelected,
   pollVotesByOption,
+  theme: themeProp,
   onLongPress,
   onSwipeReply,
   onToggleSelect,
@@ -182,9 +189,29 @@ function MessengerBubbleInner({
   onReactQuick,
   onVotePoll,
 }: MessengerBubbleProps) {
+  const theme = themeProp ?? getChatTheme(null);
   const { runWithExternalActivity } = usePrivateAccess();
+  const carrom = useOptionalCarrom();
   const [downloadingMedia, setDownloadingMedia] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const lastTapRef = useRef(0);
+  const heartBurst = useRef(new Animated.Value(0)).current;
+  const [showHeartBurst, setShowHeartBurst] = useState(false);
+
+  const carromInvite = useMemo(
+    () => (message.text ? parseCarromInviteMessage(message.text) : null),
+    [message.text],
+  );
+
+  const triggerDoubleTapHeart = () => {
+    setShowHeartBurst(true);
+    heartBurst.setValue(0);
+    Animated.sequence([
+      Animated.spring(heartBurst, { toValue: 1, friction: 4, tension: 120, useNativeDriver: true }),
+      Animated.timing(heartBurst, { toValue: 0, duration: 240, useNativeDriver: true }),
+    ]).start(() => setShowHeartBurst(false));
+    onReactQuick(message.id, '❤️');
+  };
 
   if (message.deletedAt) {
     return (
@@ -305,7 +332,7 @@ function MessengerBubbleInner({
           onPress={() => message.replyToId && onPressReplyQuote(message.replyToId)}
           style={[styles.replyCard, isMe ? styles.replyCardMe : styles.replyCardPartner]}
         >
-          <View style={styles.replyAccentBar} />
+          <View style={[styles.replyAccentBar, { backgroundColor: theme.accent }]} />
           <Text numberOfLines={2} style={styles.replyExcerpt}>
             {message.replyToExcerpt}
           </Text>
@@ -456,7 +483,50 @@ function MessengerBubbleInner({
             </LinearGradient>
           ) : null}
 
-          {message.decryptionError ? (
+          {carromInvite ? (
+            <View style={styles.carromInviteBox}>
+              <View style={styles.carromInviteHeader}>
+                <View style={styles.carromMiniCoin} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.carromInviteEyebrow}>
+                    {carromInvite.game === 'ludo'
+                      ? 'LUDO KING INVITE'
+                      : carromInvite.game === 'snakes'
+                        ? 'SNAKES & LADDERS INVITE'
+                        : carromInvite.game === 'rope'
+                          ? 'PULL THE ROPE INVITE'
+                          : carromInvite.game === 'dots'
+                            ? 'DOTS & BOXES INVITE'
+                            : 'CARROM INVITATION'}
+                  </Text>
+                  <Text style={styles.carromInviteTitle}>{carromInvite.label}</Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  if (carrom && !isMe) {
+                    carrom.acceptIncomingInvite({
+                      matchId: carromInvite.matchId,
+                      game: carromInvite.game,
+                      mode: carromInvite.mode,
+                      subMode: carromInvite.subMode,
+                      fromDeviceId: message.senderDeviceId,
+                      fromName: senderLabel,
+                      sentAtMs: Date.now(),
+                    });
+                  }
+                }}
+                disabled={isMe}
+                style={[styles.carromJoinBtn, isMe && { opacity: 0.65 }]}
+              >
+                <Ionicons name="game-controller" size={14} color={isMe ? '#E9EDEF' : '#062012'} />
+                <Text style={[styles.carromJoinBtnText, isMe && { color: '#E9EDEF' }]}>
+                  {isMe ? 'Invite Sent' : 'Accept & Play'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : message.decryptionError ? (
             <View style={styles.decryptWarningBox}>
               <Ionicons name="lock-closed-outline" size={14} color="#FDE68A" />
               <Text style={styles.decryptWarningText}>{message.decryptionError}</Text>
@@ -484,7 +554,7 @@ function MessengerBubbleInner({
             onPress={() => onRetry(message.id)}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
-            <StatusIndicator status={message.localStatus} />
+            <StatusIndicator status={message.localStatus} seenColor={theme.seenColor} />
           </TouchableOpacity>
         ) : (
           <Ionicons
@@ -524,6 +594,14 @@ function MessengerBubbleInner({
           onPress={() => {
             if (selectionMode && onToggleSelect) {
               onToggleSelect(message.id);
+              return;
+            }
+            const now = Date.now();
+            if (now - lastTapRef.current < 280) {
+              lastTapRef.current = 0;
+              triggerDoubleTapHeart();
+            } else {
+              lastTapRef.current = now;
             }
           }}
           onLongPress={() => onLongPress(message)}
@@ -531,17 +609,18 @@ function MessengerBubbleInner({
           style={({ pressed }) => [
             styles.bubbleShell,
             isMe ? styles.bubbleShellMe : styles.bubbleShellPartner,
+            { borderColor: theme.bubbleBorder },
             pressed && { opacity: 0.92 },
           ]}
           accessibilityRole="button"
           accessibilityLabel={`${senderLabel} at ${formatTimeShort(message.clientCreatedAt)}: ${message.text || 'Attachment'}`}
-          accessibilityHint="Swipe right to reply, or long press for reactions, save, forward, edit, or pin"
+          accessibilityHint="Double tap to heart, swipe right to reply, or long press for reactions"
         >
           {isStickerMessage && attachment?.localUri ? (
             <View style={{ padding: 4 }}>{innerContent}</View>
           ) : isMe ? (
             <LinearGradient
-              colors={['#E11D74', '#A2166E', '#6E146B']}
+              colors={theme.myBubbleColors}
               locations={[0, 0.55, 1]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
@@ -551,13 +630,29 @@ function MessengerBubbleInner({
             </LinearGradient>
           ) : (
             <LinearGradient
-              colors={['#251042', '#17092B']}
+              colors={theme.partnerBubbleColors}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.partnerSurface}
             >
               {innerContent}
             </LinearGradient>
+          )}
+          {showHeartBurst && (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.heartBurstWrap,
+                {
+                  opacity: heartBurst,
+                  transform: [
+                    { scale: heartBurst.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1.35] }) },
+                  ],
+                },
+              ]}
+            >
+              <Text style={styles.heartBurstText}>❤️</Text>
+            </Animated.View>
           )}
         </Pressable>
 
@@ -567,7 +662,7 @@ function MessengerBubbleInner({
               <TouchableOpacity
                 key={emoji}
                 onPress={() => onReactQuick(message.id, emoji)}
-                style={styles.reactionPill}
+                style={[styles.reactionPill, { borderColor: theme.bubbleBorder }]}
                 accessibilityLabel={`Reaction ${emoji}, ${senders.length}`}
               >
                 <Text style={styles.reactionEmoji}>{emoji}</Text>
@@ -596,6 +691,63 @@ const styles = StyleSheet.create({
   },
   rowPartner: {
     alignItems: 'flex-start',
+  },
+  heartBurstWrap: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    marginLeft: -18,
+    marginTop: -18,
+  },
+  heartBurstText: {
+    fontSize: 34,
+  },
+  carromInviteBox: {
+    minWidth: 215,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.24)',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 201, 122, 0.42)',
+    gap: 9,
+  },
+  carromInviteHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  carromMiniCoin: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#DC2626',
+    borderWidth: 2.5,
+    borderColor: '#FDE68A',
+  },
+  carromInviteEyebrow: {
+    color: '#F4C97A',
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+  },
+  carromInviteTitle: {
+    color: '#FFF8ED',
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  carromJoinBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#10B981',
+  },
+  carromJoinBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '900',
   },
   bubbleShell: {
     maxWidth: '86%',
@@ -840,9 +992,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#25113D',
     borderWidth: 1,
     borderColor: 'rgba(255, 142, 201, 0.35)',
-    borderRadius: 12,
+    borderRadius: 999,
     paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingVertical: 2.5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 3,
   },
   reactionEmoji: {
     fontSize: 12.5,

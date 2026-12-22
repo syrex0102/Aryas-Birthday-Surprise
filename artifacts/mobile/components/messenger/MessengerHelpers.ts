@@ -17,36 +17,128 @@ export interface FormattedSegment {
 export interface ChatWallpaperPreset {
   id: string;
   label: string;
+  subtitle: string;
   colors: readonly [string, string, string];
   accent: string;
+  myBubbleColors: readonly [string, string, string];
+  partnerBubbleColors: readonly [string, string];
+  bubbleBorder: string;
+  sendGradient: readonly [string, string];
+  seenColor: string;
+  swatch: string;
 }
 
 export const CHAT_WALLPAPERS: readonly ChatWallpaperPreset[] = [
   {
     id: 'midnight-velvet',
-    label: 'Midnight Velvet',
+    label: 'Classic Plum',
+    subtitle: 'Original Sanctuary',
     colors: ['#090212', '#130522', '#0B0215'],
     accent: '#FF72B6',
+    myBubbleColors: ['#E11D74', '#A2166E', '#6E146B'],
+    partnerBubbleColors: ['#251042', '#17092B'],
+    bubbleBorder: 'rgba(255, 196, 226, 0.24)',
+    sendGradient: ['#FF4B9E', '#B81D7A'],
+    seenColor: '#5EEAD4',
+    swatch: '#E11D74',
+  },
+  {
+    id: 'telegram-ocean',
+    label: 'Ocean Dusk',
+    subtitle: 'Telegram Blue',
+    colors: ['#06101E', '#0B1D34', '#071321'],
+    accent: '#60A5FA',
+    myBubbleColors: ['#1D4ED8', '#2563EB', '#0284C7'],
+    partnerBubbleColors: ['#13243B', '#0E1C2F'],
+    bubbleBorder: 'rgba(147, 197, 253, 0.24)',
+    sendGradient: ['#3B82F6', '#0284C7'],
+    seenColor: '#7DD3FC',
+    swatch: '#2563EB',
   },
   {
     id: 'rose-dusk',
-    label: 'Rose Dusk',
+    label: 'Rose Gold',
+    subtitle: 'Warm Romance',
     colors: ['#160419', '#2E092C', '#120317'],
-    accent: '#FF8CCB',
+    accent: '#FDA4AF',
+    myBubbleColors: ['#E11D48', '#BE185D', '#831843'],
+    partnerBubbleColors: ['#31112C', '#200A1D'],
+    bubbleBorder: 'rgba(253, 164, 175, 0.24)',
+    sendGradient: ['#FB7185', '#BE185D'],
+    seenColor: '#FDE68A',
+    swatch: '#E11D48',
+  },
+  {
+    id: 'emerald-night',
+    label: 'Emerald Forest',
+    subtitle: 'Calm Pine',
+    colors: ['#041411', '#092420', '#051714'],
+    accent: '#5EEAD4',
+    myBubbleColors: ['#0F766E', '#0D9488', '#047857'],
+    partnerBubbleColors: ['#102A26', '#0B1E1B'],
+    bubbleBorder: 'rgba(94, 234, 212, 0.24)',
+    sendGradient: ['#14B8A6', '#059669'],
+    seenColor: '#99F6E4',
+    swatch: '#0D9488',
   },
   {
     id: 'deep-amethyst',
-    label: 'Deep Amethyst',
+    label: 'Royal Amethyst',
+    subtitle: 'Soft Violet',
     colors: ['#0C0420', '#210B42', '#0E0424'],
     accent: '#C084FC',
+    myBubbleColors: ['#7E22CE', '#6D28D9', '#4C1D95'],
+    partnerBubbleColors: ['#221242', '#170B2E'],
+    bubbleBorder: 'rgba(216, 180, 254, 0.26)',
+    sendGradient: ['#A855F7', '#6D28D9'],
+    seenColor: '#E9D5FF',
+    swatch: '#7E22CE',
+  },
+  {
+    id: 'sunset-coral',
+    label: 'Sunset Amber',
+    subtitle: 'Golden Hour',
+    colors: ['#1A0B0A', '#2D1412', '#140808'],
+    accent: '#FDBA74',
+    myBubbleColors: ['#EA580C', '#DC2626', '#9A3412'],
+    partnerBubbleColors: ['#2E1816', '#20100F'],
+    bubbleBorder: 'rgba(253, 186, 116, 0.24)',
+    sendGradient: ['#F97316', '#DC2626'],
+    seenColor: '#FDE68A',
+    swatch: '#EA580C',
   },
   {
     id: 'obsidian-gold',
     label: 'Obsidian Gold',
+    subtitle: 'Luxury Noir',
     colors: ['#0B0712', '#1D1426', '#0D0914'],
     accent: '#F5D28A',
+    myBubbleColors: ['#92400E', '#78350F', '#451A03'],
+    partnerBubbleColors: ['#211A2B', '#16111D'],
+    bubbleBorder: 'rgba(245, 210, 138, 0.30)',
+    sendGradient: ['#F59E0B', '#B45309'],
+    seenColor: '#FDE68A',
+    swatch: '#D97706',
+  },
+  {
+    id: 'crimson-noir',
+    label: 'Crimson Velvet',
+    subtitle: 'Deep Ruby',
+    colors: ['#120309', '#240813', '#0F0207'],
+    accent: '#FB7185',
+    myBubbleColors: ['#9F1239', '#881337', '#4C0519'],
+    partnerBubbleColors: ['#2A0F1A', '#1B0910'],
+    bubbleBorder: 'rgba(251, 113, 133, 0.26)',
+    sendGradient: ['#F43F5E', '#9F1239'],
+    seenColor: '#FECDD3',
+    swatch: '#9F1239',
   },
 ];
+
+export function getChatTheme(id?: string | null): ChatWallpaperPreset {
+  if (!id) return CHAT_WALLPAPERS[0];
+  return CHAT_WALLPAPERS.find((t) => t.id === id) ?? CHAT_WALLPAPERS[0];
+}
 
 export const NOTIFICATION_SOUNDS = [
   { id: 'chime-soft', label: 'Soft Sanctuary Chime', description: 'Gentle warm tone (system channel default)' },

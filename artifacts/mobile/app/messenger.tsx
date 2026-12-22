@@ -33,6 +33,7 @@ import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import { MessengerBubble } from '@/components/messenger/MessengerBubble';
 import { MessengerInboxView } from '@/components/messenger/MessengerInboxView';
+import { ReactionPopupModal, type PopupMenuAction } from '@/components/messenger/ReactionPopupModal';
 import { usePartnerAvatar } from '@/services/profile/profileAvatarSync';
 import { MessengerSecurityModal } from '@/components/messenger/MessengerSecurityModal';
 import { CallStatsBar } from '@/components/messenger/CallStatsBar';
@@ -47,6 +48,7 @@ import {
 import {
   CHAT_WALLPAPERS,
   filterMessagesLocally,
+  getChatTheme,
   HONEST_TRANSLATION_NOTE,
   type ChatFilterKind,
 } from '@/components/messenger/MessengerHelpers';
@@ -62,7 +64,6 @@ import {
 } from '@/services/sync/privateSpaceModel';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
-const QUICK_REACTIONS = ['❤️', '🥰', '😂', '🥺', '✨', '🫶'] as const;
 const QUICK_EMOJIS = ['❤️', '🥰', '✨', '🌙', '🫂', '😘', '🥺', '💫', '🌸', '💖'] as const;
 const FILTER_PILLS: readonly ChatFilterKind[] = ['all', 'media', 'voice', 'files', 'links', 'pinned', 'saved'];
 
@@ -225,6 +226,7 @@ function MessengerWorkspace() {
   const [worldModalOpen, setWorldModalOpen] = useState(false);
   const [cinemaModalOpen, setCinemaModalOpen] = useState(false);
   const [extraPanelOpen, setExtraPanelOpen] = useState(false);
+  const [extraPanelInitialTab, setExtraPanelInitialTab] = useState<'gallery' | 'saved' | 'timeline' | 'customize' | 'backup'>('gallery');
   const [emojiStripOpen, setEmojiStripOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [inChatQuery, setInChatQuery] = useState('');
@@ -349,12 +351,19 @@ function MessengerWorkspace() {
     }, [markMessengerActive, viewMode]),
   );
 
-  // Each remote device has its own private conversation section.
+  // Strictly show ONLY verified, active paired devices (exclude self, pending, or revoked).
   const remoteAuthors = useMemo(
     () =>
-      Object.values(authorsByDeviceId).filter(
-        (a) => a.deviceId.toLowerCase() !== (identity?.deviceId ?? '').toLowerCase(),
-      ),
+      Object.values(authorsByDeviceId)
+        .filter(
+          (a) =>
+            (a.role === 'primary' || a.role === 'paired') &&
+            a.deviceId.toLowerCase() !== (identity?.deviceId ?? '').toLowerCase(),
+        )
+        .sort((a, b) => {
+          if (a.role !== b.role) return a.role === 'primary' ? -1 : 1;
+          return a.fingerprint.localeCompare(b.fingerprint);
+        }),
     [authorsByDeviceId, identity?.deviceId],
   );
 
@@ -377,23 +386,57 @@ function MessengerWorkspace() {
     );
   }, [activeChatDeviceId, legacyPartnerDeviceId, remoteAuthors]);
 
+  const formatOrdinalDevice = useCallback((num: number) => {
+    if (num === 2) return '2nd Device';
+    if (num === 3) return '3rd Device';
+    if (num === 4) return '4th Device';
+    if (num === 5) return '5th Device';
+    return `${num}th Device`;
+  }, []);
+
+  const deviceSlotMetaFor = useCallback(
+    (author: PairAuthorInfo): { slotIndex: number; slotLabel: string } => {
+      if (author.role === 'primary') {
+        return { slotIndex: 0, slotLabel: 'Primary' };
+      }
+      const pairedOthers = remoteAuthors.filter((a) => a.role === 'paired');
+      const idx = pairedOthers.findIndex((a) => a.deviceId === author.deviceId);
+      const pairedPos = idx >= 0 ? idx + 1 : 1;
+      if (identity?.role === 'primary') {
+        // Primary sees paired devices as 1st (Arya), 2nd Device, 3rd Device, 4th Device...
+        return {
+          slotIndex: pairedPos,
+          slotLabel: pairedPos === 1 ? 'Paired #1' : formatOrdinalDevice(pairedPos),
+        };
+      }
+      // Paired phone sees other paired phones numbered clearly alongside Primary.
+      return {
+        slotIndex: pairedPos + 1,
+        slotLabel: formatOrdinalDevice(pairedPos + 1),
+      };
+    },
+    [formatOrdinalDevice, identity?.role, remoteAuthors],
+  );
+
   const partnerNameFor = useCallback(
     (author: PairAuthorInfo | null | undefined) => {
       if (!author) return 'Arya & Anup Sanctuary';
       if (author.role === 'primary') return 'Anup';
       const pairedOthers = remoteAuthors.filter((a) => a.role === 'paired');
+      const slot = deviceSlotMetaFor(author);
       const base = author.displayName?.trim() || null;
       if (!base) {
-        return pairedOthers.length <= 1
-          ? pairIdentity?.pairedPermanentName?.trim() || 'Paired Partner'
-          : `Device ${author.fingerprint.slice(-4)}`;
+        if (slot.slotIndex === 1 && pairIdentity?.pairedPermanentName?.trim()) {
+          return pairIdentity.pairedPermanentName.trim();
+        }
+        return pairedOthers.length <= 1 ? 'Paired Partner' : slot.slotLabel;
       }
       const sameNameCount = pairedOthers.filter(
         (a) => a.displayName?.trim().toLowerCase() === base.toLowerCase(),
       ).length;
-      return sameNameCount > 1 ? `${base} (${author.fingerprint.slice(-4)})` : base;
+      return sameNameCount > 1 ? `${base} (${slot.slotLabel})` : base;
     },
-    [pairIdentity?.pairedPermanentName, remoteAuthors],
+    [deviceSlotMetaFor, pairIdentity?.pairedPermanentName, remoteAuthors],
   );
 
   const partnerTitle = partnerNameFor(partnerAuthor);
@@ -432,9 +475,13 @@ function MessengerWorkspace() {
             break;
           }
         }
+        const slot = deviceSlotMetaFor(author);
         return {
           deviceId: author.deviceId,
           name: partnerNameFor(author),
+          slotIndex: slot.slotIndex,
+          slotLabel: slot.slotLabel,
+          fingerprintSuffix: author.fingerprint ? author.fingerprint.slice(-4).toUpperCase() : '',
           author,
           latestMessage: latest,
           unreadCount: computeUnreadChatCountForPartner(
@@ -450,9 +497,10 @@ function MessengerWorkspace() {
       .sort((a, b) => {
         const at = a.latestMessage ? Date.parse(a.latestMessage.clientCreatedAt) : 0;
         const bt = b.latestMessage ? Date.parse(b.latestMessage.clientCreatedAt) : 0;
-        return bt - at;
+        if (bt !== at) return bt - at;
+        return a.slotIndex - b.slotIndex;
       });
-  }, [chatMessages, identity?.deviceId, legacyPartnerDeviceId, partnerNameFor, remoteAuthors]);
+  }, [chatMessages, deviceSlotMetaFor, identity?.deviceId, legacyPartnerDeviceId, partnerNameFor, remoteAuthors]);
 
   // Cleanly identify first unread message once when opening the conversation
   const openConversation = useCallback(
@@ -555,12 +603,11 @@ function MessengerWorkspace() {
     return items.reverse();
   }, [pairIdentity.pairedPermanentName, visibleMessages]);
 
-  const wallpaperColors = useMemo(
-    () =>
-      CHAT_WALLPAPERS.find((w) => w.id === chatWallpaperId)?.colors ??
-      CHAT_WALLPAPERS[0].colors,
+  const activeChatTheme = useMemo(
+    () => getChatTheme(chatWallpaperId),
     [chatWallpaperId],
   );
+  const wallpaperColors = activeChatTheme.colors;
 
   const pinnedMessages = useMemo(
     () => visibleMessages.filter((m) => !m.deletedAt && Boolean(m.pinnedAt)),
@@ -854,7 +901,10 @@ function MessengerWorkspace() {
           onOpenDevices={openDeviceManagement}
           onOpenWorld={() => setWorldModalOpen(true)}
           onOpenCalls={() => setCallHistoryOpen(true)}
-          onOpenExtraPanel={() => setExtraPanelOpen(true)}
+          onOpenExtraPanel={() => {
+            setExtraPanelInitialTab('customize');
+            setExtraPanelOpen(true);
+          }}
           onOpenProfilePhoto={() => router.push('/profile-photo')}
           onStartVoiceCall={() => void handleLaunchCall('voice')}
           onStartVideoCall={() => void handleLaunchCall('video')}
@@ -981,6 +1031,14 @@ function MessengerWorkspace() {
                 </>
               ) : null}
               <TouchableOpacity
+                onPress={() => router.push('/games' as never)}
+                style={styles.headerBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Open Games Lounge"
+              >
+                <Ionicons name="game-controller" size={17} color="#FDE68A" />
+              </TouchableOpacity>
+              <TouchableOpacity
                 onPress={() => setSecurityModalOpen(true)}
                 style={[
                   styles.headerBtn,
@@ -1007,7 +1065,22 @@ function MessengerWorkspace() {
                 <Text numberOfLines={1} style={styles.utilityPillText}>World</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={() => setExtraPanelOpen(true)}
+                onPress={() => {
+                  setExtraPanelInitialTab('customize');
+                  setExtraPanelOpen(true);
+                }}
+                style={styles.utilityPill}
+                accessibilityRole="button"
+                accessibilityLabel="Choose chat theme"
+              >
+                <Ionicons name="color-palette-outline" size={13} color={activeChatTheme.accent} style={{ flexShrink: 0 }} />
+                <Text numberOfLines={1} style={styles.utilityPillText}>Theme</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setExtraPanelInitialTab('gallery');
+                  setExtraPanelOpen(true);
+                }}
                 style={styles.utilityPill}
                 accessibilityRole="button"
                 accessibilityLabel="Open Shared Gallery, Saved Messages & Backup"
@@ -1342,6 +1415,7 @@ function MessengerWorkspace() {
                       selectionMode={selectedMessageIds.length > 0}
                       isSelected={selectedMessageIds.includes(msg.id)}
                       pollVotesByOption={msg.poll ? pollVotesMap[msg.poll.id] : undefined}
+                      theme={activeChatTheme}
                       onLongPress={(m) => {
                         if (sanctuaryPrefs.hapticsEnabled) void Haptics.selectionAsync();
                         setActionMessage(m);
@@ -1524,7 +1598,7 @@ function MessengerWorkspace() {
                 <LinearGradient
                   colors={
                     composerText.trim() || stagedAttachments.length > 0
-                      ? ['#FF4B9E', '#B81D7A']
+                      ? activeChatTheme.sendGradient
                       : ['rgba(255,255,255,0.08)', 'rgba(255,255,255,0.08)']
                   }
                   style={styles.sendBtnGrad}
@@ -1541,218 +1615,127 @@ function MessengerWorkspace() {
         </LinearGradient>
       )}
 
-      {/* Message Long-Press Action Modal */}
-      <Modal
-        visible={Boolean(actionMessage)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setActionMessage(null)}
-      >
-        <Pressable style={styles.actionBackdrop} onPress={() => setActionMessage(null)}>
-          <View style={styles.actionSheet}>
-            {actionMessage && !actionMessage.deletedAt ? (
-              <>
-                <View style={styles.reactionRow}>
-                  {QUICK_REACTIONS.map((emoji) => (
-                    <TouchableOpacity
-                      key={emoji}
-                      onPress={() => {
-                        const targetId = actionMessage.id;
-                        setActionMessage(null);
-                        void sendReaction(targetId, emoji);
-                      }}
-                      style={styles.reactionPickerItem}
-                    >
-                      <Text style={{ fontSize: 22 }}>{emoji}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    const target = actionMessage;
-                    setActionMessage(null);
+      {/* Instagram / WhatsApp Floating Emoji Reaction Popup + Context Menu */}
+      <ReactionPopupModal
+        message={actionMessage && !actionMessage.deletedAt ? actionMessage : null}
+        isMe={Boolean(actionMessage && identity && actionMessage.senderDeviceId === identity.deviceId)}
+        myDeviceId={identity?.deviceId ?? null}
+        senderLabel={
+          actionMessage
+            ? getAuthorInfo(actionMessage.senderDeviceId, actionMessage.senderRole).label
+            : ''
+        }
+        onReact={(targetId, emoji) => {
+          void sendReaction(targetId, emoji);
+        }}
+        onClose={() => setActionMessage(null)}
+        actions={
+          actionMessage && !actionMessage.deletedAt
+            ? ([
+                {
+                  key: 'reply',
+                  label: 'Reply',
+                  icon: 'return-down-forward-outline',
+                  onPress: () => {
                     setEditingTarget(null);
                     setReplyTarget({
-                      id: target.id,
+                      id: actionMessage.id,
                       excerpt:
-                        target.text ||
-                        target.attachment?.fileName ||
+                        actionMessage.text ||
+                        actionMessage.attachment?.fileName ||
                         'Encrypted attachment',
                     });
-                  }}
-                  style={styles.sheetOption}
-                >
-                  <Ionicons name="return-down-forward-outline" size={19} color="#FF9CD0" />
-                  <Text style={styles.sheetOptionText}>Reply</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    const target = actionMessage;
-                    setActionMessage(null);
-                    void pinChatMessage(target.id, !target.pinnedAt);
-                  }}
-                  style={styles.sheetOption}
-                >
-                  <Ionicons name="pin-outline" size={19} color="#FDE68A" />
-                  <Text style={styles.sheetOptionText}>
-                    {actionMessage.pinnedAt ? 'Unpin from Sanctuary' : 'Pin Message'}
-                  </Text>
-                </TouchableOpacity>
-
-                {actionMessage.text ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      const txt = actionMessage.text;
-                      setActionMessage(null);
-                      void Clipboard.setStringAsync(txt);
-                    }}
-                    style={styles.sheetOption}
-                  >
-                    <Ionicons name="copy-outline" size={19} color="#E5CBE3" />
-                    <Text style={styles.sheetOptionText}>Copy Text</Text>
-                  </TouchableOpacity>
-                ) : null}
-
-                {actionMessage.text ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      const txt = actionMessage.text;
-                      setActionMessage(null);
-                      Alert.alert('Translate Locally (ML Kit Offline)', 'Choose target translation:', [
-                        { text: 'English → Hindi', onPress: () => void handleOfflineTranslate(txt, 'en', 'hi') },
-                        { text: 'English → Marathi', onPress: () => void handleOfflineTranslate(txt, 'en', 'mr') },
-                        { text: 'Hindi → English', onPress: () => void handleOfflineTranslate(txt, 'hi', 'en') },
-                        { text: 'Marathi → English', onPress: () => void handleOfflineTranslate(txt, 'mr', 'en') },
-                        { text: 'Cancel', style: 'cancel' },
-                      ]);
-                    }}
-                    style={styles.sheetOption}
-                  >
-                    <Ionicons name="language-outline" size={19} color="#5EEAD4" />
-                    <Text style={styles.sheetOptionText}>Translate Locally (Offline)</Text>
-                  </TouchableOpacity>
-                ) : null}
-
-                <TouchableOpacity
-                  onPress={() => {
-                    const id = actionMessage.id;
-                    setActionMessage(null);
-                    toggleSavedMessage(id);
-                  }}
-                  style={styles.sheetOption}
-                >
-                  <Ionicons
-                    name={savedSet.has(actionMessage.id) ? 'bookmark' : 'bookmark-outline'}
-                    size={19}
-                    color="#FDE68A"
-                  />
-                  <Text style={styles.sheetOptionText}>
-                    {savedSet.has(actionMessage.id) ? 'Remove from Saved Messages' : 'Save Message Privately'}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    const target = actionMessage;
-                    setActionMessage(null);
-                    void handleForwardMessageIds([target.id]);
-                  }}
-                  style={styles.sheetOption}
-                >
-                  <Ionicons name="arrow-redo-outline" size={19} color="#FF9CD0" />
-                  <Text style={styles.sheetOptionText}>Forward Message</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    const id = actionMessage.id;
-                    setActionMessage(null);
-                    setSelectedMessageIds([id]);
-                  }}
-                  style={styles.sheetOption}
-                >
-                  <Ionicons name="checkbox-outline" size={19} color="#93E6FF" />
-                  <Text style={styles.sheetOptionText}>Select Multiple Messages</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    const target = actionMessage;
-                    setActionMessage(null);
-                    const dueIso = new Date(Date.now() + 2 * 3600 * 1000).toISOString();
-                    void upsertSharedFeature(
-                      'messenger_reminder',
-                      `rem-${target.id}`,
+                  },
+                },
+                ...(actionMessage.text
+                  ? [
                       {
-                        messageId: target.id,
-                        excerpt: target.text || target.attachment?.fileName || 'Encrypted note',
+                        key: 'copy',
+                        label: 'Copy Text',
+                        icon: 'copy-outline' as const,
+                        onPress: () => {
+                          void Clipboard.setStringAsync(actionMessage.text);
+                        },
                       },
-                      dueIso,
-                    );
-                    void Notifications.scheduleNotificationAsync({
-                      content: { title: 'Private Sanctuary Reminder', body: 'Open Messenger to view your saved reminder.' },
-                      trigger: null,
-                    }).catch(() => undefined);
-                    Alert.alert('Reminder Saved', 'Added to Our Little World reminders (due in 2h).');
-                  }}
-                  style={styles.sheetOption}
-                >
-                  <Ionicons name="alarm-outline" size={19} color="#FDE68A" />
-                  <Text style={styles.sheetOptionText}>Remind Me in 2 Hours</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    const idToRemove = actionMessage.id;
-                    setActionMessage(null);
-                    deleteChatMessageForSelf(idToRemove);
-                  }}
-                  style={styles.sheetOption}
-                >
-                  <Ionicons name="eye-off-outline" size={19} color="#FCA5A5" />
-                  <Text style={styles.sheetOptionText}>Delete for Myself Only</Text>
-                </TouchableOpacity>
-
-                {identity &&
+                      {
+                        key: 'translate',
+                        label: 'Translate Offline (EN/HI/MR)',
+                        icon: 'language-outline' as const,
+                        onPress: () => {
+                          const txt = actionMessage.text;
+                          Alert.alert('Translate Locally (ML Kit Offline)', 'Choose target translation:', [
+                            { text: 'English → Hindi', onPress: () => void handleOfflineTranslate(txt, 'en', 'hi') },
+                            { text: 'English → Marathi', onPress: () => void handleOfflineTranslate(txt, 'en', 'mr') },
+                            { text: 'Hindi → English', onPress: () => void handleOfflineTranslate(txt, 'hi', 'en') },
+                            { text: 'Marathi → English', onPress: () => void handleOfflineTranslate(txt, 'mr', 'en') },
+                            { text: 'Cancel', style: 'cancel' },
+                          ]);
+                        },
+                      },
+                    ]
+                  : []),
+                {
+                  key: 'pin',
+                  label: actionMessage.pinnedAt ? 'Unpin Message' : 'Pin Message',
+                  icon: 'pin-outline',
+                  onPress: () => void pinChatMessage(actionMessage.id, !actionMessage.pinnedAt),
+                },
+                {
+                  key: 'save',
+                  label: savedSet.has(actionMessage.id) ? 'Unsave Message' : 'Star / Save Message',
+                  icon: savedSet.has(actionMessage.id) ? 'bookmark' : 'bookmark-outline',
+                  onPress: () => toggleSavedMessage(actionMessage.id),
+                },
+                {
+                  key: 'forward',
+                  label: 'Forward',
+                  icon: 'arrow-redo-outline',
+                  onPress: () => void handleForwardMessageIds([actionMessage.id]),
+                },
+                {
+                  key: 'select',
+                  label: 'Select Multiple',
+                  icon: 'checkbox-outline',
+                  onPress: () => setSelectedMessageIds([actionMessage.id]),
+                },
+                ...(identity &&
                 actionMessage.senderDeviceId === identity.deviceId &&
-                actionMessage.seq !== null ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      const target = actionMessage;
-                      setActionMessage(null);
-                      setReplyTarget(null);
-                      setEditingTarget({ id: target.id, original: target.text });
-                      setComposerText(target.text);
-                    }}
-                    style={styles.sheetOption}
-                  >
-                    <Ionicons name="pencil-outline" size={19} color="#93E6FF" />
-                    <Text style={styles.sheetOptionText}>Edit Message</Text>
-                  </TouchableOpacity>
-                ) : null}
-
-                {identity && actionMessage.senderDeviceId === identity.deviceId ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      const idToDelete = actionMessage.id;
-                      setActionMessage(null);
-                      void deleteChatMessage(idToDelete);
-                    }}
-                    style={styles.sheetOption}
-                  >
-                    <Ionicons name="trash-outline" size={19} color="#FCA5A5" />
-                    <Text style={[styles.sheetOptionText, { color: '#FCA5A5' }]}>
-                      Delete for Everyone
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-              </>
-            ) : null}
-          </View>
-        </Pressable>
-      </Modal>
+                actionMessage.seq !== null
+                  ? [
+                      {
+                        key: 'edit',
+                        label: 'Edit Message',
+                        icon: 'pencil-outline' as const,
+                        onPress: () => {
+                          setReplyTarget(null);
+                          setEditingTarget({ id: actionMessage.id, original: actionMessage.text });
+                          setComposerText(actionMessage.text);
+                        },
+                      },
+                    ]
+                  : []),
+                {
+                  key: 'delete-me',
+                  label: 'Delete for Me',
+                  icon: 'eye-off-outline',
+                  destructive: true,
+                  onPress: () => deleteChatMessageForSelf(actionMessage.id),
+                },
+                ...(identity && actionMessage.senderDeviceId === identity.deviceId
+                  ? [
+                      {
+                        key: 'delete-all',
+                        label: 'Unsend for Everyone',
+                        icon: 'trash-outline' as const,
+                        destructive: true,
+                        onPress: () => void deleteChatMessage(actionMessage.id),
+                      },
+                    ]
+                  : []),
+              ] as PopupMenuAction[])
+            : []
+        }
+      />
 
       <MessengerComposerExtrasModal
         visible={attachMenuOpen}
@@ -1939,6 +1922,7 @@ function MessengerWorkspace() {
 
       <MessengerExtraPanelModal
         visible={extraPanelOpen}
+        initialTab={extraPanelInitialTab}
         onClose={() => setExtraPanelOpen(false)}
         vaultId={identity?.vaultId ?? null}
         messages={visibleMessages}

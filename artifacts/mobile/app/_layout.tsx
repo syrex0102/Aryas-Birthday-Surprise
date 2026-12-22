@@ -23,6 +23,8 @@ import { CallOverlay } from '@/components/messenger/CallOverlay';
 import { AppDialogHost } from '@/components/AppDialogHost';
 import { SharedMusicSyncCoordinator } from '@/components/audio/SharedMusicSyncCoordinator';
 import { ProfileAvatarSyncCoordinator } from '@/services/profile/profileAvatarSync';
+import { CarromProvider } from '@/context/CarromContext';
+import { CarromInviteBanner } from '@/components/carrom/CarromInviteBanner';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { enableFreeze } from 'react-native-screens';
 
@@ -51,6 +53,30 @@ function RootLayoutNav() {
         <Stack.Screen
           name="messenger"
           options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="carrom"
+          options={{ headerShown: false, animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen
+          name="games"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="ludo"
+          options={{ headerShown: false, animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen
+          name="snakes"
+          options={{ headerShown: false, animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen
+          name="rope"
+          options={{ headerShown: false, animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen
+          name="dots"
+          options={{ headerShown: false, animation: 'slide_from_bottom' }}
         />
       </Stack>
     </>
@@ -113,19 +139,22 @@ export default function RootLayout() {
                   <BookmarksProvider>
                     <LettersExperienceProvider>
                       <PrivateSpaceProvider>
-                        <CallManagerProvider>
-                          <VaultSyncProvider>
-                            <KeyboardProvider>
-                              <GalleryViewProvider>
-                                <RootLayoutNav />
-                                <SharedMusicSyncCoordinator />
-                                <ProfileAvatarSyncCoordinator />
-                                <CallOverlay />
-                                <AppDialogHost />
-                              </GalleryViewProvider>
-                            </KeyboardProvider>
-                          </VaultSyncProvider>
-                        </CallManagerProvider>
+                        <CarromProvider>
+                          <CallManagerProvider>
+                            <VaultSyncProvider>
+                              <KeyboardProvider>
+                                <GalleryViewProvider>
+                                  <RootLayoutNav />
+                                  <SharedMusicSyncCoordinator />
+                                  <ProfileAvatarSyncCoordinator />
+                                  <CarromInviteBanner />
+                                  <CallOverlay />
+                                  <AppDialogHost />
+                                </GalleryViewProvider>
+                              </KeyboardProvider>
+                            </VaultSyncProvider>
+                          </CallManagerProvider>
+                        </CarromProvider>
                       </PrivateSpaceProvider>
                     </LettersExperienceProvider>
                   </BookmarksProvider>

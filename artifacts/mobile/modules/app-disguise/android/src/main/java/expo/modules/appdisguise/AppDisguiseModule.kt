@@ -5,11 +5,15 @@ import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -361,11 +365,15 @@ class AppDisguiseModule : Module() {
     if (changes.isEmpty()) return
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && changes.size > 1) {
-      val settings = changes.map { (component, state) ->
-        PackageManager.ComponentEnabledSetting(component, state, flags)
-      }
-      pm.setComponentEnabledSettings(settings)
-      return
+      val batchSucceeded = runCatching {
+        val settings = changes.map { (component, state) ->
+          PackageManager.ComponentEnabledSetting(component, state, flags)
+        }
+        pm.setComponentEnabledSettings(settings)
+      }.onFailure { err ->
+        Log.w(TAG, "Atomic setComponentEnabledSettings failed, falling back to sequential updates", err)
+      }.isSuccess
+      if (batchSucceeded) return
     }
 
     for ((component, state) in changes) {
@@ -431,6 +439,24 @@ class AppDisguiseModule : Module() {
     return spec.fallbackLabel
   }
 
+  private fun decodeTaskIconBitmap(context: Context, resId: Int): Bitmap? {
+    if (resId == 0) return null
+    val sizePx = (context.resources.displayMetrics.density * 48f).toInt().coerceIn(48, 192)
+    return runCatching {
+      val drawable = ContextCompat.getDrawable(context, resId) ?: return@runCatching null
+      if (drawable is BitmapDrawable && drawable.bitmap != null && !drawable.bitmap.isRecycled) {
+        return@runCatching drawable.bitmap
+      }
+      val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(bitmap)
+      drawable.setBounds(0, 0, canvas.width, canvas.height)
+      drawable.draw(canvas)
+      bitmap
+    }.getOrElse {
+      runCatching { BitmapFactory.decodeResource(context.resources, resId) }.getOrNull()
+    }
+  }
+
   private fun syncTaskDescription(activity: Activity, context: Context, activeId: String) {
     val spec = DISGUISE_SPECS.firstOrNull { it.id == activeId } ?: return
     val label = resolvePresetLabel(context, spec)
@@ -453,13 +479,9 @@ class AppDisguiseModule : Module() {
           }
           activity.setTaskDescription(taskDesc)
         } else {
-          val bitmap = if (iconResId != 0) {
-            BitmapFactory.decodeResource(context.resources, iconResId)
-          } else {
-            null
-          }
+          val iconBitmap = decodeTaskIconBitmap(context, iconResId)
           @Suppress("DEPRECATION")
-          activity.setTaskDescription(ActivityManager.TaskDescription(label, bitmap))
+          activity.setTaskDescription(ActivityManager.TaskDescription(label, iconBitmap))
         }
       }.onFailure { err ->
         Log.w(TAG, "Unable to update task description for disguise $activeId", err)

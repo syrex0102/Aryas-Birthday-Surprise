@@ -7,15 +7,19 @@ import {
   type VideoFilterPrefs,
 } from './videoFilterModel';
 
-const VIDEO_FILTER_PREFS_KEY = 'arya-video-filter-prefs-v2';
+const VIDEO_FILTER_PREFS_KEY = 'arya-video-beauty-prefs-v3';
 const listeners = new Set<(prefs: VideoFilterPrefs) => void>();
 
 export {
   DEFAULT_VIDEO_FILTER_PREFS,
   VIDEO_FILTERS,
+  computeBeautyOverlay,
   computePreviewLayers,
+  describeFilterIntensity,
   getVideoFilter,
   isLowPowerDevice,
+  type BeautyOverlayPlan,
+  type PreviewLayer,
   type VideoFilterPrefs,
 } from './videoFilterModel';
 
@@ -51,16 +55,19 @@ export function useVideoFilterPrefs(): {
       prefsRef.current = loaded;
       setPrefs(loaded);
     });
-    listeners.add(setPrefs);
+    const syncListener = (next: VideoFilterPrefs) => {
+      prefsRef.current = next;
+      setPrefs(next);
+    };
+    listeners.add(syncListener);
     return () => {
       active = false;
-      listeners.delete(setPrefs);
+      listeners.delete(syncListener);
     };
   }, []);
 
   const updatePrefs = useCallback((patch: Partial<VideoFilterPrefs>) => {
-    const base = { ...prefsRef.current, ...patch };
-    const next = normalizeVideoFilterPrefs(base);
+    const next = normalizeVideoFilterPrefs({ ...prefsRef.current, ...patch });
     prefsRef.current = next;
     setPrefs(next);
     void AsyncStorage.setItem(VIDEO_FILTER_PREFS_KEY, JSON.stringify(next)).catch(() => undefined);
