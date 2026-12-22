@@ -76,6 +76,7 @@ export default function LoveStoryScreen() {
     [sceneDecision],
   );
 
+  const { publishActivity } = universe;
   const loadStory = useCallback(async () => {
     if (!vaultId || !deviceId || !isVaultSyncConfigured()) return;
     try {
@@ -100,7 +101,11 @@ export default function LoveStoryScreen() {
 
   useEffect(() => {
     void loadStory();
-    void universe.publishActivity('story', 'Moonlit Promise', STORY_ID);
+    void publishActivity('story', 'Moonlit Promise', STORY_ID);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadStory, publishActivity]);
+
+  useEffect(() => {
     const register = privateSpace?.registerSpaceTableListener;
     if (!register) return;
     return register((table) => {
@@ -108,7 +113,7 @@ export default function LoveStoryScreen() {
         void loadStory();
       }
     });
-  }, [loadStory, privateSpace?.registerSpaceTableListener, universe]);
+  }, [loadStory, privateSpace?.registerSpaceTableListener]);
 
   const persistAndMove = useCallback(
     async (targetSceneId: string, addAffinity = 0, unlockScene?: string) => {

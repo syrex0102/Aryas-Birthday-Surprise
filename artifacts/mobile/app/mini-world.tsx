@@ -94,6 +94,7 @@ export default function MiniWorldScreen() {
     if (typeof inter?.bloom === 'boolean') setBloomActive(inter.bloom);
   }, []);
 
+  const { publishActivity } = universe;
   const loadWorld = useCallback(async () => {
     if (!vaultId || !deviceId || !isVaultSyncConfigured()) return;
     try {
@@ -106,13 +107,16 @@ export default function MiniWorldScreen() {
 
   useEffect(() => {
     void loadWorld();
-    void universe.publishActivity('world', 'Shared Mini-World', locationId);
+    void publishActivity('world', 'Shared Mini-World', 'sunset');
+  }, [loadWorld, publishActivity]);
+
+  useEffect(() => {
     const register = privateSpace?.registerSpaceTableListener;
     if (!register) return;
     return register((table) => {
       if (table === 'world_sessions') void loadWorld();
     });
-  }, [loadWorld, locationId, privateSpace?.registerSpaceTableListener, universe]);
+  }, [loadWorld, privateSpace?.registerSpaceTableListener]);
 
   const syncWorld = useCallback(
     async (patch: Parameters<typeof updateWorldSession>[0]) => {

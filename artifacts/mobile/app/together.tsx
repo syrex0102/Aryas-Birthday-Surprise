@@ -51,11 +51,12 @@ export default function TogetherModeScreen() {
   const music = useMusicPlayer();
   const arcade = useOptionalCarrom();
 
+  const { refreshAvatars, refreshActivities } = universe;
   useFocusEffect(
     useCallback(() => {
-      void universe.refreshAvatars();
-      void universe.refreshActivities();
-    }, [universe]),
+      void refreshAvatars();
+      void refreshActivities();
+    }, [refreshActivities, refreshAvatars]),
   );
 
   const openExperience = (
