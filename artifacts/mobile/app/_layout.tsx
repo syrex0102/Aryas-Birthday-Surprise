@@ -24,7 +24,6 @@ import { AppDialogHost } from '@/components/AppDialogHost';
 import { SharedMusicSyncCoordinator } from '@/components/audio/SharedMusicSyncCoordinator';
 import { ProfileAvatarSyncCoordinator } from '@/services/profile/profileAvatarSync';
 import { CarromProvider } from '@/context/CarromContext';
-import { CouplesUniverseProvider } from '@/context/CouplesUniverseContext';
 import { CarromInviteBanner } from '@/components/carrom/CarromInviteBanner';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { enableFreeze } from 'react-native-screens';
@@ -89,14 +88,6 @@ function RootLayoutNav() {
         />
         <Stack.Screen
           name="tictactoe"
-          options={{ headerShown: false, animation: 'slide_from_bottom' }}
-        />
-        <Stack.Screen
-          name="together"
-          options={{ headerShown: false, animation: 'slide_from_right' }}
-        />
-        <Stack.Screen
-          name="avatar-studio"
           options={{ headerShown: false, animation: 'slide_from_bottom' }}
         />
       </Stack>
@@ -169,7 +160,6 @@ export default function RootLayout() {
                     <LettersExperienceProvider>
                       <PrivateSpaceProvider>
                         <CarromProvider>
-                          <CouplesUniverseProvider>
                           <CallManagerProvider>
                             <VaultSyncProvider>
                               <KeyboardProvider>
@@ -184,7 +174,6 @@ export default function RootLayout() {
                               </KeyboardProvider>
                             </VaultSyncProvider>
                           </CallManagerProvider>
-                          </CouplesUniverseProvider>
                         </CarromProvider>
                       </PrivateSpaceProvider>
                     </LettersExperienceProvider>

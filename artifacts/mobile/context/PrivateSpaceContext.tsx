@@ -2104,12 +2104,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             callSignalListenersRef.current.forEach((cb) => cb());
             return;
           }
-          if (
-            table === 'game_invites' ||
-            table === 'game_rooms' ||
-            table === 'shared_activities' ||
-            table === 'couple_avatars'
-          ) {
+          if (table === 'game_invites' || table === 'game_rooms') {
             spaceTableListenersRef.current.forEach((cb) => cb(table));
             return;
           }

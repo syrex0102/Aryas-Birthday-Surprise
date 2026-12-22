@@ -3,9 +3,7 @@
  * Ludo, Carrom, Snakes & Ladders, Pull the Rope, Dots & Boxes, Connect 4,
  * Memory Cards, and Tic-Tac-Toe.
  *
- * Also exposes reusable client helpers for the Couples Universe backend
- * (Together Mode activities and Couple Avatars)
- * routed through the single authenticated `game-rooms` Supabase Edge Function.
+ * Routed through the authenticated `game-rooms` Supabase Edge Function.
  */
 import { invokeVaultEdgeAction, isVaultSyncConfigured } from '@/modules/private-vault/VaultSyncService';
 import type { MatchLifecycleState } from './matchStateMachine';
@@ -71,34 +69,6 @@ export interface GameInviteRow {
   started_at: string | null;
   expires_at: string;
   created_at: string;
-  updated_at: string;
-}
-
-export interface SharedActivityRow {
-  id: string;
-  vault_id: string;
-  device_id: string;
-  role: 'primary' | 'paired';
-  actor_name: string;
-  activity_type: 'idle' | 'game' | 'melody' | 'memories' | 'messenger';
-  activity_ref: string | null;
-  activity_title: string;
-  status: 'active' | 'ended';
-  metadata_json: Record<string, unknown>;
-  started_at: string;
-  updated_at: string;
-}
-
-export interface CoupleAvatarRow {
-  id: string;
-  vault_id: string;
-  device_id: string;
-  avatar_slot: 'anup' | 'arya';
-  owner_name: string;
-  config_json: Record<string, unknown>;
-  pose: string;
-  expression: string;
-  version: number;
   updated_at: string;
 }
 
@@ -285,48 +255,4 @@ export async function voteGameRoomRematch(params: {
   initialState?: Record<string, unknown>;
 }): Promise<{ restarted: boolean; room: GameRoomRow }> {
   return callRoomAction('game-room-rematch', params);
-}
-
-// ---------------------------------------------------------------------------
-// Together Mode: Shared Activities (M2)
-// ---------------------------------------------------------------------------
-export async function setSharedActivity(params: {
-  vaultId: string;
-  deviceId: string;
-  actorName: string;
-  activityType: SharedActivityRow['activity_type'];
-  activityTitle: string;
-  activityRef?: string;
-  metadata?: Record<string, unknown>;
-}): Promise<{ activity: SharedActivityRow }> {
-  return callRoomAction('activity-set', params);
-}
-
-export async function listSharedActivities(params: {
-  vaultId: string;
-  deviceId: string;
-}): Promise<{ activities: SharedActivityRow[] }> {
-  return callRoomAction('activity-list', params);
-}
-
-// ---------------------------------------------------------------------------
-// Couple Avatars (M3)
-// ---------------------------------------------------------------------------
-export async function fetchCoupleAvatars(params: {
-  vaultId: string;
-  deviceId: string;
-}): Promise<{ avatars: CoupleAvatarRow[] }> {
-  return callRoomAction('avatar-get', params);
-}
-
-export async function saveCoupleAvatar(params: {
-  vaultId: string;
-  deviceId: string;
-  avatarSlot: 'anup' | 'arya';
-  ownerName: string;
-  config: Record<string, unknown>;
-  pose?: string;
-  expression?: string;
-}): Promise<{ avatar: CoupleAvatarRow }> {
-  return callRoomAction('avatar-save', params);
 }

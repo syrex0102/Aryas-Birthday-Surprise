@@ -349,26 +349,6 @@ function HomeScreenContent() {
           </LinearGradient>
         </TouchableOpacity>
 
-        {/* Together Mode Central Shared Universe Hub */}
-        <TouchableOpacity
-          activeOpacity={0.86}
-          style={[styles.quickWideTile, { marginTop: 12, borderColor: 'rgba(245, 210, 138, 0.38)' }]}
-          onPress={() => router.push('/together' as never)}
-          accessibilityRole="button"
-          accessibilityLabel="Open Together Mode shared universe"
-        >
-          <LinearGradient colors={['rgba(124, 58, 237, 0.34)', 'rgba(190, 24, 93, 0.34)', 'rgba(28, 6, 48, 0.88)']} style={styles.quickWideInner}>
-            <View style={[styles.quickIconWrap, { borderColor: 'rgba(245, 210, 138, 0.52)' }]}>
-              <AppIcon name="heart-filled" size={18} color="#FDE68A" />
-            </View>
-            <View style={styles.quickWideTextCol}>
-              <Text style={styles.quickTitle}>Together Mode</Text>
-              <Text style={styles.quickSub}>Avatars, Games, Melody &amp; Memories</Text>
-            </View>
-            <AppIcon name="chevron-right" size={18} color="#FDE68A" />
-          </LinearGradient>
-        </TouchableOpacity>
-
         {/* Secondary Luxury Quick Grid: Game Lounge + Melody */}
         <View style={[styles.quickGrid, { marginTop: 12 }]}>
           <TouchableOpacity

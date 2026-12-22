@@ -13,8 +13,8 @@ All planned milestones **M1 through M6** have been implemented inside the existi
 | Milestone | Scope | Status |
 |---|---|---|
 | **M1** | Authoritative invite & match state machine, fast Miniclip Carrom physics, music sync glitch fix, slideshow rapid-tap fix | Implemented · Verified (tests + live Supabase + `tsc`) |
-| **M2** | Together Mode central shared activity hub (`app/together.tsx`) integrated with Home, Games, Melody, Gallery, Messenger | Implemented · Verified (`tsc` + activity backend) |
-| **M3** | Synchronized volumetric 3D-shaded Couple Avatar System (`CoupleAvatar3D`, `avatarModel.ts`, `app/avatar-studio.tsx`) | Implemented · Verified (unit tests + live Supabase + `tsc`) |
+| **M2** | Together Mode hub | Removed per user request |
+| **M3** | Couple Avatar System (`CoupleAvatar3D`, `avatar-studio`) | Removed per user request |
 | **M4** | Cooperative Interactive Love Story (*Moonlit Promise*) | Removed per user request |
 | **M5** | Shared Mini-World | Removed per user request |
 | **M6** | Full integration, 128/128 unit tests, TypeScript clean build, Supabase Security Advisors audit & Git checkpoint | Implemented · Verified (automated) |
@@ -60,9 +60,7 @@ All planned milestones **M1 through M6** have been implemented inside the existi
 
 ## M2–M5 — New Features Built
 
-- **M2 (`app/together.tsx`, `context/CouplesUniverseContext.tsx`)**: Central Together Mode hub connecting Games, Melody, Memories, Messenger, and Avatar Studio, with live presence, partner activity banner + one-tap Join, recent activity timeline, and Continue Together card. Added Home tab entry banner in `app/(tabs)/index.tsx`.
-- **M3 (`services/avatars/avatarModel.ts`, `components/avatars/CoupleAvatar3D.tsx`, `app/avatar-studio.tsx`)**: Volumetric 3D-shaded, animated layered SVG character engine (0 extra APK MB, Expo-safe, 60 FPS on 3–4GB RAM Android). Full customization (skin tones, eye colors/shapes, blush, 8 hairstyles, 8 hair colors, 8 outfits, color palettes, shoe colors, 8 accessories, 8 expressions, 6 poses). Synced via Supabase `couple_avatars` + AsyncStorage cache and used in Together Mode and Avatar Studio.
-- **M4 & M5**: Removed completely per user request (screens, engines, tests, routes, `game-rooms` handlers, and Supabase tables `story_progress`, `story_decisions`, `world_sessions`).
+- **M2–M5**: Removed completely per user request (Together Mode, Couple Avatar Studio/3D avatars, Interactive Love Story, and Shared Mini-World — screens, contexts, components, engines, tests, routes, `game-rooms` handlers, and Supabase tables `shared_activities`, `couple_avatars`, `story_progress`, `story_decisions`, `world_sessions`). All M1 repairs (authoritative invites, all 8 games, fast Carrom physics, music sync, slideshow fixes) and existing app features remain intact.
 
 ---
 
