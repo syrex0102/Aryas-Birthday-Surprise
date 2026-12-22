@@ -18,7 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useCarrom } from '@/context/CarromContext';
-import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { useAdaptivePerformance, useHighRefreshRateForGame } from '@/modules/adaptive-performance';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { playGameSfx } from '@/services/games/gameSfx';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
@@ -63,6 +63,7 @@ function countDrawnEdges(s: DotsGameState): number {
 }
 
 export default function DotsScreen() {
+  useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
@@ -108,9 +109,9 @@ export default function DotsScreen() {
   const { width: winW, height: winH } = useWindowDimensions();
   const boardSize = Math.min(winW - 22, winH - 240, 412);
 
-  // Subtle turn pill pulse (only during active play, skipped on Android low tier)
+  // Subtle turn pill pulse during active play
   useEffect(() => {
-    if (!state || state.phase !== 'playing' || !appForeground || (Platform.OS === 'android' && tier === 'low')) {
+    if (!state || state.phase !== 'playing' || !appForeground) {
       pulseAnim.setValue(1);
       return;
     }

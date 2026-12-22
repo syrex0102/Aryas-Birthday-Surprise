@@ -11,6 +11,14 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { useHighRefreshRateForGame } from '@/modules/adaptive-performance';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -74,43 +82,74 @@ const MemoryTile = React.memo(function MemoryTile({
   const faceUp = matched || revealed;
   const handlePress = useCallback(() => onFlip(index), [index, onFlip]);
 
+  const flipSV = useSharedValue(faceUp ? 1 : 0);
+  const popSV = useSharedValue(1);
+
+  useEffect(() => {
+    flipSV.value = withTiming(faceUp ? 1 : 0, {
+      duration: 210,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [faceUp, flipSV]);
+
+  useEffect(() => {
+    if (matched) {
+      popSV.value = 1.14;
+      popSV.value = withSpring(1, { damping: 12, stiffness: 260 });
+    }
+  }, [matched, popSV]);
+
+  const cardAnimStyle = useAnimatedStyle(() => {
+    const scaleX = Math.max(0.08, Math.abs(Math.cos(flipSV.value * Math.PI)));
+    return {
+      transform: [
+        { scale: popSV.value },
+        { scaleX },
+      ],
+    };
+  });
+
   return (
     <Pressable
       disabled={disabled || faceUp}
       onPress={handlePress}
-      style={({ pressed }) => [
-        styles.tile,
-        {
-          width: size,
-          height: size,
-          borderRadius: size < 48 ? 10 : 13,
-        },
-        matched && {
-          backgroundColor: SEAT_BG[card.matchedBy!],
-          borderColor: SEAT_COLOR[card.matchedBy!],
-          borderWidth: 2,
-        },
-        revealed && !matched && {
-          backgroundColor: '#FFFBEB',
-          borderColor: sym.accent,
-          borderWidth: 2.2,
-        },
-        !faceUp && styles.tileBack,
-        pressed && !faceUp && { transform: [{ scale: 0.92 }] },
-      ]}
     >
-      {faceUp ? (
-        <Text style={{ fontSize: glyphSize }}>{sym.glyph}</Text>
-      ) : (
-        <Text style={[styles.tileBackMark, { fontSize: Math.max(11, Math.round(glyphSize * 0.65)) }]}>
-          ✦
-        </Text>
-      )}
+      <Animated.View
+        style={[
+          styles.tile,
+          {
+            width: size,
+            height: size,
+            borderRadius: size < 48 ? 10 : 13,
+          },
+          matched && {
+            backgroundColor: SEAT_BG[card.matchedBy!],
+            borderColor: SEAT_COLOR[card.matchedBy!],
+            borderWidth: 2,
+          },
+          revealed && !matched && {
+            backgroundColor: '#FFFBEB',
+            borderColor: sym.accent,
+            borderWidth: 2.2,
+          },
+          !faceUp && styles.tileBack,
+          cardAnimStyle,
+        ]}
+      >
+        {faceUp ? (
+          <Text style={{ fontSize: glyphSize }}>{sym.glyph}</Text>
+        ) : (
+          <Text style={[styles.tileBackMark, { fontSize: Math.max(11, Math.round(glyphSize * 0.65)) }]}>
+            ✦
+          </Text>
+        )}
+      </Animated.View>
     </Pressable>
   );
 });
 
 export default function CardMatchScreen() {
+  useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();

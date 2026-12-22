@@ -14,10 +14,12 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import Reanimated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
+import { useHighRefreshRateForGame } from '@/modules/adaptive-performance';
 import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { useProfilePhoto } from '@/services/profile/profilePhotoStore';
@@ -44,7 +46,6 @@ import {
   CarromBoardView,
   type CarromBoardThemeId,
   type CarromBoardViewHandle,
-  type StrikerTrailPoint,
 } from '@/components/carrom/CarromBoardView';
 import { CarromEquipmentView } from '@/components/carrom/CarromEquipmentView';
 import { MiniModeBoardIcon, StrikerDiscSvg } from '@/components/carrom/CarromArtwork';
@@ -61,7 +62,6 @@ import {
   BASELINE_MAX_X,
   BASELINE_MIN_X,
   CARROM_MODES,
-  arePiecesSettled,
   clampStrikerX,
   computeAiShot,
   createInitialGameState,
@@ -70,7 +70,6 @@ import {
   getSeatPieceColor,
   isStrikerPlacementValid,
   resolveCarromTurn,
-  stepCarromPhysics,
   type CarromAiDifficulty,
   type CarromGameState,
   type CarromMode,
@@ -123,11 +122,26 @@ const CarromWoodenSlider = React.memo(function CarromWoodenSlider({
   onSlideLive?: (ownerSeat: CarromSeat, nextVisualX: number) => void;
   onChange: (ownerSeat: CarromSeat, nextVisualX: number) => void;
 }) {
-  const knobRef = useRef<View | null>(null);
   const pad = 20;
   const innerW = Math.max(140, width - pad * 2);
   const currentValRef = useRef(clampStrikerX(value));
   currentValRef.current = clampStrikerX(value);
+
+  const valToLeft = (v: number) => {
+    const r = (clampStrikerX(v) - BASELINE_MIN_X) / (BASELINE_MAX_X - BASELINE_MIN_X);
+    return pad + r * innerW - 20;
+  };
+  const knobXSV = useSharedValue(valToLeft(value));
+
+  useEffect(() => {
+    if (dragStartRef.current.dragging) return;
+    const r = (clampStrikerX(value) - BASELINE_MIN_X) / (BASELINE_MAX_X - BASELINE_MIN_X);
+    knobXSV.value = pad + r * innerW - 20;
+  }, [innerW, knobXSV, value]);
+
+  const knobAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: knobXSV.value }],
+  }));
 
   const dragStartRef = useRef<{ pageX: number; startVal: number; dragging: boolean }>({
     pageX: 0,
@@ -143,11 +157,6 @@ const CarromWoodenSlider = React.memo(function CarromWoodenSlider({
       dragStartRef.current.dragging = false;
     }
   }, [disabled]);
-
-  const valToLeft = (v: number) => {
-    const r = (clampStrikerX(v) - BASELINE_MIN_X) / (BASELINE_MAX_X - BASELINE_MIN_X);
-    return pad + r * innerW - 20;
-  };
 
   const pan = useMemo(
     () =>
@@ -178,8 +187,7 @@ const CarromWoodenSlider = React.memo(function CarromWoodenSlider({
           );
           currentValRef.current = nextVisualX;
           const ratio = (nextVisualX - BASELINE_MIN_X) / range;
-          const leftPx = 20 + ratio * propsRef.current.innerW - 20;
-          knobRef.current?.setNativeProps({ style: { left: leftPx } });
+          knobXSV.value = 20 + ratio * propsRef.current.innerW - 20;
           propsRef.current.onSlideLive?.(propsRef.current.ownerSeat, nextVisualX);
         },
         onPanResponderRelease: () => {
@@ -195,7 +203,7 @@ const CarromWoodenSlider = React.memo(function CarromWoodenSlider({
           propsRef.current.onChange(propsRef.current.ownerSeat, currentValRef.current);
         },
       }),
-    [],
+    [knobXSV],
   );
 
   return (
@@ -205,25 +213,26 @@ const CarromWoodenSlider = React.memo(function CarromWoodenSlider({
       {...pan.panHandlers}
     >
       <LinearGradient colors={['#6D3418', '#4A1E0A', '#6D3418']} style={styles.woodSliderTrack}>
-        <View
-          ref={knobRef}
+        <Reanimated.View
           pointerEvents="none"
           style={[
             styles.woodSliderKnob,
             {
-              left: valToLeft(value),
+              left: 0,
               borderColor: invalid ? '#EF4444' : '#FEF3C7',
             },
+            knobAnimStyle,
           ]}
         >
           <StrikerDiscSvg id={strikerId} size={32} />
-        </View>
+        </Reanimated.View>
       </LinearGradient>
     </View>
   );
 });
 
 export default function CarromScreen() {
+  useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
@@ -263,10 +272,9 @@ export default function CarromScreen() {
   const [reconnecting, setReconnecting] = useState(false);
 
   const boardRef = useRef<CarromBoardViewHandle | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const isSimulatingRef = useRef(false);
   const mountedRef = useRef(true);
   const appActiveRef = useRef(true);
-  const pocketedThisShotRef = useRef<string[]>([]);
   const strikerSyncThrottleRef = useRef(0);
   const activeStateRef = useRef<CarromGameState | null>(null);
   activeStateRef.current = gameState;
@@ -299,7 +307,8 @@ export default function CarromScreen() {
     return () => {
       mountedRef.current = false;
       sub.remove();
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      isSimulatingRef.current = false;
+      boardRef.current?.cancelShotSimulation();
     };
   }, []);
 
@@ -426,7 +435,8 @@ export default function CarromScreen() {
     }
     if (startedMatchIdRef.current === online.matchId) return;
     startedMatchIdRef.current = online.matchId;
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    isSimulatingRef.current = false;
+    boardRef.current?.cancelShotSimulation();
     recordedWinRef.current = false;
     setRoomSeat(online.localSeat);
     if (online.authoritativeRoom) {
@@ -464,7 +474,7 @@ export default function CarromScreen() {
           if (
             res.room.seq > lastRemoteSeqRef.current &&
             Array.isArray(res.room.state_json?.pieces) &&
-            rafRef.current === null
+            !isSimulatingRef.current
           ) {
             lastRemoteSeqRef.current = res.room.seq;
             setGameState(res.room.state_json as unknown as CarromGameState);
@@ -481,188 +491,104 @@ export default function CarromScreen() {
 
   const runShotSimulation = useCallback(
     (initialState: CarromGameState, strikerX: number, vx: number, vy: number, isLocalShooter: boolean) => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-      const pieces = initialState.pieces.map((p) => ({ ...p }));
-      const striker = pieces.find((p) => p.kind === 'striker');
-      if (!striker) return;
-      striker.pocketed = false;
-      striker.x = clampStrikerX(strikerX);
-      striker.y = getBaselineY(initialState.turn);
-      striker.vx = vx;
-      striker.vy = vy;
-
-      pocketedThisShotRef.current = [];
-      let lastImpactFx = 0;
-      let lastFrameMs: number | null = null;
-      let elapsedSec = 0;
-      let accumulator = 0;
-      const FIXED_DT = 1 / 60;
-      // Real-time fast Carrom simulation: catch up up to 5 steps on slow frames (never slow-motion!)
-      const MAX_FRAME_DT = 0.085;
-      const MAX_SIM_SEC = 4.2;
-      const trailPoints: StrikerTrailPoint[] = [];
-
+      boardRef.current?.cancelShotSimulation();
+      const clampedX = clampStrikerX(strikerX);
       const shootingState: CarromGameState = {
         ...initialState,
-        pieces,
-        strikerX: striker.x,
+        strikerX: clampedX,
         phase: 'shooting',
       };
+      isSimulatingRef.current = true;
       setGameState(shootingState);
-      boardRef.current?.syncPiecesDirect(pieces, flipBoard);
-      boardRef.current?.syncTrailDirect([]);
       playGameSfx('carrom_shot', 0.72, 80);
 
       if (Platform.OS !== 'web') {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
       }
 
-      const tick = (frameTs: number) => {
-        if (!mountedRef.current) {
-          rafRef.current = null;
-          return;
-        }
-        const nowMs = Number.isFinite(frameTs) ? frameTs : Date.now();
-        const realDt = lastFrameMs === null ? FIXED_DT : Math.min(MAX_FRAME_DT, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
-        lastFrameMs = nowMs;
-        elapsedSec += realDt;
-        accumulator += realDt;
-
-        let maxCoinHit = 0;
-        let maxWallHit = 0;
-        let bestImpact: { x: number; y: number } | null = null;
-        const newlyPocketed: string[] = [];
-
-        let steps = 0;
-        while (accumulator >= FIXED_DT && steps < 5) {
-          const events = stepCarromPhysics(pieces, FIXED_DT, 6);
-          accumulator -= FIXED_DT;
-          steps += 1;
-          if (events.pocketedIds.length > 0) newlyPocketed.push(...events.pocketedIds);
-          if (events.coinHitStrength > maxCoinHit) {
-            maxCoinHit = events.coinHitStrength;
-            bestImpact = events.impactPoint ?? null;
-          }
-          if (events.wallHitStrength > maxWallHit) maxWallHit = events.wallHitStrength;
-        }
-        // Flush leftover remainder directly at real dt so movement stays 100% real-time on 30-45Hz devices
-        if (steps === 0 && accumulator >= 0.008) {
-          const events = stepCarromPhysics(pieces, accumulator, 4);
-          accumulator = 0;
-          if (events.pocketedIds.length > 0) newlyPocketed.push(...events.pocketedIds);
-          if (events.coinHitStrength > maxCoinHit) {
-            maxCoinHit = events.coinHitStrength;
-            bestImpact = events.impactPoint ?? null;
-          }
-          if (events.wallHitStrength > maxWallHit) maxWallHit = events.wallHitStrength;
-        }
-
-        if (newlyPocketed.length > 0) {
-          pocketedThisShotRef.current.push(...newlyPocketed);
-          let hasQueen = false;
-          for (const pid of newlyPocketed) {
-            const pkPiece = pieces.find((p) => p.id === pid);
-            if (pkPiece) {
-              if (pkPiece.kind === 'queen') hasQueen = true;
-              boardRef.current?.triggerPocketBurst(pkPiece.x, pkPiece.y);
+      boardRef.current?.startShotSimulation(
+        initialState.pieces,
+        clampedX,
+        initialState.turn,
+        vx,
+        vy,
+        flipBoard,
+        {
+          onCoinHit: (_bx, _by, strength) => {
+            playGameSfx('carrom_hit', Math.min(0.8, 0.25 + strength * 0.55), 55);
+          },
+          onWallHit: () => {
+            playGameSfx('carrom_hit', 0.35, 80);
+          },
+          onPocket: (pieceId) => {
+            const pkPiece = initialState.pieces.find((p) => p.id === pieceId);
+            playGameSfx(pkPiece?.kind === 'queen' ? 'queen' : 'pocket', 0.85, 60);
+            if (Platform.OS !== 'web') {
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
             }
-          }
-          playGameSfx(hasQueen ? 'queen' : 'pocket', 0.85, 60);
-          if (Platform.OS !== 'web') {
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-          }
-        } else if (maxCoinHit > 0.24 && nowMs - lastImpactFx > 75) {
-          lastImpactFx = nowMs;
-          playGameSfx('carrom_hit', Math.min(0.8, 0.25 + maxCoinHit * 0.55), 55);
-          if (bestImpact) boardRef.current?.triggerImpact(bestImpact.x, bestImpact.y, maxCoinHit);
-        } else if (maxWallHit > 0.34 && nowMs - lastImpactFx > 95) {
-          lastImpactFx = nowMs;
-          playGameSfx('carrom_hit', 0.35, 80);
-        }
+          },
+          onSettled: (settledPieces, pocketedIds) => {
+            if (!mountedRef.current) return;
+            isSimulatingRef.current = false;
+            const { nextState, summary } = resolveCarromTurn(
+              shootingState,
+              settledPieces,
+              pocketedIds,
+            );
+            setGameState(nextState);
+            if (summary.banner) showToast(summary.banner);
 
-        if (!striker.pocketed && Math.hypot(striker.vx, striker.vy) > 120) {
-          trailPoints.push({ x: striker.x, y: striker.y });
-          if (trailPoints.length > 8) trailPoints.shift();
-          boardRef.current?.syncTrailDirect(trailPoints);
-        } else if (trailPoints.length > 0) {
-          trailPoints.shift();
-          boardRef.current?.syncTrailDirect(trailPoints);
-        }
-
-        boardRef.current?.syncPiecesDirect(pieces, flipBoard);
-
-        if (arePiecesSettled(pieces) || elapsedSec >= MAX_SIM_SEC) {
-          if (elapsedSec >= MAX_SIM_SEC) {
-            for (const p of pieces) {
-              p.vx = 0;
-              p.vy = 0;
-            }
-          }
-          boardRef.current?.syncTrailDirect([]);
-          rafRef.current = null;
-          const { nextState, summary } = resolveCarromTurn(
-            shootingState,
-            pieces,
-            pocketedThisShotRef.current,
-          );
-          setGameState(nextState);
-          if (summary.banner) showToast(summary.banner);
-
-          if (nextState.phase === 'gameover' && !recordedWinRef.current) {
-            recordedWinRef.current = true;
-            playGameSfx('victory', 0.9, 20);
-            // Only record real head-to-head online matches so vs-Bot/Pass-&-Play tests never inflate stats
-            if (playTypeRef.current === 'online') {
-              if (nextState.winner === 'draw') {
-                void recordArcadeMatchWin('carrom', 'draw');
-              } else {
-                const winName = (playerNames[nextState.winner ?? 0] ?? '').toLowerCase();
-                const key = winName.includes('arya') ? 'arya' : 'anup';
-                void recordArcadeMatchWin('carrom', key);
+            if (nextState.phase === 'gameover' && !recordedWinRef.current) {
+              recordedWinRef.current = true;
+              playGameSfx('victory', 0.9, 20);
+              if (playTypeRef.current === 'online') {
+                if (nextState.winner === 'draw') {
+                  void recordArcadeMatchWin('carrom', 'draw');
+                } else {
+                  const winName = (playerNames[nextState.winner ?? 0] ?? '').toLowerCase();
+                  const key = winName.includes('arya') ? 'arya' : 'anup';
+                  void recordArcadeMatchWin('carrom', key);
+                }
               }
             }
-          }
 
-          if (isLocalShooter && playTypeRef.current === 'online') {
-            const liveRoom = activeRoomRef.current;
-            if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
-              void sendGameRoomAction({
-                vaultId: privateSpace.identity.vaultId,
-                deviceId: privateSpace.identity.deviceId,
-                roomId: liveRoom.id,
-                actionType: 'settle',
-                expectedSeq: liveRoom.seq,
-                idempotencyKey: makeIdempotencyKey('carrom-settle'),
-                payload: {
-                  nextState,
-                  winnerLabel: nextState.winner === 'draw' ? 'Draw' : playerNames[nextState.winner ?? 0],
-                },
-              })
-                .then((res) => {
-                  activeRoomRef.current = res.room;
-                  setActiveRoom(res.room);
-                  lastRemoteSeqRef.current = res.room.seq;
-                  if (res.conflict && Array.isArray(res.room.state_json?.pieces)) {
-                    setGameState(res.room.state_json as unknown as CarromGameState);
-                  }
+            if (isLocalShooter && playTypeRef.current === 'online') {
+              const liveRoom = activeRoomRef.current;
+              if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+                void sendGameRoomAction({
+                  vaultId: privateSpace.identity.vaultId,
+                  deviceId: privateSpace.identity.deviceId,
+                  roomId: liveRoom.id,
+                  actionType: 'settle',
+                  expectedSeq: liveRoom.seq,
+                  idempotencyKey: makeIdempotencyKey('carrom-settle'),
+                  payload: {
+                    nextState,
+                    winnerLabel: nextState.winner === 'draw' ? 'Draw' : playerNames[nextState.winner ?? 0],
+                  },
                 })
-                .catch(() => undefined);
+                  .then((res) => {
+                    activeRoomRef.current = res.room;
+                    setActiveRoom(res.room);
+                    lastRemoteSeqRef.current = res.room.seq;
+                    if (res.conflict && Array.isArray(res.room.state_json?.pieces)) {
+                      setGameState(res.room.state_json as unknown as CarromGameState);
+                    }
+                  })
+                  .catch(() => undefined);
+              }
+              if (activeMatchRef.current) {
+                carrom.sendBoardSync({
+                  matchId: activeMatchRef.current.matchId,
+                  state: nextState,
+                });
+              }
             }
-            if (activeMatchRef.current) {
-              carrom.sendBoardSync({
-                matchId: activeMatchRef.current.matchId,
-                state: nextState,
-              });
-            }
-          }
-          return;
-        }
-
-        rafRef.current = requestAnimationFrame(tick);
-      };
-      rafRef.current = requestAnimationFrame(tick);
+          },
+        },
+      );
     },
-    [activeRoom, carrom, flipBoard, playerNames, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, showToast],
+    [carrom, flipBoard, playerNames, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, showToast],
   );
 
   // Register realtime online handlers
@@ -693,10 +619,8 @@ export default function CarromScreen() {
       onRemoteBoardSync: (ev) => {
         const match = activeMatchRef.current;
         if (!match || ev.matchId !== match.matchId) return;
-        if (rafRef.current !== null) {
-          cancelAnimationFrame(rafRef.current);
-          rafRef.current = null;
-        }
+        isSimulatingRef.current = false;
+        boardRef.current?.cancelShotSimulation();
         setGameState(ev.state);
         if (ev.state.lastBanner) showToast(ev.state.lastBanner);
       },
@@ -708,7 +632,8 @@ export default function CarromScreen() {
       onRemoteRematch: (matchId, mode) => {
         const match = activeMatchRef.current;
         if (!match || matchId !== match.matchId) return;
-        if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+        isSimulatingRef.current = false;
+        boardRef.current?.cancelShotSimulation();
         recordedWinRef.current = false;
         setGameState(createInitialGameState(mode, 0));
         showToast('Rematch started!');
@@ -716,7 +641,8 @@ export default function CarromScreen() {
       onRemoteLeave: (matchId, fromName) => {
         const match = activeMatchRef.current;
         if (!match || matchId !== match.matchId) return;
-        if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+        isSimulatingRef.current = false;
+        boardRef.current?.cancelShotSimulation();
         setPlayType(null);
         setGameState(null);
         showToast(`${fromName} left the match.`);
@@ -842,8 +768,8 @@ export default function CarromScreen() {
 
   const startGame = (mode: CarromMode, type: 'ai' | 'local') => {
     playGameSfx('ui_tap', 0.45, 40);
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    boardRef.current?.syncTrailDirect([]);
+    isSimulatingRef.current = false;
+    boardRef.current?.cancelShotSimulation();
     recordedWinRef.current = false;
     activeRoomRef.current = null;
     setActiveRoom(null);
@@ -870,8 +796,8 @@ export default function CarromScreen() {
   }, [showToast]);
 
   const handleExitGame = () => {
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    boardRef.current?.syncTrailDirect([]);
+    isSimulatingRef.current = false;
+    boardRef.current?.cancelShotSimulation();
     setMenuOpen(false);
     const liveRoom = activeRoomRef.current;
     if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
@@ -890,8 +816,8 @@ export default function CarromScreen() {
 
   const handleRematch = () => {
     if (!gameState) return;
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    boardRef.current?.syncTrailDirect([]);
+    isSimulatingRef.current = false;
+    boardRef.current?.cancelShotSimulation();
     setMenuOpen(false);
     recordedWinRef.current = false;
     if (playType === 'online' && carrom.activeOnlineMatch) {

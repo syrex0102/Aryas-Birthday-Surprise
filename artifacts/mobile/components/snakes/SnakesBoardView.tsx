@@ -1,5 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import Svg, {
   Circle,
   Defs,
@@ -48,7 +55,13 @@ const VIEW_TOTAL = 1000 + VIEW_PAD * 2;
 const StaticSnakesBoard = React.memo(function StaticSnakesBoard({ size }: { size: number }) {
   const squares = useMemo(() => Array.from({ length: 100 }, (_, i) => i + 1), []);
   return (
-    <Svg width={size} height={size} viewBox={`-${VIEW_PAD} -${VIEW_PAD} ${VIEW_TOTAL} ${VIEW_TOTAL}`} style={StyleSheet.absoluteFill} pointerEvents="none">
+    <View
+      pointerEvents="none"
+      style={StyleSheet.absoluteFill}
+      renderToHardwareTextureAndroid
+      shouldRasterizeIOS
+    >
+      <Svg width={size} height={size} viewBox={`-${VIEW_PAD} -${VIEW_PAD} ${VIEW_TOTAL} ${VIEW_TOTAL}`} style={StyleSheet.absoluteFill}>
       <Defs>
         <SvgLinearGradient id="snkWood" x1="0%" y1="0%" x2="100%" y2="100%">
           <Stop offset="0%" stopColor="#854D0E" />
@@ -173,6 +186,92 @@ const StaticSnakesBoard = React.memo(function StaticSnakesBoard({ size }: { size
         );
       })}
     </Svg>
+    </View>
+  );
+});
+
+const SmoothSnakesToken = React.memo(function SmoothSnakesToken({
+  player,
+  targetX,
+  targetY,
+  tokenSize,
+  isMoving,
+  slideKind,
+}: {
+  player: SnakesPlayer;
+  targetX: number;
+  targetY: number;
+  tokenSize: number;
+  isMoving: boolean;
+  slideKind: 'ladder' | 'snake' | null;
+}) {
+  const tx = useSharedValue(targetX);
+  const ty = useSharedValue(targetY);
+  const scaleSV = useSharedValue(isMoving ? 1.24 : 1);
+
+  useEffect(() => {
+    const dur = slideKind ? 320 : 145;
+    tx.value = withTiming(targetX, { duration: dur, easing: Easing.out(Easing.cubic) });
+    ty.value = withTiming(targetY, { duration: dur, easing: Easing.out(Easing.cubic) });
+  }, [slideKind, targetX, targetY, tx, ty]);
+
+  useEffect(() => {
+    scaleSV.value = withSpring(isMoving ? 1.24 : 1, { damping: 14, stiffness: 260 });
+  }, [isMoving, scaleSV]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: tx.value },
+      { translateY: ty.value },
+      { scale: scaleSV.value },
+    ],
+  }));
+
+  const ringColor =
+    isMoving && slideKind === 'ladder'
+      ? '#4ADE80'
+      : isMoving && slideKind === 'snake'
+        ? '#F87171'
+        : '#FDE047';
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.tokenPos,
+        {
+          left: 0,
+          top: 0,
+          width: tokenSize,
+          height: tokenSize,
+          zIndex: isMoving ? 30 : 12,
+        },
+        animStyle,
+      ]}
+    >
+      {isMoving && (
+        <View
+          style={{
+            position: 'absolute',
+            width: tokenSize * 1.12,
+            height: tokenSize * 1.12,
+            borderRadius: tokenSize * 0.56,
+            borderWidth: 2.5,
+            borderColor: ringColor,
+            backgroundColor: `${ringColor}33`,
+            top: tokenSize * 0.14,
+          }}
+        />
+      )}
+      <PinTokenSvg
+        color={player.color}
+        darkColor="#0F172A"
+        lightColor={player.accent}
+        size={tokenSize}
+        showBaseRing
+        selected={isMoving}
+      />
+    </Animated.View>
   );
 });
 
@@ -192,72 +291,50 @@ export const SnakesBoardView = React.memo(function SnakesBoardView({
     grouped.set(p.position, list);
   });
 
+  const positioned: Array<{
+    player: SnakesPlayer;
+    tx: number;
+    ty: number;
+    tokenSize: number;
+    isMoving: boolean;
+  }> = [];
+
+  Array.from(grouped.entries()).forEach(([pos, stack]) => {
+    const base = squareToBoardCenter(pos);
+    stack.forEach((p, i) => {
+      const count = stack.length;
+      const spread = count > 1 ? 24 : 0;
+      const ang = (i * Math.PI * 2) / count;
+      const bx = base.x + (count > 1 ? Math.cos(ang) * spread : 0);
+      const by = base.y + (count > 1 ? Math.sin(ang) * spread : 0);
+      const sx = (bx + VIEW_PAD) * pxPerUnit;
+      const sy = (by + VIEW_PAD) * pxPerUnit;
+      const isMoving = movingPlayerId === p.id;
+      const tokenSize = Math.round((count > 1 ? 30 : 36) * (size / 370));
+      positioned.push({
+        player: p,
+        tx: sx - tokenSize / 2,
+        ty: sy - tokenSize * 0.7,
+        tokenSize,
+        isMoving,
+      });
+    });
+  });
+
   return (
     <View style={[styles.wrap, { width: size, height: size }]}>
       <StaticSnakesBoard size={size} />
-
-      {/* GPU-positioned native token overlay — zero static SVG re-render during hops! */}
-      {Array.from(grouped.entries()).map(([pos, stack]) => {
-        const base = squareToBoardCenter(pos);
-        return stack.map((p, i) => {
-          const count = stack.length;
-          const spread = count > 1 ? 24 : 0;
-          const ang = (i * Math.PI * 2) / count;
-          const bx = base.x + (count > 1 ? Math.cos(ang) * spread : 0);
-          const by = base.y + (count > 1 ? Math.sin(ang) * spread : 0);
-          const sx = (bx + VIEW_PAD) * pxPerUnit;
-          const sy = (by + VIEW_PAD) * pxPerUnit;
-          const isMoving = movingPlayerId === p.id;
-          const tokenSize = Math.round((count > 1 ? 30 : 36) * (size / 370));
-          const ringColor =
-            isMoving && slideKind === 'ladder'
-              ? '#4ADE80'
-              : isMoving && slideKind === 'snake'
-                ? '#F87171'
-                : '#FDE047';
-
-          return (
-            <View
-              key={p.id}
-              pointerEvents="none"
-              style={[
-                styles.tokenPos,
-                {
-                  left: sx - tokenSize / 2,
-                  top: sy - tokenSize * 0.7,
-                  width: tokenSize,
-                  height: tokenSize,
-                  zIndex: isMoving ? 30 : 12,
-                  transform: [{ scale: isMoving ? 1.24 : 1 }],
-                },
-              ]}
-            >
-              {isMoving && (
-                <View
-                  style={{
-                    position: 'absolute',
-                    width: tokenSize * 1.12,
-                    height: tokenSize * 1.12,
-                    borderRadius: tokenSize * 0.56,
-                    borderWidth: 2.5,
-                    borderColor: ringColor,
-                    backgroundColor: `${ringColor}33`,
-                    top: tokenSize * 0.14,
-                  }}
-                />
-              )}
-              <PinTokenSvg
-                color={p.color}
-                darkColor="#0F172A"
-                lightColor={p.accent}
-                size={tokenSize}
-                showBaseRing
-                selected={isMoving}
-              />
-            </View>
-          );
-        });
-      })}
+      {positioned.map((item) => (
+        <SmoothSnakesToken
+          key={item.player.id}
+          player={item.player}
+          targetX={item.tx}
+          targetY={item.ty}
+          tokenSize={item.tokenSize}
+          isMoving={item.isMoving}
+          slideKind={item.isMoving ? slideKind : null}
+        />
+      ))}
     </View>
   );
 });

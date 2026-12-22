@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useCarrom } from '@/context/CarromContext';
-import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { useAdaptivePerformance, useHighRefreshRateForGame } from '@/modules/adaptive-performance';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
@@ -75,6 +75,7 @@ const SnakesPatternBg = React.memo(function SnakesPatternBg() {
 });
 
 export default function SnakesScreen() {
+  useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
@@ -136,7 +137,7 @@ export default function SnakesScreen() {
   }, [clearTimers]);
 
   useEffect(() => {
-    if (!appForeground || (Platform.OS === 'android' && tier === 'low')) {
+    if (!appForeground) {
       arrowAnim.setValue(0);
       return;
     }

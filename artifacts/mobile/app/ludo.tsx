@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useCarrom } from '@/context/CarromContext';
-import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { useAdaptivePerformance, useHighRefreshRateForGame } from '@/modules/adaptive-performance';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
@@ -94,6 +94,7 @@ const LudoPatternBg = React.memo(function LudoPatternBg() {
 });
 
 export default function LudoScreen() {
+  useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
@@ -169,9 +170,9 @@ export default function LudoScreen() {
     };
   }, [clearTimers]);
 
-  // Pause idle arrow loop on low-end Android or when backgrounded
+  // Keep arrow bounce running smoothly whenever foregrounded
   useEffect(() => {
-    if (!appForeground || (Platform.OS === 'android' && tier === 'low')) {
+    if (!appForeground) {
       arrowAnim.setValue(0);
       return;
     }

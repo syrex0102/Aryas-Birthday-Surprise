@@ -89,7 +89,13 @@ const StaticLudoBoard = React.memo(function StaticLudoBoard({ size }: { size: nu
   };
 
   return (
-    <Svg width={size} height={size} viewBox={`0 0 ${BOARD_PX} ${BOARD_PX}`} style={StyleSheet.absoluteFill} pointerEvents="none">
+    <View
+      pointerEvents="none"
+      style={StyleSheet.absoluteFill}
+      renderToHardwareTextureAndroid
+      shouldRasterizeIOS
+    >
+      <Svg width={size} height={size} viewBox={`0 0 ${BOARD_PX} ${BOARD_PX}`} style={StyleSheet.absoluteFill}>
       <Rect x={0} y={0} width={BOARD_PX} height={BOARD_PX} fill="#FFFFFF" />
 
       {renderYard('green', 0, 0)}
@@ -155,6 +161,7 @@ const StaticLudoBoard = React.memo(function StaticLudoBoard({ size }: { size: nu
       <Circle cx={750} cy={750} r={34} fill="#FFFFFF" stroke="#334155" strokeWidth={5} />
       <Polygon points={STAR_POINTS(750, 750, 22, 9)} fill="#FACC15" stroke="#B45309" strokeWidth={2.5} />
     </Svg>
+    </View>
   );
 });
 
@@ -189,13 +196,13 @@ export const LudoBoardView = React.memo(function LudoBoardView({
       Animated.sequence([
         Animated.timing(pulseAnim, {
           toValue: 1,
-          duration: perf.tier === 'low' ? 680 : 520,
+          duration: 480,
           easing: Easing.inOut(Easing.ease),
           useNativeDriver: true,
         }),
         Animated.timing(pulseAnim, {
           toValue: 0,
-          duration: perf.tier === 'low' ? 680 : 520,
+          duration: 480,
           easing: Easing.inOut(Easing.ease),
           useNativeDriver: true,
         }),

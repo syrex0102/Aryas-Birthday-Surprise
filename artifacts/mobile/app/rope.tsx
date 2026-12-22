@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated,
-  Easing,
   Modal,
   Platform,
   Pressable,
@@ -12,7 +10,16 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import Animated, {
+  Easing as REasing,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useHighRefreshRateForGame } from '@/modules/adaptive-performance';
 import Svg, {
   Circle,
   Defs,
@@ -255,6 +262,7 @@ const WinPips = React.memo(function WinPips({
 });
 
 export default function RopeScreen() {
+  useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: screenW, height: screenH } = useWindowDimensions();
@@ -279,10 +287,20 @@ export default function RopeScreen() {
   const onlineMatchId = activeRoom?.id ?? inviteMatchId;
   const localSeat: RopePlayerIdx = activeRoom ? roomSeat : inviteSeat;
 
-  // GPU-only native driver animations for 60fps rapid tapping
-  const ropeAnim = useRef(new Animated.Value(0)).current;
-  const btnScaleAnim = useRef(new Animated.Value(1)).current;
-  const stageBumpAnim = useRef(new Animated.Value(0)).current;
+  // True 120 FPS UI-thread Reanimated springs for zero-latency rapid tapping!
+  const ropeXSV = useSharedValue(0);
+  const btnScaleSV = useSharedValue(1);
+  const stageBumpSV = useSharedValue(0);
+
+  const ropeAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: ropeXSV.value }],
+  }));
+  const stageBumpStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: stageBumpSV.value }],
+  }));
+  const btnScaleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: btnScaleSV.value }],
+  }));
 
   const recordedRef = useRef(false);
   const stateRef = useRef<RopeGameState | null>(null);
@@ -311,32 +329,28 @@ export default function RopeScreen() {
   const currentRopePos = state?.ropePos ?? 0;
   const displayRopePos = myIdx === 1 ? -currentRopePos : currentRopePos;
 
-  // Smoothly interpolate rope & athletes on GPU without re-rendering SVG!
+  // Smoothly spring rope & athletes on UI thread at native 120 Hz!
   useEffect(() => {
     const targetPx = -(displayRopePos / ROPE_WIN_THRESHOLD) * maxTravelPx;
-    Animated.timing(ropeAnim, {
-      toValue: targetPx,
-      duration: 65,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
-    }).start();
-  }, [displayRopePos, maxTravelPx, ropeAnim]);
+    ropeXSV.value = withSpring(targetPx, { damping: 18, stiffness: 320, mass: 0.7 });
+  }, [displayRopePos, maxTravelPx, ropeXSV]);
 
   const triggerPullJuice = useCallback(() => {
-    stageBumpAnim.setValue(0);
-    Animated.sequence([
-      Animated.timing(stageBumpAnim, { toValue: -3.5, duration: 24, useNativeDriver: true }),
-      Animated.timing(stageBumpAnim, { toValue: 0, duration: 38, useNativeDriver: true }),
-    ]).start();
-    btnScaleAnim.setValue(0.94);
-    Animated.timing(btnScaleAnim, { toValue: 1, duration: 80, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+    stageBumpSV.value = withSequence(
+      withTiming(-4, { duration: 22, easing: REasing.out(REasing.quad) }),
+      withSpring(0, { damping: 14, stiffness: 360 }),
+    );
+    btnScaleSV.value = withSequence(
+      withTiming(0.93, { duration: 22 }),
+      withSpring(1, { damping: 12, stiffness: 340 }),
+    );
 
     const now = Date.now();
     const recent = tapTimesRef.current.filter((t) => now - t < 1000);
     recent.push(now);
     tapTimesRef.current = recent;
     setTapBurst(recent.length);
-  }, [btnScaleAnim, stageBumpAnim]);
+  }, [btnScaleSV, stageBumpSV]);
 
   useEffect(() => {
     if (!inviteMatchId || activeRoom) return;
@@ -791,20 +805,21 @@ export default function RopeScreen() {
         <Animated.View
           style={[
             styles.stageFrame,
-            { width: stageW, height: stageH, transform: [{ translateX: stageBumpAnim }] },
+            { width: stageW, height: stageH },
+            stageBumpStyle,
           ]}
         >
           <StadiumBackdrop width={stageW} height={stageH} />
 
-          {/* Moving Rope + Athletes Layer (100% GPU translateX) */}
+          {/* Moving Rope + Athletes Layer (120 FPS UI-thread translateX) */}
           <Animated.View
             style={[
               styles.assemblyLayer,
               {
                 width: assemblyW,
                 left: (stageW - assemblyW) / 2,
-                transform: [{ translateX: ropeAnim }],
               },
+              ropeAnimStyle,
             ]}
           >
             <TugAssemblySvg assemblyWidth={assemblyW} height={stageH} />
@@ -823,7 +838,7 @@ export default function RopeScreen() {
         </Animated.View>
 
         {/* Bottom Primary Instant-Tap Pull Button (fires onPressIn for zero latency!) */}
-        <Animated.View style={{ width: '100%', transform: [{ scale: btnScaleAnim }] }}>
+        <Animated.View style={[{ width: '100%' }, btnScaleStyle]}>
           <Pressable
             disabled={state.phase !== 'playing'}
             onPressIn={() => handlePull(myIdx)}

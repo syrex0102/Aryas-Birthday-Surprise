@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated,
-  Easing,
   Modal,
   Platform,
   Pressable,
@@ -12,7 +10,13 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useHighRefreshRateForGame } from '@/modules/adaptive-performance';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -50,6 +54,7 @@ const DISC_COLORS = ['#FB7185', '#FACC15'] as const;
 const DISC_BORDERS = ['#FFE4E6', '#FEF9C3'] as const;
 
 export default function Connect4Screen() {
+  useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
@@ -73,7 +78,10 @@ export default function Connect4Screen() {
   const onlineMatchId = activeRoom?.id ?? inviteMatchId;
   const localSeat: 0 | 1 = activeRoom ? roomSeat : inviteSeat;
 
-  const dropAnim = useRef(new Animated.Value(0)).current;
+  const dropAnimSV = useSharedValue(0);
+  const lastDropStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: dropAnimSV.value }],
+  }));
   const recordedRef = useRef(false);
   const stateRef = useRef<C4GameState | null>(null);
   const mountedRef = useRef(true);
@@ -95,14 +103,10 @@ export default function Connect4Screen() {
   const exactBoardH = cellSize * C4_ROWS + cellPad * 2;
 
   const animateDrop = useCallback(() => {
-    dropAnim.setValue(-1);
-    Animated.timing(dropAnim, {
-      toValue: 0,
-      duration: 240,
-      easing: Easing.bounce,
-      useNativeDriver: true,
-    }).start();
-  }, [dropAnim]);
+    const startOffset = -Math.max(220, exactBoardH * 0.85);
+    dropAnimSV.value = startOffset;
+    dropAnimSV.value = withSpring(0, { damping: 13, stiffness: 210, mass: 0.9 });
+  }, [dropAnimSV, exactBoardH]);
 
   useEffect(() => {
     if (!inviteMatchId || activeRoom) return;
@@ -527,17 +531,8 @@ export default function Connect4Screen() {
                               backgroundColor: DISC_COLORS[cell],
                               borderColor: isWin ? '#FFFFFF' : DISC_BORDERS[cell],
                               borderWidth: isWin ? 3.5 : 2,
-                              transform: isLast
-                                ? [
-                                    {
-                                      translateY: dropAnim.interpolate({
-                                        inputRange: [-1, 0],
-                                        outputRange: [-dropDistance, 0],
-                                      }),
-                                    },
-                                  ]
-                                : undefined,
                             },
+                            isLast && lastDropStyle,
                             isWin && styles.discWin,
                           ]}
                         >

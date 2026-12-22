@@ -11,6 +11,8 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { useHighRefreshRateForGame } from '@/modules/adaptive-performance';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -47,7 +49,29 @@ import {
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 const MARK_COLOR = ['#2DD4BF', '#FB7185'] as const;
 
+const PopInMark = React.memo(function PopInMark({
+  text,
+  style,
+}: {
+  text: string;
+  style: any;
+}) {
+  const s = useSharedValue(0.2);
+  useEffect(() => {
+    s.value = withSpring(1, { damping: 12, stiffness: 320 });
+  }, [s]);
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: s.value }],
+  }));
+  return (
+    <Animated.Text style={[style, animStyle]}>
+      {text}
+    </Animated.Text>
+  );
+});
+
 export default function TicTacToeScreen() {
+  useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
@@ -496,9 +520,10 @@ export default function TicTacToeScreen() {
                   ]}
                 >
                   {cell !== null && (
-                    <Text style={[styles.classicMark, { color: MARK_COLOR[cell] }]}>
-                      {cell === 0 ? 'X' : 'O'}
-                    </Text>
+                    <PopInMark
+                      text={cell === 0 ? 'X' : 'O'}
+                      style={[styles.classicMark, { color: MARK_COLOR[cell] }]}
+                    />
                   )}
                 </Pressable>
               );
