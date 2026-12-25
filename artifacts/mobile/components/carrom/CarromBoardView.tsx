@@ -155,6 +155,9 @@ interface CarromBoardViewProps {
   strikerId?: string;
   powerId?: string;
   puckId?: string;
+  /** Optional per-color authoritative puck IDs for 1v1 online sync (Seat 0 = white, Seat 1 = black). */
+  whitePuckId?: string;
+  blackPuckId?: string;
   trailId?: string;
   pocketId?: string;
   boardTheme?: CarromBoardThemeId;
@@ -704,6 +707,8 @@ export const CarromBoardView = React.memo(
       strikerId = 'spirit',
       powerId = 'spirit_pwr',
       puckId = 'white',
+      whitePuckId,
+      blackPuckId,
       trailId = 'none',
       pocketId = 'none',
       boardTheme = 'classic',
@@ -1181,6 +1186,14 @@ export const CarromBoardView = React.memo(
       [boardTheme],
     );
     const puck: PuckDef = useMemo(() => resolvePuckDef(puckId), [puckId]);
+    const whitePuck: PuckDef = useMemo(
+      () => (whitePuckId ? resolvePuckDef(whitePuckId) : puck),
+      [puck, whitePuckId],
+    );
+    const blackPuck: PuckDef = useMemo(
+      () => (blackPuckId ? resolvePuckDef(blackPuckId) : puck),
+      [blackPuckId, puck],
+    );
     const power: PowerDef | null = useMemo(
       () => CARROM_POWERS.find((p) => p.id === powerId) ?? null,
       [powerId],
@@ -1495,7 +1508,13 @@ export const CarromBoardView = React.memo(
             coordsSV={coordsSV}
             flipSV={flipSV}
             sizeSV={sizeSV}
-            puck={puck}
+            puck={
+              p.kind === 'white'
+                ? whitePuck
+                : p.kind === 'black'
+                  ? blackPuck
+                  : puck
+            }
             strikerId={strikerId}
             power={power}
             canShoot={canShoot}

@@ -6,6 +6,9 @@ export type ListenSyncOrigin = 'live' | 'persisted';
 export interface ListenSyncOrderState {
   sessionId: string;
   seq: number;
+  /** Shared monotonic command epoch; higher epoch always supersedes older commands across both devices. */
+  epoch?: number;
+  senderDeviceId?: string;
   sentAtMs: number;
   origin?: ListenSyncOrigin;
 }
@@ -27,6 +30,17 @@ export function shouldAcceptListenSync(params: {
 }): boolean {
   const { previous, next } = params;
   if (!previous) return true;
+  // Shared Lamport epoch prevents delayed drift pulses or echoes from reverting a newer track choice!
+  const prevEpoch = typeof previous.epoch === 'number' && previous.epoch > 0 ? previous.epoch : 0;
+  const nextEpoch = typeof next.epoch === 'number' && next.epoch > 0 ? next.epoch : 0;
+  if (prevEpoch > 0 && nextEpoch > 0) {
+    if (nextEpoch < prevEpoch) return false;
+    if (nextEpoch > prevEpoch) return true;
+    // Equal epoch tie-break: deterministic deviceId order, then sender seq.
+    if (previous.senderDeviceId && next.senderDeviceId && previous.senderDeviceId !== next.senderDeviceId) {
+      return next.senderDeviceId.toLowerCase() < previous.senderDeviceId.toLowerCase();
+    }
+  }
   if (previous.sessionId !== next.sessionId) {
     // A new app session on the partner phone starts a fresh sequence. The
     // receive layer separately drops old stored snapshots and stale history.

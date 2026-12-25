@@ -101,6 +101,8 @@ export function SharedMusicSyncCoordinator() {
 
   const sessionIdRef = useRef<string>(createSessionId());
   const outSeqRef = useRef(0);
+  const highestEpochRef = useRef(0);
+  const globalOrderRef = useRef<ListenSyncOrderState | null>(null);
   const remoteOrderBySenderRef = useRef(new Map<string, ListenSyncOrderState>());
   const lastLiveReceivedAtRef = useRef(new Map<string, number>());
   const applyingRemoteCountRef = useRef(0);
@@ -148,6 +150,9 @@ export function SharedMusicSyncCoordinator() {
       const myRole = id.role;
       const senderName = resolveSenderName(myRole);
       outSeqRef.current += 1;
+      const epoch = kind === 'state' || kind === 'seek' || kind === 'stop'
+        ? ++highestEpochRef.current
+        : highestEpochRef.current;
       const trackId = overrides?.trackId ?? stateRef.current.currentTrackId;
       const positionSec =
         overrides?.positionSec !== undefined
@@ -156,6 +161,7 @@ export function SharedMusicSyncCoordinator() {
       return {
         sessionId: sessionIdRef.current,
         seq: outSeqRef.current,
+        epoch,
         trackId,
         trackTitle:
           overrides?.trackTitle ??
@@ -223,11 +229,21 @@ export function SharedMusicSyncCoordinator() {
       const orderNext: ListenSyncOrderState = {
         sessionId: payload.sessionId || 'legacy',
         seq: Number.isFinite(payload.seq) ? payload.seq : 0,
+        epoch: typeof payload.epoch === 'number' && payload.epoch > 0 ? payload.epoch : undefined,
+        senderDeviceId: payload.senderDeviceId,
         sentAtMs: payload.sentAtMs,
         origin,
       };
       const previous = remoteOrderBySenderRef.current.get(senderKey) ?? null;
       if (!shouldAcceptListenSync({ previous, next: orderNext })) return false;
+      // Reject stale lower-epoch packets globally (even across drift pulses / echoes / reconnect snapshots!)
+      if (
+        orderNext.epoch &&
+        globalOrderRef.current?.epoch &&
+        !shouldAcceptListenSync({ previous: globalOrderRef.current, next: orderNext })
+      ) {
+        return false;
+      }
 
       // Always keep the latest partner track cached (even while Sync is OFF) so
       // tapping Sync On or Join IMMEDIATELY adopts the partner's active song!
@@ -309,6 +325,10 @@ export function SharedMusicSyncCoordinator() {
       }
 
       remoteOrderBySenderRef.current.set(senderKey, orderNext);
+      if (orderNext.epoch) {
+        highestEpochRef.current = Math.max(highestEpochRef.current, orderNext.epoch);
+        globalOrderRef.current = orderNext;
+      }
 
       const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === payload.trackId);
       if (!track) {
@@ -370,6 +390,7 @@ export function SharedMusicSyncCoordinator() {
             explicitUserChoice: true,
             skipCrossfade: true,
           });
+          if (generation !== applyGenerationRef.current) return true;
           return true;
         }
 
@@ -621,7 +642,7 @@ export function SharedMusicSyncCoordinator() {
       lastPublishedSeekRevisionRef.current = seekRevision;
       return;
     }
-    if (applyingRemoteCountRef.current > 0) {
+    if (applyingRemoteCountRef.current > 0 || playbackStatus === 'loading') {
       lastPublishedSeekRevisionRef.current = seekRevision;
       return;
     }
@@ -639,8 +660,7 @@ export function SharedMusicSyncCoordinator() {
       lastRemote !== null && Date.now() - lastRemote.atMs < REMOTE_APPLY_SUPPRESS_MS;
     const matchesRemoteEcho =
       withinRemoteWindow &&
-      lastRemote.trackId === currentTrackId &&
-      lastRemote.isPlaying === isPlaying;
+      (lastRemote.trackId === currentTrackId || lastRemote.isPlaying === isPlaying);
     // Ignore echo caused by a remote seek triggering seekRevision right after applyingRemoteCount drops to 0
     const isRemoteSeekEcho =
       seekChanged && Date.now() - lastRemoteSeekAtRef.current < REMOTE_APPLY_SUPPRESS_MS;
@@ -655,6 +675,16 @@ export function SharedMusicSyncCoordinator() {
     lastPublishedSeekRevisionRef.current = seekRevision;
     const payload = buildPayload(true, kind);
     if (!payload) return;
+    if (payload.epoch) {
+      globalOrderRef.current = {
+        sessionId: payload.sessionId,
+        seq: payload.seq,
+        epoch: payload.epoch,
+        senderDeviceId: payload.senderDeviceId,
+        sentAtMs: payload.sentAtMs,
+        origin: 'live',
+      };
+    }
     lastLocalPublishAtRef.current = Date.now();
     void broadcastListenSync(payload, true).catch(() => undefined);
     void publishSharedMusicRecords(payload);
@@ -678,14 +708,26 @@ export function SharedMusicSyncCoordinator() {
     if (!listeningTogetherOn || !isPlaying || !unlocked || !identity || !broadcastListenSync) return;
     let tick = 0;
     const timer = setInterval(() => {
-      if (applyingRemoteCountRef.current > 0) return;
+      if (applyingRemoteCountRef.current > 0 || stateRef.current.playbackStatus === 'loading') return;
+      if (
+        lastRemoteAppliedRef.current &&
+        Date.now() - lastRemoteAppliedRef.current.atMs < REMOTE_APPLY_SUPPRESS_MS
+      ) {
+        return;
+      }
       const payload = buildPayload(true, 'state');
       if (!payload) return;
+      // Drift pulses carry the CURRENT highest epoch instead of bumping it, so they NEVER
+      // supersede a fresh track selection from the partner phone!
+      const driftPayload: LiveListenSyncPayload = {
+        ...payload,
+        epoch: Math.max(0, highestEpochRef.current - 1),
+      };
       tick += 1;
       const persist = tick % 3 === 0;
-      void broadcastListenSync(payload, persist).catch(() => undefined);
+      void broadcastListenSync(driftPayload, persist).catch(() => undefined);
       if (persist) {
-        void publishSharedMusicRecords(payload);
+        void publishSharedMusicRecords(driftPayload);
       }
     }, DRIFT_PULSE_INTERVAL_MS);
     return () => clearInterval(timer);

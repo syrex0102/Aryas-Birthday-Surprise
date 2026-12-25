@@ -122,13 +122,23 @@ export interface CarromEmoteEvent {
 
 export interface CarromShotEvent {
   matchId: string;
+  shotId?: string;
   seq: number;
   seat: CarromSeat;
   strikerX: number;
   vx: number;
   vy: number;
+  sentAtMs?: number;
   strikerId?: string;
   puckId?: string;
+}
+
+export interface CarromCosmeticsEvent {
+  matchId: string;
+  seat: CarromSeat;
+  strikerId: string;
+  puckId: string;
+  rev: number;
 }
 
 export interface CarromBoardSyncEvent {
@@ -190,6 +200,7 @@ interface CarromMatchHandlers {
   onRemoteStrikerMove?: (ev: CarromStrikerMoveEvent) => void;
   onRemoteShot?: (ev: CarromShotEvent) => void;
   onRemoteBoardSync?: (ev: CarromBoardSyncEvent) => void;
+  onRemoteCosmetics?: (ev: CarromCosmeticsEvent) => void;
   onRemoteEmote?: (ev: CarromEmoteEvent) => void;
   onRemoteRematch?: (matchId: string, mode: CarromMode) => void;
   onRemoteLeave?: (matchId: string, fromName: string) => void;
@@ -217,6 +228,7 @@ interface CarromContextValue {
   sendStrikerMove: (matchId: string, seat: CarromSeat, strikerX: number) => void;
   sendShot: (ev: CarromShotEvent) => void;
   sendBoardSync: (ev: CarromBoardSyncEvent) => void;
+  sendCosmetics: (ev: CarromCosmeticsEvent) => void;
   sendEmote: (matchId: string, seat: CarromSeat, emoji: string) => void;
   sendRematch: (matchId: string, mode: CarromMode) => void;
   registerMatchHandlers: (handlers: CarromMatchHandlers) => () => void;
@@ -740,15 +752,29 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       if (kind === 'shot' && matchId) {
         const ev: CarromShotEvent = {
           matchId,
+          shotId: typeof raw.shotId === 'string' ? raw.shotId : undefined,
           seq: typeof raw.seq === 'number' ? raw.seq : 0,
           seat: raw.seat === 1 ? 1 : 0,
           strikerX: typeof raw.strikerX === 'number' ? raw.strikerX : 500,
           vx: typeof raw.vx === 'number' ? raw.vx : 0,
           vy: typeof raw.vy === 'number' ? raw.vy : 0,
+          sentAtMs: typeof raw.sentAtMs === 'number' ? raw.sentAtMs : undefined,
           strikerId: typeof raw.strikerId === 'string' ? raw.strikerId : undefined,
           puckId: typeof raw.puckId === 'string' ? raw.puckId : undefined,
         };
         handlersRef.current.forEach((h) => h.onRemoteShot?.(ev));
+        return;
+      }
+
+      if (kind === 'board_cosmetics' && matchId) {
+        const ev: CarromCosmeticsEvent = {
+          matchId,
+          seat: raw.seat === 1 ? 1 : 0,
+          strikerId: typeof raw.strikerId === 'string' ? raw.strikerId : 'spirit',
+          puckId: typeof raw.puckId === 'string' ? raw.puckId : 'classic',
+          rev: typeof raw.rev === 'number' ? raw.rev : 0,
+        };
+        handlersRef.current.forEach((h) => h.onRemoteCosmetics?.(ev));
         return;
       }
 
@@ -1067,6 +1093,18 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
     [privateSpace],
   );
 
+  const sendCosmetics = useCallback(
+    (ev: CarromCosmeticsEvent) => {
+      void privateSpace
+        ?.broadcastCarromEvent({
+          kind: 'board_cosmetics',
+          ...ev,
+        })
+        .catch(() => undefined);
+    },
+    [privateSpace],
+  );
+
   const sendEmote = useCallback(
     (matchId: string, seat: CarromSeat, emoji: string) => {
       void privateSpace
@@ -1125,6 +1163,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       sendStrikerMove,
       sendShot,
       sendBoardSync,
+      sendCosmetics,
       sendEmote,
       sendRematch,
       registerMatchHandlers,
@@ -1145,6 +1184,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       registerGameStateListener,
       registerMatchHandlers,
       sendBoardSync,
+      sendCosmetics,
       sendEmote,
       sendGameInvite,
       sendInvite,

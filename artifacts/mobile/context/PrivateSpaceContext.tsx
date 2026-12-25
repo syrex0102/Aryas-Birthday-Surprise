@@ -153,6 +153,8 @@ export interface DecryptedSharedFeatureRecord<T = Record<string, unknown>> {
 export interface LiveListenSyncPayload {
   sessionId: string;
   seq: number;
+  /** Lamport monotonic command epoch shared across both paired devices (supersedes stale track pulses). */
+  epoch?: number;
   trackId: string;
   trackTitle: string;
   isPlaying: boolean;

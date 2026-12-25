@@ -219,3 +219,51 @@ test('shared playlist records merge from both partners without duplicates', () =
   ];
   assert.deepEqual(mergeSharedPlaylists(records), ['a', 'b', 'c']);
 });
+
+test('shared Lamport epoch blocks stale drift pulses and echoes from reverting rapid A->B->C switches', () => {
+  const trackC = {
+    sessionId: 'phone-a-s1',
+    seq: 12,
+    epoch: 10,
+    senderDeviceId: 'dev-a',
+    sentAtMs: 5000,
+    origin: 'live',
+  };
+  // Stale drift pulse from phone B carrying old track A with a fresh seq MUST be rejected!
+  const staleDriftFromB = {
+    sessionId: 'phone-b-s9',
+    seq: 99,
+    epoch: 9,
+    senderDeviceId: 'dev-b',
+    sentAtMs: 6000,
+    origin: 'live',
+  };
+  assert.equal(shouldAcceptListenSync({ previous: trackC, next: staleDriftFromB }), false);
+
+  // Higher epoch from phone B immediately wins even with a smaller seq/clock!
+  const newerSwitchFromB = {
+    sessionId: 'phone-b-s9',
+    seq: 2,
+    epoch: 11,
+    senderDeviceId: 'dev-b',
+    sentAtMs: 100,
+    origin: 'live',
+  };
+  assert.equal(shouldAcceptListenSync({ previous: trackC, next: newerSwitchFromB }), true);
+
+  // Equal epoch tie-breaks deterministically by lower deviceId
+  assert.equal(
+    shouldAcceptListenSync({
+      previous: { ...trackC, epoch: 10, senderDeviceId: 'dev-b' },
+      next: { ...staleDriftFromB, epoch: 10, senderDeviceId: 'dev-a' },
+    }),
+    true,
+  );
+  assert.equal(
+    shouldAcceptListenSync({
+      previous: { ...trackC, epoch: 10, senderDeviceId: 'dev-a' },
+      next: { ...staleDriftFromB, epoch: 10, senderDeviceId: 'dev-b' },
+    }),
+    false,
+  );
+});

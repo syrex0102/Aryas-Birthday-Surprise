@@ -275,7 +275,9 @@ export default function CarromScreen() {
 
   // Persisted online room state
   const [activeRoom, setActiveRoom] = useState<GameRoomRow | null>(null);
-  const [opponentCosmetics, setOpponentCosmetics] = useState<{ strikerId?: string; puckId?: string }>({});
+  const [opponentCosmetics, setOpponentCosmetics] = useState<{ strikerId?: string; puckId?: string; rev?: number }>({});
+  const cosmeticRevRef = useRef(0);
+  const opponentCosmeticRevRef = useRef(-1);
   const [roomSeat, setRoomSeat] = useState<CarromSeat>(0);
   const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
@@ -376,6 +378,27 @@ export default function CarromScreen() {
     playGameSfx('ui_tap', 0.4, 30);
     updateEquipment((prev) => ({ ...prev, equippedTrailId: id }));
   }, [updateEquipment]);
+
+  // Immediately broadcast our authoritative seat cosmetics whenever entering/reconnecting a room
+  // or equipping a different striker/puck so both devices ALWAYS render identical seat appearances.
+  useEffect(() => {
+    if (playType !== 'online' || !activeOnlineMatchId) return;
+    cosmeticRevRef.current += 1;
+    carrom.sendCosmetics({
+      matchId: activeOnlineMatchId,
+      seat: localSeat,
+      strikerId: equipment.equippedStrikerId,
+      puckId: equipment.equippedPuckId,
+      rev: cosmeticRevRef.current,
+    });
+  }, [
+    activeOnlineMatchId,
+    carrom,
+    equipment.equippedPuckId,
+    equipment.equippedStrikerId,
+    localSeat,
+    playType,
+  ]);
 
   const handleEquipPocket = useCallback((id: string) => {
     playGameSfx('ui_tap', 0.4, 30);
@@ -628,14 +651,27 @@ export default function CarromScreen() {
         const match = activeMatchRef.current;
         const cur = activeStateRef.current;
         if (!match || !cur || ev.matchId !== match.matchId) return;
-        const shotKey = `${ev.matchId}:${ev.seq}:${ev.seat}`;
+        const shotKey = ev.shotId || `${ev.matchId}:${ev.seq}:${ev.seat}`;
         if (seenShotSeqRef.current.has(shotKey)) return;
         seenShotSeqRef.current.add(shotKey);
+        if (typeof ev.seq === 'number' && ev.seq > 0 && ev.seq <= cur.shotSeq) return;
         if (ev.seat !== cur.turn || cur.phase !== 'aiming') return;
         if (ev.strikerId || ev.puckId) {
-          setOpponentCosmetics({ strikerId: ev.strikerId, puckId: ev.puckId });
+          setOpponentCosmetics((prev) => ({
+            strikerId: ev.strikerId ?? prev.strikerId,
+            puckId: ev.puckId ?? prev.puckId,
+            rev: Math.max(prev.rev ?? 0, ev.seq),
+          }));
         }
         runShotSimulation(cur, ev.strikerX, ev.vx, ev.vy, false);
+      },
+      onRemoteCosmetics: (ev) => {
+        const match = activeMatchRef.current;
+        if (!match || ev.matchId !== match.matchId) return;
+        if (ev.seat === localSeat) return;
+        if (ev.rev < opponentCosmeticRevRef.current) return;
+        opponentCosmeticRevRef.current = ev.rev;
+        setOpponentCosmetics({ strikerId: ev.strikerId, puckId: ev.puckId, rev: ev.rev });
       },
       onRemoteBoardSync: (ev) => {
         const match = activeMatchRef.current;
@@ -769,13 +805,16 @@ export default function CarromScreen() {
             .catch(() => undefined);
         }
         if (carrom.activeOnlineMatch) {
+          const nextSeq = cur.shotSeq + 1;
           carrom.sendShot({
             matchId: carrom.activeOnlineMatch.matchId,
-            seq: cur.shotSeq + 1,
+            shotId: `${carrom.activeOnlineMatch.matchId}:${localSeat}:${nextSeq}:${Date.now().toString(36)}`,
+            seq: nextSeq,
             seat: localSeat,
             strikerX: sx,
             vx,
             vy,
+            sentAtMs: Date.now(),
             strikerId: equippedStriker.id,
             puckId: equipment.equippedPuckId,
           });
@@ -1308,6 +1347,20 @@ export default function CarromScreen() {
             }
             powerId={equipment.equippedPowerId}
             puckId={equipment.equippedPuckId}
+            whitePuckId={
+              playType === 'online'
+                ? localSeat === 0
+                  ? equipment.equippedPuckId
+                  : opponentCosmetics.puckId ?? 'classic'
+                : equipment.equippedPuckId
+            }
+            blackPuckId={
+              playType === 'online'
+                ? localSeat === 1
+                  ? equipment.equippedPuckId
+                  : opponentCosmetics.puckId ?? 'classic'
+                : equipment.equippedPuckId
+            }
             trailId={equipment.equippedTrailId}
             pocketId={equipment.equippedPocketId}
             boardTheme={boardTheme}
