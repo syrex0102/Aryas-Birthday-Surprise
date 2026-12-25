@@ -96,6 +96,8 @@ interface TrackLoadOptions {
   autoplay?: boolean;
   startPositionSec?: number;
   explicitUserChoice?: boolean;
+  /** Skip crossfade fade-out/in (e.g. remote sync switches) for instant playback without silence. */
+  skipCrossfade?: boolean;
 }
 
 function isPlayerReadyStatus(status: {
@@ -290,6 +292,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const notificationPermissionAskedRef = useRef<boolean>(false);
   const userExplicitTrackRef = useRef<boolean>(false);
   const hydratedRef = useRef<boolean>(false);
+  const lastAudioModeBgRef = useRef<boolean | null>(null);
 
   // Refs synced to latest values for native callbacks without recreating listeners
   const stateRef = useRef({
@@ -644,14 +647,18 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     };
   }, [backgroundPlaybackEnabled, playbackStatus, unlocked]);
 
-  // Configure Expo audio mode whenever background setting or lock changes
+  // Configure Expo audio mode ONLY when background setting or lock changes (never per-track!)
   useEffect(() => {
     if (!unlocked) return;
+    if (lastAudioModeBgRef.current === backgroundPlaybackEnabled) return;
+    lastAudioModeBgRef.current = backgroundPlaybackEnabled;
     void setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: backgroundPlaybackEnabled,
       interruptionMode: 'doNotMix',
-    }).catch(() => undefined);
+    }).catch(() => {
+      lastAudioModeBgRef.current = null;
+    });
   }, [backgroundPlaybackEnabled, unlocked]);
 
   // Hydrate persisted state and verify offline audio sandbox on unlock; clear immediately if locked
@@ -786,6 +793,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         autoplay = false,
         startPositionSec,
         explicitUserChoice = false,
+        skipCrossfade = false,
       } = options;
 
       if (explicitUserChoice) {
@@ -805,13 +813,20 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         clearPendingBackgroundResume();
         stopForegroundAudio();
         void ensureAndroidNotificationPermission(stateRef.current.backgroundPlaybackEnabled);
-        await setAudioModeAsync({
-          playsInSilentMode: true,
-          shouldPlayInBackground: stateRef.current.backgroundPlaybackEnabled,
-          interruptionMode: 'doNotMix',
-        }).catch(() => undefined);
-        if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
-          return;
+        // Only reconfigure Android AudioMode if it actually changed; calling setAudioModeAsync
+        // on every track switch/resume briefly drops AudioFocus and causes a 1-2s silence gap!
+        if (lastAudioModeBgRef.current !== stateRef.current.backgroundPlaybackEnabled) {
+          lastAudioModeBgRef.current = stateRef.current.backgroundPlaybackEnabled;
+          await setAudioModeAsync({
+            playsInSilentMode: true,
+            shouldPlayInBackground: stateRef.current.backgroundPlaybackEnabled,
+            interruptionMode: 'doNotMix',
+          }).catch(() => {
+            lastAudioModeBgRef.current = null;
+          });
+          if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
+            return;
+          }
         }
       }
 
@@ -855,6 +870,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
 
       const effectiveVol = getEffectiveTrackVolume(trackId);
       const shouldCrossfade =
+        !skipCrossfade &&
         autoplay &&
         Platform.OS !== 'web' &&
         // Crossfade creates a second player, which breaks the single media
@@ -959,16 +975,20 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       if (alreadyLoadedSameSource) {
         clearLoadTimeout();
         if (typeof startPositionSec === 'number') {
-          const clamped = clampSeekPosition(startPositionSec, player.duration || targetDuration);
-          lastPositionRef.current = clamped;
-          PlaybackProgressStore.update(clamped, player.duration || targetDuration, true);
-          try {
-            await player.seekTo(clamped);
-          } catch {
-            // Ignore seek failure
-          }
-          if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
-            return;
+          const curDur = player.duration || targetDuration;
+          const clamped = clampSeekPosition(startPositionSec, curDur);
+          const alreadyClose = Math.abs((player.currentTime ?? lastPositionRef.current) - clamped) < 1.5;
+          if (!alreadyClose) {
+            lastPositionRef.current = clamped;
+            PlaybackProgressStore.update(clamped, curDur, true);
+            try {
+              await player.seekTo(clamped);
+            } catch {
+              // Ignore seek failure
+            }
+            if (generation !== loadGenerationRef.current || !stateRef.current.unlocked) {
+              return;
+            }
           }
         }
         if (autoplay) {
@@ -982,7 +1002,9 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
                 return;
               }
             }
-            player.play();
+            if (!player.playing) {
+              player.play();
+            }
             commitPlaybackStatus('playing');
             void syncLockScreen(player, trackId);
           } catch (err) {

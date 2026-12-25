@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -15,7 +15,6 @@ import {
   CARROM_STRIKERS,
   CARROM_TRAILS,
   RARITY_META,
-  getNextPowerMilestone,
   getStrikerStats,
   type CarromEquipmentState,
   type EquipmentTab,
@@ -29,9 +28,8 @@ import {
   TrailPreviewSvg,
 } from '@/components/carrom/CarromArtwork';
 
-const TABS: Array<{ id: EquipmentTab; label: string }> = [
+const GEAR_TABS: Array<{ id: EquipmentTab; label: string }> = [
   { id: 'strikers', label: 'Strikers' },
-  { id: 'powers', label: 'Powers' },
   { id: 'pucks', label: 'Pucks' },
   { id: 'trails', label: 'Trails' },
   { id: 'pockets', label: 'Pockets' },
@@ -46,6 +44,8 @@ const RARITY_ORDER: Record<string, number> = {
 
 interface CarromEquipmentViewProps {
   equipment: CarromEquipmentState;
+  /** 'powers' shows only Powers; 'gear' shows Strikers/Pucks/Trails/Pockets. */
+  section?: 'powers' | 'gear';
   onEquipStriker: (id: string) => void;
   onUpgradeStriker: (id: string) => void;
   onEquipPower: (id: string) => void;
@@ -57,6 +57,7 @@ interface CarromEquipmentViewProps {
 
 export function CarromEquipmentView({
   equipment,
+  section = 'gear',
   onEquipStriker,
   onUpgradeStriker,
   onEquipPower,
@@ -65,15 +66,17 @@ export function CarromEquipmentView({
   onEquipTrail,
   onEquipPocket,
 }: CarromEquipmentViewProps) {
-  const [activeTab, setActiveTab] = useState<EquipmentTab>('strikers');
+  const [activeTab, setActiveTab] = useState<EquipmentTab>(section === 'powers' ? 'powers' : 'strikers');
   const [sortBy, setSortBy] = useState<'rarity' | 'level'>('rarity');
   const [infoTip, setInfoTip] = useState(false);
 
-  const milestone = useMemo(
-    () => getNextPowerMilestone(equipment.collectionPower),
-    [equipment.collectionPower],
-  );
-  const progressRatio = Math.min(1, equipment.collectionPower / Math.max(milestone.target, 1));
+  useEffect(() => {
+    if (section === 'powers') {
+      setActiveTab('powers');
+    } else if (activeTab === 'powers') {
+      setActiveTab('strikers');
+    }
+  }, [activeTab, section]);
 
   const equippedStriker = useMemo(
     () => CARROM_STRIKERS.find((s) => s.id === equipment.equippedStrikerId) ?? CARROM_STRIKERS[0],
@@ -114,64 +117,36 @@ export function CarromEquipmentView({
 
   return (
     <View style={styles.root}>
-      {/* Collection Power Banner — 100% Free, zero coins/diamonds/player level */}
-      <LinearGradient
-        colors={['#4E210C', '#2E1105']}
-        style={styles.powerBanner}
-      >
-        <View style={{ flex: 1, gap: 6 }}>
-          <View style={styles.powerBannerTop}>
-            <Text style={styles.powerHeading}>Collection Power</Text>
-            <Text style={styles.powerFreeTag}>FREE</Text>
-          </View>
-          <View style={styles.powerBarRow}>
-            <Text style={styles.powerSub}>Upgrade to unlock powers!</Text>
-            <View style={styles.powerTrackWrap}>
-              <View style={styles.powerTrack}>
-                <LinearGradient
-                  colors={['#FACC15', '#F97316']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={[styles.powerFill, { width: `${Math.max(8, progressRatio * 100)}%` }]}
-                />
-              </View>
-              <Text style={styles.powerProgressLabel}>
-                {equipment.collectionPower}/{milestone.target}
-              </Text>
-            </View>
-          </View>
+      {/* Sub-tabs for Gear only (Powers opens directly from top bar for instant navigation) */}
+      {section === 'gear' && (
+        <View style={styles.tabRow}>
+          {GEAR_TABS.map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <TouchableOpacity
+                key={t.id}
+                activeOpacity={0.82}
+                onPress={() => setActiveTab(t.id)}
+                style={[styles.tabBtn, active && styles.tabBtnActive]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+              >
+                <Text style={[styles.tabText, active && styles.tabTextActive]} numberOfLines={1}>
+                  {t.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+          <TouchableOpacity onPress={() => setInfoTip((v) => !v)} style={styles.infoBtn}>
+            <Text style={styles.infoBtnText}>i</Text>
+          </TouchableOpacity>
         </View>
-        <View style={styles.powerLotusBadge}>
-          <Ionicons name="flash" size={24} color="#FDE047" />
-        </View>
-      </LinearGradient>
+      )}
 
-      {/* 5 Equipment Sub-Tabs: Strikers | Powers | Pucks | Trails | Pockets */}
-      <View style={styles.tabRow}>
-        {TABS.map((t) => {
-          const active = activeTab === t.id;
-          return (
-            <TouchableOpacity
-              key={t.id}
-              activeOpacity={0.85}
-              onPress={() => setActiveTab(t.id)}
-              style={[styles.tabBtn, active && styles.tabBtnActive]}
-            >
-              <Text style={[styles.tabText, active && styles.tabTextActive]} numberOfLines={1}>
-                {t.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-        <TouchableOpacity onPress={() => setInfoTip((v) => !v)} style={styles.infoBtn}>
-          <Text style={styles.infoBtnText}>i</Text>
-        </TouchableOpacity>
-      </View>
-
-      {infoTip && (
+      {infoTip && section === 'gear' && (
         <View style={styles.infoStrip}>
           <Text style={styles.infoStripText}>
-            Everything is 100% free — no coins or diamonds! Upgrade strikers to raise Collection Power and boost Force, Aim &amp; Time.
+            All strikers, pucks, trails and pocket effects are free to equip and upgrade!
           </Text>
         </View>
       )}
@@ -256,7 +231,7 @@ export function CarromEquipmentView({
                       </LinearGradient>
                     </TouchableOpacity>
 
-                    {/* Upgrade button directly beneath card (no coin deduction) */}
+                    {/* Free upgrade button directly beneath card (no misleading power counter) */}
                     {!isMax ? (
                       <TouchableOpacity
                         activeOpacity={0.82}
@@ -267,9 +242,6 @@ export function CarromEquipmentView({
                           <Ionicons name="arrow-up" size={16} color="#FDE047" />
                           <Text style={styles.upgradeTitle}>Upgrade</Text>
                         </LinearGradient>
-                        <View style={styles.powerChip}>
-                          <Text style={styles.powerChipText}>+{s.powerGainPerUpgrade}</Text>
-                        </View>
                       </TouchableOpacity>
                     ) : (
                       <View style={styles.maxPill}>
@@ -322,9 +294,6 @@ export function CarromEquipmentView({
 
             <View style={styles.grid3}>
               {CARROM_POWERS.map((pw) => {
-                const isUnlocked =
-                  equipment.collectionPower >= pw.requiredPower ||
-                  equipment.unlockedPowerIds.includes(pw.id);
                 const isEquipped = equipment.equippedPowerId === pw.id;
                 const pwStats = getStrikerStats(
                   equippedStriker,
@@ -335,7 +304,10 @@ export function CarromEquipmentView({
                   <TouchableOpacity
                     key={pw.id}
                     activeOpacity={0.85}
-                    onPress={() => (isUnlocked ? onEquipPower(pw.id) : onUnlockPowerFree(pw.id))}
+                    onPress={() => {
+                      onUnlockPowerFree(pw.id);
+                      onEquipPower(pw.id);
+                    }}
                     style={[
                       styles.squareCard,
                       isEquipped && styles.usingBorder,
@@ -362,11 +334,7 @@ export function CarromEquipmentView({
                         <SegmentedStatBar value={pwStats.time} bonus={pw.timeBonus} height={6} />
                       </View>
                     </View>
-                    {!isUnlocked && (
-                      <View style={styles.unlockFreeChip}>
-                        <Text style={styles.unlockFreeText}>UNLOCK</Text>
-                      </View>
-                    )}
+                    <Text style={styles.freeLabel}>{isEquipped ? 'ACTIVE' : 'EQUIP'}</Text>
                   </TouchableOpacity>
                 );
               })}

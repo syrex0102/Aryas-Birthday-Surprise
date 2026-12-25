@@ -354,12 +354,12 @@ export const CARROM_PUCKS: ReadonlyArray<PuckDef> = [
     id: 'swathe',
     name: 'Swathe',
     rarity: 'rare',
-    whiteFill: ['#FFFFFF', '#ECFDF5', '#BBF7D0'],
-    whiteRing: '#16A34A',
+    whiteFill: ['#BBF7D0', '#22C55E', '#14532D'],
+    whiteRing: '#15803D',
     blackFill: ['#334155', '#0F172A', '#020617'],
     blackRing: '#22C55E',
-    previewFill: ['#FFFFFF', '#F8FAFC', '#CBD5E1'],
-    previewStripe: '#16A34A',
+    previewFill: ['#BBF7D0', '#22C55E', '#14532D'],
+    previewStripe: '#052E16',
   },
   {
     id: 'iris',
@@ -526,7 +526,59 @@ export async function saveCarromEquipment(state: CarromEquipmentState): Promise<
 }
 
 /**
- * Returns the next collection power milestone for the top banner bar.
+ * Single source of truth for puck visual appearance across inventory cards,
+ * profile/HUD badges, lobbies, private rooms, and active gameplay boards.
+ * Ensures a selected green puck (e.g. Oscar or Swathe) never falls back to white.
+ */
+export interface ResolvedPuckAppearance {
+  puck: PuckDef;
+  whiteBase: string;
+  whiteBorder: string;
+  whiteRidge: string;
+  whiteCenter: string;
+  blackBase: string;
+  blackBorder: string;
+  blackRidge: string;
+  blackCenter: string;
+  stripeColor?: string;
+}
+
+export function resolvePuckDef(puckId?: string | null): PuckDef {
+  if (!puckId) return CARROM_PUCKS[1]; // classic white/black
+  return CARROM_PUCKS.find((p) => p.id === puckId) ?? CARROM_PUCKS[1];
+}
+
+export function resolvePuckAppearance(puckId?: string | null): ResolvedPuckAppearance {
+  const puck = resolvePuckDef(puckId);
+  if (puck.id === 'white' || puck.id === 'black') {
+    return {
+      puck,
+      whiteBase: '#FBF3E2',
+      whiteBorder: '#8B6235',
+      whiteRidge: '#C8A574',
+      whiteCenter: '#FFFDF7',
+      blackBase: '#1F2329',
+      blackBorder: '#090A0C',
+      blackRidge: '#525866',
+      blackCenter: '#3A404B',
+    };
+  }
+  return {
+    puck,
+    whiteBase: puck.whiteFill[1],
+    whiteBorder: puck.whiteFill[2],
+    whiteRidge: puck.whiteRing,
+    whiteCenter: puck.whiteFill[0],
+    blackBase: puck.blackFill[1],
+    blackBorder: puck.blackFill[2],
+    blackRidge: puck.blackRing,
+    blackCenter: puck.blackFill[0],
+    stripeColor: puck.previewStripe,
+  };
+}
+
+/**
+ * Legacy helper kept for backward compatibility (Collection Power banner removed from UI).
  */
 export function getNextPowerMilestone(current: number): { target: number; level: number } {
   const thresholds = [50, 100, 160, 220, 300, 400, 500, 650, 800, 1000];

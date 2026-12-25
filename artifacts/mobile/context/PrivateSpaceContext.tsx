@@ -15,6 +15,7 @@ import * as Notifications from 'expo-notifications';
 import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import {
   ensureAndroidNotificationChannels,
+  isPushRegistrationInFlight,
   registerDevicePushToken,
   syncNativeCallActionAuth,
   type PushNotificationPrefs,
@@ -161,8 +162,8 @@ export interface LiveListenSyncPayload {
   senderRole: PairRole;
   sentAtMs: number;
   active: boolean;
-  /** 'stop' resets both devices to 0:00 and pauses. Defaults to 'state'. */
-  kind?: 'state' | 'stop';
+  /** 'seek' jumps immediately; 'stop' resets both devices to 0:00 and pauses. Defaults to 'state'. */
+  kind?: 'state' | 'seek' | 'stop';
   /** Set by the receive layer. Live messages come from the realtime socket. */
   origin?: 'live' | 'persisted';
 }
@@ -595,6 +596,10 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   snapshotRef.current = snapshot;
   const identityRef = useRef(identity);
   identityRef.current = identity;
+  const lastPushSyncAtRef = useRef(0);
+  const lastTokenEventAtRef = useRef(0);
+  const lastPushPrefsKeyRef = useRef<string | null>(null);
+  const lastCallAuthSyncAtRef = useRef(0);
 
   useEffect(() => {
     if (!unlocked || !identity || (identity.role !== 'primary' && identity.role !== 'paired')) return;
@@ -606,28 +611,47 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       sound: snapshot.notificationSoundId !== 'silent',
       vibrate: true,
     };
-    // Skip repeated foreground push work so returning to the app stays fast.
-    let lastPushSyncAt = 0;
-    const syncPushToken = (force = false) => {
-      if (cancelled) return;
+    const prefsKey = `${identity.vaultId}:${identity.deviceId}:${prefs.messages}:${prefs.preview}:${prefs.sound}`;
+
+    // Skip repeated push work across effect re-runs, foreground resumes, and listener echoes.
+    const syncPushToken = (reason: 'mount' | 'prefs' | 'foreground' | 'token-event') => {
+      if (cancelled || isPushRegistrationInFlight()) return;
       const now = Date.now();
-      if (!force && now - lastPushSyncAt < 45_000) return;
-      lastPushSyncAt = now;
-      void syncNativeCallActionAuth(identity.vaultId, identity.deviceId);
+      if (reason === 'token-event') {
+        if (now - lastTokenEventAtRef.current < 120_000) return;
+        lastTokenEventAtRef.current = now;
+      }
+      if (reason !== 'prefs' && now - lastPushSyncAtRef.current < 60_000) return;
+      lastPushSyncAtRef.current = now;
+
+      if (now - lastCallAuthSyncAtRef.current >= 60_000) {
+        lastCallAuthSyncAtRef.current = now;
+        void syncNativeCallActionAuth(identity.vaultId, identity.deviceId);
+      }
+
       void registerDevicePushToken(identity.vaultId, identity.deviceId, prefs).then((result) => {
-        if (!result.registered && result.reason) {
+        if (
+          !result.registered &&
+          result.reason &&
+          result.reason !== 'cooldown-active' &&
+          result.reason !== 'backoff-active'
+        ) {
           console.warn('Push registration skipped:', result.reason);
         }
       });
     };
+
     void ensureAndroidNotificationChannels();
-    syncPushToken(true);
+    const isPrefsChange = lastPushPrefsKeyRef.current !== null && lastPushPrefsKeyRef.current !== prefsKey;
+    lastPushPrefsKeyRef.current = prefsKey;
+    syncPushToken(isPrefsChange ? 'prefs' : 'mount');
+
     const sub = Notifications.addPushTokenListener(() => {
-      syncPushToken(true);
+      syncPushToken('token-event');
     });
     const appStateSub = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState === 'active') {
-        syncPushToken();
+        syncPushToken('foreground');
       }
     });
     return () => {
@@ -636,7 +660,9 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       appStateSub.remove();
     };
   }, [
-    identity,
+    identity?.deviceId,
+    identity?.role,
+    identity?.vaultId,
     snapshot.conversationMuted,
     snapshot.notificationPrivacyMode,
     snapshot.notificationSoundId,

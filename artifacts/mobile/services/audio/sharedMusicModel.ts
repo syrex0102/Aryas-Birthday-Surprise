@@ -1,6 +1,6 @@
 // Pure model for encrypted shared music records (Section 13).
 
-export type ListenSyncKind = 'state' | 'stop';
+export type ListenSyncKind = 'state' | 'seek' | 'stop';
 export type ListenSyncOrigin = 'live' | 'persisted';
 
 export interface ListenSyncOrderState {
@@ -10,8 +10,10 @@ export interface ListenSyncOrderState {
   origin?: ListenSyncOrigin;
 }
 
-export const LISTEN_DRIFT_SEEK_THRESHOLD_SEC = 2.5;
-export const LISTEN_DRIFT_SEEK_COOLDOWN_MS = 8000;
+// Keep threshold high enough that normal mobile network/decode jitter never
+// triggers an ExoPlayer seek (which causes 1-2s silence during smooth playback).
+export const LISTEN_DRIFT_SEEK_THRESHOLD_SEC = 5.0;
+export const LISTEN_DRIFT_SEEK_COOLDOWN_MS = 15000;
 export const LISTEN_LATENCY_COMP_SEC = 0.12;
 
 /**
@@ -73,6 +75,28 @@ export function computeListenTargetPositionSec(params: {
 export function shouldSeekForDrift(currentSec: number, targetSec: number): boolean {
   if (!Number.isFinite(currentSec) || !Number.isFinite(targetSec)) return false;
   return Math.abs(currentSec - targetSec) > LISTEN_DRIFT_SEEK_THRESHOLD_SEC;
+}
+
+/**
+ * Deterministic tie-breaker when both phones tap Sync ON at almost the same moment.
+ * Returns true if `incomingDeviceId` should win over `localDeviceId` when both
+ * devices independently started a session within the race window.
+ */
+export function shouldRemoteWinSimultaneousSync(params: {
+  localDeviceId: string;
+  incomingDeviceId: string;
+  localTrackId: string;
+  incomingTrackId: string;
+  localStartedAtMs: number;
+  receivedAtMs: number;
+  raceWindowMs?: number;
+}): boolean {
+  if (!params.localTrackId || !params.incomingTrackId) return false;
+  if (params.localTrackId === params.incomingTrackId) return false;
+  const windowMs = params.raceWindowMs ?? 4500;
+  if (params.localStartedAtMs <= 0) return false;
+  if (params.receivedAtMs - params.localStartedAtMs > windowMs) return false;
+  return params.incomingDeviceId.toLowerCase() < params.localDeviceId.toLowerCase();
 }
 
 export const MUSIC_PLAYBACK_RECORD_TYPE = 'music_playback' as const;

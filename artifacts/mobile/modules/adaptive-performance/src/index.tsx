@@ -38,12 +38,12 @@ function loadNativeModule(): NativeMonitoringBridge | null {
 
 const nativeModule = loadNativeModule();
 const DEFAULT_PROFILE: AdaptiveAnimationProfile = {
-  tier: 'low',
-  targetFps: 60,
-  animationDurationScale: 1.2,
-  confettiStaggerScale: 1.7,
-  heartDelayScale: 1.5,
-  effectMultiplier: 0.6,
+  tier: 'high',
+  targetFps: 120,
+  animationDurationScale: 1,
+  confettiStaggerScale: 1,
+  heartDelayScale: 1,
+  effectMultiplier: 1,
   telemetryAvailable: false,
   appForeground: true,
   sample: { ...DEFAULT_SAMPLE, monitoringStatus: fallbackMonitoringStatus(Platform.OS) },
@@ -73,7 +73,7 @@ export function AdaptivePerformanceProvider({
     ...DEFAULT_SAMPLE,
     monitoringStatus: fallbackMonitoringStatus(Platform.OS),
   });
-  const [tier, setTier] = useState<AnimationPerformanceTier>('low');
+  const [tier, setTier] = useState<AnimationPerformanceTier>('high');
   const [gameBoostCount, setGameBoostCount] = useState(0);
   const gameBoostCountRef = useRef(0);
   const [monitoringStatus, setMonitoringStatus] = useState<MonitoringStatus>(
@@ -113,9 +113,9 @@ export function AdaptivePerformanceProvider({
     });
   }, []);
 
-  // Immediately push display to 120 Hz (or highest supported) while a game screen is mounted
+  // Immediately push display to 120 Hz (or highest supported 90/60 Hz) across the WHOLE app
   useEffect(() => {
-    if (gameBoostCount <= 0 || !appForeground || !nativeModule) return;
+    if (!appForeground || !nativeModule) return;
     const sample = sampleRef.current;
     if (SEVERE_THERMAL.has(sample.thermalStatus)) return;
     const supported = sample.supportedTargets;
@@ -123,7 +123,7 @@ export function AdaptivePerformanceProvider({
       requestTargetSafe(pickHighestTarget(supported), supported);
     } else if (typeof nativeModule.getSnapshot === 'function') {
       void nativeModule.getSnapshot().then((raw) => {
-        if (!mounted.current || gameBoostCountRef.current <= 0) return;
+        if (!mounted.current) return;
         const norm = normalizeSample((raw ?? {}) as Partial<AdaptivePerformanceSample>);
         sampleRef.current = norm;
         if (!SEVERE_THERMAL.has(norm.thermalStatus) && norm.supportedTargets.length > 0) {
@@ -138,13 +138,14 @@ export function AdaptivePerformanceProvider({
     const nextSample = normalizeSample(rawSample);
     const nextTier = controller.current!.update(nextSample);
     sampleRef.current = nextSample;
-    setTier((prevTier) => (prevTier !== nextTier ? nextTier : prevTier));
+    const thermalSafe = !SEVERE_THERMAL.has(nextSample.thermalStatus);
+    const effectiveTier: AnimationPerformanceTier = thermalSafe ? 'high' : nextTier;
+    setTier((prevTier) => (prevTier !== effectiveTier ? effectiveTier : prevTier));
     setMonitoringStatus((prevStatus) =>
       prevStatus !== nextSample.monitoringStatus ? nextSample.monitoringStatus : prevStatus,
     );
 
-    const isBoosted = gameBoostCountRef.current > 0 && !SEVERE_THERMAL.has(nextSample.thermalStatus);
-    const targetFps: TargetFps = isBoosted
+    const targetFps: TargetFps = thermalSafe && nextSample.supportedTargets.length > 0
       ? pickHighestTarget(nextSample.supportedTargets)
       : TARGET_FPS[['low', 'medium', 'high'].indexOf(nextTier)];
     requestTargetSafe(targetFps, nextSample.supportedTargets);
@@ -180,18 +181,20 @@ export function AdaptivePerformanceProvider({
   }, [applySample]);
 
   const profile = useMemo<AdaptiveAnimationProfile>(() => {
-    const isBoosted = gameBoostCount > 0 && !SEVERE_THERMAL.has(sampleRef.current.thermalStatus);
+    const isBoosted = !SEVERE_THERMAL.has(sampleRef.current.thermalStatus);
     const effectiveTier: AnimationPerformanceTier = isBoosted ? 'high' : tier;
     const tierIndex = ['low', 'medium', 'high'].indexOf(effectiveTier);
     const profileValues = [
       { animationDurationScale: 1.2, confettiStaggerScale: 1.7, heartDelayScale: 1.5, effectMultiplier: 0.5 },
       { animationDurationScale: 1.1, confettiStaggerScale: 1.3, heartDelayScale: 1.2, effectMultiplier: 0.75 },
       { animationDurationScale: 1, confettiStaggerScale: 1, heartDelayScale: 1, effectMultiplier: 1 },
-    ][tierIndex] ?? { animationDurationScale: 1.2, confettiStaggerScale: 1.7, heartDelayScale: 1.5, effectMultiplier: 0.5 };
+    ][tierIndex] ?? { animationDurationScale: 1, confettiStaggerScale: 1, heartDelayScale: 1, effectMultiplier: 1 };
 
     const boostedTarget = isBoosted && sampleRef.current.supportedTargets.length > 0
       ? pickHighestTarget(sampleRef.current.supportedTargets)
-      : TARGET_FPS[Math.max(0, tierIndex)];
+      : isBoosted
+        ? 120
+        : TARGET_FPS[Math.max(0, tierIndex)];
 
     return {
       ...profileValues,

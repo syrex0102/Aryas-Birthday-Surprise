@@ -251,6 +251,7 @@ function MessengerWorkspace() {
 
   const flatListRef = useRef<FlatList<ChatRowItem>>(null);
   const isNearBottomRef = useRef(true);
+  const showJumpBottomRef = useRef(false);
   const sendingLockRef = useRef(false);
   const prevVisibleCountRef = useRef(0);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -699,9 +700,13 @@ function MessengerWorkspace() {
     const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
     const nearBottom = distanceFromBottom < 90;
     isNearBottomRef.current = nearBottom;
-    setShowJumpBottom(!nearBottom && contentSize.height > layoutMeasurement.height + 120);
+    const nextShow = !nearBottom && contentSize.height > layoutMeasurement.height + 120;
+    if (nextShow !== showJumpBottomRef.current) {
+      showJumpBottomRef.current = nextShow;
+      setShowJumpBottom(nextShow);
+    }
     if (nearBottom) {
-      setNewArrivedWhileScrolledUp(0);
+      setNewArrivedWhileScrolledUp((prev) => (prev === 0 ? prev : 0));
     }
   }, []);
 
@@ -1062,14 +1067,18 @@ function MessengerWorkspace() {
               </TouchableOpacity>
             </View>
 
-            <View style={styles.utilityRow}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.utilityRow}
+            >
               <TouchableOpacity
                 onPress={() => setWorldModalOpen(true)}
                 style={styles.utilityPill}
                 accessibilityRole="button"
                 accessibilityLabel="Open Our Little World hub"
               >
-                <Ionicons name="sparkles-outline" size={13} color="#FDE68A" style={{ flexShrink: 0 }} />
+                <Ionicons name="sparkles-outline" size={13} color="#FDE68A" />
                 <Text numberOfLines={1} style={styles.utilityPillText}>World</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -1081,7 +1090,7 @@ function MessengerWorkspace() {
                 accessibilityRole="button"
                 accessibilityLabel="Choose chat theme"
               >
-                <Ionicons name="color-palette-outline" size={13} color={activeChatTheme.accent} style={{ flexShrink: 0 }} />
+                <Ionicons name="color-palette-outline" size={13} color={activeChatTheme.accent} />
                 <Text numberOfLines={1} style={styles.utilityPillText}>Theme</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -1093,7 +1102,7 @@ function MessengerWorkspace() {
                 accessibilityRole="button"
                 accessibilityLabel="Open Shared Gallery, Saved Messages & Backup"
               >
-                <Ionicons name="images-outline" size={13} color="#FF9CD0" style={{ flexShrink: 0 }} />
+                <Ionicons name="images-outline" size={13} color="#FF9CD0" />
                 <Text numberOfLines={1} style={styles.utilityPillText}>Media</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -1105,7 +1114,7 @@ function MessengerWorkspace() {
                 style={[styles.utilityPill, searchOpen && styles.utilityPillActive]}
                 accessibilityLabel="Search conversation locally"
               >
-                <Ionicons name={searchOpen ? 'close' : 'search'} size={13} color="#FF9CD0" style={{ flexShrink: 0 }} />
+                <Ionicons name={searchOpen ? 'close' : 'search'} size={13} color="#FF9CD0" />
                 <Text numberOfLines={1} style={styles.utilityPillText}>{searchOpen ? 'Close' : 'Search'}</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -1114,12 +1123,12 @@ function MessengerWorkspace() {
                 accessibilityRole="button"
                 accessibilityLabel="Open call history"
               >
-                <Ionicons name="time-outline" size={13} color="#5EEAD4" style={{ flexShrink: 0 }} />
+                <Ionicons name="time-outline" size={13} color="#5EEAD4" />
                 <Text numberOfLines={1} style={styles.utilityPillText}>
                   Calls{callHistory.length > 0 ? ` (${callHistory.length})` : ''}
                 </Text>
               </TouchableOpacity>
-            </View>
+            </ScrollView>
           </LinearGradient>
 
           <CallStatsBar stats={callStats} onOpenHistory={() => setCallHistoryOpen(true)} />
@@ -1321,7 +1330,7 @@ function MessengerWorkspace() {
                 data={rows}
                 keyExtractor={(item) => item.key}
                 onScroll={handleListScroll}
-                scrollEventThrottle={100}
+                scrollEventThrottle={16}
                 windowSize={11}
                 maxToRenderPerBatch={14}
                 initialNumToRender={18}
@@ -2058,13 +2067,11 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   utilityPill: {
-    flex: 1,
-    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 8,
+    paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 13,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
@@ -2079,7 +2086,6 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '600',
     color: '#F5DCF2',
-    flexShrink: 1,
   },
   syncStatusStrip: {
     flexDirection: 'row',

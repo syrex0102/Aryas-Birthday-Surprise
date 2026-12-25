@@ -47,7 +47,9 @@ export type ArcadeInviteGame =
   | 'dots'
   | 'connect4'
   | 'cardmatch'
-  | 'tictactoe';
+  | 'tictactoe'
+  | 'airhockey'
+  | 'chess';
 type NonCarromArcadeGame = Exclude<ArcadeInviteGame, 'carrom'>;
 
 export const GAME_LABELS: Record<ArcadeInviteGame, string> = {
@@ -59,6 +61,8 @@ export const GAME_LABELS: Record<ArcadeInviteGame, string> = {
   connect4: 'Connect 4',
   cardmatch: 'Memory Cards',
   tictactoe: 'Tic-Tac-Toe',
+  airhockey: 'Air Hockey',
+  chess: 'Chess',
 };
 
 const NON_CARROM_GAMES: NonCarromArcadeGame[] = [
@@ -69,6 +73,8 @@ const NON_CARROM_GAMES: NonCarromArcadeGame[] = [
   'connect4',
   'cardmatch',
   'tictactoe',
+  'airhockey',
+  'chess',
 ];
 
 function isNonCarromGame(v: unknown): v is NonCarromArcadeGame {
@@ -217,7 +223,9 @@ interface CarromContextValue {
 const CarromContext = createContext<CarromContextValue | null>(null);
 
 const INVITE_TTL_MS = 90_000;
-const HANDSHAKE_POLL_MS = 1400;
+const HANDSHAKE_POLL_MS = 900;
+const READY_RETRY_COOLDOWN_MS = 2500;
+const HANDSHAKE_STUCK_TIMEOUT_MS = 20_000;
 
 function toCarromMode(raw: string): CarromMode {
   return raw === 'carrom' || raw === 'freestyle' || raw === 'disc_pool' ? raw : 'disc_pool';
@@ -249,6 +257,8 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
     connect4: new Set(),
     cardmatch: new Set(),
     tictactoe: new Set(),
+    airhockey: new Set(),
+    chess: new Set(),
   });
   const outgoingRef = useRef<CarromInvite | null>(null);
   outgoingRef.current = outgoingInvite;
@@ -262,9 +272,11 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
   // Deduplication guards so both devices enter each match_id EXACTLY ONCE
   const enteredRoomIdsRef = useRef<Set<string>>(new Set());
   const ackedInviteIdsRef = useRef<Set<string>>(new Set());
-  const readiedRoomIdsRef = useRef<Set<string>>(new Set());
+  const readiedRoomAtRef = useRef<Map<string, number>>(new Map());
   const seenEventFpRef = useRef<Set<string>>(new Set());
   const pollingBusyRef = useRef(false);
+  const pendingRefreshRef = useRef(false);
+  const sendBusyRef = useRef(false);
 
   const vaultId = privateSpace?.identity?.vaultId ?? null;
   const deviceId = privateSpace?.identity?.deviceId ?? null;
@@ -342,10 +354,11 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (readiedRoomIdsRef.current.has(room.id)) return;
-      readiedRoomIdsRef.current.add(room.id);
+      const lastReadyAt = readiedRoomAtRef.current.get(room.id) ?? 0;
+      if (Date.now() - lastReadyAt < READY_RETRY_COOLDOWN_MS) return;
+      readiedRoomAtRef.current.set(room.id, Date.now());
       setMatchStage('BOTH_PLAYERS_JOINED');
-      setInviteFeedback('Both joined! Confirming match ready…');
+      setInviteFeedback('Both joined! Launching match…');
       try {
         const res = await confirmGameRoomReady({
           vaultId: vId,
@@ -366,7 +379,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
           setInviteFeedback('Waiting for partner device to confirm ready…');
         }
       } catch {
-        readiedRoomIdsRef.current.delete(room.id);
+        readiedRoomAtRef.current.delete(room.id);
       }
     },
     [enterAuthoritativeMatch],
@@ -379,10 +392,27 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       const game: ArcadeInviteGame = isArcadeGame(inv.game_type) ? inv.game_type : 'carrom';
       const mode = toCarromMode(inv.mode);
 
-      // Matched room exists -> drive ready handshake -> simultaneous entry!
+      // Matched room exists -> enter immediately if started, else drive ready handshake!
       if (inv.match_id) {
         const room = roomsById.get(inv.match_id);
         if (room && (room.status === 'waiting' || room.status === 'playing')) {
+          if (shouldEnterGameScreen({
+            roomStatus: room.status,
+            matchStage: room.match_stage,
+            hostReady: room.host_ready,
+            guestReady: room.guest_ready,
+            hostDeviceId: room.host_device_id,
+            guestDeviceId: room.guest_device_id,
+          })) {
+            // Only enter a GAME_STARTED room if this device belongs to it
+            const isMember =
+              room.host_device_id.toLowerCase() === dId.toLowerCase() ||
+              room.guest_device_id?.toLowerCase() === dId.toLowerCase();
+            if (isMember) {
+              enterAuthoritativeMatch(room, dId);
+              return;
+            }
+          }
           if (isHost) {
             setOutgoingInvite({
               inviteId: inv.id,
@@ -404,6 +434,14 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      if (inv.status === 'GAME_STARTED') {
+        if (isHost && outgoingRef.current?.inviteId === inv.id) {
+          setOutgoingInvite(null);
+          setMatchStage('IDLE');
+        }
+        return;
+      }
+
       if (seenEventFpRef.current.has(fp)) return;
       seenEventFpRef.current.add(fp);
 
@@ -423,9 +461,29 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
           });
           setMatchStage(inv.status);
           setInviteFeedback(describeMatchStage(inv.status, true));
-        } else if (inv.status === 'ACCEPTED' || inv.status === 'MATCH_CREATED' || inv.status === 'BOTH_PLAYERS_JOINED') {
-          setMatchStage(inv.status);
-          setInviteFeedback(describeMatchStage(inv.status, true));
+        } else if (inv.status === 'ACCEPTED' || inv.status === 'MATCH_CREATED' || inv.status === 'BOTH_PLAYERS_JOINED' || inv.status === 'BOTH_PLAYERS_READY') {
+          // Ensure outgoingInvite is populated only for fresh handshakes (never zombie invites)
+          const ageMs = Date.now() - (Date.parse(inv.updated_at || inv.created_at) || 0);
+          if (ageMs < HANDSHAKE_STUCK_TIMEOUT_MS * 2) {
+            setOutgoingInvite({
+              inviteId: inv.id,
+              matchId: inv.match_id ?? inv.id,
+              game,
+              mode,
+              subMode: inv.mode,
+              label: inv.label ?? GAME_LABELS[game],
+              status: inv.status,
+              fromDeviceId: inv.host_device_id,
+              fromName: inv.host_name,
+              sentAtMs: Date.parse(inv.updated_at || inv.created_at) || Date.now(),
+            });
+            setMatchStage(inv.status);
+            setInviteFeedback(describeMatchStage(inv.status, true));
+          } else {
+            setOutgoingInvite(null);
+            setMatchStage('IDLE');
+            setInviteFeedback('Previous invite timed out. Tap to start a new match!');
+          }
         } else if (inv.status === 'DECLINED' || inv.status === 'CANCELLED' || inv.status === 'EXPIRED') {
           setOutgoingInvite(null);
           setMatchStage('IDLE');
@@ -462,12 +520,15 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [confirmReadyForRoom],
+    [confirmReadyForRoom, enterAuthoritativeMatch],
   );
 
   const refreshAuthoritativeInvites = useCallback(async () => {
     if (!vaultId || !deviceId || !isVaultSyncConfigured()) return;
-    if (pollingBusyRef.current) return;
+    if (pollingBusyRef.current) {
+      pendingRefreshRef.current = true;
+      return;
+    }
     pollingBusyRef.current = true;
     try {
       const { invites, rooms } = await listGameInvites({ vaultId, deviceId });
@@ -496,6 +557,10 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       // Quietly tolerate transient offline state
     } finally {
       pollingBusyRef.current = false;
+      if (pendingRefreshRef.current) {
+        pendingRefreshRef.current = false;
+        void refreshAuthoritativeInvites();
+      }
     }
   }, [deviceId, reconcileInviteRow, vaultId]);
 
@@ -547,6 +612,36 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [incomingInvite]);
 
+  // Watchdog: never stay stuck in "Accepted! Creating shared match..." for minutes
+  useEffect(() => {
+    const isHandshakePhase =
+      matchStage === 'ACCEPTED' ||
+      matchStage === 'MATCH_CREATED' ||
+      matchStage === 'BOTH_PLAYERS_JOINED' ||
+      matchStage === 'BOTH_PLAYERS_READY';
+    if (!isHandshakePhase) return;
+    const timer = setTimeout(() => {
+      const curStage = matchStageRef.current;
+      if (
+        curStage === 'ACCEPTED' ||
+        curStage === 'MATCH_CREATED' ||
+        curStage === 'BOTH_PLAYERS_JOINED' ||
+        curStage === 'BOTH_PLAYERS_READY'
+      ) {
+        const stuckOut = outgoingRef.current;
+        setOutgoingInvite(null);
+        setIncomingInvite(null);
+        setInviteBusy(false);
+        setMatchStage('IDLE');
+        setInviteFeedback('Match took too long to start. Tap to invite again.');
+        if (stuckOut?.inviteId && vaultId && deviceId) {
+          void cancelGameInvite({ vaultId, deviceId, inviteId: stuckOut.inviteId }).catch(() => undefined);
+        }
+      }
+    }, HANDSHAKE_STUCK_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [deviceId, matchStage, vaultId]);
+
   useEffect(() => {
     if (!outgoingInvite) return;
     const remaining = Math.max(0, INVITE_TTL_MS - (Date.now() - outgoingInvite.sentAtMs));
@@ -581,7 +676,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       const matchId = typeof raw.matchId === 'string' ? raw.matchId : '';
       const mode = toCarromMode(typeof raw.mode === 'string' ? raw.mode : 'disc_pool');
 
-      // Invite lifecycle nudges trigger an immediate authoritative backend pull
+      // Invite lifecycle nudges trigger instant launch (when room included) or authoritative pull
       if (
         kind === 'invite' ||
         kind === 'invite_accept' ||
@@ -589,6 +684,28 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
         kind === 'invite_cancel' ||
         kind === 'match_ready'
       ) {
+        if (kind === 'invite_accept' && raw.room && typeof raw.room === 'object' && deviceId) {
+          const roomObj = raw.room as GameRoomRow;
+          const isMember =
+            typeof roomObj.id === 'string' &&
+            typeof roomObj.host_device_id === 'string' &&
+            (roomObj.host_device_id.toLowerCase() === deviceId.toLowerCase() ||
+              roomObj.guest_device_id?.toLowerCase() === deviceId.toLowerCase());
+          if (
+            isMember &&
+            shouldEnterGameScreen({
+              roomStatus: roomObj.status,
+              matchStage: roomObj.match_stage,
+              hostReady: roomObj.host_ready,
+              guestReady: roomObj.guest_ready,
+              hostDeviceId: roomObj.host_device_id,
+              guestDeviceId: roomObj.guest_device_id,
+            })
+          ) {
+            enterAuthoritativeMatch(roomObj, deviceId);
+            return;
+          }
+        }
         if (raw.authoritative === true) {
           void refreshAuthoritativeInvites();
           return;
@@ -667,7 +784,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       }
       void fromDeviceId;
     });
-  }, [privateSpace?.registerCarromEventListener, refreshAuthoritativeInvites]);
+  }, [deviceId, enterAuthoritativeMatch, privateSpace?.registerCarromEventListener, refreshAuthoritativeInvites]);
 
   const sendAuthoritativeInvite = useCallback(
     async (
@@ -676,10 +793,12 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       label: string,
       alsoSendChat = true,
     ): Promise<boolean> => {
+      if (sendBusyRef.current) return false;
       if (!vaultId || !deviceId || !isVaultSyncConfigured()) {
         setInviteFeedback('Pair & connect your phones first to play online!');
         return false;
       }
+      sendBusyRef.current = true;
       setInviteBusy(true);
       setMatchStage('INVITATION_SENT');
       setInviteFeedback(`Sending ${label} invitation…`);
@@ -742,6 +861,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
         );
         return false;
       } finally {
+        sendBusyRef.current = false;
         setInviteBusy(false);
       }
     },
@@ -827,7 +947,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
             inviteId: targetInviteId,
             guestName: myDisplayName,
           });
-          // Fast-path nudge so host device pulls instantly even before DB broadcast lands
+          // Fast-path nudge carrying the room snapshot so host launches in <100ms!
           void privateSpace?.broadcastCarromEvent?.({
             kind: 'invite_accept',
             authoritative: true,
@@ -836,9 +956,23 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
             game: accepted.room.game_type,
             mode: accepted.room.mode,
             fromName: myDisplayName,
+            room: accepted.room,
           }).catch(() => undefined);
 
-          // Now confirm MATCH_READY — DO NOT enter the game alone until BOTH confirm ready!
+          // If backend already created the room in GAME_STARTED state, launch IMMEDIATELY!
+          if (shouldEnterGameScreen({
+            roomStatus: accepted.room.status,
+            matchStage: accepted.room.match_stage,
+            hostReady: accepted.room.host_ready,
+            guestReady: accepted.room.guest_ready,
+            hostDeviceId: accepted.room.host_device_id,
+            guestDeviceId: accepted.room.guest_device_id,
+          })) {
+            enterAuthoritativeMatch(accepted.room, deviceId);
+            return;
+          }
+
+          // Fallback for older edge function deployments: confirm MATCH_READY
           await confirmReadyForRoom(accepted.room, vaultId, deviceId);
         } catch (err) {
           setIncomingInvite(null);
@@ -851,7 +985,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
         }
       })();
     },
-    [confirmReadyForRoom, deviceId, inviteBusy, myDisplayName, privateSpace, refreshAuthoritativeInvites, vaultId],
+    [confirmReadyForRoom, deviceId, enterAuthoritativeMatch, inviteBusy, myDisplayName, privateSpace, refreshAuthoritativeInvites, vaultId],
   );
 
   const declineIncomingInvite = useCallback(() => {

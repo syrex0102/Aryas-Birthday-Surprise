@@ -21,10 +21,15 @@ export function CallStatsBar({ stats, onOpenHistory }: CallStatsBarProps) {
     >
       <View style={styles.left}>
         <Ionicons name="call-outline" size={14} color="#FF9CD0" />
-        <Text style={styles.mainText} numberOfLines={1}>
+        <Text
+          style={styles.mainText}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.78}
+        >
           {totalCount === 0
-            ? 'No completed calls yet · Connected talk time only'
-            : `${stats.voiceCount} Voice (${formatCallTotalSummary(stats.voiceTotalSec)}) · ${stats.videoCount} Video (${formatCallTotalSummary(stats.videoTotalSec)}) · Total ${formatCallTotalSummary(stats.combinedTotalSec)}`}
+            ? 'No calls yet · Talk time only'
+            : `${stats.voiceCount} Voice ${formatCallTotalSummary(stats.voiceTotalSec)} · ${stats.videoCount} Video ${formatCallTotalSummary(stats.videoTotalSec)} · ${formatCallTotalSummary(stats.combinedTotalSec)}`}
         </Text>
       </View>
       <Text style={styles.historyLink}>History ›</Text>

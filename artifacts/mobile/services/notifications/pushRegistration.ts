@@ -15,6 +15,44 @@ import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissi
 export type { PushNotificationPrefs };
 
 const PUSH_TOKEN_STORAGE_KEY = 'arya-expo-push-token-v1';
+const PUSH_META_STORAGE_KEY = 'arya-expo-push-meta-v1';
+const MIN_REGISTER_INTERVAL_MS = 60_000;
+const SAME_TOKEN_REFRESH_INTERVAL_MS = 15 * 60_000;
+const BACKOFF_STEPS_MS = [60_000, 120_000, 300_000] as const;
+
+let inFlightRegistration: Promise<{ token: string | null; registered: boolean; reason?: string }> | null = null;
+let lastAttemptAtMs = 0;
+let lastSuccessAtMs = 0;
+let lastSuccessFingerprint: string | null = null;
+let lastSuccessToken: string | null = null;
+let consecutiveFailures = 0;
+let backoffUntilMs = 0;
+
+function makeRegistrationFingerprint(
+  vaultId: string,
+  deviceId: string,
+  token: string,
+  prefs: PushNotificationPrefs,
+): string {
+  return [
+    vaultId.toLowerCase(),
+    deviceId.toLowerCase(),
+    token,
+    prefs.messages ? '1' : '0',
+    prefs.calls ? '1' : '0',
+    prefs.preview,
+    prefs.sound ? '1' : '0',
+    prefs.vibrate ? '1' : '0',
+  ].join('|');
+}
+
+export function getLastRegisteredPushToken(): string | null {
+  return lastSuccessToken;
+}
+
+export function isPushRegistrationInFlight(): boolean {
+  return inFlightRegistration !== null;
+}
 
 export function getExpoPushProjectId(): string | null {
   const extra = Constants.expoConfig?.extra as
@@ -73,6 +111,7 @@ export async function registerDevicePushToken(
   vaultId: string,
   deviceId: string,
   prefs: PushNotificationPrefs,
+  options?: { force?: boolean },
 ): Promise<{ token: string | null; registered: boolean; reason?: string }> {
   if (Platform.OS === 'web') {
     return { token: null, registered: false, reason: 'unsupported-platform' };
@@ -81,32 +120,110 @@ export async function registerDevicePushToken(
   if (!projectId) {
     return { token: null, registered: false, reason: 'missing-expo-project-id' };
   }
-  const granted = await requestNotificationPermission({ rememberDecline: true });
-  if (!granted) {
-    return { token: null, registered: false, reason: 'permission-not-granted' };
+
+  // Share any in-flight call so listeners/effects can never pile up requests.
+  if (inFlightRegistration) {
+    return inFlightRegistration;
   }
-  await ensureAndroidNotificationChannels();
-  try {
-    const result = await Notifications.getExpoPushTokenAsync({ projectId });
-    const token = result.data;
-    if (!token) {
-      return { token: null, registered: false, reason: 'empty-token' };
+
+  const now = Date.now();
+  if (!options?.force) {
+    // Respect exponential backoff after errors (especially HTTP 429).
+    if (now < backoffUntilMs) {
+      return { token: lastSuccessToken, registered: false, reason: 'backoff-active' };
     }
-    await registerRemotePushToken(vaultId, deviceId, {
-      token,
-      platform: Platform.OS === 'ios' ? 'ios' : 'android',
-      appProjectId: projectId,
-      prefs,
-    });
-    await SecureStore.setItemAsync(PUSH_TOKEN_STORAGE_KEY, token).catch(() => undefined);
-    return { token, registered: true };
-  } catch (error) {
-    return {
-      token: null,
-      registered: false,
-      reason: error instanceof Error ? error.message : 'push-registration-failed',
-    };
+    // Hard minimum cooldown between network calls across the entire JS runtime.
+    if (lastAttemptAtMs > 0 && now - lastAttemptAtMs < MIN_REGISTER_INTERVAL_MS) {
+      return { token: lastSuccessToken, registered: false, reason: 'cooldown-active' };
+    }
   }
+
+  inFlightRegistration = (async () => {
+    const granted = await requestNotificationPermission({ rememberDecline: true });
+    if (!granted) {
+      return { token: null, registered: false, reason: 'permission-not-granted' };
+    }
+    await ensureAndroidNotificationChannels();
+    try {
+      const result = await Notifications.getExpoPushTokenAsync({ projectId });
+      const token = result.data;
+      if (!token) {
+        return { token: null, registered: false, reason: 'empty-token' };
+      }
+
+      const fingerprint = makeRegistrationFingerprint(vaultId, deviceId, token, prefs);
+      const checkedAt = Date.now();
+      // Hydrate persisted registration metadata once after cold launch so restarts
+      // do not re-register the exact same token + prefs unnecessarily.
+      if (!lastSuccessFingerprint) {
+        try {
+          const rawMeta = await SecureStore.getItemAsync(PUSH_META_STORAGE_KEY);
+          if (rawMeta) {
+            const parsed = JSON.parse(rawMeta) as { fp?: string; at?: number; tok?: string };
+            if (typeof parsed.fp === 'string' && typeof parsed.at === 'number') {
+              lastSuccessFingerprint = parsed.fp;
+              lastSuccessAtMs = parsed.at;
+              lastSuccessToken = typeof parsed.tok === 'string' ? parsed.tok : lastSuccessToken;
+            }
+          }
+        } catch {
+          // Ignore corrupted cache
+        }
+      }
+      // Skip hitting the server again if the exact same token + prefs are fresh.
+      if (
+        !options?.force &&
+        lastSuccessFingerprint === fingerprint &&
+        checkedAt - lastSuccessAtMs < SAME_TOKEN_REFRESH_INTERVAL_MS
+      ) {
+        return { token, registered: true };
+      }
+
+      lastAttemptAtMs = checkedAt;
+      await registerRemotePushToken(vaultId, deviceId, {
+        token,
+        platform: Platform.OS === 'ios' ? 'ios' : 'android',
+        appProjectId: projectId,
+        prefs,
+      });
+      const registeredAt = Date.now();
+      await SecureStore.setItemAsync(PUSH_TOKEN_STORAGE_KEY, token).catch(() => undefined);
+      await SecureStore.setItemAsync(
+        PUSH_META_STORAGE_KEY,
+        JSON.stringify({ fp: fingerprint, at: registeredAt, tok: token }),
+      ).catch(() => undefined);
+      lastSuccessToken = token;
+      lastSuccessFingerprint = fingerprint;
+      lastSuccessAtMs = registeredAt;
+      consecutiveFailures = 0;
+      backoffUntilMs = 0;
+      return { token, registered: true };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'push-registration-failed';
+      const isRateLimited = /429|too many/i.test(msg);
+      const isPermanentAuthError = /device_revoked|not authorized|401|403/i.test(msg);
+      const retryMatch = /retry in\s+(\d+)\s*s/i.exec(msg);
+      const parsedRetryMs = retryMatch ? Number(retryMatch[1]) * 1000 : 0;
+      const stepIdx = Math.min(BACKOFF_STEPS_MS.length - 1, consecutiveFailures);
+      consecutiveFailures += 1;
+      const jitterMs = Math.floor(Math.random() * 15_000);
+      const baseDelayMs = isPermanentAuthError
+        ? 30 * 60_000 // Do not hammer backend on revoked/unauthorized devices
+        : isRateLimited
+          ? Math.max(parsedRetryMs + 5_000, BACKOFF_STEPS_MS[stepIdx], 90_000)
+          : BACKOFF_STEPS_MS[stepIdx];
+      backoffUntilMs = Date.now() + baseDelayMs + jitterMs;
+      return {
+        token: lastSuccessToken,
+        registered: false,
+        reason: msg,
+      };
+    } finally {
+      inFlightRegistration = null;
+    }
+  })();
+
+  return inFlightRegistration;
 }
 
 /**
@@ -150,4 +267,11 @@ export async function unregisterDevicePushToken(
   if (!token) return;
   await unregisterRemotePushToken(vaultId, deviceId, token).catch(() => undefined);
   await SecureStore.deleteItemAsync(PUSH_TOKEN_STORAGE_KEY).catch(() => undefined);
+  await SecureStore.deleteItemAsync(PUSH_META_STORAGE_KEY).catch(() => undefined);
+  lastSuccessToken = null;
+  lastSuccessFingerprint = null;
+  lastSuccessAtMs = 0;
+  lastAttemptAtMs = 0;
+  consecutiveFailures = 0;
+  backoffUntilMs = 0;
 }

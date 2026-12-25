@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  ROPE_BASE_TAP,
   ROPE_DIFFICULTIES,
   ROPE_WINS_TO_MATCH,
   ROPE_WIN_THRESHOLD,
@@ -10,18 +11,26 @@ import {
   startNextRopeRound,
 } from '../ropeEngine.ts';
 
-test('starting points are strictly 0-0 and Hacker bot is dramatically stronger than others', () => {
-  const state = createInitialRopeState('bot', 'hacker', ROPE_WINS_TO_MATCH);
+test('starting points are strictly 0-0 and only fair NOOB/PRO/HARD bots exist (no HACKER)', () => {
+  const ids = ROPE_DIFFICULTIES.map((d) => d.id);
+  assert.deepEqual(ids, ['noob', 'pro', 'hard']);
+
+  const noob = ROPE_DIFFICULTIES.find((d) => d.id === 'noob');
+  const pro = ROPE_DIFFICULTIES.find((d) => d.id === 'pro');
+  const hard = ROPE_DIFFICULTIES.find((d) => d.id === 'hard');
+  assert.ok(noob && pro && hard);
+  assert.ok(hard.tapMs < pro.tapMs && pro.tapMs < noob.tapMs);
+
+  // Every bot must use the exact same pull strength rules as a human player
+  assert.equal(noob.tapPower, ROPE_BASE_TAP);
+  assert.equal(pro.tapPower, ROPE_BASE_TAP);
+  assert.equal(hard.tapPower, ROPE_BASE_TAP);
+
+  const state = createInitialRopeState('bot', 'hard', ROPE_WINS_TO_MATCH);
   assert.equal(state.players[0].roundsWon, 0);
   assert.equal(state.players[1].roundsWon, 0);
   assert.equal(state.ropePos, 0);
-  assert.equal(state.players[1].name, 'HACKER BOT');
-
-  const hard = ROPE_DIFFICULTIES.find((d) => d.id === 'hard');
-  const hacker = ROPE_DIFFICULTIES.find((d) => d.id === 'hacker');
-  assert.ok(hard && hacker);
-  assert.ok(hacker.tapMs < hard.tapMs);
-  assert.ok(hacker.tapPower > hard.tapPower);
+  assert.equal(state.players[1].name, 'HARD BOT');
 });
 
 test('first player to win 3 rounds wins the match', () => {

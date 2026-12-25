@@ -2,29 +2,31 @@
  * Pure deterministic engine for "Pull the Rope" (Tug-of-War!).
  *  - Pure tap-speed battle (no power cards!)
  *  - First to win 3 rounds (pulls) wins the match!
- *  - 4 Bot difficulty levels: NOOB, PRO, HARD, HACKER (nearly unbeatable!)
+ *  - 3 fair Bot difficulty levels: NOOB, PRO, HARD (same pull strength rules as humans)
  */
 
 export type RopeMode = 'local' | 'bot';
-export type RopeDifficulty = 'noob' | 'pro' | 'hard' | 'hacker';
+export type RopeDifficulty = 'noob' | 'pro' | 'hard';
 export type RopePlayerIdx = 0 | 1;
+
+export const ROPE_WIN_THRESHOLD = 100;
+export const ROPE_BASE_TAP = 3.6;
+export const ROPE_WINS_TO_MATCH = 3;
 
 export const ROPE_DIFFICULTIES: ReadonlyArray<{
   id: RopeDifficulty;
   label: string;
   tapMs: number;
   tapPower: number;
+  /** Variance range (ms) simulating realistic human rhythm */
+  jitterMs: number;
   accent: string;
+  description: string;
 }> = [
-  { id: 'noob', label: 'NOOB', tapMs: 520, tapPower: 2.3, accent: '#4ADE80' },
-  { id: 'pro', label: 'PRO', tapMs: 280, tapPower: 3.1, accent: '#38BDF8' },
-  { id: 'hard', label: 'HARD', tapMs: 175, tapPower: 4.1, accent: '#F59E0B' },
-  { id: 'hacker', label: 'HACKER', tapMs: 85, tapPower: 7.5, accent: '#EF4444' },
+  { id: 'noob', label: 'NOOB', tapMs: 520, tapPower: ROPE_BASE_TAP, jitterMs: 110, accent: '#4ADE80', description: 'Relaxed pace (~1.9 taps/s)' },
+  { id: 'pro', label: 'PRO', tapMs: 280, tapPower: ROPE_BASE_TAP, jitterMs: 55, accent: '#38BDF8', description: 'Steady challenger (~3.6 taps/s)' },
+  { id: 'hard', label: 'HARD', tapMs: 185, tapPower: ROPE_BASE_TAP, jitterMs: 30, accent: '#F59E0B', description: 'Fast sprinter (~5.4 taps/s)' },
 ];
-
-export const ROPE_WIN_THRESHOLD = 100;
-export const ROPE_BASE_TAP = 3.6;
-export const ROPE_WINS_TO_MATCH = 3;
 
 export interface RopePlayerState {
   name: string;

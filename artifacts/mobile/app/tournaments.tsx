@@ -1,0 +1,495 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  Alert,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
+import {
+  TOURNAMENT_GAMES,
+  cancelTournament,
+  computeTournamentStandings,
+  computeTournamentTrophies,
+  createTournament,
+  getUtcDailyKey,
+  getUtcWeeklyKey,
+  loadTournaments,
+  recordTournamentMatch,
+  saveTournaments,
+  type TournamentCadence,
+  type TournamentFormat,
+  type TournamentGameType,
+  type TournamentPlayer,
+  type TournamentRecord,
+} from '@/services/tournaments/tournamentEngine';
+import { playGameSfx } from '@/services/games/gameSfx';
+
+const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
+
+export default function TournamentsScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const privateSpace = useOptionalPrivateSpace();
+  const myRole: TournamentPlayer = privateSpace?.identity?.role === 'paired' ? 'arya' : 'anup';
+
+  const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
+  const [selectedGame, setSelectedGame] = useState<TournamentGameType>('carrom');
+  const [selectedFormat, setSelectedFormat] = useState<TournamentFormat>('bo3');
+  const [selectedCadence, setSelectedCadence] = useState<TournamentCadence>('daily');
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void loadTournaments().then((list) => {
+        if (active) setTournaments(list);
+      });
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
+
+  const activeTournaments = useMemo(
+    () => tournaments.filter((t) => t.status === 'active'),
+    [tournaments],
+  );
+  const completedTournaments = useMemo(
+    () => tournaments.filter((t) => t.status !== 'active').slice(0, 12),
+    [tournaments],
+  );
+  const standings = useMemo(() => computeTournamentStandings(tournaments), [tournaments]);
+  const trophies = useMemo(() => computeTournamentTrophies(tournaments), [tournaments]);
+
+  const persist = useCallback(async (next: TournamentRecord[]) => {
+    setTournaments(next);
+    await saveTournaments(next);
+  }, []);
+
+  const handleCreate = useCallback(async () => {
+    playGameSfx('ui_tap', 0.5, 40);
+    const periodKey =
+      selectedCadence === 'daily'
+        ? getUtcDailyKey()
+        : selectedCadence === 'weekly'
+          ? getUtcWeeklyKey()
+          : '';
+    if (
+      periodKey &&
+      activeTournaments.some(
+        (t) =>
+          t.gameType === selectedGame &&
+          t.cadence === selectedCadence &&
+          t.periodKey === periodKey,
+      )
+    ) {
+      Alert.alert(
+        'Series already active',
+        `There is already an active ${selectedCadence} ${selectedGame} series for ${periodKey} UTC.`,
+      );
+      return;
+    }
+    const created = createTournament({
+      gameType: selectedGame,
+      format: selectedFormat,
+      cadence: selectedCadence,
+    });
+    await persist([created, ...tournaments]);
+  }, [activeTournaments, persist, selectedCadence, selectedFormat, selectedGame, tournaments]);
+
+  const handleRecordWin = useCallback(
+    async (tournament: TournamentRecord, outcome: 'anup' | 'arya' | 'draw') => {
+      const matchId = `${tournament.id}-g${tournament.matches.length + 1}-${Date.now().toString(36)}`;
+      const res = recordTournamentMatch(tournament, {
+        matchId,
+        outcome,
+        recordedBy: myRole,
+      });
+      if (res.rejectedReason || res.duplicate) return;
+      const next = tournaments.map((t) => (t.id === tournament.id ? res.tournament : t));
+      await persist(next);
+      playGameSfx(res.tournament.status === 'completed' ? 'victory' : 'ui_tap', 0.6, 40);
+      if (res.tournament.status === 'completed' && res.tournament.winner) {
+        const winnerName = res.tournament.winner === 'anup' ? 'Anup' : 'Arya';
+        Alert.alert('Tournament Complete!', `${winnerName} wins ${res.tournament.title}!`);
+      }
+    },
+    [myRole, persist, tournaments],
+  );
+
+  const handleCancel = useCallback(
+    (tournament: TournamentRecord) => {
+      Alert.alert('Cancel this series?', tournament.title, [
+        { text: 'Keep playing', style: 'cancel' },
+        {
+          text: 'Cancel series',
+          style: 'destructive',
+          onPress: () => {
+            const next = tournaments.map((t) =>
+              t.id === tournament.id ? cancelTournament(t) : t,
+            );
+            void persist(next);
+          },
+        },
+      ]);
+    },
+    [persist, tournaments],
+  );
+
+  return (
+    <LinearGradient colors={['#090412', '#17082B', '#06030C']} style={styles.root}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: Math.max(insets.top, 14) + 6, paddingBottom: Math.max(insets.bottom, 16) + 28 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/games'))}
+            style={styles.iconBtn}
+            accessibilityLabel="Go back"
+          >
+            <Ionicons name="chevron-back" size={22} color="#FFF8ED" />
+          </TouchableOpacity>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>PRIVATE 1V1 • ANUP VS ARYA</Text>
+            <Text style={styles.title}>Tournaments</Text>
+          </View>
+        </View>
+
+        {/* Standings Banner */}
+        <View style={styles.standingsCard}>
+          <View style={styles.standingsCol}>
+            <Text style={styles.playerLabel}>Anup</Text>
+            <Text style={styles.cupNum}>{standings.anupChampionships}</Text>
+            <Text style={styles.ptsLabel}>{standings.anupPoints} pts</Text>
+          </View>
+          <View style={styles.standingsMid}>
+            <Ionicons name="trophy" size={22} color="#F4C97A" />
+            <Text style={styles.midTitle}>{standings.totalCompleted} Completed</Text>
+            <Text style={styles.midSub}>UTC Daily: {getUtcDailyKey()}</Text>
+          </View>
+          <View style={styles.standingsCol}>
+            <Text style={[styles.playerLabel, { color: '#FDE68A' }]}>Arya</Text>
+            <Text style={[styles.cupNum, { color: '#FDE68A' }]}>{standings.aryaChampionships}</Text>
+            <Text style={styles.ptsLabel}>{standings.aryaPoints} pts</Text>
+          </View>
+        </View>
+
+        {/* Create New Series */}
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Start Private 1v1 Series</Text>
+
+          <Text style={styles.fieldLabel}>Game</Text>
+          <View style={styles.chipRow}>
+            {TOURNAMENT_GAMES.map((g) => {
+              const active = selectedGame === g.id;
+              return (
+                <TouchableOpacity
+                  key={g.id}
+                  onPress={() => setSelectedGame(g.id)}
+                  style={[styles.chip, active && { borderColor: g.color, backgroundColor: `${g.color}22` }]}
+                >
+                  <Text style={[styles.chipText, active && { color: g.color }]}>{g.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={styles.dualRow}>
+            <View style={{ flex: 1, gap: 6 }}>
+              <Text style={styles.fieldLabel}>Format</Text>
+              <View style={styles.chipRow}>
+                {(['bo3', 'bo5'] as TournamentFormat[]).map((f) => (
+                  <TouchableOpacity
+                    key={f}
+                    onPress={() => setSelectedFormat(f)}
+                    style={[styles.chip, selectedFormat === f && styles.chipActiveGold]}
+                  >
+                    <Text style={[styles.chipText, selectedFormat === f && styles.chipTextGold]}>
+                      {f === 'bo3' ? 'Best of 3' : 'Best of 5'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          </View>
+
+          <Text style={styles.fieldLabel}>Schedule (UTC)</Text>
+          <View style={styles.chipRow}>
+            {(['daily', 'weekly', 'custom'] as TournamentCadence[]).map((c) => (
+              <TouchableOpacity
+                key={c}
+                onPress={() => setSelectedCadence(c)}
+                style={[styles.chip, selectedCadence === c && styles.chipActiveGold]}
+              >
+                <Text style={[styles.chipText, selectedCadence === c && styles.chipTextGold]}>
+                  {c === 'daily' ? 'Daily' : c === 'weekly' ? 'Weekly' : 'Custom'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <TouchableOpacity onPress={() => void handleCreate()} style={styles.primaryBtn}>
+            <Ionicons name="add-circle" size={18} color="#0A0614" />
+            <Text style={styles.primaryBtnText}>Create 1v1 Series</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Active Series */}
+        <Text style={styles.sectionHeader}>Active Series ({activeTournaments.length})</Text>
+        {activeTournaments.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyText}>No active tournament series. Start one above for Carrom, Air Hockey, or Chess.</Text>
+          </View>
+        ) : (
+          activeTournaments.map((t) => {
+            const meta = TOURNAMENT_GAMES.find((g) => g.id === t.gameType) ?? TOURNAMENT_GAMES[0];
+            return (
+              <View key={t.id} style={styles.seriesCard}>
+                <View style={styles.seriesTop}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.seriesMeta}>
+                      {meta.label.toUpperCase()} • {t.periodKey} UTC • First to {t.targetWins}
+                    </Text>
+                    <Text style={styles.seriesTitle}>{t.title}</Text>
+                  </View>
+                  <TouchableOpacity onPress={() => handleCancel(t)} style={styles.cancelIcon}>
+                    <Ionicons name="close" size={16} color="#FCA5A5" />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.scoreLine}>
+                  <Text style={styles.scorePlayer}>Anup</Text>
+                  <Text style={styles.scoreBig}>
+                    {t.anupWins} – {t.aryaWins}
+                  </Text>
+                  <Text style={[styles.scorePlayer, { color: '#FDE68A' }]}>Arya</Text>
+                </View>
+                {t.draws > 0 ? <Text style={styles.drawsText}>{t.draws} draw(s)</Text> : null}
+
+                <View style={styles.actionRow}>
+                  <TouchableOpacity
+                    onPress={() => router.push(meta.route as never)}
+                    style={[styles.launchBtn, { borderColor: meta.color }]}
+                  >
+                    <Ionicons name="play" size={14} color={meta.color} />
+                    <Text style={[styles.launchBtnTxt, { color: meta.color }]}>Launch Match</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => void handleRecordWin(t, 'anup')} style={styles.winBtnPink}>
+                    <Text style={styles.winBtnTxt}>+ Anup</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => void handleRecordWin(t, 'arya')} style={styles.winBtnGold}>
+                    <Text style={styles.winBtnTxt}>+ Arya</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => void handleRecordWin(t, 'draw')} style={styles.drawBtn}>
+                    <Text style={styles.drawBtnTxt}>Draw</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          })
+        )}
+
+        {/* Trophies */}
+        <Text style={styles.sectionHeader}>Trophies</Text>
+        <View style={styles.trophyGrid}>
+          {trophies.map((tr) => (
+            <View key={tr.id} style={[styles.trophyCard, tr.unlocked && styles.trophyUnlocked]}>
+              <Ionicons
+                name={tr.icon}
+                size={20}
+                color={tr.unlocked ? '#F4C97A' : 'rgba(255,255,255,0.28)'}
+              />
+              <Text style={[styles.trophyTitle, !tr.unlocked && { opacity: 0.55 }]}>{tr.title}</Text>
+              <Text style={styles.trophySub}>{tr.subtitle}</Text>
+            </View>
+          ))}
+        </View>
+
+        {/* History */}
+        {completedTournaments.length > 0 ? (
+          <>
+            <Text style={styles.sectionHeader}>History ({completedTournaments.length})</Text>
+            {completedTournaments.map((t) => (
+              <View key={t.id} style={styles.historyRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.historyTitle}>{t.title}</Text>
+                  <Text style={styles.historyMeta}>
+                    {t.periodKey} • {t.status === 'completed' ? `Winner: ${t.winner === 'anup' ? 'Anup' : 'Arya'}` : 'Cancelled'}
+                  </Text>
+                </View>
+                <Text style={styles.historyScore}>
+                  {t.anupWins}–{t.aryaWins}
+                </Text>
+              </View>
+            ))}
+          </>
+        ) : null}
+
+        <Text style={styles.footerNote}>
+          Note: Series records are saved locally on this device; server-backed cloud sync requires deploying the updated Supabase Edge Function.
+        </Text>
+      </ScrollView>
+    </LinearGradient>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  content: { paddingHorizontal: 16, gap: 14 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  eyebrow: { color: '#F4C97A', fontSize: 10, fontWeight: '900', letterSpacing: 1.4 },
+  title: { color: '#FFF8ED', fontSize: 28, fontWeight: '800', fontFamily: SERIF },
+  standingsCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingVertical: 14,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(244,201,122,0.32)',
+  },
+  standingsCol: { alignItems: 'center', minWidth: 70 },
+  playerLabel: { color: '#FF8BC2', fontSize: 12, fontWeight: '800' },
+  cupNum: { color: '#FFF8ED', fontSize: 30, fontWeight: '900', lineHeight: 34 },
+  ptsLabel: { color: '#BFAFD0', fontSize: 10.5, fontWeight: '700' },
+  standingsMid: { alignItems: 'center', gap: 2 },
+  midTitle: { color: '#FFF8ED', fontSize: 12, fontWeight: '800' },
+  midSub: { color: '#A996BA', fontSize: 10, fontWeight: '600' },
+  card: {
+    padding: 15,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    gap: 10,
+  },
+  sectionTitle: { color: '#FFF8ED', fontSize: 16, fontWeight: '800' },
+  sectionHeader: { color: '#D8CAE6', fontSize: 11, fontWeight: '900', letterSpacing: 1.1, textTransform: 'uppercase' },
+  fieldLabel: { color: '#C6B4D6', fontSize: 11, fontWeight: '700' },
+  dualRow: { flexDirection: 'row', gap: 10 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(255,255,255,0.04)',
+  },
+  chipActiveGold: { borderColor: '#F4C97A', backgroundColor: 'rgba(244,201,122,0.16)' },
+  chipText: { color: '#E2D4EE', fontSize: 12, fontWeight: '700' },
+  chipTextGold: { color: '#FDE68A' },
+  primaryBtn: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 999,
+    backgroundColor: '#F4C97A',
+  },
+  primaryBtnText: { color: '#0A0614', fontSize: 13.5, fontWeight: '900' },
+  emptyCard: {
+    padding: 16,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  emptyText: { color: '#BFAFD0', fontSize: 12.5, lineHeight: 18, textAlign: 'center' },
+  seriesCard: {
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(244,201,122,0.28)',
+    gap: 10,
+  },
+  seriesTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  seriesMeta: { color: '#F4C97A', fontSize: 10, fontWeight: '800', letterSpacing: 0.7 },
+  seriesTitle: { color: '#FFF8ED', fontSize: 16.5, fontWeight: '800' },
+  cancelIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(248,113,113,0.12)',
+  },
+  scoreLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
+  scorePlayer: { color: '#FF8BC2', fontSize: 13, fontWeight: '800' },
+  scoreBig: { color: '#FFF8ED', fontSize: 28, fontWeight: '900' },
+  drawsText: { color: '#BFAFD0', fontSize: 11, textAlign: 'center' },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  launchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+  },
+  launchBtnTxt: { fontSize: 11.5, fontWeight: '800' },
+  winBtnPink: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 999, backgroundColor: '#BE185D' },
+  winBtnGold: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 999, backgroundColor: '#B45309' },
+  winBtnTxt: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' },
+  drawBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  drawBtnTxt: { color: '#E2D4EE', fontSize: 11.5, fontWeight: '700' },
+  trophyGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  trophyCard: {
+    width: '48%',
+    padding: 12,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    gap: 4,
+  },
+  trophyUnlocked: { borderColor: 'rgba(244,201,122,0.5)', backgroundColor: 'rgba(244,201,122,0.08)' },
+  trophyTitle: { color: '#FFF8ED', fontSize: 13, fontWeight: '800' },
+  trophySub: { color: '#BFAFD0', fontSize: 11, lineHeight: 15 },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  historyTitle: { color: '#FFF8ED', fontSize: 13.5, fontWeight: '700' },
+  historyMeta: { color: '#BFAFD0', fontSize: 11 },
+  historyScore: { color: '#FDE68A', fontSize: 16, fontWeight: '900' },
+  footerNote: { color: '#9D8BAE', fontSize: 11, lineHeight: 16, textAlign: 'center', paddingTop: 4 },
+});

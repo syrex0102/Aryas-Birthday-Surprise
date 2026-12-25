@@ -22,7 +22,9 @@ import {
   buildMusicPlaybackPayload,
   buildMusicPlaylistPayload,
   computeListenTargetPositionSec,
+  pickPartnerPlayback,
   shouldAcceptListenSync,
+  shouldRemoteWinSimultaneousSync,
   shouldSeekForDrift,
   type ListenSyncKind,
   type ListenSyncOrderState,
@@ -56,6 +58,7 @@ export function SharedMusicSyncCoordinator() {
   const {
     currentTrack,
     currentTrackId,
+    playbackStatus,
     isPlaying,
     seekRevision,
     stopRevision,
@@ -75,6 +78,7 @@ export function SharedMusicSyncCoordinator() {
   const stateRef = useRef({
     currentTrackId,
     currentTrackTitle: currentTrack.title,
+    playbackStatus,
     isPlaying,
     listeningTogetherOn,
     stopRevision,
@@ -84,6 +88,7 @@ export function SharedMusicSyncCoordinator() {
   stateRef.current = {
     currentTrackId,
     currentTrackTitle: currentTrack.title,
+    playbackStatus,
     isPlaying,
     listeningTogetherOn,
     stopRevision,
@@ -107,7 +112,12 @@ export function SharedMusicSyncCoordinator() {
   } | null>(null);
   const lastPublishedStopRevisionRef = useRef(stopRevision);
   const lastLocalPublishAtRef = useRef(0);
+  const lastSyncOnAtRef = useRef(0);
   const lastRemoteSnapshotRef = useRef<{ trackId: string; isPlaying: boolean } | null>(null);
+  const latestPartnerPayloadRef = useRef<{
+    payload: LiveListenSyncPayload;
+    receivedAtMs: number;
+  } | null>(null);
   const lastRemoteSeekAtRef = useRef(0);
   const lastPublishedSeekRevisionRef = useRef(seekRevision);
   const userLeftAtRef = useRef(0);
@@ -219,6 +229,38 @@ export function SharedMusicSyncCoordinator() {
       const previous = remoteOrderBySenderRef.current.get(senderKey) ?? null;
       if (!shouldAcceptListenSync({ previous, next: orderNext })) return false;
 
+      // Always keep the latest partner track cached (even while Sync is OFF) so
+      // tapping Sync On or Join IMMEDIATELY adopts the partner's active song!
+      const partnerTrackMeta = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === payload.trackId);
+      if (!payload.active) {
+        latestPartnerPayloadRef.current = null;
+        if (!stateRef.current.listeningTogetherOn && !options?.force) {
+          setListenTogetherPartner(null);
+          return false;
+        }
+      } else if (partnerTrackMeta && (origin === 'live' || now - payload.sentAtMs <= STORED_STATE_MAX_AGE_FOR_JOIN_MS)) {
+        const cachedPos = computeListenTargetPositionSec({
+          positionSec: payload.positionSec,
+          isPlaying: Boolean(payload.isPlaying),
+          sentAtMs: payload.sentAtMs,
+          receivedAtMs: now,
+          origin,
+          durationSec: partnerTrackMeta.expectedDurationSec,
+        });
+        latestPartnerPayloadRef.current = { payload, receivedAtMs: now };
+        if (origin === 'live') {
+          lastLiveReceivedAtRef.current.set(senderKey, now);
+        }
+        setListenTogetherPartner({
+          senderName: payload.senderName,
+          trackId: partnerTrackMeta.id as TrackId,
+          trackTitle: partnerTrackMeta.title,
+          isPlaying: payload.kind === 'stop' ? false : Boolean(payload.isPlaying),
+          estimatedPos: cachedPos,
+          sentAtMs: now,
+        });
+      }
+
       // Sync OFF means this phone is independent. Never hijack playback and
       // never consume the partner's order while Sync is OFF, so joining later works.
       if (!stateRef.current.listeningTogetherOn && !options?.force) return false;
@@ -232,10 +274,19 @@ export function SharedMusicSyncCoordinator() {
       }
 
       // Guard against an in-flight old drift pulse arriving just after a local
-      // change. If the incoming state is the old partner state and not the new
-      // local action, ignore it; a genuinely new partner action still wins.
+      // change — EXCEPT when both phones just tapped Sync ON simultaneously,
+      // in which case deterministic deviceId tie-breaking makes both converge!
       const lastRemoteSnap = lastRemoteSnapshotRef.current;
+      const simultaneousWinner = shouldRemoteWinSimultaneousSync({
+        localDeviceId: id.deviceId,
+        incomingDeviceId: payload.senderDeviceId,
+        localTrackId: stateRef.current.currentTrackId,
+        incomingTrackId: payload.trackId,
+        localStartedAtMs: lastSyncOnAtRef.current,
+        receivedAtMs: now,
+      });
       if (
+        !simultaneousWinner &&
         origin === 'live' &&
         lastRemoteSnap &&
         Date.now() - lastLocalPublishAtRef.current < 700 &&
@@ -266,7 +317,8 @@ export function SharedMusicSyncCoordinator() {
         return false;
       }
 
-      const kind: ListenSyncKind = payload.kind === 'stop' ? 'stop' : 'state';
+      const kind: ListenSyncKind =
+        payload.kind === 'stop' ? 'stop' : payload.kind === 'seek' ? 'seek' : 'state';
       const isPlayingTarget = kind === 'stop' ? false : Boolean(payload.isPlaying);
       lastRemoteSnapshotRef.current = { trackId: track.id, isPlaying: isPlayingTarget };
       const targetPos =
@@ -310,15 +362,20 @@ export function SharedMusicSyncCoordinator() {
         }
 
         if (stateRef.current.currentTrackId !== track.id) {
+          // Skip tiny start seeks (< 2s) and crossfade delay so track switches start
+          // cleanly without ExoPlayer silence gaps!
           await selectTrack(track.id as TrackId, {
             autoplay: isPlayingTarget,
-            startPositionSec: targetPos,
+            startPositionSec: targetPos >= 2 ? targetPos : 0,
             explicitUserChoice: true,
+            skipCrossfade: true,
           });
           return true;
         }
 
-        if (isPlayingTarget !== stateRef.current.isPlaying) {
+        // Never interrupt a player that is currently mid-load on the exact same track!
+        const currentlyLoading = stateRef.current.playbackStatus === 'loading';
+        if (!currentlyLoading && isPlayingTarget !== stateRef.current.isPlaying) {
           if (isPlayingTarget) {
             await resume();
           } else {
@@ -327,12 +384,22 @@ export function SharedMusicSyncCoordinator() {
           if (generation !== applyGenerationRef.current) return true;
         }
 
+        if (currentlyLoading) {
+          return true;
+        }
+
         const livePos = livePositionRef.current();
         const driftTooLarge = shouldSeekForDrift(livePos, targetPos);
         const cooldownElapsed = Date.now() - lastRemoteSeekAtRef.current >= LISTEN_DRIFT_SEEK_COOLDOWN_MS;
-        // Never interrupt smooth local playback with micro-seeks on Android ExoPlayer!
-        if (!isPlayingTarget) {
-          if (Math.abs(livePos - targetPos) > 0.75) {
+        // Explicit partner seek -> jump cleanly; periodic drift pulse -> NEVER interrupt
+        // smooth Android ExoPlayer playback unless drift is genuinely huge (>5s) and cooled down!
+        if (kind === 'seek') {
+          if (Math.abs(livePos - targetPos) > 1.25) {
+            lastRemoteSeekAtRef.current = Date.now();
+            await seekTo(targetPos);
+          }
+        } else if (!isPlayingTarget) {
+          if (Math.abs(livePos - targetPos) > 1.0) {
             lastRemoteSeekAtRef.current = Date.now();
             await seekTo(targetPos);
           }
@@ -411,9 +478,25 @@ export function SharedMusicSyncCoordinator() {
           return;
         }
 
-        // Sync ON: if the partner is already playing, join that session first.
+        // Sync ON: ALWAYS adopt an active partner session first so both phones
+        // immediately land on the exact same song!
+        lastSyncOnAtRef.current = Date.now();
         let joinedPartner = false;
-        if (sharedRecords && sharedRecords.length > 0) {
+
+        // 1) Prefer fresh cached live partner event (zero network delay)
+        const cached = latestPartnerPayloadRef.current;
+        if (
+          cached &&
+          cached.payload.active !== false &&
+          Date.now() - cached.receivedAtMs <= 120_000
+        ) {
+          setListeningTogetherOn(true);
+          joinedPartner = await applyRemoteListenSync(cached.payload, { force: true });
+          if (joinedPartner) await delay(80);
+        }
+
+        // 2) Next check persisted listening_state record from partner device
+        if (!joinedPartner && sharedRecords && sharedRecords.length > 0) {
           const record = sharedRecords
             .filter(
               (r) =>
@@ -433,7 +516,7 @@ export function SharedMusicSyncCoordinator() {
                 : Number.isFinite(updatedMs)
                   ? updatedMs
                   : Date.now();
-            if (Date.now() - sentAtMs <= Math.min(STORED_STATE_MAX_AGE_MS, STORED_STATE_MAX_AGE_FOR_JOIN_MS)) {
+            if (Date.now() - sentAtMs <= STORED_STATE_MAX_AGE_FOR_JOIN_MS) {
               const candidate: LiveListenSyncPayload = {
                 sessionId: typeof d.sessionId === 'string' ? d.sessionId : record.id,
                 seq: typeof d.seq === 'number' ? d.seq : 0,
@@ -456,18 +539,52 @@ export function SharedMusicSyncCoordinator() {
           }
         }
 
+        // 3) Fallback to music_playback record if listening_state hasn't arrived
+        if (!joinedPartner && sharedRecords && sharedRecords.length > 0) {
+          const fallback = pickPartnerPlayback(sharedRecords, identity.deviceId);
+          const fallbackMs = fallback ? Date.parse(fallback.updatedAtIso) : 0;
+          if (fallback && fallback.isPlaying && Date.now() - fallbackMs <= STORED_STATE_MAX_AGE_FOR_JOIN_MS) {
+            const candidate: LiveListenSyncPayload = {
+              sessionId: `pb-${fallback.senderDeviceId}`,
+              seq: 0,
+              trackId: fallback.trackId,
+              trackTitle: fallback.trackTitle,
+              isPlaying: fallback.isPlaying,
+              positionSec: fallback.positionSec,
+              senderName: fallback.senderName,
+              senderDeviceId: fallback.senderDeviceId,
+              senderRole: fallback.senderRole,
+              sentAtMs: fallbackMs,
+              active: true,
+              kind: 'state',
+              origin: 'persisted',
+            };
+            setListeningTogetherOn(true);
+            joinedPartner = await applyRemoteListenSync(candidate, { force: true });
+            if (joinedPartner) await delay(80);
+          }
+        }
+
         if (!joinedPartner) {
           setListeningTogetherOn(true);
           if (!stateRef.current.isPlaying) {
             await resume();
             await delay(80);
           }
+          const payload = buildPayload(true, 'state');
+          if (!payload) return;
+          lastLocalPublishAtRef.current = Date.now();
+          await broadcastListenSync(payload, true);
+          await publishSharedMusicRecords(payload);
+        } else {
+          // Wait for local audio track commit so we never echo the OLD track!
+          await delay(120);
+          const payload = buildPayload(true, 'state');
+          if (!payload) return;
+          lastLocalPublishAtRef.current = Date.now();
+          await broadcastListenSync(payload, true);
+          await publishSharedMusicRecords(payload);
         }
-
-        const payload = buildPayload(true, 'state');
-        if (!payload) return;
-        await broadcastListenSync(payload, true);
-        await publishSharedMusicRecords(payload);
       } catch (err) {
         if (nextOn) setListeningTogetherOn(false);
         Alert.alert(
@@ -509,9 +626,13 @@ export function SharedMusicSyncCoordinator() {
       return;
     }
 
-    const kind: ListenSyncKind =
-      stopRevision !== lastPublishedStopRevisionRef.current ? 'stop' : 'state';
     const seekChanged = seekRevision !== lastPublishedSeekRevisionRef.current;
+    const kind: ListenSyncKind =
+      stopRevision !== lastPublishedStopRevisionRef.current
+        ? 'stop'
+        : seekChanged
+          ? 'seek'
+          : 'state';
 
     const lastRemote = lastRemoteAppliedRef.current;
     const withinRemoteWindow =

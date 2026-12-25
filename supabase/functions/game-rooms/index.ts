@@ -20,6 +20,8 @@ const VALID_GAME_TYPES = [
   'connect4',
   'cardmatch',
   'tictactoe',
+  'airhockey',
+  'chess',
 ] as const;
 
 const GAME_LABELS: Record<string, string> = {
@@ -31,6 +33,8 @@ const GAME_LABELS: Record<string, string> = {
   connect4: 'Connect 4',
   cardmatch: 'Memory Cards',
   tictactoe: 'Tic-Tac-Toe',
+  airhockey: 'Air Hockey',
+  chess: 'Chess',
 };
 
 const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send';
@@ -172,6 +176,15 @@ async function expireStaleInvites(admin: SupabaseClient, vaultId: string, nowIso
     .eq('vault_id', vaultId)
     .in('status', ['INVITATION_SENT', 'INVITATION_RECEIVED'])
     .lt('expires_at', nowIso);
+
+  // Also clear any zombie ACCEPTED/MATCH_CREATED/BOTH_PLAYERS_* invites that never launched
+  const staleHandshakeCutoff = new Date(Date.now() - 2 * 60_000).toISOString();
+  await admin
+    .from('game_invites')
+    .update({ status: 'EXPIRED', updated_at: nowIso })
+    .eq('vault_id', vaultId)
+    .in('status', ['ACCEPTED', 'MATCH_CREATED', 'BOTH_PLAYERS_JOINED', 'BOTH_PLAYERS_READY'])
+    .lt('updated_at', staleHandshakeCutoff);
 }
 
 async function sendGameInvitePush(
@@ -280,6 +293,8 @@ async function createUniqueGameRoom(
     guestName?: string | null;
     hostReady: boolean;
     guestReady: boolean;
+    status?: 'waiting' | 'playing';
+    startedAt?: string | null;
     matchStage: string;
     inviteId?: string | null;
     rulesJson: Record<string, unknown>;
@@ -296,7 +311,7 @@ async function createUniqueGameRoom(
         room_code: roomCode,
         game_type: params.gameType,
         mode: params.mode,
-        status: 'waiting',
+        status: params.status ?? 'waiting',
         match_stage: params.matchStage,
         invite_id: params.inviteId ?? null,
         host_device_id: params.hostDeviceId,
@@ -307,8 +322,9 @@ async function createUniqueGameRoom(
         guest_name: params.guestName ?? null,
         guest_ready: params.guestReady,
         guest_last_seen_at: params.guestDeviceId ? params.nowIso : null,
+        started_at: params.startedAt ?? null,
         turn_seat: 0,
-        seq: 0,
+        seq: params.status === 'playing' ? 1 : 0,
         state_json: params.initialState,
         rules_json: params.rulesJson,
         expires_at: new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString(),
@@ -421,11 +437,12 @@ async function handleAction(
       const nowIso = new Date().toISOString();
       await expireStaleInvites(admin, vaultId, nowIso);
 
+      const recentStartedCutoff = new Date(Date.now() - 90_000).toISOString();
       const { data: invites, error } = await admin
         .from('game_invites')
         .select('*')
         .eq('vault_id', vaultId)
-        .in('status', [...ACTIVE_INVITE_STATUSES])
+        .or(`status.in.(${ACTIVE_INVITE_STATUSES.join(',')}),and(status.eq.GAME_STARTED,started_at.gte.${recentStartedCutoff})`)
         .order('updated_at', { ascending: false })
         .limit(12);
       throwDatabaseError(error, 'Could not list game invitations.');
@@ -581,7 +598,7 @@ async function handleAction(
       if (invite.status === 'CANCELLED') throw new RequestError('The host cancelled this invitation.', 410);
       if (invite.status === 'DECLINED') throw new RequestError('This invitation was already declined.', 410);
 
-      // Step 1: Atomically claim acceptance (prevents double match creation)
+      // Step 1: Atomically claim acceptance (also recover stuck ACCEPTED invites with null match_id)
       const { data: claimed, error: claimErr } = await admin
         .from('game_invites')
         .update({
@@ -593,7 +610,7 @@ async function handleAction(
         })
         .eq('id', inviteId)
         .is('match_id', null)
-        .in('status', ['INVITATION_SENT', 'INVITATION_RECEIVED'])
+        .in('status', ['INVITATION_SENT', 'INVITATION_RECEIVED', 'ACCEPTED'])
         .select('*')
         .maybeSingle();
       throwDatabaseError(claimErr, 'Could not accept invitation.');
@@ -608,33 +625,50 @@ async function handleAction(
         throw new RequestError('Invitation is no longer available.', 409);
       }
 
-      // Step 2: Create EXACTLY ONE authoritative game_rooms match with BOTH players assigned
-      // Both host_ready and guest_ready start false so BOTH devices must confirm MATCH_READY!
-      const room = await createUniqueGameRoom(admin, {
-        vaultId,
-        gameType: String(invite.game_type),
-        mode: String(invite.mode),
-        hostDeviceId: String(invite.host_device_id),
-        hostName: String(invite.host_name),
-        guestDeviceId: deviceId,
-        guestName,
-        hostReady: false,
-        guestReady: false,
-        matchStage: 'BOTH_PLAYERS_JOINED',
-        inviteId: String(invite.id),
-        rulesJson: (invite.rules_json && typeof invite.rules_json === 'object') ? invite.rules_json as Record<string, unknown> : {},
-        initialState,
-        nowIso,
-      });
+      // Step 2: Create EXACTLY ONE authoritative game_rooms match with BOTH players
+      // marked ready & GAME_STARTED immediately so both phones launch in ONE round-trip!
+      let room: Record<string, unknown>;
+      try {
+        room = await createUniqueGameRoom(admin, {
+          vaultId,
+          gameType: String(invite.game_type),
+          mode: String(invite.mode),
+          hostDeviceId: String(invite.host_device_id),
+          hostName: String(invite.host_name),
+          guestDeviceId: deviceId,
+          guestName,
+          hostReady: true,
+          guestReady: true,
+          status: 'playing',
+          startedAt: nowIso,
+          matchStage: 'GAME_STARTED',
+          inviteId: String(invite.id),
+          rulesJson: (invite.rules_json && typeof invite.rules_json === 'object') ? invite.rules_json as Record<string, unknown> : {},
+          initialState,
+          nowIso,
+        });
+      } catch (roomErr) {
+        // Roll back invite so it never gets stuck permanently in ACCEPTED with match_id = null
+        await admin
+          .from('game_invites')
+          .update({
+            status: 'INVITATION_RECEIVED',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', inviteId)
+          .is('match_id', null);
+        throw roomErr;
+      }
 
       const matchId = String(room.id);
 
-      // Step 3: Link match_id onto invite and move invite state -> BOTH_PLAYERS_JOINED
+      // Step 3: Link match_id onto invite and immediately transition -> GAME_STARTED
       const { data: linkedInvite } = await admin
         .from('game_invites')
         .update({
           match_id: matchId,
-          status: 'BOTH_PLAYERS_JOINED',
+          status: 'GAME_STARTED',
+          started_at: nowIso,
           updated_at: nowIso,
         })
         .eq('id', inviteId)
@@ -642,7 +676,7 @@ async function handleAction(
         .single();
 
       return {
-        invite: linkedInvite ?? { ...claimed, match_id: matchId, status: 'BOTH_PLAYERS_JOINED' },
+        invite: linkedInvite ?? { ...claimed, match_id: matchId, status: 'GAME_STARTED', started_at: nowIso },
         room,
         seat: 1,
       };
@@ -962,7 +996,8 @@ async function handleAction(
 
       if (room.status !== 'playing') throw new RequestError('Match is not currently active.', 409);
       if (expectedSeq !== null && expectedSeq !== room.seq) return { conflict: true, room };
-      if (actionType !== 'settle' && actionType !== 'pull' && actorSeat !== room.turn_seat) {
+      // Real-time simultaneous games ('pull' for rope, 'hockey' for air hockey) & Carrom settle bypass strict alternating turns
+      if (actionType !== 'settle' && actionType !== 'pull' && actionType !== 'hockey' && actorSeat !== room.turn_seat) {
         throw new RequestError('It is not your turn.', 403);
       }
 
@@ -1061,6 +1096,28 @@ async function handleAction(
           winnerSeat = candidate.winner === 0 || candidate.winner === 1 ? candidate.winner : null;
           winnerLabel = typeof payload.winnerLabel === 'string' ? payload.winnerLabel.slice(0, 60) : null;
           endReason = typeof candidate.winReason === 'string' ? candidate.winReason.slice(0, 120) : 'win';
+        }
+      } else if (actionType === 'hockey') {
+        if (room.game_type !== 'airhockey') {
+          throw new RequestError('Hockey action is only valid for Air Hockey.', 400);
+        }
+        if (!payload.nextState || typeof payload.nextState !== 'object') {
+          throw new RequestError('Hockey payload is missing nextState.', 400);
+        }
+        const cand = payload.nextState as Record<string, unknown>;
+        const scores = cand.scores;
+        if (!Array.isArray(scores) || scores.length !== 2 || scores.some((s) => typeof s !== 'number' || !Number.isFinite(s) || s < 0 || s > 20)) {
+          throw new RequestError('Invalid Air Hockey score values.', 400);
+        }
+        nextState = { ...cand, lastActionSeq: nextSeq, lastActorSeat: actorSeat };
+        if (payload.finished === true) {
+          nextStatus = 'finished';
+          nextMatchStage = 'FINISHED';
+          winnerSeat = typeof payload.winnerSeat === 'number' && (payload.winnerSeat === 0 || payload.winnerSeat === 1)
+            ? payload.winnerSeat
+            : (scores[0] > scores[1] ? 0 : 1);
+          winnerLabel = typeof payload.winnerLabel === 'string' ? payload.winnerLabel.slice(0, 60) : null;
+          endReason = typeof payload.endReason === 'string' ? payload.endReason.slice(0, 120) : 'goal_limit';
         }
       } else if (actionType === 'pull') {
         if (room.game_type !== 'rope') {

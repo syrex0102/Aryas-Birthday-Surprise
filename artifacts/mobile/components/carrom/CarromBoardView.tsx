@@ -61,6 +61,7 @@ import {
   CARROM_POWERS,
   CARROM_PUCKS,
   CARROM_TRAILS,
+  resolvePuckAppearance,
   type PocketEffectDef,
   type PowerDef,
   type PuckDef,
@@ -430,19 +431,31 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
   diameter: number;
   puck: PuckDef;
 }) {
-  const isClassic = puck.id === 'white' || puck.id === 'black';
+  const appearance = resolvePuckAppearance(puck.id);
   const baseColor =
     kind === 'white'
-      ? (isClassic ? '#FBF3E2' : puck.whiteFill[1])
+      ? appearance.whiteBase
       : kind === 'black'
-        ? (isClassic ? '#1F2329' : puck.blackFill[1])
-        : '#C81E32';
+        ? appearance.blackBase
+        : '#DC1D38';
   const borderColor =
-    kind === 'white' ? '#8B6235' : kind === 'black' ? '#090A0C' : '#FEF08A';
+    kind === 'white'
+      ? appearance.whiteBorder
+      : kind === 'black'
+        ? appearance.blackBorder
+        : '#FEF08A';
   const ridgeColor =
-    kind === 'white' ? '#C8A574' : kind === 'black' ? '#525866' : '#FACC15';
+    kind === 'white'
+      ? appearance.whiteRidge
+      : kind === 'black'
+        ? appearance.blackRidge
+        : '#FACC15';
   const centerColor =
-    kind === 'white' ? '#FFFDF7' : kind === 'black' ? '#3A404B' : '#FDE047';
+    kind === 'white'
+      ? appearance.whiteCenter
+      : kind === 'black'
+        ? appearance.blackCenter
+        : '#FFFBEB';
 
   return (
     <View
@@ -456,14 +469,28 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
         borderColor,
         alignItems: 'center',
         justifyContent: 'center',
+        overflow: 'hidden',
       }}
     >
+      {/* Signature cosmetic stripe (e.g. Swathe green stripe) so board matches preview 1:1 */}
+      {kind === 'white' && appearance.stripeColor ? (
+        <View
+          style={{
+            position: 'absolute',
+            width: diameter * 1.15,
+            height: Math.max(3, diameter * 0.16),
+            backgroundColor: appearance.stripeColor,
+            opacity: 0.85,
+            transform: [{ rotate: '32deg' }],
+          }}
+        />
+      ) : null}
       <View
         style={{
           width: diameter * 0.74,
           height: diameter * 0.74,
           borderRadius: (diameter * 0.74) / 2,
-          borderWidth: 1.5,
+          borderWidth: kind === 'queen' ? 1.8 : 1.5,
           borderColor: ridgeColor,
           alignItems: 'center',
           justifyContent: 'center',
@@ -475,11 +502,24 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
             height: diameter * 0.42,
             borderRadius: (diameter * 0.42) / 2,
             backgroundColor: centerColor,
-            borderWidth: kind === 'queen' ? 1.4 : 1,
+            borderWidth: kind === 'queen' ? 1.5 : 1,
             borderColor: kind === 'queen' ? '#991B1B' : ridgeColor,
-            opacity: kind === 'queen' ? 0.98 : kind === 'black' ? 0.65 : 0.9,
+            opacity: kind === 'queen' ? 1 : kind === 'black' ? 0.72 : 0.92,
+            alignItems: 'center',
+            justifyContent: 'center',
           }}
-        />
+        >
+          {kind === 'queen' ? (
+            <View
+              style={{
+                width: diameter * 0.18,
+                height: diameter * 0.18,
+                borderRadius: (diameter * 0.18) / 2,
+                backgroundColor: '#B91C1C',
+              }}
+            />
+          ) : null}
+        </View>
       </View>
       <View
         style={{
@@ -490,7 +530,7 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
           height: diameter * 0.15,
           borderRadius: diameter * 0.1,
           backgroundColor: '#FFFFFF',
-          opacity: kind === 'black' ? 0.32 : 0.68,
+          opacity: kind === 'black' ? 0.32 : 0.62,
           transform: [{ rotate: '-22deg' }],
         }}
       />

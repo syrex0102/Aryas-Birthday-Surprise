@@ -8,7 +8,9 @@ export type ArcadeGameId =
   | 'dots'
   | 'connect4'
   | 'cardmatch'
-  | 'tictactoe';
+  | 'tictactoe'
+  | 'airhockey'
+  | 'chess';
 export type ArcadeWinnerKey = 'anup' | 'arya' | 'bot' | 'draw';
 
 export interface PerGameWinStats {
@@ -28,6 +30,8 @@ export interface ArcadeStatsSnapshot {
   connect4: PerGameWinStats;
   cardmatch: PerGameWinStats;
   tictactoe: PerGameWinStats;
+  airhockey: PerGameWinStats;
+  chess: PerGameWinStats;
   currentStreak: { winner: 'anup' | 'arya' | null; count: number };
 }
 
@@ -41,6 +45,8 @@ const GAME_IDS: ArcadeGameId[] = [
   'connect4',
   'cardmatch',
   'tictactoe',
+  'airhockey',
+  'chess',
 ];
 
 const EMPTY_GAME = (): PerGameWinStats => ({
@@ -61,6 +67,8 @@ export function createEmptyArcadeStats(): ArcadeStatsSnapshot {
     connect4: EMPTY_GAME(),
     cardmatch: EMPTY_GAME(),
     tictactoe: EMPTY_GAME(),
+    airhockey: EMPTY_GAME(),
+    chess: EMPTY_GAME(),
     currentStreak: { winner: null, count: 0 },
   };
 }
@@ -125,6 +133,8 @@ export async function loadArcadeStats(): Promise<ArcadeStatsSnapshot> {
       connect4: { ...EMPTY_GAME(), ...(parsed.connect4 ?? {}) },
       cardmatch: { ...EMPTY_GAME(), ...(parsed.cardmatch ?? {}) },
       tictactoe: { ...EMPTY_GAME(), ...(parsed.tictactoe ?? {}) },
+      airhockey: { ...EMPTY_GAME(), ...(parsed.airhockey ?? {}) },
+      chess: { ...EMPTY_GAME(), ...(parsed.chess ?? {}) },
       currentStreak: parsed.currentStreak ?? { winner: null, count: 0 },
     };
   } catch {

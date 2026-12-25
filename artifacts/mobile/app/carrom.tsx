@@ -55,6 +55,7 @@ import {
   createDefaultEquipmentState,
   getStrikerStats,
   loadCarromEquipment,
+  resolvePuckAppearance,
   saveCarromEquipment,
   type CarromEquipmentState,
 } from '@/services/carrom/carromEquipment';
@@ -251,7 +252,14 @@ export default function CarromScreen() {
     );
   }, [privateSpace?.identity, privateSpace?.myDisplayName, privateSpace?.pairIdentity?.pairedPermanentName]);
 
-  const [hubTab, setHubTab] = useState<'play' | 'powers'>('play');
+  const [hubTab, setHubTab] = useState<'play' | 'powers' | 'gear'>('play');
+  const lastTabSwitchAtRef = useRef(0);
+  const switchHubTab = useCallback((next: 'play' | 'powers' | 'gear') => {
+    const now = Date.now();
+    if (now - lastTabSwitchAtRef.current < 120) return;
+    lastTabSwitchAtRef.current = now;
+    setHubTab(next);
+  }, []);
   const [equipment, setEquipment] = useState<CarromEquipmentState>(() => createDefaultEquipmentState());
   const [aiDifficulty, setAiDifficulty] = useState<CarromAiDifficulty>('medium');
   const [boardTheme, setBoardTheme] = useState<CarromBoardThemeId>('classic');
@@ -286,6 +294,7 @@ export default function CarromScreen() {
   const playTypeRef = useRef<PlayType | null>(playType);
   playTypeRef.current = playType;
   const lastRemoteSeqRef = useRef(0);
+  const seenShotSeqRef = useRef<Set<string>>(new Set());
   const recordedWinRef = useRef(false);
 
   const localSeat: CarromSeat =
@@ -380,6 +389,10 @@ export default function CarromScreen() {
     () => CARROM_POWERS.find((p) => p.id === equipment.equippedPowerId) ?? null,
     [equipment.equippedPowerId],
   );
+  const equippedPuckAppearance = useMemo(
+    () => resolvePuckAppearance(equipment.equippedPuckId),
+    [equipment.equippedPuckId],
+  );
   const equippedStats = useMemo(
     () => getStrikerStats(equippedStriker, equipment.strikerLevels[equippedStriker.id] ?? 1, equippedPower),
     [equippedPower, equippedStriker, equipment.strikerLevels],
@@ -438,6 +451,7 @@ export default function CarromScreen() {
     isSimulatingRef.current = false;
     boardRef.current?.cancelShotSimulation();
     recordedWinRef.current = false;
+    seenShotSeqRef.current.clear();
     setRoomSeat(online.localSeat);
     if (online.authoritativeRoom) {
       activeRoomRef.current = online.authoritativeRoom;
@@ -613,12 +627,19 @@ export default function CarromScreen() {
         const match = activeMatchRef.current;
         const cur = activeStateRef.current;
         if (!match || !cur || ev.matchId !== match.matchId) return;
+        const shotKey = `${ev.matchId}:${ev.seq}:${ev.seat}`;
+        if (seenShotSeqRef.current.has(shotKey)) return;
+        seenShotSeqRef.current.add(shotKey);
         if (ev.seat !== cur.turn || cur.phase !== 'aiming') return;
         runShotSimulation(cur, ev.strikerX, ev.vx, ev.vy, false);
       },
       onRemoteBoardSync: (ev) => {
         const match = activeMatchRef.current;
         if (!match || ev.matchId !== match.matchId) return;
+        const cur = activeStateRef.current;
+        if (cur && typeof ev.state.shotSeq === 'number' && ev.state.shotSeq < cur.shotSeq) {
+          return;
+        }
         isSimulatingRef.current = false;
         boardRef.current?.cancelShotSimulation();
         setGameState(ev.state);
@@ -771,6 +792,7 @@ export default function CarromScreen() {
     isSimulatingRef.current = false;
     boardRef.current?.cancelShotSimulation();
     recordedWinRef.current = false;
+    seenShotSeqRef.current.clear();
     activeRoomRef.current = null;
     setActiveRoom(null);
     setMenuOpen(false);
@@ -820,6 +842,7 @@ export default function CarromScreen() {
     boardRef.current?.cancelShotSimulation();
     setMenuOpen(false);
     recordedWinRef.current = false;
+    seenShotSeqRef.current.clear();
     if (playType === 'online' && carrom.activeOnlineMatch) {
       carrom.sendRematch(carrom.activeOnlineMatch.matchId, gameState.mode);
     }
@@ -837,7 +860,7 @@ export default function CarromScreen() {
           style={{
             flex: 1,
             paddingTop: Math.max(insets.top, 12) + 8,
-            paddingBottom: hubTab === 'powers' ? Math.max(insets.bottom, 8) : 0,
+            paddingBottom: hubTab !== 'play' ? Math.max(insets.bottom, 8) : 0,
           }}
         >
           {/* Header with Player Profile Photo & Name ONLY (zero coins, diamonds, or level!) */}
@@ -863,29 +886,44 @@ export default function CarromScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Segmented Play / Powers & Gear Switcher */}
+          {/* Segmented Play / Powers / Gear Switcher (instant switching, zero double-activation) */}
           <View style={styles.hubTabBar}>
             <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => setHubTab('play')}
+              activeOpacity={0.82}
+              onPress={() => switchHubTab('play')}
               style={[styles.hubTabBtn, hubTab === 'play' && styles.hubTabBtnActive]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: hubTab === 'play' }}
             >
-              <Ionicons name="game-controller" size={15} color={hubTab === 'play' ? '#451A03' : '#FDE6C4'} />
-              <Text style={[styles.hubTabTxt, hubTab === 'play' && styles.hubTabTxtActive]}>Play</Text>
+              <Ionicons name="game-controller" size={14} color={hubTab === 'play' ? '#451A03' : '#FDE6C4'} />
+              <Text style={[styles.hubTabTxt, hubTab === 'play' && styles.hubTabTxtActive]} numberOfLines={1}>Play</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => setHubTab('powers')}
+              activeOpacity={0.82}
+              onPress={() => switchHubTab('powers')}
               style={[styles.hubTabBtn, hubTab === 'powers' && styles.hubTabBtnActive]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: hubTab === 'powers' }}
             >
-              <Ionicons name="flash" size={15} color={hubTab === 'powers' ? '#451A03' : '#FDE6C4'} />
-              <Text style={[styles.hubTabTxt, hubTab === 'powers' && styles.hubTabTxtActive]}>Powers &amp; Gear</Text>
+              <Ionicons name="flash" size={14} color={hubTab === 'powers' ? '#451A03' : '#FDE6C4'} />
+              <Text style={[styles.hubTabTxt, hubTab === 'powers' && styles.hubTabTxtActive]} numberOfLines={1}>Powers</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.82}
+              onPress={() => switchHubTab('gear')}
+              style={[styles.hubTabBtn, hubTab === 'gear' && styles.hubTabBtnActive]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: hubTab === 'gear' }}
+            >
+              <Ionicons name="color-palette" size={14} color={hubTab === 'gear' ? '#451A03' : '#FDE6C4'} />
+              <Text style={[styles.hubTabTxt, hubTab === 'gear' && styles.hubTabTxtActive]} numberOfLines={1}>Gear</Text>
             </TouchableOpacity>
           </View>
 
-          {hubTab === 'powers' ? (
+          {hubTab !== 'play' ? (
             <CarromEquipmentView
               equipment={equipment}
+              section={hubTab}
               onEquipStriker={handleEquipStriker}
               onUpgradeStriker={handleUpgradeStriker}
               onEquipPower={handleEquipPower}
@@ -923,15 +961,31 @@ export default function CarromScreen() {
                 </View>
               </TouchableOpacity>
 
-              {/* Clear colour ownership legend */}
+              {/* Clear colour ownership legend reflecting the exact equipped puck colours */}
               <View style={styles.legendCard}>
                 <View style={styles.legendItem}>
-                  <View style={styles.pCoinWhite} />
-                  <Text style={styles.legendTxt}>Player 1 · White</Text>
+                  <View
+                    style={[
+                      styles.pCoinWhite,
+                      {
+                        backgroundColor: equippedPuckAppearance.whiteBase,
+                        borderColor: equippedPuckAppearance.whiteBorder,
+                      },
+                    ]}
+                  />
+                  <Text style={styles.legendTxt}>P1 · {equippedPuckAppearance.puck.name}</Text>
                 </View>
                 <View style={styles.legendItem}>
-                  <View style={styles.pCoinBlack} />
-                  <Text style={styles.legendTxt}>Player 2 · Black</Text>
+                  <View
+                    style={[
+                      styles.pCoinBlack,
+                      {
+                        backgroundColor: equippedPuckAppearance.blackBase,
+                        borderColor: equippedPuckAppearance.blackRidge,
+                      },
+                    ]}
+                  />
+                  <Text style={styles.legendTxt}>P2</Text>
                 </View>
                 <View style={styles.legendItem}>
                   <View style={styles.pCoinQueen} />
@@ -1094,8 +1148,26 @@ export default function CarromScreen() {
     }
     return (
       <View style={styles.coinOwnerPill}>
-        <View style={color === 'white' ? styles.pCoinWhite : styles.pCoinBlack} />
-        <Text style={styles.coinOwnerTxt}>{color === 'white' ? 'W' : 'B'}</Text>
+        <View
+          style={
+            color === 'white'
+              ? [
+                  styles.pCoinWhite,
+                  {
+                    backgroundColor: equippedPuckAppearance.whiteBase,
+                    borderColor: equippedPuckAppearance.whiteBorder,
+                  },
+                ]
+              : [
+                  styles.pCoinBlack,
+                  {
+                    backgroundColor: equippedPuckAppearance.blackBase,
+                    borderColor: equippedPuckAppearance.blackRidge,
+                  },
+                ]
+          }
+        />
+        <Text style={styles.coinOwnerTxt}>{color === 'white' ? 'P1' : 'P2'}</Text>
         {isQueenOwner && <View style={styles.miniQueenDot} />}
       </View>
     );

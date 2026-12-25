@@ -509,7 +509,11 @@ function MessengerBubbleInner({
                                 ? 'MEMORY CARDS INVITE'
                                 : carromInvite.game === 'tictactoe'
                                   ? 'TIC-TAC-TOE INVITE'
-                                  : 'CARROM INVITATION'}
+                                  : carromInvite.game === 'airhockey'
+                                    ? 'AIR HOCKEY INVITE'
+                                    : carromInvite.game === 'chess'
+                                      ? 'CHESS INVITE'
+                                      : 'CARROM INVITATION'}
                   </Text>
                   <Text style={styles.carromInviteTitle}>{carromInvite.label}</Text>
                 </View>
@@ -517,26 +521,36 @@ function MessengerBubbleInner({
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={() => {
-                  if (carrom && !isMe) {
+                  if (carrom && !isMe && !carrom.inviteBusy) {
                     carrom.acceptIncomingInvite({
                       inviteId: carromInvite.matchId,
                       matchId: carromInvite.matchId,
                       game: carromInvite.game,
                       mode: carromInvite.mode,
                       subMode: carromInvite.subMode,
+                      label: carromInvite.label,
                       fromDeviceId: message.senderDeviceId,
                       fromName: senderLabel,
                       sentAtMs: Date.now(),
                     });
                   }
                 }}
-                disabled={isMe}
-                style={[styles.carromJoinBtn, isMe && { opacity: 0.65 }]}
+                disabled={isMe || Boolean(carrom?.inviteBusy)}
+                style={[styles.carromJoinBtn, (isMe || carrom?.inviteBusy) && { opacity: 0.65 }]}
               >
-                <Ionicons name="game-controller" size={14} color={isMe ? '#E9EDEF' : '#062012'} />
-                <Text style={[styles.carromJoinBtnText, isMe && { color: '#E9EDEF' }]}>
-                  {isMe ? 'Invite Sent' : 'Accept & Play'}
-                </Text>
+                {carrom?.inviteBusy && !isMe ? (
+                  <>
+                    <ActivityIndicator size="small" color="#062012" />
+                    <Text style={[styles.carromJoinBtnText, { color: '#062012' }]}>Joining…</Text>
+                  </>
+                ) : (
+                  <>
+                    <Ionicons name="game-controller" size={14} color={isMe ? '#E9EDEF' : '#062012'} />
+                    <Text style={[styles.carromJoinBtnText, isMe && { color: '#E9EDEF' }]}>
+                      {isMe ? 'Invite Sent' : 'Accept & Play'}
+                    </Text>
+                  </>
+                )}
               </TouchableOpacity>
             </View>
           ) : message.decryptionError ? (

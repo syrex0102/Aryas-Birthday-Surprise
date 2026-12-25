@@ -64,6 +64,18 @@ const GAME_META: Record<
     icon: 'close-circle',
     gradient: ['#0F766E', '#134E4A', '#071F21'],
   },
+  airhockey: {
+    title: 'AIR HOCKEY',
+    color: '#38BDF8',
+    icon: 'disc-outline',
+    gradient: ['#0C4A6E', '#1E1B4B', '#090D16'],
+  },
+  chess: {
+    title: 'CHESS',
+    color: '#FDE68A',
+    icon: 'grid-outline',
+    gradient: ['#451A03', '#1C1917', '#090D16'],
+  },
 };
 
 /**

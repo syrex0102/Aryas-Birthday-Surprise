@@ -446,11 +446,13 @@ function ShayariScreenContent() {
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
-        scrollEventThrottle={32}
-        initialNumToRender={isLowEndAndroid ? 6 : 8}
-        maxToRenderPerBatch={isLowEndAndroid ? 6 : 10}
-        updateCellsBatchingPeriod={32}
-        windowSize={isLowEndAndroid ? 7 : 11}
+        onMomentumScrollEnd={handleListScroll}
+        onScrollEndDrag={handleListScroll}
+        scrollEventThrottle={16}
+        initialNumToRender={isLowEndAndroid ? 10 : 14}
+        maxToRenderPerBatch={isLowEndAndroid ? 12 : 18}
+        updateCellsBatchingPeriod={16}
+        windowSize={isLowEndAndroid ? 11 : 17}
         removeClippedSubviews={false}
         keyExtractor={(item) => item.id.toString()}
         renderItem={renderItem}

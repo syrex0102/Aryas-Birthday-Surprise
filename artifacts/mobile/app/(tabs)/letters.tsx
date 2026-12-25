@@ -45,6 +45,7 @@ type LettersFilterMode = 'all' | 'recent' | 'saved' | 'liked';
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 const GRID_PADDING = 16;
 const GRID_GAP = 12;
+const LETTER_CARD_HEIGHT = 186;
 
 function extractLetterPreview(content: string): string {
   const firstBreak = content.indexOf('\n');
@@ -85,18 +86,12 @@ const LetterCard = React.memo(function LetterCard({
 
   return (
     <Pressable
-      style={({ pressed }) => [styles.card, { width: cardWidth }, pressed && styles.cardPressed]}
+      style={({ pressed }) => [styles.card, { width: cardWidth, height: LETTER_CARD_HEIGHT }, pressed && styles.cardPressed]}
       onPress={handlePress}
       accessibilityRole="button"
       accessibilityLabel={`Letter ${letter.id}: ${letter.title}`}
     >
-      <LinearGradient
-        colors={['rgba(72, 22, 74, 0.72)', 'rgba(30, 8, 42, 0.94)', 'rgba(18, 4, 28, 0.98)']}
-        locations={[0, 0.58, 1]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.cardGradient}
-      >
+      <View style={[styles.cardGradient, styles.cardSurfaceFast]}>
         {/* Top Row: subtle letter number & spacious actions */}
         <View style={styles.cardTopRow}>
           <View style={styles.cardMetaLeft}>
@@ -169,7 +164,7 @@ const LetterCard = React.memo(function LetterCard({
             <View style={[styles.cardMiniProgressFill, { width: `${progressPct}%` }]} />
           </View>
         )}
-      </LinearGradient>
+      </View>
     </Pressable>
   );
 });
@@ -650,11 +645,13 @@ function LettersScreenContent() {
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
         onScroll={handleListScroll}
-        scrollEventThrottle={32}
-        initialNumToRender={isLowEndAndroid ? 6 : 8}
-        maxToRenderPerBatch={isLowEndAndroid ? 6 : 10}
-        updateCellsBatchingPeriod={32}
-        windowSize={isLowEndAndroid ? 7 : 11}
+        onMomentumScrollEnd={handleListScroll}
+        onScrollEndDrag={handleListScroll}
+        scrollEventThrottle={16}
+        initialNumToRender={isLowEndAndroid ? 10 : 14}
+        maxToRenderPerBatch={isLowEndAndroid ? 12 : 18}
+        updateCellsBatchingPeriod={16}
+        windowSize={isLowEndAndroid ? 11 : 17}
         removeClippedSubviews={false}
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
@@ -1036,6 +1033,9 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 13,
     justifyContent: 'space-between',
+  },
+  cardSurfaceFast: {
+    backgroundColor: '#250A35',
   },
   cardTopRow: {
     flexDirection: 'row',

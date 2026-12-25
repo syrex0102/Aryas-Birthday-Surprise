@@ -174,6 +174,39 @@ const DotsIllustration = React.memo(function DotsIllustration() {
   );
 });
 
+const AirHockeyIllustration = React.memo(function AirHockeyIllustration() {
+  return (
+    <Svg width={66} height={66} viewBox="0 0 100 100">
+      <Rect x={4} y={4} width={92} height={92} rx={18} fill="#081C38" stroke="#38BDF8" strokeWidth={2.5} />
+      <Line x1={12} y1={50} x2={88} y2={50} stroke="#38BDF8" strokeWidth={2} strokeDasharray="5 4" opacity={0.75} />
+      <Circle cx={50} cy={50} r={14} fill="none" stroke="#F472B6" strokeWidth={2} opacity={0.85} />
+      <Rect x={30} y={4} width={40} height={8} rx={3} fill="#FB7185" />
+      <Rect x={30} y={88} width={40} height={8} rx={3} fill="#38BDF8" />
+      <Circle cx={34} cy={28} r={9} fill="#E11D48" stroke="#FFE4E6" strokeWidth={2} />
+      <Circle cx={66} cy={72} r={9} fill="#0284C7" stroke="#E0F2FE" strokeWidth={2} />
+      <Circle cx={50} cy={46} r={6} fill="#FACC15" stroke="#FEF9C3" strokeWidth={1.5} />
+    </Svg>
+  );
+});
+
+const ChessIllustration = React.memo(function ChessIllustration() {
+  return (
+    <Svg width={66} height={66} viewBox="0 0 100 100">
+      <Rect x={4} y={4} width={92} height={92} rx={18} fill="#3B210E" stroke="#FDE68A" strokeWidth={2.5} />
+      <Rect x={14} y={14} width={36} height={36} fill="#F0D9B5" />
+      <Rect x={50} y={14} width={36} height={36} fill="#B58863" />
+      <Rect x={14} y={50} width={36} height={36} fill="#B58863" />
+      <Rect x={50} y={50} width={36} height={36} fill="#F0D9B5" />
+      <Polygon points="32,22 25,40 39,40" fill="#1F160F" />
+      <Circle cx={32} cy={22} r={3.5} fill="#FACC15" />
+      <Rect x={24} y={40} width={16} height={4} rx={2} fill="#1F160F" />
+      <Polygon points="68,58 60,76 76,76" fill="#FFFFFF" stroke="#5B3416" strokeWidth={1.5} />
+      <Circle cx={68} cy={58} r={4} fill="#FFFFFF" stroke="#5B3416" strokeWidth={1.5} />
+      <Rect x={59} y={76} width={18} height={4} rx={2} fill="#FFFFFF" stroke="#5B3416" strokeWidth={1.2} />
+    </Svg>
+  );
+});
+
 const ALL_GAMES: ReadonlyArray<{
   id: ArcadeGameId;
   route: string;
@@ -255,6 +288,24 @@ const ALL_GAMES: ReadonlyArray<{
     accent: '#FACC15',
     colors: ['#3730A3', '#4C1D95', '#130D2E'],
   },
+  {
+    id: 'airhockey',
+    route: '/airhockey',
+    title: 'Air Hockey',
+    subtitle: 'Fast real-time 1v1 neon table duel with responsive mallets, wall bank shots, match clock & online rooms.',
+    tags: ['Real-Time', 'Same Phone', 'Online 1v1'],
+    accent: '#38BDF8',
+    colors: ['#0C4A6E', '#1E1B4B', '#090D16'],
+  },
+  {
+    id: 'chess',
+    route: '/chess',
+    title: 'Chess',
+    subtitle: 'Full legal rules with castling, en passant, promotion, chess clocks, draw offers, checkmate & online 1v1.',
+    tags: ['Full Rules', 'Clocks', 'Online 1v1'],
+    accent: '#FDE68A',
+    colors: ['#5B3416', '#291709', '#0D0805'],
+  },
 ];
 
 export default function GamesHubScreen() {
@@ -306,6 +357,8 @@ export default function GamesHubScreen() {
       case 'tictactoe': return <TicTacToeIllustration />;
       case 'rope': return <RopeIllustration />;
       case 'dots': return <DotsIllustration />;
+      case 'airhockey': return <AirHockeyIllustration />;
+      case 'chess': return <ChessIllustration />;
     }
   };
 
@@ -354,6 +407,63 @@ export default function GamesHubScreen() {
             <Text style={[styles.recordName, { color: '#FDE68A' }]}>Arya</Text>
             <Text style={[styles.recordNum, { color: '#FDE68A' }]}>{totals.arya}</Text>
           </View>
+        </View>
+
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => router.push('/tournaments' as never)}
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              paddingVertical: 10,
+              borderRadius: 14,
+              backgroundColor: 'rgba(244,201,122,0.12)',
+              borderWidth: 1,
+              borderColor: 'rgba(244,201,122,0.34)',
+            }}
+          >
+            <Ionicons name="trophy" size={15} color="#F4C97A" />
+            <Text style={{ color: '#FDE68A', fontSize: 12, fontWeight: '800' }}>Tournaments</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push('/collection' as never)}
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              paddingVertical: 10,
+              borderRadius: 14,
+              backgroundColor: 'rgba(255,140,203,0.12)',
+              borderWidth: 1,
+              borderColor: 'rgba(255,140,203,0.34)',
+            }}
+          >
+            <Ionicons name="sparkles" size={15} color="#FF8CCB" />
+            <Text style={{ color: '#FFD6EA', fontSize: 12, fontWeight: '800' }}>Collection</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push('/player-profile' as never)}
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              paddingVertical: 10,
+              borderRadius: 14,
+              backgroundColor: 'rgba(56,189,248,0.12)',
+              borderWidth: 1,
+              borderColor: 'rgba(56,189,248,0.34)',
+            }}
+          >
+            <Ionicons name="person-circle" size={16} color="#38BDF8" />
+            <Text style={{ color: '#BAE6FD', fontSize: 12, fontWeight: '800' }}>Profile</Text>
+          </TouchableOpacity>
         </View>
 
         <Text style={styles.sectionLabel}>All Games ({ALL_GAMES.length})</Text>

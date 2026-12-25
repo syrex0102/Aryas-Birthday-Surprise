@@ -41,6 +41,15 @@ import { DiaryEntryCard } from '@/components/diary/DiaryEntryCard';
 import { DiaryReaderModal } from '@/components/diary/DiaryReaderModal';
 import { DiarySketchModal } from '@/components/diary/DiarySketchModal';
 import { DiaryStoryBookModal } from '@/components/diary/DiaryStoryBookModal';
+import { DiaryThemeModal } from '@/components/diary/DiaryThemeModal';
+import { DataBackupModal } from '@/components/backup/DataBackupModal';
+import {
+  createDefaultDiaryThemePrefs,
+  loadDiaryThemePrefs,
+  resolveDiaryTheme,
+  saveDiaryThemePrefs,
+  type DiaryThemePreferences,
+} from '@/services/diary/diaryThemes';
 import {
   DIARY_MOODS,
   estimateReadingMinutes,
@@ -120,6 +129,23 @@ function DiaryJournalContent() {
   const [composerOpen, setComposerOpen] = useState(false);
   const [sketchOpen, setSketchOpen] = useState(false);
   const [storyBookOpen, setStoryBookOpen] = useState(false);
+  const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [themePrefs, setThemePrefs] = useState<DiaryThemePreferences>(createDefaultDiaryThemePrefs);
+
+  useEffect(() => {
+    void loadDiaryThemePrefs().then(setThemePrefs);
+  }, []);
+
+  const activeDiaryTheme = useMemo(
+    () => resolveDiaryTheme(themePrefs, readerEntryId),
+    [readerEntryId, themePrefs],
+  );
+
+  const handleSaveThemePrefs = useCallback((next: DiaryThemePreferences) => {
+    setThemePrefs(next);
+    void saveDiaryThemePrefs(next);
+  }, []);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [draftDate, setDraftDate] = useState(() => formatIsoDateYmd());
   const [draftMood, setDraftMood] = useState<DiaryMoodId | null>('warm');
@@ -432,7 +458,23 @@ function DiaryJournalContent() {
             <Text style={styles.statLabel}>Saved</Text>
           </View>
 
-          <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <TouchableOpacity
+              onPress={() => setThemeModalOpen(true)}
+              style={styles.penNameChip}
+              accessibilityLabel="Customize diary theme"
+            >
+              <Ionicons name="color-palette-outline" size={14} color="#F5D28A" />
+              <Text style={styles.penNameText}>Theme</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setBackupModalOpen(true)}
+              style={styles.penNameChip}
+              accessibilityLabel="Backup and restore diary themes and data"
+            >
+              <Ionicons name="cloud-download-outline" size={14} color="#F5D28A" />
+              <Text style={styles.penNameText}>Backup</Text>
+            </TouchableOpacity>
             <TouchableOpacity
               onPress={() => setStoryBookOpen(true)}
               style={styles.penNameChip}
@@ -626,7 +668,7 @@ function DiaryJournalContent() {
   );
 
   return (
-    <LinearGradient colors={['#0B0214', '#160726', '#0D0217']} style={styles.root}>
+    <LinearGradient colors={activeDiaryTheme.backgroundColors} style={styles.root}>
       <FlatList
         data={filteredEntries}
         keyExtractor={(item) => item.id}
@@ -718,6 +760,19 @@ function DiaryJournalContent() {
         vaultId={identity?.vaultId ?? null}
         entries={diaryEntries}
         resolveAuthorLabel={(e) => getAuthorInfo(e.authorDeviceId, e.authorRole).label}
+      />
+
+      <DiaryThemeModal
+        visible={themeModalOpen}
+        prefs={themePrefs}
+        onClose={() => setThemeModalOpen(false)}
+        onSavePrefs={handleSaveThemePrefs}
+      />
+
+      <DataBackupModal
+        visible={backupModalOpen}
+        onClose={() => setBackupModalOpen(false)}
+        onRestored={() => void loadDiaryThemePrefs().then(setThemePrefs)}
       />
 
       {/* Compose / Edit Page Modal */}

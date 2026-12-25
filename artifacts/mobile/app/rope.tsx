@@ -467,18 +467,25 @@ export default function RopeScreen() {
   useEffect(() => {
     if (!state || state.phase !== 'playing' || state.mode !== 'bot') return;
     const cfg = ROPE_DIFFICULTIES.find((d) => d.id === difficulty) ?? ROPE_DIFFICULTIES[1];
+    let cancelled = false;
+    let nextTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const stepBot = () => {
-      const cur = stateRef.current;
-      if (!cur || cur.phase !== 'playing') return;
-      setState((prev) => (prev ? applyRopeTap(prev, 1, cfg.tapPower) : prev));
+    const scheduleNext = (delayMs: number) => {
+      nextTimer = setTimeout(() => {
+        if (cancelled) return;
+        const cur = stateRef.current;
+        if (!cur || cur.phase !== 'playing') return;
+        // Bot uses exact same ROPE_BASE_TAP strength as human players — fair rhythm only!
+        setState((prev) => (prev ? applyRopeTap(prev, 1, cfg.tapPower) : prev));
+        const jitter = (Math.random() * 2 - 1) * cfg.jitterMs;
+        scheduleNext(Math.max(120, Math.round(cfg.tapMs + jitter)));
+      }, delayMs);
     };
 
-    const first = setTimeout(stepBot, difficulty === 'hacker' ? 120 : 280);
-    const timer = setInterval(stepBot, cfg.tapMs);
+    scheduleNext(320);
     return () => {
-      clearTimeout(first);
-      clearInterval(timer);
+      cancelled = true;
+      if (nextTimer) clearTimeout(nextTimer);
     };
   }, [difficulty, state?.mode, state?.phase, state?.round]);
 

@@ -16,7 +16,9 @@ export type MultiplayerGameType =
   | 'dots'
   | 'connect4'
   | 'cardmatch'
-  | 'tictactoe';
+  | 'tictactoe'
+  | 'airhockey'
+  | 'chess';
 
 export interface GameRoomRow {
   id: string;
@@ -216,7 +218,7 @@ export async function sendGameRoomAction(params: {
   vaultId: string;
   deviceId: string;
   roomId: string;
-  actionType: 'roll' | 'move' | 'shot' | 'settle' | 'pull';
+  actionType: 'roll' | 'move' | 'shot' | 'settle' | 'pull' | 'hockey';
   expectedSeq: number;
   idempotencyKey: string;
   payload: Record<string, unknown>;

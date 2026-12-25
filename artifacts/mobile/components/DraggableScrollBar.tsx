@@ -35,6 +35,7 @@ const DraggableScrollBar = forwardRef(
     const dragStartTop = useSharedValue(0);
     const isDragging = useSharedValue(false);
     const thumbScale = useSharedValue(1);
+    const lastScrollDispatchTs = useSharedValue(0);
 
     const isDraggingRef = useRef(false);
     const dragCooldownTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -138,13 +139,18 @@ const DraggableScrollBar = forwardRef(
       const nextOffset = ((nextTop - trackInset) / curThumbTravel) * curMaxScroll;
       scrollOffset.value = nextOffset;
       if (scrollToOnUI) {
-        // Runs directly on the UI thread: no JS bridge round trip per frame.
-        scrollToOnUI(nextOffset);
+        // Throttle UI-thread jumps slightly (~60Hz) so rapid thumb drags never outrun
+        // FlatList cell mounting and flash the empty dark backdrop underneath.
+        const now = Date.now();
+        if (now - lastScrollDispatchTs.value >= 16) {
+          lastScrollDispatchTs.value = now;
+          scrollToOnUI(nextOffset);
+        }
       } else {
         runOnJS(dispatchScrollJs)(nextOffset);
       }
       return nextOffset;
-    }, [dispatchScrollJs, maxScrollSV, scrollOffset, scrollToOnUI, thumbTravelSV, trackInset]);
+    }, [dispatchScrollJs, lastScrollDispatchTs, maxScrollSV, scrollOffset, scrollToOnUI, thumbTravelSV, trackInset]);
 
     const panGesture = useMemo(
       () => Gesture.Pan()

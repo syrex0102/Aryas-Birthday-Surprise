@@ -339,21 +339,38 @@ class AdaptivePerformanceModule : Module() {
   }
 
   private fun applyRequestedDisplayMode(activity: Activity): Boolean {
-    val mode = findTargetMode(activity, requestedTargetFps) ?: return false
+    val mode = findTargetMode(activity, requestedTargetFps) ?: findHighestNativeMode(activity) ?: return false
     return try {
       val attributes = activity.window.attributes
       if (originalPreferredModeActivity !== activity) {
         originalPreferredModeActivity = activity
         originalPreferredDisplayModeId = attributes.preferredDisplayModeId
       }
+      var changed = false
       if (attributes.preferredDisplayModeId != mode.modeId) {
         attributes.preferredDisplayModeId = mode.modeId
+        changed = true
+      }
+      if (kotlin.math.abs(attributes.preferredRefreshRate - mode.refreshRate) > 0.5f) {
+        attributes.preferredRefreshRate = mode.refreshRate
+        changed = true
+      }
+      if (changed) {
         activity.window.attributes = attributes
       }
       true
     } catch (_: RuntimeException) {
       false
     }
+  }
+
+  private fun findHighestNativeMode(activity: Activity): Display.Mode? {
+    val display = activeDisplay(activity) ?: return null
+    val currentMode = display.mode
+    return display.supportedModes
+      .asSequence()
+      .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
+      .maxByOrNull { it.refreshRate }
   }
 
   private fun restorePreferredDisplayMode(activity: Activity?) {
@@ -544,7 +561,7 @@ class AdaptivePerformanceModule : Module() {
   }
 
   private companion object {
-    const val DEFAULT_TARGET_FPS = 60
+    const val DEFAULT_TARGET_FPS = 120
     const val SAMPLE_INTERVAL_MS = 1_500L
     const val REFRESH_RATE_TOLERANCE_HZ = 2.0
     const val JANK_THRESHOLD_MULTIPLIER = 1.2

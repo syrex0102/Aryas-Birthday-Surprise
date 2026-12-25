@@ -45,6 +45,8 @@ const GAME_ACCENT: Record<MultiplayerGameType, string> = {
   connect4: '#F59E0B',
   cardmatch: '#E879F9',
   tictactoe: '#2DD4BF',
+  airhockey: '#38BDF8',
+  chess: '#D4AF37',
 };
 
 export function GameRoomModal({

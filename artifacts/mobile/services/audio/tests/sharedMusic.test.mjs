@@ -11,6 +11,7 @@ import {
   parseMusicPlaylistPayload,
   pickPartnerPlayback,
   shouldAcceptListenSync,
+  shouldRemoteWinSimultaneousSync,
   shouldSeekForDrift,
 } from '../sharedMusicModel.ts';
 
@@ -144,6 +145,41 @@ test('playback parser rejects incomplete payloads', () => {
   const parsed = parseMusicPlaybackPayload({ trackId: 'x', senderDeviceId: 'd', senderRole: 'paired' });
   assert.equal(parsed?.trackId, 'x');
   assert.equal(parsed?.positionSec, 0);
+});
+
+test('simultaneous Sync ON race converges deterministically on the same song', () => {
+  // Two phones start different songs 500ms apart -> smaller deviceId wins on both sides
+  const fromB = shouldRemoteWinSimultaneousSync({
+    localDeviceId: 'bbb-phone',
+    incomingDeviceId: 'aaa-phone',
+    localTrackId: 'tera_ban_jaunga',
+    incomingTrackId: 'sab-tere',
+    localStartedAtMs: 10_000,
+    receivedAtMs: 10_500,
+  });
+  const fromA = shouldRemoteWinSimultaneousSync({
+    localDeviceId: 'aaa-phone',
+    incomingDeviceId: 'bbb-phone',
+    localTrackId: 'sab-tere',
+    incomingTrackId: 'tera_ban_jaunga',
+    localStartedAtMs: 10_000,
+    receivedAtMs: 10_500,
+  });
+  assert.equal(fromB, true);
+  assert.equal(fromA, false);
+
+  // Outside the race window -> normal ordering applies
+  assert.equal(
+    shouldRemoteWinSimultaneousSync({
+      localDeviceId: 'bbb-phone',
+      incomingDeviceId: 'aaa-phone',
+      localTrackId: 'tera_ban_jaunga',
+      incomingTrackId: 'sab-tere',
+      localStartedAtMs: 10_000,
+      receivedAtMs: 25_000,
+    }),
+    false,
+  );
 });
 
 test('shared playlist records merge from both partners without duplicates', () => {

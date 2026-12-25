@@ -22,6 +22,7 @@ import TabScene, { useScreenFocused } from '@/components/TabScene';
 import AudioSeekBar from '@/components/audio/AudioSeekBar';
 import { LiveAudioWaveform } from '@/components/audio/LiveAudioWaveform';
 import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
+import { MusicSyncCard } from '@/components/audio/MusicSyncCard';
 import VolumeControlBar from '@/components/audio/VolumeControlBar';
 import { PlaybackProgressStore } from '@/context/PlaybackProgressStore';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
@@ -471,13 +472,13 @@ export default function AarusMelodyScreen() {
       }
     }
     if (!privateSpace?.identity || !privateSpace.sharedRecords?.length) return null;
-    const myRole = privateSpace.identity.role;
+    const myDeviceId = privateSpace.identity.deviceId.toLowerCase();
     const match = privateSpace.sharedRecords
       .filter(
         (rec) =>
           rec.recordType === 'listening_state' &&
           !rec.deletedAt &&
-          rec.ownerRole !== myRole,
+          rec.ownerDeviceId.toLowerCase() !== myDeviceId,
       )
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
     if (!match || !match.data || match.data.active === false) {
@@ -564,12 +565,16 @@ export default function AarusMelodyScreen() {
 
   const handleJoinPartnerTrack = useCallback(async () => {
     if (!partnerListening) return;
+    if (!listeningTogetherOn) {
+      await toggleListeningTogether();
+      return;
+    }
     await selectTrack(partnerListening.track.id, {
-      autoplay: true,
+      autoplay: partnerListening.playing,
       startPositionSec: partnerListening.estimatedPos > 1 ? partnerListening.estimatedPos : 0,
       explicitUserChoice: true,
     });
-  }, [partnerListening, selectTrack]);
+  }, [listeningTogetherOn, partnerListening, selectTrack, toggleListeningTogether]);
 
   const handleJoinTrack = useCallback(async (trackId: TrackId) => {
     await playTrack(trackId);
@@ -708,7 +713,7 @@ export default function AarusMelodyScreen() {
           ref={scrollViewRef}
           style={styles.scrollView}
           onScroll={handleScroll}
-          scrollEventThrottle={48}
+          scrollEventThrottle={16}
           removeClippedSubviews={Platform.OS === 'android'}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
@@ -1425,6 +1430,24 @@ export default function AarusMelodyScreen() {
             )}
           </View>
 
+          {/* Listen Together — Clean & Simple Music Sync Card */}
+          <View style={{ marginBottom: 14 }}>
+            <MusicSyncCard
+              isPaired={Boolean(privateSpace?.identity)}
+              isSyncOn={listeningTogetherOn}
+              isSyncing={syncingTogether}
+              isPlaying={isPlaying}
+              currentTrackId={currentTrackId}
+              partner={partnerListening}
+              sharedPlaylist={sharedPlaylist}
+              favoriteCount={favoriteTrackIds.length}
+              onToggleSync={handleToggleListeningTogether}
+              onJoinPartner={handleJoinPartnerTrack}
+              onSyncPlaylist={syncOurSongs}
+              onPlayPlaylistTrack={handleJoinTrack}
+            />
+          </View>
+
           {/* Listening Insights & Song Memory Dedication */}
           <GlassView radius={22} tintColor="rgba(48, 10, 56, 0.28)" style={styles.insightsCard}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -1505,84 +1528,6 @@ export default function AarusMelodyScreen() {
               >
                 <Text style={styles.memorySaveText}>Save Song Memory</Text>
               </TouchableOpacity>
-            </View>
-
-            {/* Optional Listening Together Pair Sync */}
-            <View style={[styles.memoryBox, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.12)', paddingTop: 10 }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.memoryLabel}>Listen Together (Pair Sync)</Text>
-                  <Text style={{ color: '#C99EC0', fontSize: 11.5 }}>
-                    {privateSpace?.identity
-                      ? listeningTogetherOn
-                        ? 'Synced live on both paired phones. Pausing, seeking, or skipping updates both devices automatically.'
-                        : 'Plays and syncs your song, position, and play/pause automatically on both linked phones.'
-                      : 'Pair both devices in Messenger/Diary to play music together on both phones.'}
-                  </Text>
-                </View>
-                {privateSpace?.identity ? (
-                  <TouchableOpacity
-                    onPress={() => void handleToggleListeningTogether()}
-                    disabled={syncingTogether}
-                    style={[
-                      styles.memorySaveBtn,
-                      listeningTogetherOn && { backgroundColor: 'rgba(94, 234, 212, 0.22)', borderColor: '#5EEAD4' },
-                    ]}
-                  >
-                    <Text style={styles.memorySaveText}>
-                      {syncingTogether ? 'Syncing…' : listeningTogetherOn ? 'Sharing On' : 'Share Now'}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-              {privateSpace?.identity ? (
-                <View style={{ gap: 6, backgroundColor: 'rgba(255,255,255,0.04)', padding: 10, borderRadius: 12 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <Text style={{ color: '#FFF4F9', fontSize: 12, fontWeight: '700' }}>
-                      Our Shared Playlist · {sharedPlaylist.length} song{sharedPlaylist.length === 1 ? '' : 's'}
-                    </Text>
-                    <TouchableOpacity onPress={() => void syncOurSongs()} style={[styles.memorySaveBtn, { alignSelf: 'center' }]}>
-                      <Text style={styles.memorySaveText}>Sync Our Songs</Text>
-                    </TouchableOpacity>
-                  </View>
-                  {sharedPlaylist.length === 0 ? (
-                    <Text style={{ color: '#C99EC0', fontSize: 11.5 }}>
-                      Mark songs as favorites, then tap Sync Our Songs to share the playlist with your partner.
-                    </Text>
-                  ) : (
-                    sharedPlaylist.slice(0, 6).map((track) => (
-                      <TouchableOpacity
-                        key={track.id}
-                        onPress={() => void handleJoinTrack(track.id)}
-                        style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 }}
-                      >
-                        <Text style={{ color: '#FFE5F4', fontSize: 12, flex: 1 }} numberOfLines={1}>
-                          {track.title}
-                        </Text>
-                        <Text style={{ color: '#FF9CD0', fontSize: 11 }}>Play</Text>
-                      </TouchableOpacity>
-                    ))
-                  )}
-                </View>
-              ) : null}
-              {partnerListening && !partnerListening.stale ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: 'rgba(255,255,255,0.05)', padding: 10, borderRadius: 12 }}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: '#FFF4F9', fontSize: 12, fontWeight: '700' }}>
-                      {partnerListening.senderName}: {partnerListening.track.title}
-                    </Text>
-                    <Text style={{ color: '#DFB6D6', fontSize: 11 }}>
-                      {partnerListening.playing ? 'Playing' : 'Paused'} · {formatAudioTime(partnerListening.estimatedPos)}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() => void handleJoinPartnerTrack()}
-                    style={[styles.memorySaveBtn, { alignSelf: 'center' }]}
-                  >
-                    <Text style={styles.memorySaveText}>Join Track</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
             </View>
           </GlassView>
 

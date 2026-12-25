@@ -1,0 +1,224 @@
+/**
+ * Stage 11C: Unified, versioned Project Arya Backup & Restore Engine.
+ * - Schema-versioned JSON with FNV-1a integrity checksum.
+ * - Non-destructive merge: prevents duplicates and never silently overwrites newer local data.
+ * - Covers Arcade Stats, 1v1 Tournaments, Collection State, and Diary Themes.
+ *   (Chat E2EE messages keep using their existing backup inside Messenger;
+ *    binary photos/videos/voice notes remain in their private encrypted vault/storage.)
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  COLLECTION_STORAGE_KEY,
+  loadCollectionState,
+  sanitizeCollectionState,
+  saveCollectionState,
+  type CollectionState,
+} from '../collection/collectionCatalog.ts';
+import {
+  DIARY_THEMES_STORAGE_KEY,
+  loadDiaryThemePrefs,
+  sanitizeDiaryThemePrefs,
+  saveDiaryThemePrefs,
+  type DiaryThemePreferences,
+} from '../diary/diaryThemes.ts';
+import {
+  createEmptyArcadeStats,
+  loadArcadeStats,
+  type ArcadeStatsSnapshot,
+} from '../games/gameStatsStore.ts';
+import {
+  loadTournaments,
+  sanitizeTournamentList,
+  saveTournaments,
+  type TournamentRecord,
+} from '../tournaments/tournamentEngine.ts';
+
+export const ARYA_BACKUP_APP_ID = 'project-arya-private-backup';
+export const ARYA_BACKUP_SCHEMA_VERSION = 1;
+
+export interface AryaBackupPayload {
+  appId: typeof ARYA_BACKUP_APP_ID;
+  schemaVersion: number;
+  createdAt: string;
+  data: {
+    arcadeStats: ArcadeStatsSnapshot;
+    tournaments: TournamentRecord[];
+    collection: CollectionState;
+    diaryThemes: DiaryThemePreferences;
+  };
+  checksum: string;
+}
+
+export interface BackupValidationResult {
+  valid: boolean;
+  error?: string;
+  payload?: AryaBackupPayload;
+}
+
+export interface BackupRestoreReport {
+  tournamentsAdded: number;
+  tournamentsSkipped: number;
+  customThemesAdded: number;
+  customThemesSkipped: number;
+  collectionUpdated: boolean;
+  arcadeStatsUpdated: boolean;
+  warnings: string[];
+}
+
+export function computeChecksum(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export function buildBackupPayload(data: AryaBackupPayload['data'], now = new Date()): AryaBackupPayload {
+  const serialized = JSON.stringify(data);
+  return {
+    appId: ARYA_BACKUP_APP_ID,
+    schemaVersion: ARYA_BACKUP_SCHEMA_VERSION,
+    createdAt: now.toISOString(),
+    data,
+    checksum: computeChecksum(serialized),
+  };
+}
+
+export function validateBackupJson(rawJson: string): BackupValidationResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return { valid: false, error: 'Backup file is not valid JSON.' };
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { valid: false, error: 'Backup file structure is invalid.' };
+  }
+  const obj = parsed as Partial<AryaBackupPayload>;
+  if (obj.appId !== ARYA_BACKUP_APP_ID) {
+    return { valid: false, error: 'Unrecognized backup file (app ID mismatch).' };
+  }
+  if (obj.schemaVersion !== ARYA_BACKUP_SCHEMA_VERSION) {
+    return { valid: false, error: `Unsupported backup schema version: ${String(obj.schemaVersion)}.` };
+  }
+  if (!obj.data || typeof obj.data !== 'object') {
+    return { valid: false, error: 'Backup file is missing data payload.' };
+  }
+  const expectedChecksum = computeChecksum(JSON.stringify(obj.data));
+  if (obj.checksum !== expectedChecksum) {
+    return { valid: false, error: 'Backup integrity check failed (file may be corrupted or modified).' };
+  }
+  return { valid: true, payload: obj as AryaBackupPayload };
+}
+
+export async function createFullLocalBackup(): Promise<string> {
+  const [arcadeStats, tournaments, collection, diaryThemes] = await Promise.all([
+    loadArcadeStats(),
+    loadTournaments(),
+    loadCollectionState(),
+    loadDiaryThemePrefs(),
+  ]);
+  const payload = buildBackupPayload({ arcadeStats, tournaments, collection, diaryThemes });
+  return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * Pure merge helper used by both restore and unit tests.
+ */
+export function mergeBackupData(
+  current: AryaBackupPayload['data'],
+  incoming: AryaBackupPayload['data'],
+): { merged: AryaBackupPayload['data']; report: BackupRestoreReport } {
+  const warnings: string[] = [];
+
+  // 1. Merge tournaments idempotently by ID
+  const existingIds = new Set(current.tournaments.map((t) => t.id));
+  const incomingSafe = sanitizeTournamentList(incoming.tournaments);
+  const tournamentsToAdd: TournamentRecord[] = [];
+  let tournamentsSkipped = 0;
+  for (const t of incomingSafe) {
+    if (existingIds.has(t.id)) tournamentsSkipped += 1;
+    else tournamentsToAdd.push(t);
+  }
+  const mergedTournaments = [...tournamentsToAdd, ...current.tournaments];
+
+  // 2. Merge custom diary themes idempotently by ID; preserve newer global theme
+  const curThemes = sanitizeDiaryThemePrefs(current.diaryThemes);
+  const incThemes = sanitizeDiaryThemePrefs(incoming.diaryThemes);
+  const existingThemeIds = new Set(curThemes.customThemes.map((t) => t.id));
+  const addedThemes = incThemes.customThemes.filter((t) => !existingThemeIds.has(t.id));
+  const customThemesSkipped = incThemes.customThemes.length - addedThemes.length;
+  const mergedThemes: DiaryThemePreferences = {
+    globalThemeId: curThemes.globalThemeId,
+    perEntryThemeIds: { ...incThemes.perEntryThemeIds, ...curThemes.perEntryThemeIds },
+    customThemes: [...curThemes.customThemes, ...addedThemes],
+  };
+
+  // 3. Collection: only update if backup is newer
+  const curCol = sanitizeCollectionState(current.collection);
+  const incCol = sanitizeCollectionState(incoming.collection);
+  const collectionUpdated = Date.parse(incCol.updatedAt) > Date.parse(curCol.updatedAt);
+  const mergedCollection = collectionUpdated ? incCol : curCol;
+
+  // 4. Arcade stats: only update if backup has strictly more total matches (never wipe progress)
+  const curMatches = Object.values(current.arcadeStats ?? createEmptyArcadeStats()).reduce(
+    (sum, v) => sum + (v && typeof v === 'object' && 'totalMatches' in v ? (v as { totalMatches: number }).totalMatches : 0),
+    0,
+  );
+  const incMatches = Object.values(incoming.arcadeStats ?? createEmptyArcadeStats()).reduce(
+    (sum, v) => sum + (v && typeof v === 'object' && 'totalMatches' in v ? (v as { totalMatches: number }).totalMatches : 0),
+    0,
+  );
+  const arcadeStatsUpdated = incMatches > curMatches;
+  if (!arcadeStatsUpdated && incMatches < curMatches) {
+    warnings.push('Kept local game stats because they have more recorded matches than the backup.');
+  }
+  const mergedStats = arcadeStatsUpdated ? incoming.arcadeStats : current.arcadeStats;
+
+  return {
+    merged: {
+      arcadeStats: mergedStats,
+      tournaments: mergedTournaments,
+      collection: mergedCollection,
+      diaryThemes: mergedThemes,
+    },
+    report: {
+      tournamentsAdded: tournamentsToAdd.length,
+      tournamentsSkipped,
+      customThemesAdded: addedThemes.length,
+      customThemesSkipped,
+      collectionUpdated,
+      arcadeStatsUpdated,
+      warnings,
+    },
+  };
+}
+
+export async function restoreFromBackupJson(rawJson: string): Promise<BackupRestoreReport> {
+  const check = validateBackupJson(rawJson);
+  if (!check.valid || !check.payload) {
+    throw new Error(check.error ?? 'Invalid backup file.');
+  }
+  const [arcadeStats, tournaments, collection, diaryThemes] = await Promise.all([
+    loadArcadeStats(),
+    loadTournaments(),
+    loadCollectionState(),
+    loadDiaryThemePrefs(),
+  ]);
+  const { merged, report } = mergeBackupData(
+    { arcadeStats, tournaments, collection, diaryThemes },
+    check.payload.data,
+  );
+  await Promise.all([
+    saveTournaments(merged.tournaments),
+    saveCollectionState(merged.collection),
+    saveDiaryThemePrefs(merged.diaryThemes),
+    report.arcadeStatsUpdated
+      ? AsyncStorage.setItem('arya_arcade_stats_v2', JSON.stringify(merged.arcadeStats))
+      : Promise.resolve(),
+  ]);
+  void COLLECTION_STORAGE_KEY;
+  void DIARY_THEMES_STORAGE_KEY;
+  return report;
+}

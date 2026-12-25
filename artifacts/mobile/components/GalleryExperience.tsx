@@ -6,6 +6,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -95,6 +96,8 @@ export default function GalleryExperience() {
   const { setActiveSection } = useMusicPlayer();
   const isFocused = useScreenFocused();
   const [filter, setFilter] = useState<GalleryFilter>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortOrder, setSortOrder] = useState<'default' | 'title' | 'reverse'>('default');
 
   useEffect(() => {
     if (isFocused) {
@@ -129,10 +132,29 @@ export default function GalleryExperience() {
   }));
 
   const items = useMemo(() => {
-    if (filter === 'All') return galleryItems;
-    if (filter === 'Loved') return galleryItems.filter((item) => likedIds.photo.includes(item.id));
-    return galleryItems.filter((item) => item.category === filter);
-  }, [filter, galleryItems, likedIds.photo]);
+    let list =
+      filter === 'All'
+        ? galleryItems
+        : filter === 'Loved'
+          ? galleryItems.filter((item) => likedIds.photo.includes(item.id))
+          : galleryItems.filter((item) => item.category === filter);
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (item) =>
+          item.title.toLowerCase().includes(q) ||
+          item.caption.toLowerCase().includes(q) ||
+          item.category.toLowerCase().includes(q),
+      );
+    }
+    if (sortOrder === 'title') {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    if (sortOrder === 'reverse') {
+      return [...list].reverse();
+    }
+    return list;
+  }, [filter, galleryItems, likedIds.photo, searchQuery, sortOrder]);
 
   // Warm the slideshow photos so the reel opens on a ready frame.
   useEffect(() => {
@@ -271,6 +293,42 @@ export default function GalleryExperience() {
               );
             })}
           </ScrollView>
+
+          <View style={styles.searchSortRow}>
+            <View style={styles.searchBox}>
+              <AppIcon name="search" size={14} color="#E9BBD4" />
+              <TextInput
+                value={searchQuery}
+                onChangeText={(txt) => {
+                  setSlideshowIndex(0);
+                  setSearchQuery(txt);
+                }}
+                placeholder="Search memories by title or caption…"
+                placeholderTextColor="rgba(243,203,223,0.52)"
+                style={styles.searchInput}
+                accessibilityLabel="Search gallery memories"
+              />
+              {searchQuery.length > 0 ? (
+                <Pressable onPress={() => setSearchQuery('')} accessibilityLabel="Clear gallery search">
+                  <AppIcon name="x" size={14} color="#E9BBD4" />
+                </Pressable>
+              ) : null}
+            </View>
+            <Pressable
+              onPress={() => {
+                selectionFeedback();
+                setSlideshowIndex(0);
+                setSortOrder((prev) => (prev === 'default' ? 'title' : prev === 'title' ? 'reverse' : 'default'));
+              }}
+              style={styles.sortPill}
+              accessibilityRole="button"
+              accessibilityLabel={`Sort gallery, currently ${sortOrder}`}
+            >
+              <Text style={styles.sortPillText}>
+                {sortOrder === 'default' ? 'Order' : sortOrder === 'title' ? 'A–Z' : 'Newest'}
+              </Text>
+            </Pressable>
+          </View>
 
           {mode !== 'slideshow' && <SectionSoundtrackBar section="gallery" />}
 
@@ -692,5 +750,42 @@ const styles = StyleSheet.create({
   },
   modeLabelUnselected: {
     color: '#F3CBDF',
+  },
+  searchSortRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: Platform.OS === 'ios' ? 9 : 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,206,232,0.22)',
+  },
+  searchInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    paddingVertical: 0,
+  },
+  sortPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,150,202,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,206,232,0.34)',
+  },
+  sortPillText: {
+    color: '#FFE4F1',
+    fontSize: 11.5,
+    fontWeight: '800',
   },
 });
