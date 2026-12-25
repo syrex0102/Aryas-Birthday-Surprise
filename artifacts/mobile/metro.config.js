@@ -1,7 +1,7 @@
 const { getDefaultConfig } = require('expo/metro-config');
 
 const config = getDefaultConfig(__dirname);
-config.resolver.assetExts.push('enc');
+config.resolver.assetExts.push('enc', 'ogg');
 
 // Prevent Metro file-map from reading transient Gradle/CMake build directories during native builds
 const prevBlockList = config.resolver.blockList;

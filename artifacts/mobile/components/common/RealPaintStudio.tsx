@@ -1,252 +1,123 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Modal,
   PanResponder,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import Svg, {
-  Circle as SvgCircle,
-  Defs,
-  G,
-  Line as SvgLine,
-  Path,
-  Pattern,
-  Rect,
-  Text as SvgText,
-} from 'react-native-svg';
-import * as Haptics from 'expo-haptics';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as ImagePicker from 'expo-image-picker';
+import * as Sharing from 'expo-sharing';
+import type Svg from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { ensureAppSubdirectory } from '@/services/storage/safeFilePaths';
+import { triggerGentleHaptic } from '@/utils/haptics';
+import {
+  CANVAS_BACKGROUNDS,
+  PAINT_COLORS,
+  STUDIO_BRUSH_DEFINITIONS,
+  type BrushStyle,
+  type CanvasPresetId,
+  type CustomColorPalette,
+  type CustomStickerCollection,
+  type CustomStickerItem,
+  type DrawShapeKind,
+  type PaintDocumentData,
+  type PaintPoint,
+  type PaintShapeItem,
+  type PaintStickerItem,
+  type PaintStrokeItem,
+  type PaintTextItem,
+  type StudioBrushSettings,
+  type StudioGradientSpec,
+  type StudioGuideSettings,
+  type StudioReferenceImage,
+  type StudioTemplateId,
+  type StudioToolMode,
+} from '@/components/gallery/studio/studioTypes';
+import {
+  addStudioLayer,
+  applyGridSnapPoint,
+  applyRulerConstraintPoint,
+  buildSmoothPath,
+  buildTimelapseReplayDoc,
+  computeBrushStrokeWidth,
+  createDocumentFromTemplate,
+  deleteStudioLayer,
+  duplicateStudioLayer,
+  expandSymmetryPointLists,
+  flattenDocView,
+  generateStippleDotsForPoints,
+  hitTestLayerObject,
+  makeStudioId,
+  mergeStudioLayerDown,
+  normalizeLegacyBrush,
+  normalizePaintDocument,
+  renameStudioLayer,
+  reorderStudioLayer,
+  sampleCanvasColorAtPoint,
+  smoothPointerPoints,
+  transformSelectedObject,
+  trySnapFreehandToShape,
+  updateStudioLayerFlags,
+  type SelectedStudioObject,
+} from '@/components/gallery/studio/studioEngine';
+import { PaintCanvasSvg } from '@/components/gallery/studio/PaintCanvasSvg';
+import {
+  StudioBrushModal,
+  StudioColorModal,
+  StudioExtrasModal,
+  StudioGuidesAndCanvasModal,
+} from '@/components/gallery/studio/StudioSubPanels';
+import { StudioLayersModal } from '@/components/gallery/studio/StudioSubPanels';
+import {
+  buildCustomStickerPathsFromLayer,
+  clearStudioRecoveryDraft,
+  loadCustomStickerCollections,
+  loadStudioPalettes,
+  saveCustomStickerCollections,
+  saveStudioPalettes,
+  saveStudioRecoveryDraft,
+} from '@/services/gallery/galleryDrawingsStore';
 
-export type BrushStyle = 'pen' | 'brush' | 'highlighter' | 'neon' | 'spray' | 'eraser';
-export type DrawShapeKind = 'line' | 'circle' | 'rect' | 'heart';
-export type PaintToolMode = BrushStyle | DrawShapeKind | 'sticker';
+export { CANVAS_BACKGROUNDS, PAINT_COLORS, buildSmoothPath };
+export type { BrushStyle, DrawShapeKind, PaintDocumentData, PaintPoint, PaintShapeItem, PaintStickerItem, PaintStrokeItem };
+export type PaintToolMode = StudioToolMode;
 
-export interface PaintPoint {
-  x: number;
-  y: number;
-}
-
-export interface PaintStrokeItem {
-  id: string;
-  kind: 'stroke';
-  style: BrushStyle;
-  d: string;
-  color: string;
-  width: number;
-  opacity: number;
-  sprayDots?: Array<{ cx: number; cy: number; r: number }>;
-}
-
-export interface PaintShapeItem {
-  id: string;
-  kind: 'shape';
-  shape: DrawShapeKind;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  color: string;
-  width: number;
-  opacity: number;
-  filled?: boolean;
-}
-
-export interface PaintStickerItem {
-  id: string;
-  glyph: string;
-  x: number;
-  y: number;
-  size?: number;
-}
-
-export type PaintLayerAction = PaintStrokeItem | PaintShapeItem;
-
-export interface PaintDocumentData {
-  version?: number;
-  canvasBg?: string;
-  showGrid?: boolean;
-  canvasWidth?: number;
-  canvasHeight?: number;
-  strokes: Array<
-    | PaintStrokeItem
-    | {
-        d: string;
-        color: string;
-        width?: number;
-        opacity?: number;
-        style?: BrushStyle;
-        sprayDots?: Array<{ cx: number; cy: number; r: number }>;
-      }
-  >;
-  shapes?: PaintShapeItem[];
-  stickers: PaintStickerItem[];
-}
-
-export const PAINT_COLORS = [
-  '#F5D28A', // Gold
-  '#FF4FA3', // Hot Rose
-  '#FB7185', // Coral Pink
-  '#F97316', // Sunset Orange
-  '#FACC15', // Sun Yellow
-  '#4ADE80', // Emerald Mint
-  '#2DD4BF', // Teal Aqua
-  '#38BDF8', // Sky Blue
-  '#60A5FA', // Indigo Blue
-  '#A78BFA', // Soft Violet
-  '#E879F9', // Neon Orchid
-  '#FFFFFF', // Pure White
-  '#94A3B8', // Cool Silver
-  '#111827', // Ink Black
-] as const;
-
-export const CANVAS_BACKGROUNDS: ReadonlyArray<{ id: string; label: string; bg: string; gridColor: string }> = [
-  { id: 'midnight', label: 'Plum', bg: '#120521', gridColor: 'rgba(245,210,138,0.12)' },
-  { id: 'obsidian', label: 'Black', bg: '#07070C', gridColor: 'rgba(255,255,255,0.10)' },
-  { id: 'slate', label: 'Night', bg: '#0F172A', gridColor: 'rgba(148,163,184,0.14)' },
-  { id: 'ivory', label: 'Ivory', bg: '#FFFDF7', gridColor: 'rgba(120,80,40,0.12)' },
-  { id: 'blush', label: 'Blush', bg: '#FFF1F7', gridColor: 'rgba(190,24,93,0.10)' },
-  { id: 'sky', label: 'Mist', bg: '#EFF6FF', gridColor: 'rgba(37,99,235,0.10)' },
-];
-
-const BRUSH_SIZES = [2, 5, 10, 18, 28] as const;
-const OPACITY_STEPS = [
-  { label: '100%', value: 1 },
-  { label: '70%', value: 0.7 },
-  { label: '35%', value: 0.35 },
-] as const;
 const STICKERS = ['♥', '★', '✦', '❀', '☾', '✨', '🌹', '🦋', '♫', '∞'] as const;
 
-const BRUSH_MODES: ReadonlyArray<{ id: PaintToolMode; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
-  { id: 'brush', label: 'Brush', icon: 'brush-outline' },
-  { id: 'pen', label: 'Pen', icon: 'pencil-outline' },
-  { id: 'highlighter', label: 'Glow Pen', icon: 'color-wand-outline' },
+const TOOL_ITEMS: ReadonlyArray<{ id: StudioToolMode; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
+  { id: 'ink', label: 'Ink', icon: 'brush-outline' },
+  { id: 'pencil', label: 'Pencil', icon: 'pencil-outline' },
+  { id: 'marker', label: 'Marker', icon: 'color-wand-outline' },
+  { id: 'airbrush', label: 'Spray', icon: 'water-outline' },
   { id: 'neon', label: 'Neon', icon: 'flash-outline' },
-  { id: 'spray', label: 'Spray', icon: 'sparkles-outline' },
+  { id: 'eraser', label: 'Eraser', icon: 'backspace-outline' },
+  { id: 'select', label: 'Select', icon: 'move-outline' },
+  { id: 'hand', label: 'Pan', icon: 'hand-left-outline' },
+  { id: 'eyedropper', label: 'Dropper', icon: 'eyedrop-outline' },
   { id: 'line', label: 'Line', icon: 'remove-outline' },
   { id: 'circle', label: 'Circle', icon: 'ellipse-outline' },
   { id: 'rect', label: 'Box', icon: 'square-outline' },
   { id: 'heart', label: 'Heart', icon: 'heart-outline' },
-  { id: 'sticker', label: 'Stamp', icon: 'happy-outline' },
-  { id: 'eraser', label: 'Eraser', icon: 'backspace-outline' },
+  { id: 'star', label: 'Star', icon: 'star-outline' },
+  { id: 'arrow', label: 'Arrow', icon: 'arrow-forward-outline' },
+  { id: 'text', label: 'Text', icon: 'text-outline' },
+  { id: 'sticker', label: 'Sticker', icon: 'happy-outline' },
 ];
 
-/** Convert raw pointer points to a smooth quadratic Bezier SVG path. */
-export function buildSmoothPath(points: PaintPoint[]): string {
-  if (points.length === 0) return '';
-  if (points.length === 1) {
-    const p = points[0];
-    return `M${p.x.toFixed(1)},${p.y.toFixed(1)} L${(p.x + 0.2).toFixed(1)},${(p.y + 0.2).toFixed(1)}`;
-  }
-  let d = `M${points[0].x.toFixed(1)},${points[0].y.toFixed(1)}`;
-  for (let i = 1; i < points.length - 1; i += 1) {
-    const cur = points[i];
-    const next = points[i + 1];
-    const midX = ((cur.x + next.x) * 0.5).toFixed(1);
-    const midY = ((cur.y + next.y) * 0.5).toFixed(1);
-    d += ` Q${cur.x.toFixed(1)},${cur.y.toFixed(1)} ${midX},${midY}`;
-  }
-  const last = points[points.length - 1];
-  d += ` L${last.x.toFixed(1)},${last.y.toFixed(1)}`;
-  return d;
-}
-
-function buildHeartPath(x1: number, y1: number, x2: number, y2: number): string {
-  const minX = Math.min(x1, x2);
-  const minY = Math.min(y1, y2);
-  const w = Math.max(12, Math.abs(x2 - x1));
-  const h = Math.max(12, Math.abs(y2 - y1));
-  const cx = minX + w * 0.5;
-  const topY = minY + h * 0.3;
-  return [
-    `M${cx.toFixed(1)},${(minY + h).toFixed(1)}`,
-    `C${minX.toFixed(1)},${(minY + h * 0.68).toFixed(1)} ${minX.toFixed(1)},${minY.toFixed(1)} ${cx.toFixed(1)},${topY.toFixed(1)}`,
-    `C${(minX + w).toFixed(1)},${minY.toFixed(1)} ${(minX + w).toFixed(1)},${(minY + h * 0.68).toFixed(1)} ${cx.toFixed(1)},${(minY + h).toFixed(1)} Z`,
-  ].join(' ');
-}
-
-function renderShapeNode(shape: PaintShapeItem, key: string) {
-  const strokeOpacity = shape.opacity ?? 1;
-  const width = shape.width ?? 4;
-  if (shape.shape === 'line') {
-    return (
-      <SvgLine
-        key={key}
-        x1={shape.x1}
-        y1={shape.y1}
-        x2={shape.x2}
-        y2={shape.y2}
-        stroke={shape.color}
-        strokeWidth={width}
-        strokeOpacity={strokeOpacity}
-        strokeLinecap="round"
-      />
-    );
-  }
-  if (shape.shape === 'circle') {
-    const cx = (shape.x1 + shape.x2) * 0.5;
-    const cy = (shape.y1 + shape.y2) * 0.5;
-    const r = Math.max(4, Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) * 0.5);
-    return (
-      <SvgCircle
-        key={key}
-        cx={cx}
-        cy={cy}
-        r={r}
-        stroke={shape.color}
-        strokeWidth={width}
-        strokeOpacity={strokeOpacity}
-        fill={shape.filled ? shape.color : 'none'}
-        fillOpacity={shape.filled ? Math.min(0.35, strokeOpacity * 0.5) : 0}
-      />
-    );
-  }
-  if (shape.shape === 'rect') {
-    const rx = Math.min(shape.x1, shape.x2);
-    const ry = Math.min(shape.y1, shape.y2);
-    const rw = Math.max(6, Math.abs(shape.x2 - shape.x1));
-    const rh = Math.max(6, Math.abs(shape.y2 - shape.y1));
-    return (
-      <Rect
-        key={key}
-        x={rx}
-        y={ry}
-        width={rw}
-        height={rh}
-        rx={8}
-        stroke={shape.color}
-        strokeWidth={width}
-        strokeOpacity={strokeOpacity}
-        fill={shape.filled ? shape.color : 'none'}
-        fillOpacity={shape.filled ? Math.min(0.35, strokeOpacity * 0.5) : 0}
-      />
-    );
-  }
-  return (
-    <Path
-      key={key}
-      d={buildHeartPath(shape.x1, shape.y1, shape.x2, shape.y2)}
-      stroke={shape.color}
-      strokeWidth={width}
-      strokeOpacity={strokeOpacity}
-      strokeLinejoin="round"
-      fill={shape.filled ? shape.color : 'none'}
-      fillOpacity={shape.filled ? Math.min(0.45, strokeOpacity * 0.6) : 0}
-    />
-  );
-}
-
-/**
- * Shared SVG renderer for both Paint Studio & saved artwork previews (Diary + Gallery).
- * Handles legacy `{ d, color, width }` strokes seamlessly alongside rich Neon/Spray/Shapes!
- */
 export function PaintCanvasRenderer({
   data,
   showGridOverride,
@@ -256,115 +127,16 @@ export function PaintCanvasRenderer({
   showGridOverride?: boolean;
   patternIdSuffix?: string;
 }) {
-  const bg = data.canvasBg || '#120521';
-  const showGrid = showGridOverride ?? Boolean(data.showGrid);
-  const viewW = data.canvasWidth && data.canvasWidth > 40 ? data.canvasWidth : undefined;
-  const viewH = data.canvasHeight && data.canvasHeight > 40 ? data.canvasHeight : undefined;
-  const gridColor =
-    CANVAS_BACKGROUNDS.find((c) => c.bg.toLowerCase() === bg.toLowerCase())?.gridColor ??
-    'rgba(245,210,138,0.12)';
-  const patId = `paint-grid-${patternIdSuffix}`;
+  const patched = useMemo(() => {
+    if (showGridOverride === undefined) return data;
+    return {
+      ...data,
+      showGrid: showGridOverride,
+      guides: { ...(data.guides ?? {}), gridEnabled: showGridOverride },
+    };
+  }, [data, showGridOverride]);
 
-  return (
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: bg }]}>
-      <Svg
-        style={StyleSheet.absoluteFill}
-        viewBox={viewW && viewH ? `0 0 ${viewW} ${viewH}` : undefined}
-        preserveAspectRatio="xMidYMid meet"
-      >
-        {showGrid && (
-          <Defs>
-            <Pattern id={patId} width={22} height={22} patternUnits="userSpaceOnUse">
-              <SvgCircle cx={11} cy={11} r={1.2} fill={gridColor} />
-            </Pattern>
-          </Defs>
-        )}
-        {showGrid && <Rect x={0} y={0} width="100%" height="100%" fill={`url(#${patId})`} />}
-
-        {(data.shapes ?? []).map((sh, i) => renderShapeNode(sh, sh.id || `sh-${i}`))}
-
-        {(data.strokes ?? []).map((s, idx) => {
-          const width = typeof s.width === 'number' && Number.isFinite(s.width) ? s.width : 4;
-          const opacity = typeof s.opacity === 'number' ? s.opacity : 1;
-          const style: BrushStyle = s.style ?? 'brush';
-
-          if (style === 'spray' && Array.isArray(s.sprayDots) && s.sprayDots.length > 0) {
-            return (
-              <G key={`sp-${idx}`} opacity={opacity}>
-                {s.sprayDots.map((pt, di) => (
-                  <SvgCircle key={di} cx={pt.cx} cy={pt.cy} r={pt.r} fill={s.color} />
-                ))}
-              </G>
-            );
-          }
-
-          if (style === 'neon') {
-            return (
-              <G key={`ne-${idx}`}>
-                <Path
-                  d={s.d}
-                  stroke={s.color}
-                  strokeWidth={width * 2.5}
-                  strokeOpacity={0.28 * opacity}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  fill="none"
-                />
-                <Path
-                  d={s.d}
-                  stroke={s.color}
-                  strokeWidth={width * 1.4}
-                  strokeOpacity={0.62 * opacity}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  fill="none"
-                />
-                <Path
-                  d={s.d}
-                  stroke="#FFFFFF"
-                  strokeWidth={Math.max(1.5, width * 0.6)}
-                  strokeOpacity={0.95 * opacity}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  fill="none"
-                />
-              </G>
-            );
-          }
-
-          const effectiveOpacity = style === 'highlighter' ? Math.min(0.45, opacity * 0.55) : opacity;
-          const effectiveWidth = style === 'highlighter' ? width * 2.2 : style === 'pen' ? Math.max(1.5, width * 0.75) : width;
-
-          return (
-            <Path
-              key={`st-${idx}`}
-              d={s.d}
-              stroke={s.color}
-              strokeWidth={effectiveWidth}
-              strokeOpacity={effectiveOpacity}
-              strokeLinecap={style === 'highlighter' ? 'butt' : 'round'}
-              strokeLinejoin="round"
-              fill="none"
-            />
-          );
-        })}
-
-        {(data.stickers ?? []).map((stk) => (
-          <SvgText
-            key={stk.id}
-            x={stk.x}
-            y={stk.y}
-            fill="#F5D28A"
-            fontSize={stk.size ?? 30}
-            fontWeight="700"
-            textAnchor="middle"
-          >
-            {stk.glyph}
-          </SvgText>
-        ))}
-      </Svg>
-    </View>
-  );
+  return <PaintCanvasSvg data={patched} showGuides={Boolean(patched.showGrid)} patternIdSuffix={patternIdSuffix} />;
 }
 
 interface RealPaintStudioProps {
@@ -372,279 +144,197 @@ interface RealPaintStudioProps {
   title?: string;
   saveLabel?: string;
   initialData?: PaintDocumentData | null;
+  drawingId?: string;
   onClose: () => void;
-  onSave: (data: PaintDocumentData) => void | Promise<void>;
+  onSave: (data: PaintDocumentData, editedTitle?: string) => void | Promise<void>;
+  onShareWithPartner?: (data: PaintDocumentData, editedTitle?: string) => void | Promise<void>;
 }
-
-type HistoryAction =
-  | { type: 'stroke'; item: PaintStrokeItem }
-  | { type: 'shape'; item: PaintShapeItem }
-  | { type: 'sticker'; item: PaintStickerItem };
 
 export function RealPaintStudioModal({
   visible,
-  title = 'Paint Studio',
+  title = 'Diary Paint Studio',
   saveLabel = 'Save Artwork',
   initialData,
+  drawingId,
   onClose,
   onSave,
+  onShareWithPartner,
 }: RealPaintStudioProps) {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
+  const { runWithExternalActivity } = usePrivateAccess();
+  const svgRef = useRef<Svg | null>(null);
 
-  const [strokes, setStrokes] = useState<PaintStrokeItem[]>(() =>
-    (initialData?.strokes ?? []).map((s, i) => ({
-      id: (s as PaintStrokeItem).id || `init-st-${i}`,
-      kind: 'stroke',
-      style: s.style ?? 'brush',
-      d: s.d,
-      color: s.color,
-      width: s.width ?? 4,
-      opacity: s.opacity ?? 1,
-      sprayDots: s.sprayDots,
-    })),
-  );
-  const [shapes, setShapes] = useState<PaintShapeItem[]>(() => initialData?.shapes ?? []);
-  const [stickers, setStickers] = useState<PaintStickerItem[]>(() => initialData?.stickers ?? []);
-  const [history, setHistory] = useState<HistoryAction[]>([]);
-  const [redoStack, setRedoStack] = useState<HistoryAction[]>([]);
+  const [studioTitle, setStudioTitle] = useState(title);
+  const [advancedDrawerOpen, setAdvancedDrawerOpen] = useState(false);
 
-  const [tool, setTool] = useState<PaintToolMode>('brush');
-  const [penColor, setPenColor] = useState<string>(PAINT_COLORS[1]);
-  const [brushSize, setBrushSize] = useState<number>(5);
-  const [opacity, setOpacity] = useState<number>(1);
-  const [shapeFilled, setShapeFilled] = useState(false);
-  const [activeSticker, setActiveSticker] = useState<string>(STICKERS[0]);
-  const [canvasBg, setCanvasBg] = useState<string>(initialData?.canvasBg ?? CANVAS_BACKGROUNDS[0].bg);
-  const [showGrid, setShowGrid] = useState<boolean>(Boolean(initialData?.showGrid));
-  const [saving, setSaving] = useState(false);
-  const [canvasSize, setCanvasSize] = useState({ width: 320, height: 340 });
+  const [doc, setDoc] = useState<PaintDocumentData>(() => normalizePaintDocument(initialData));
+  const [undoStack, setUndoStack] = useState<PaintDocumentData[]>([]);
+  const [redoStack, setRedoStack] = useState<PaintDocumentData[]>([]);
 
-  // Live preview state during drag
-  const livePointsRef = useRef<PaintPoint[]>([]);
-  const liveSprayRef = useRef<Array<{ cx: number; cy: number; r: number }>>([]);
-  const liveShapeStartRef = useRef<PaintPoint | null>(null);
-  const [livePath, setLivePath] = useState('');
-  const [liveSprayDots, setLiveSprayDots] = useState<Array<{ cx: number; cy: number; r: number }>>([]);
-  const [liveShapePreview, setLiveShapePreview] = useState<PaintShapeItem | null>(null);
-
-  const toolConfigRef = useRef({
-    tool,
-    penColor,
-    brushSize,
-    opacity,
-    shapeFilled,
-    canvasBg,
-    activeSticker,
+  const [tool, setTool] = useState<StudioToolMode>('ink');
+  const [activeBrush, setActiveBrush] = useState<BrushStyle>('ink');
+  const [lastDrawBrush, setLastDrawBrush] = useState<BrushStyle>('ink');
+  const [color, setColor] = useState<string>('#FF5AA8');
+  const [recentColors, setRecentColors] = useState<string[]>(['#FF5AA8', '#F5D28A', '#38BDF8']);
+  const [favoriteColors, setFavoriteColors] = useState<string[]>(['#FF5AA8', '#F5D28A']);
+  const [palettes, setPalettes] = useState<CustomColorPalette[]>([]);
+  const [stickerCollections, setStickerCollections] = useState<CustomStickerCollection[]>([]);
+  const [strokeGradient, setStrokeGradient] = useState<StudioGradientSpec>({
+    enabled: false,
+    startColor: '#FF5AA8',
+    endColor: '#38BDF8',
+    angleDeg: 45,
   });
-  toolConfigRef.current = {
-    tool,
-    penColor,
-    brushSize,
-    opacity,
-    shapeFilled,
-    canvasBg,
-    activeSticker,
-  };
+  const [brushSettings, setBrushSettings] = useState<StudioBrushSettings>({
+    size: 6,
+    opacity: 1,
+    smoothing: 0.65,
+    spacing: 1,
+    textureIntensity: 0.3,
+    pressureSensitive: true,
+  });
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: (evt) => {
-          const { locationX: x, locationY: y } = evt.nativeEvent;
-          const cfg = toolConfigRef.current;
+  const [activeSticker, setActiveSticker] = useState<string>('♥');
+  const [shapeFilled, setShapeFilled] = useState(false);
 
-          if (cfg.tool === 'sticker') {
-            const stk: PaintStickerItem = {
-              id: `stk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              glyph: cfg.activeSticker,
-              x,
-              y: y + 10,
-              size: Math.max(24, cfg.brushSize * 2 + 18),
-            };
-            setStickers((prev) => [...prev, stk]);
-            setHistory((h) => [...h, { type: 'sticker', item: stk }]);
-            setRedoStack([]);
-            if (Platform.OS !== 'web') {
-              void Haptics.selectionAsync().catch(() => undefined);
-            }
-            return;
-          }
+  // Canvas viewport transform (zoom/pan/rotation without modifying artwork!)
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [canvasRotDeg, setCanvasRotDeg] = useState(0);
 
-          if (cfg.tool === 'line' || cfg.tool === 'circle' || cfg.tool === 'rect' || cfg.tool === 'heart') {
-            liveShapeStartRef.current = { x, y };
-            setLiveShapePreview({
-              id: 'preview',
-              kind: 'shape',
-              shape: cfg.tool,
-              x1: x,
-              y1: y,
-              x2: x,
-              y2: y,
-              color: cfg.penColor,
-              width: cfg.brushSize,
-              opacity: cfg.opacity,
-              filled: cfg.shapeFilled,
-            });
-            return;
-          }
+  // Sub-modals
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [colorOpen, setColorOpen] = useState(false);
+  const [brushModalOpen, setBrushModalOpen] = useState(false);
+  const [guidesOpen, setGuidesOpen] = useState(false);
+  const [extrasOpen, setExtrasOpen] = useState(false);
 
-          if (cfg.tool === 'spray') {
-            const spread = Math.max(12, cfg.brushSize * 2.2);
-            const burst = Array.from({ length: 10 }, (_, idx) => {
-              const ang = ((x * 17 + y * 31 + idx * 71) % 360) * (Math.PI / 180);
-              const rad = (((idx * 29 + x) % 100) / 100) * spread;
-              return {
-                cx: x + Math.cos(ang) * rad,
-                cy: y + Math.sin(ang) * rad,
-                r: Math.max(1, (cfg.brushSize / 10) * 1.6),
-              };
-            });
-            liveSprayRef.current = burst;
-            setLiveSprayDots(burst);
-            return;
-          }
+  // Inline text prompt modal
+  const [textPromptPt, setTextPromptPt] = useState<PaintPoint | null>(null);
+  const [textDraft, setTextDraft] = useState('');
 
-          livePointsRef.current = [{ x, y }];
-          setLivePath(buildSmoothPath(livePointsRef.current));
-        },
-        onPanResponderMove: (evt) => {
-          const { locationX: x, locationY: y } = evt.nativeEvent;
-          const cfg = toolConfigRef.current;
-          if (cfg.tool === 'sticker') return;
+  // Selection state
+  const [selectedObj, setSelectedObj] = useState<SelectedStudioObject | null>(null);
 
-          if (
-            (cfg.tool === 'line' || cfg.tool === 'circle' || cfg.tool === 'rect' || cfg.tool === 'heart') &&
-            liveShapeStartRef.current
-          ) {
-            const start = liveShapeStartRef.current;
-            setLiveShapePreview({
-              id: 'preview',
-              kind: 'shape',
-              shape: cfg.tool,
-              x1: start.x,
-              y1: start.y,
-              x2: x,
-              y2: y,
-              color: cfg.penColor,
-              width: cfg.brushSize,
-              opacity: cfg.opacity,
-              filled: cfg.shapeFilled,
-            });
-            return;
-          }
+  // Timelapse replay state
+  const [timelapseOpen, setTimelapseOpen] = useState(false);
+  const [timelapsePlaying, setTimelapsePlaying] = useState(false);
+  const [timelapseSpeed, setTimelapseSpeed] = useState<1 | 2 | 4>(2);
+  const [timelapseIdx, setTimelapseIdx] = useState(0);
 
-          if (cfg.tool === 'spray') {
-            const spread = Math.max(14, cfg.brushSize * 2.4);
-            const baseSeed = Math.round(x * 13 + y * 29 + liveSprayRef.current.length * 7);
-            const burst = Array.from({ length: 8 }, (_, idx) => {
-              const ang = ((baseSeed + idx * 97) % 360) * (Math.PI / 180);
-              const rad = (((baseSeed + idx * 53) % 100) / 100) * spread;
-              return {
-                cx: x + Math.cos(ang) * rad,
-                cy: y + Math.sin(ang) * rad,
-                r: Math.max(1, (cfg.brushSize / 10) * 1.7),
-              };
-            });
-            const nextDots = [...liveSprayRef.current, ...burst];
-            liveSprayRef.current = nextDots;
-            setLiveSprayDots(nextDots);
-            return;
-          }
+  // Live drawing feedback state
+  const [liveStroke, setLiveStroke] = useState<PaintStrokeItem | null>(null);
+  const [liveSymStrokes, setLiveSymStrokes] = useState<PaintStrokeItem[]>([]);
+  const [liveShape, setLiveShape] = useState<PaintShapeItem | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [exportTransparentFlag, setExportTransparentFlag] = useState(false);
 
-          const pts = livePointsRef.current;
-          const prev = pts[pts.length - 1];
-          if (prev && Math.hypot(x - prev.x, y - prev.y) < 1.5) return;
-          pts.push({ x, y });
-          setLivePath(buildSmoothPath(pts));
-        },
-        onPanResponderRelease: () => {
-          const cfg = toolConfigRef.current;
-          if (cfg.tool === 'sticker') return;
+  // Switch Android screen to true horizontal landscape while Paint Studio is open
+  // and cleanly restore portrait without restarting the Activity (handled by configChanges).
+  useEffect(() => {
+    if (!visible) return;
+    void AaruAudioSystem.setScreenOrientation('landscape');
+    return () => {
+      void AaruAudioSystem.setScreenOrientation('portrait');
+    };
+  }, [visible]);
 
-          if (
-            (cfg.tool === 'line' || cfg.tool === 'circle' || cfg.tool === 'rect' || cfg.tool === 'heart') &&
-            liveShapeStartRef.current &&
-            liveShapePreview
-          ) {
-            const finished: PaintShapeItem = {
-              ...liveShapePreview,
-              id: `sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            };
-            liveShapeStartRef.current = null;
-            setLiveShapePreview(null);
-            if (Math.hypot(finished.x2 - finished.x1, finished.y2 - finished.y1) >= 4) {
-              setShapes((prev) => [...prev, finished]);
-              setHistory((h) => [...h, { type: 'shape', item: finished }]);
-              setRedoStack([]);
-            }
-            return;
-          }
+  const leftDockW = 58;
+  const rightDrawerW = advancedDrawerOpen ? Math.min(238, Math.max(196, Math.round(winW * 0.28))) : 0;
+  const topBarH = 44;
+  const bottomStripH = 42;
 
-          if (cfg.tool === 'spray') {
-            const dots = liveSprayRef.current;
-            liveSprayRef.current = [];
-            setLiveSprayDots([]);
-            if (dots.length > 0) {
-              const item: PaintStrokeItem = {
-                id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                kind: 'stroke',
-                style: 'spray',
-                d: '',
-                color: cfg.penColor,
-                width: cfg.brushSize,
-                opacity: cfg.opacity,
-                sprayDots: dots,
-              };
-              setStrokes((prev) => [...prev, item]);
-              setHistory((h) => [...h, { type: 'stroke', item }]);
-              setRedoStack([]);
-            }
-            return;
-          }
+  const canvasBox = useMemo(() => {
+    const aspect = (doc.canvasWidth ?? 1280) / Math.max(1, doc.canvasHeight ?? 720);
+    const maxW = Math.max(220, winW - insets.left - insets.right - leftDockW - rightDrawerW - 22);
+    const maxH = Math.max(180, winH - insets.top - insets.bottom - topBarH - bottomStripH - 18);
+    let w = maxW;
+    let h = w / aspect;
+    if (h > maxH) {
+      h = maxH;
+      w = h * aspect;
+    }
+    return { width: Math.round(w), height: Math.round(h) };
+  }, [doc.canvasHeight, doc.canvasWidth, insets.bottom, insets.left, insets.right, insets.top, leftDockW, rightDrawerW, winH, winW]);
 
-          const pts = livePointsRef.current;
-          livePointsRef.current = [];
-          setLivePath('');
-          if (pts.length > 0) {
-            const d = buildSmoothPath(pts);
-            const isEraser = cfg.tool === 'eraser';
-            const style: BrushStyle =
-              cfg.tool === 'pen' ||
-              cfg.tool === 'brush' ||
-              cfg.tool === 'highlighter' ||
-              cfg.tool === 'neon' ||
-              cfg.tool === 'eraser'
-                ? cfg.tool
-                : 'brush';
-            const item: PaintStrokeItem = {
-              id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              kind: 'stroke',
-              style,
-              d,
-              color: isEraser ? cfg.canvasBg : cfg.penColor,
-              width: isEraser ? Math.max(14, cfg.brushSize * 2.4) : cfg.brushSize,
-              opacity: isEraser ? 1 : cfg.opacity,
-            };
-            setStrokes((prev) => [...prev, item]);
-            setHistory((h) => [...h, { type: 'stroke', item }]);
-            setRedoStack([]);
-          }
-        },
-      }),
-    [liveShapePreview],
+  const toCanvasCoords = useCallback(
+    (lx: number, ly: number): PaintPoint => {
+      const cw = doc.canvasWidth ?? 1280;
+      const ch = doc.canvasHeight ?? 720;
+      const sx = cw / Math.max(1, canvasBox.width);
+      const sy = ch / Math.max(1, canvasBox.height);
+      return {
+        x: Math.max(0, Math.min(cw, lx * sx)),
+        y: Math.max(0, Math.min(ch, ly * sy)),
+      };
+    },
+    [canvasBox.height, canvasBox.width, doc.canvasHeight, doc.canvasWidth],
   );
+
+  // Hydrate studio palettes, custom stickers, and reset undo when modal opens
+  useEffect(() => {
+    if (!visible) return;
+    setStudioTitle(title);
+    setDoc(normalizePaintDocument(initialData));
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedObj(null);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setCanvasRotDeg(0);
+    setAdvancedDrawerOpen(false);
+    void loadStudioPalettes().then(setPalettes);
+    void loadCustomStickerCollections().then(setStickerCollections);
+  }, [initialData, title, visible]);
+
+  // Crash-safe debounced draft autosave while studio is open
+  useEffect(() => {
+    if (!visible) return;
+    const timer = setTimeout(() => {
+      void saveStudioRecoveryDraft({
+        drawingId,
+        title,
+        savedAtIso: new Date().toISOString(),
+        data: doc,
+      });
+    }, 1800);
+    return () => clearTimeout(timer);
+  }, [doc, drawingId, title, visible]);
+
+  // Timelapse replay interval
+  useEffect(() => {
+    const total = (doc.timelapse ?? []).length;
+    if (!timelapseOpen || !timelapsePlaying || total === 0) return;
+    const timer = setInterval(() => {
+      setTimelapseIdx((prev) => {
+        if (prev >= total) {
+          setTimelapsePlaying(false);
+          return total;
+        }
+        return prev + 1;
+      });
+    }, Math.round(280 / timelapseSpeed));
+    return () => clearInterval(timer);
+  }, [doc.timelapse, timelapseOpen, timelapsePlaying, timelapseSpeed]);
+
+  const docRef = useRef(doc);
+  docRef.current = doc;
+
+  const commitDocMutation = useCallback((nextDoc: PaintDocumentData) => {
+    setUndoStack((u) => [...u.slice(-34), docRef.current]);
+    setRedoStack([]);
+    setDoc(flattenDocView(nextDoc));
+  }, []);
 
   const handleUndo = useCallback(() => {
-    setHistory((prev) => {
+    setUndoStack((prev) => {
       if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      setRedoStack((r) => [...r, last]);
-      if (last.type === 'stroke') setStrokes((s) => s.filter((x) => x.id !== last.item.id));
-      if (last.type === 'shape') setShapes((s) => s.filter((x) => x.id !== last.item.id));
-      if (last.type === 'sticker') setStickers((s) => s.filter((x) => x.id !== last.item.id));
+      const restored = prev[prev.length - 1];
+      setRedoStack((r) => [docRef.current, ...r.slice(0, 34)]);
+      setDoc(restored);
+      setSelectedObj(null);
+      triggerGentleHaptic('light');
       return prev.slice(0, -1);
     });
   }, []);
@@ -652,508 +342,1371 @@ export function RealPaintStudioModal({
   const handleRedo = useCallback(() => {
     setRedoStack((prev) => {
       if (prev.length === 0) return prev;
-      const next = prev[prev.length - 1];
-      setHistory((h) => [...h, next]);
-      if (next.type === 'stroke') setStrokes((s) => [...s, next.item]);
-      if (next.type === 'shape') setShapes((s) => [...s, next.item]);
-      if (next.type === 'sticker') setStickers((s) => [...s, next.item]);
-      return prev.slice(0, -1);
+      const [nextDoc, ...rest] = prev;
+      setUndoStack((u) => [...u.slice(-34), docRef.current]);
+      setDoc(nextDoc);
+      triggerGentleHaptic('light');
+      return rest;
     });
   }, []);
 
-  const handleClear = useCallback(() => {
-    setStrokes([]);
-    setShapes([]);
-    setStickers([]);
-    setHistory([]);
-    setRedoStack([]);
+  const pushColorChoice = useCallback((hex: string) => {
+    setColor(hex);
+    setRecentColors((prev) => [hex, ...prev.filter((c) => c !== hex)].slice(0, 12));
   }, []);
 
-  const handleSavePress = async () => {
-    if (strokes.length === 0 && shapes.length === 0 && stickers.length === 0) return;
+  const activeLayer = useMemo(
+    () => (doc.layers ?? []).find((l) => l.id === doc.activeLayerId) ?? doc.layers?.[0],
+    [doc.activeLayerId, doc.layers],
+  );
+
+  // Gesture refs for 60/120fps responsive canvas input
+  const gestureRef = useRef<{
+    tool: StudioToolMode;
+    brush: BrushStyle;
+    color: string;
+    gradient: StudioGradientSpec;
+    brushSettings: StudioBrushSettings;
+    shapeFilled: boolean;
+    activeSticker: string;
+    guides: StudioGuideSettings;
+    selectedObj: SelectedStudioObject | null;
+    panStart: { x: number; y: number };
+    zoomStart: number;
+  }>({
+    tool,
+    brush: activeBrush,
+    color,
+    gradient: strokeGradient,
+    brushSettings,
+    shapeFilled,
+    activeSticker,
+    guides: {
+      symmetry: 'none',
+      gridEnabled: false,
+      gridKind: 'dots',
+      gridSize: 28,
+      gridOpacity: 0.25,
+      snapToGrid: false,
+      lineSnap: false,
+      shapeSnap: false,
+      rulerEnabled: false,
+      rulerAngleDeg: 0,
+      rulerPositionYRatio: 0.5,
+      ...(doc.guides ?? {}),
+    },
+    selectedObj,
+    panStart: pan,
+    zoomStart: zoom,
+  });
+  gestureRef.current = {
+    tool,
+    brush: activeBrush,
+    color,
+    gradient: strokeGradient,
+    brushSettings,
+    shapeFilled,
+    activeSticker,
+    guides: {
+      symmetry: 'none',
+      gridEnabled: false,
+      gridKind: 'dots',
+      gridSize: 28,
+      gridOpacity: 0.25,
+      snapToGrid: false,
+      lineSnap: false,
+      shapeSnap: false,
+      rulerEnabled: false,
+      rulerAngleDeg: 0,
+      rulerPositionYRatio: 0.5,
+      ...(doc.guides ?? {}),
+    },
+    selectedObj,
+    panStart: pan,
+    zoomStart: zoom,
+  };
+
+  const rawPointsRef = useRef<PaintPoint[]>([]);
+  const shapeOriginRef = useRef<PaintPoint | null>(null);
+  const dragPrevRef = useRef<PaintPoint | null>(null);
+  const touchModeRef = useRef<'idle' | 'draw' | 'pan' | 'pinch' | 'select-drag'>('idle');
+  const pinchStartDistRef = useRef<number>(0);
+
+  const isBrushTool = (m: StudioToolMode): m is BrushStyle =>
+    STUDIO_BRUSH_DEFINITIONS.some((d) => d.id === m) || m === 'pen' || m === 'brush' || m === 'spray';
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => !timelapseOpen,
+        onMoveShouldSetPanResponder: () => !timelapseOpen,
+        onPanResponderGrant: (evt, gs) => {
+          const touches = evt.nativeEvent.touches;
+          if (touches.length >= 2) {
+            touchModeRef.current = 'pinch';
+            pinchStartDistRef.current = Math.hypot(
+              touches[0].pageX - touches[1].pageX,
+              touches[0].pageY - touches[1].pageY,
+            );
+            rawPointsRef.current = [];
+            setLiveStroke(null);
+            setLiveSymStrokes([]);
+            setLiveShape(null);
+            return;
+          }
+
+          const g = gestureRef.current;
+          if (g.tool === 'hand') {
+            touchModeRef.current = 'pan';
+            dragPrevRef.current = { x: gs.dx, y: gs.dy };
+            return;
+          }
+
+          const ptRaw = toCanvasCoords(evt.nativeEvent.locationX, evt.nativeEvent.locationY);
+          const cw = docRef.current.canvasWidth ?? 900;
+          const ch = docRef.current.canvasHeight ?? 1120;
+
+          if (g.tool === 'eyedropper') {
+            const sampled = sampleCanvasColorAtPoint(docRef.current, ptRaw.x, ptRaw.y);
+            pushColorChoice(sampled);
+            setTool(lastDrawBrush);
+            triggerGentleHaptic('success');
+            touchModeRef.current = 'idle';
+            return;
+          }
+
+          if (g.tool === 'text') {
+            setTextPromptPt(ptRaw);
+            setTextDraft('');
+            touchModeRef.current = 'idle';
+            return;
+          }
+
+          const curLay = (docRef.current.layers ?? []).find((l) => l.id === docRef.current.activeLayerId);
+          if (!curLay || curLay.locked || !curLay.visible) {
+            Alert.alert('Layer Locked or Hidden', 'Select an unlocked visible layer to draw.');
+            touchModeRef.current = 'idle';
+            return;
+          }
+
+          if (g.tool === 'select') {
+            const hit = hitTestLayerObject(docRef.current, curLay.id, ptRaw.x, ptRaw.y);
+            setSelectedObj(hit);
+            dragPrevRef.current = ptRaw;
+            touchModeRef.current = hit ? 'select-drag' : 'idle';
+            return;
+          }
+
+          if (g.tool === 'sticker') {
+            const item: PaintStickerItem = {
+              id: makeStudioId('stk'),
+              glyph: g.activeSticker,
+              x: ptRaw.x,
+              y: ptRaw.y,
+              size: Math.max(26, g.brushSettings.size * 3.5),
+              color: g.color,
+            };
+            const nextLayers = (docRef.current.layers ?? []).map((l) =>
+              l.id === curLay.id ? { ...l, stickers: [...l.stickers, item] } : l,
+            );
+            const ev = {
+              id: makeStudioId('ev'),
+              atMs: Date.now(),
+              layerId: curLay.id,
+              layerName: curLay.name,
+              op: 'sticker' as const,
+              payload: item,
+            };
+            commitDocMutation({
+              ...docRef.current,
+              layers: nextLayers,
+              timelapse: [...(docRef.current.timelapse ?? []), ev],
+            });
+            triggerGentleHaptic('light');
+            touchModeRef.current = 'idle';
+            return;
+          }
+
+          touchModeRef.current = 'draw';
+          let pt = applyGridSnapPoint(ptRaw, g.guides.snapToGrid, g.guides.gridSize);
+          if (g.guides.rulerEnabled) {
+            pt = applyRulerConstraintPoint(pt, cw, ch, g.guides.rulerAngleDeg, g.guides.rulerPositionYRatio);
+          }
+          pt.force = typeof evt.nativeEvent.force === 'number' ? evt.nativeEvent.force : undefined;
+
+          if (g.tool === 'line' || g.tool === 'circle' || g.tool === 'rect' || g.tool === 'heart' || g.tool === 'star' || g.tool === 'arrow') {
+            shapeOriginRef.current = pt;
+            setLiveShape({
+              id: 'live',
+              kind: 'shape',
+              shape: g.tool,
+              x1: pt.x,
+              y1: pt.y,
+              x2: pt.x,
+              y2: pt.y,
+              color: g.color,
+              width: g.brushSettings.size,
+              opacity: g.brushSettings.opacity,
+              filled: g.shapeFilled,
+            });
+            return;
+          }
+
+          rawPointsRef.current = [pt];
+          const bStyle: BrushStyle = isBrushTool(g.tool) ? normalizeLegacyBrush(g.tool) : g.brush;
+          const baseStroke: PaintStrokeItem = {
+            id: 'live',
+            kind: 'stroke',
+            style: bStyle,
+            d: buildSmoothPath([pt]),
+            points: [pt],
+            color: g.color,
+            gradient: g.gradient.enabled ? g.gradient : undefined,
+            width: g.brushSettings.size,
+            opacity: g.brushSettings.opacity,
+            sprayDots:
+              bStyle === 'airbrush' || bStyle === 'charcoal'
+                ? generateStippleDotsForPoints([pt], bStyle, g.brushSettings.size, g.brushSettings.textureIntensity)
+                : undefined,
+          };
+          setLiveStroke(baseStroke);
+        },
+
+        onPanResponderMove: (evt, gs) => {
+          const touches = evt.nativeEvent.touches;
+          if (touches.length >= 2) {
+            if (touchModeRef.current !== 'pinch') {
+              touchModeRef.current = 'pinch';
+              pinchStartDistRef.current = Math.hypot(
+                touches[0].pageX - touches[1].pageX,
+                touches[0].pageY - touches[1].pageY,
+              );
+              rawPointsRef.current = [];
+              setLiveStroke(null);
+              setLiveSymStrokes([]);
+              setLiveShape(null);
+            } else {
+              const dist = Math.hypot(
+                touches[0].pageX - touches[1].pageX,
+                touches[0].pageY - touches[1].pageY,
+              );
+              if (pinchStartDistRef.current > 10) {
+                const factor = dist / pinchStartDistRef.current;
+                setZoom(Math.min(3.2, Math.max(0.6, Number((gestureRef.current.zoomStart * factor).toFixed(2)))));
+              }
+            }
+            return;
+          }
+
+          const g = gestureRef.current;
+          if (touchModeRef.current === 'pan') {
+            setPan({
+              x: Math.round(g.panStart.x + gs.dx * 0.25),
+              y: Math.round(g.panStart.y + gs.dy * 0.25),
+            });
+            return;
+          }
+
+          const ptRaw = toCanvasCoords(evt.nativeEvent.locationX, evt.nativeEvent.locationY);
+          const cw = docRef.current.canvasWidth ?? 900;
+          const ch = docRef.current.canvasHeight ?? 1120;
+
+          if (touchModeRef.current === 'select-drag' && g.selectedObj && dragPrevRef.current) {
+            const dx = ptRaw.x - dragPrevRef.current.x;
+            const dy = ptRaw.y - dragPrevRef.current.y;
+            dragPrevRef.current = ptRaw;
+            setDoc((prev) => transformSelectedObject(prev, g.selectedObj!, { dx, dy }));
+            return;
+          }
+
+          if (touchModeRef.current !== 'draw') return;
+
+          let pt = applyGridSnapPoint(ptRaw, g.guides.snapToGrid, g.guides.gridSize);
+          if (g.guides.rulerEnabled) {
+            pt = applyRulerConstraintPoint(pt, cw, ch, g.guides.rulerAngleDeg, g.guides.rulerPositionYRatio);
+          }
+          pt.force = typeof evt.nativeEvent.force === 'number' ? evt.nativeEvent.force : undefined;
+
+          if (shapeOriginRef.current && (g.tool === 'line' || g.tool === 'circle' || g.tool === 'rect' || g.tool === 'heart' || g.tool === 'star' || g.tool === 'arrow')) {
+            setLiveShape({
+              id: 'live',
+              kind: 'shape',
+              shape: g.tool,
+              x1: shapeOriginRef.current.x,
+              y1: shapeOriginRef.current.y,
+              x2: pt.x,
+              y2: pt.y,
+              color: g.color,
+              width: g.brushSettings.size,
+              opacity: g.brushSettings.opacity,
+              filled: g.shapeFilled,
+            });
+            return;
+          }
+
+          const pts = rawPointsRef.current;
+          const lastPt = pts[pts.length - 1];
+          const minStep = Math.max(2, g.brushSettings.spacing * 2.5);
+          if (lastPt && Math.hypot(pt.x - lastPt.x, pt.y - lastPt.y) < minStep) return;
+          pts.push(pt);
+
+          const smoothed = smoothPointerPoints(pts, g.brushSettings.smoothing);
+          const bStyle: BrushStyle = isBrushTool(g.tool) ? normalizeLegacyBrush(g.tool) : g.brush;
+          const width = computeBrushStrokeWidth(g.brushSettings.size, smoothed, g.brushSettings.pressureSensitive);
+          const symLists = expandSymmetryPointLists(smoothed, cw, ch, g.guides.symmetry);
+          const makeStrokeObj = (list: PaintPoint[], id: string): PaintStrokeItem => ({
+            id,
+            kind: 'stroke',
+            style: bStyle,
+            d: buildSmoothPath(list),
+            points: list,
+            color: g.color,
+            gradient: g.gradient.enabled ? g.gradient : undefined,
+            width,
+            opacity: g.brushSettings.opacity,
+            sprayDots:
+              bStyle === 'airbrush' || bStyle === 'charcoal'
+                ? generateStippleDotsForPoints(list, bStyle, width, g.brushSettings.textureIntensity)
+                : undefined,
+          });
+          setLiveStroke(makeStrokeObj(symLists[0], 'live'));
+          setLiveSymStrokes(symLists.slice(1).map((sl, si) => makeStrokeObj(sl, `sym-${si}`)));
+        },
+
+        onPanResponderRelease: () => {
+          const mode = touchModeRef.current;
+          touchModeRef.current = 'idle';
+          if (mode === 'pinch' || mode === 'pan') return;
+          const g = gestureRef.current;
+          const curLay = (docRef.current.layers ?? []).find((l) => l.id === docRef.current.activeLayerId);
+          if (!curLay) return;
+
+          if (mode === 'select-drag') {
+            commitDocMutation(docRef.current);
+            return;
+          }
+
+          const cw = docRef.current.canvasWidth ?? 900;
+          const ch = docRef.current.canvasHeight ?? 1120;
+
+          if (shapeOriginRef.current && (g.tool === 'line' || g.tool === 'circle' || g.tool === 'rect' || g.tool === 'heart' || g.tool === 'star' || g.tool === 'arrow')) {
+            shapeOriginRef.current = null;
+            setLiveShape((prevShape) => {
+              if (!prevShape) return null;
+              const finalShape: PaintShapeItem = { ...prevShape, id: makeStudioId('sh') };
+              const nextLayers = (docRef.current.layers ?? []).map((l) =>
+                l.id === curLay.id ? { ...l, shapes: [...l.shapes, finalShape] } : l,
+              );
+              const ev = {
+                id: makeStudioId('ev'),
+                atMs: Date.now(),
+                layerId: curLay.id,
+                layerName: curLay.name,
+                op: 'shape' as const,
+                payload: finalShape,
+              };
+              commitDocMutation({
+                ...docRef.current,
+                layers: nextLayers,
+                timelapse: [...(docRef.current.timelapse ?? []), ev],
+              });
+              return null;
+            });
+            return;
+          }
+
+          const rawPts = rawPointsRef.current;
+          rawPointsRef.current = [];
+          setLiveStroke(null);
+          setLiveSymStrokes([]);
+          if (rawPts.length === 0) return;
+
+          const smoothed = smoothPointerPoints(rawPts, g.brushSettings.smoothing);
+          const bStyle: BrushStyle = isBrushTool(g.tool) ? normalizeLegacyBrush(g.tool) : g.brush;
+          const width = computeBrushStrokeWidth(g.brushSettings.size, smoothed, g.brushSettings.pressureSensitive);
+
+          // Optional Auto Shape Recognition (Straight line / Circle) when Shape Snap is enabled
+          if (g.guides.shapeSnap && bStyle !== 'eraser') {
+            const snapped = trySnapFreehandToShape(smoothed, g.color, width, g.brushSettings.opacity);
+            if (snapped) {
+              const nextLayers = (docRef.current.layers ?? []).map((l) =>
+                l.id === curLay.id ? { ...l, shapes: [...l.shapes, snapped] } : l,
+              );
+              const ev = {
+                id: makeStudioId('ev'),
+                atMs: Date.now(),
+                layerId: curLay.id,
+                layerName: curLay.name,
+                op: 'shape' as const,
+                payload: snapped,
+              };
+              commitDocMutation({
+                ...docRef.current,
+                layers: nextLayers,
+                timelapse: [...(docRef.current.timelapse ?? []), ev],
+              });
+              return;
+            }
+          }
+
+          const symLists = expandSymmetryPointLists(smoothed, cw, ch, g.guides.symmetry);
+          const newStrokes: PaintStrokeItem[] = symLists.map((list) => ({
+            id: makeStudioId('st'),
+            kind: 'stroke',
+            style: bStyle,
+            d: buildSmoothPath(list),
+            points: list,
+            color: g.color,
+            gradient: g.gradient.enabled ? g.gradient : undefined,
+            width,
+            opacity: g.brushSettings.opacity,
+            smoothing: g.brushSettings.smoothing,
+            textureIntensity: g.brushSettings.textureIntensity,
+            sprayDots:
+              bStyle === 'airbrush' || bStyle === 'charcoal'
+                ? generateStippleDotsForPoints(list, bStyle, width, g.brushSettings.textureIntensity)
+                : undefined,
+          }));
+          const newEvents = newStrokes.map((st) => ({
+            id: makeStudioId('ev'),
+            atMs: Date.now(),
+            layerId: curLay.id,
+            layerName: curLay.name,
+            op: 'stroke' as const,
+            payload: st,
+          }));
+          const nextLayers = (docRef.current.layers ?? []).map((l) =>
+            l.id === curLay.id ? { ...l, strokes: [...l.strokes, ...newStrokes] } : l,
+          );
+          commitDocMutation({
+            ...docRef.current,
+            layers: nextLayers,
+            timelapse: [...(docRef.current.timelapse ?? []), ...newEvents],
+          });
+        },
+
+        onPanResponderTerminate: () => {
+          touchModeRef.current = 'idle';
+          rawPointsRef.current = [];
+          shapeOriginRef.current = null;
+          setLiveStroke(null);
+          setLiveSymStrokes([]);
+          setLiveShape(null);
+        },
+      }),
+    [commitDocMutation, lastDrawBrush, pushColorChoice, timelapseOpen, toCanvasCoords],
+  );
+
+  const handleSaveTextItem = () => {
+    const trimmed = textDraft.trim();
+    const pt = textPromptPt;
+    setTextPromptPt(null);
+    if (!trimmed || !pt || !activeLayer || activeLayer.locked) return;
+    const item: PaintTextItem = {
+      id: makeStudioId('txt'),
+      text: trimmed.slice(0, 80),
+      x: pt.x,
+      y: pt.y,
+      fontSize: Math.max(22, brushSettings.size * 3.8),
+      color,
+      fontFamily: 'serif',
+      align: 'middle',
+    };
+    const nextLayers = (doc.layers ?? []).map((l) =>
+      l.id === activeLayer.id ? { ...l, textItems: [...(l.textItems ?? []), item] } : l,
+    );
+    const ev = {
+      id: makeStudioId('ev'),
+      atMs: Date.now(),
+      layerId: activeLayer.id,
+      layerName: activeLayer.name,
+      op: 'text' as const,
+      payload: item,
+    };
+    commitDocMutation({ ...doc, layers: nextLayers, timelapse: [...(doc.timelapse ?? []), ev] });
+    setTool(lastDrawBrush);
+  };
+
+  const handlePickReferencePhoto = async () => {
+    const picked = await runWithExternalActivity('picker', async () => {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Photo Permission', 'Allow photo library access to attach a reference image.');
+        return null;
+      }
+      return await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85 });
+    });
+    if (!picked || picked.canceled || !picked.assets?.[0]?.uri) return;
+    commitDocMutation({
+      ...doc,
+      referenceImage: {
+        uri: picked.assets[0].uri,
+        mode: doc.referenceImage?.mode ?? 'overlay',
+        visible: true,
+        opacity: 0.45,
+        x: 0,
+        y: 0,
+        scale: 1,
+      },
+    });
+  };
+
+  const handleExport = async (mode: 'png' | 'transparent-png' | 'svg') => {
+    try {
+      if (!(await Sharing.isAvailableAsync())) {
+        throw new Error('Sharing is unavailable on this device.');
+      }
+      const cacheDir = await ensureAppSubdirectory('studio-exports', 'cache');
+
+      if (mode === 'svg') {
+        const layersSvg = (doc.layers ?? [])
+          .filter((l) => l.visible)
+          .map((lay) =>
+            lay.strokes
+              .map(
+                (st) =>
+                  `<path d="${st.d}" stroke="${st.color}" stroke-width="${st.width}" stroke-opacity="${st.opacity}" fill="none" stroke-linecap="round" stroke-linejoin="round" />`,
+              )
+              .join('\n'),
+          )
+          .join('\n');
+        const svgMarkup = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${doc.canvasWidth ?? 1280} ${doc.canvasHeight ?? 720}">\n${
+          doc.transparentBg ? '' : `<rect width="100%" height="100%" fill="${doc.canvasBg ?? '#120521'}" />\n`
+        }${layersSvg}\n</svg>`;
+        const outSvg = `${cacheDir}arya-art-${Date.now()}.svg`;
+        await FileSystem.writeAsStringAsync(outSvg, svgMarkup);
+        await runWithExternalActivity('share', () =>
+          Sharing.shareAsync(outSvg, { mimeType: 'image/svg+xml', dialogTitle: 'Export SVG Artwork' }),
+        );
+        Alert.alert('Export Complete', 'SVG artwork shared cleanly.');
+        return;
+      }
+
+      if (!svgRef.current) {
+        Alert.alert('Export Unavailable', 'Canvas surface is still initializing. Please try again.');
+        return;
+      }
+
+      const prevTransparent = doc.transparentBg;
+      if (mode === 'transparent-png') {
+        setExportTransparentFlag(true);
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      const base64Png = await new Promise<string>((resolve, reject) => {
+        try {
+          svgRef.current!.toDataURL(
+            (b64) => {
+              if (b64) resolve(b64);
+              else reject(new Error('PNG rasterization returned empty buffer.'));
+            },
+            {
+              width: doc.canvasWidth ?? 1280,
+              height: doc.canvasHeight ?? 720,
+            },
+          );
+        } catch (err) {
+          reject(err);
+        }
+      });
+
+      if (prevTransparent !== doc.transparentBg || mode === 'transparent-png') {
+        setExportTransparentFlag(false);
+      }
+
+      const outPng = `${cacheDir}arya-art-${Date.now()}.png`;
+      await FileSystem.writeAsStringAsync(outPng, base64Png, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      await runWithExternalActivity('share', () =>
+        Sharing.shareAsync(outPng, { mimeType: 'image/png', dialogTitle: 'Export PNG Artwork' }),
+      );
+      Alert.alert('Export Complete', 'PNG artwork shared cleanly.');
+    } catch (err) {
+      setExportTransparentFlag(false);
+      Alert.alert('Export Failed', err instanceof Error ? err.message : 'Unable to export artwork.');
+    }
+  };
+
+  const handleDone = async () => {
     setSaving(true);
     try {
-      await onSave({
-        version: 2,
-        canvasBg,
-        showGrid,
-        canvasWidth: canvasSize.width,
-        canvasHeight: canvasSize.height,
-        strokes,
-        shapes,
-        stickers,
-      });
+      await onSave(flattenDocView(doc), studioTitle.trim() || title);
+      await clearStudioRecoveryDraft();
+      triggerGentleHaptic('success');
+      await AaruAudioSystem.setScreenOrientation('portrait');
       onClose();
     } finally {
       setSaving(false);
     }
   };
 
-  const hasContent = strokes.length > 0 || shapes.length > 0 || stickers.length > 0;
-  const previewData: PaintDocumentData = useMemo(
-    () => ({
-      version: 2,
-      canvasBg,
-      showGrid,
-      strokes: [
-        ...strokes,
-        ...(livePath
-          ? [
-              {
-                id: 'live',
-                kind: 'stroke' as const,
-                style:
-                  tool === 'eraser' ||
-                  tool === 'pen' ||
-                  tool === 'highlighter' ||
-                  tool === 'neon' ||
-                  tool === 'brush'
-                    ? tool
-                    : ('brush' as const),
-                d: livePath,
-                color: tool === 'eraser' ? canvasBg : penColor,
-                width: tool === 'eraser' ? Math.max(14, brushSize * 2.4) : brushSize,
-                opacity: tool === 'eraser' ? 1 : opacity,
-              },
-            ]
-          : []),
-        ...(liveSprayDots.length > 0
-          ? [
-              {
-                id: 'live-spray',
-                kind: 'stroke' as const,
-                style: 'spray' as const,
-                d: '',
-                color: penColor,
-                width: brushSize,
-                opacity,
-                sprayDots: liveSprayDots,
-              },
-            ]
-          : []),
-      ],
-      shapes: liveShapePreview ? [...shapes, liveShapePreview] : shapes,
-      stickers,
-    }),
-    [brushSize, canvasBg, livePath, liveShapePreview, liveSprayDots, opacity, penColor, shapes, showGrid, stickers, strokes, tool],
-  );
+  const handleExit = () => {
+    void AaruAudioSystem.setScreenOrientation('portrait');
+    onClose();
+  };
 
-  const canvasHeight = Math.max(240, Math.min(390, Math.round(winH * 0.42)));
-  const isShapeTool = tool === 'line' || tool === 'circle' || tool === 'rect' || tool === 'heart';
+  const displayDoc = useMemo(() => {
+    if (!timelapseOpen) return doc;
+    return buildTimelapseReplayDoc(doc, doc.timelapse ?? [], timelapseIdx);
+  }, [doc, timelapseIdx, timelapseOpen]);
+
+  const guidesMerged: StudioGuideSettings = {
+    symmetry: 'none',
+    gridEnabled: Boolean(doc.showGrid),
+    gridKind: 'dots',
+    gridSize: 28,
+    gridOpacity: 0.25,
+    snapToGrid: false,
+    lineSnap: false,
+    shapeSnap: false,
+    rulerEnabled: false,
+    rulerAngleDeg: 0,
+    rulerPositionYRatio: 0.5,
+    ...(doc.guides ?? {}),
+  };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent statusBarTranslucent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <LinearGradient
-          colors={['#17062B', '#110420', '#0A0214']}
-          style={[
-            styles.sheet,
-            {
-              width: Math.min(winW - 16, 480),
-              paddingBottom: Math.max(insets.bottom, 12) + 8,
-            },
-          ]}
-        >
-          {/* Header with Undo / Redo / Grid / Clear / Close */}
-          <View style={styles.header}>
-            <Text style={styles.title}>{title}</Text>
-            <View style={styles.headerActions}>
-              <TouchableOpacity
-                onPress={handleUndo}
-                disabled={history.length === 0}
-                style={[styles.iconBtn, history.length === 0 && styles.disabledBtn]}
-                accessibilityLabel="Undo"
+    <Modal visible={visible} animationType="fade" transparent={false} statusBarTranslucent onRequestClose={handleExit}>
+      <LinearGradient colors={['#120420', '#090211']} style={StyleSheet.absoluteFill} />
+      <View
+        style={[
+          styles.root,
+          {
+            paddingTop: Math.max(insets.top, 4) + 2,
+            paddingBottom: Math.max(insets.bottom, 4) + 2,
+            paddingLeft: Math.max(insets.left, 6),
+            paddingRight: Math.max(insets.right, 6),
+          },
+        ]}
+      >
+        {/* Sleek Horizontal Top Studio Bar */}
+        <View style={styles.topBar}>
+          <TouchableOpacity onPress={handleExit} style={styles.iconBtn} accessibilityLabel="Exit Paint Studio">
+            <Ionicons name="arrow-back" size={18} color="#F3CBDF" />
+          </TouchableOpacity>
+          <TextInput
+            value={studioTitle}
+            onChangeText={setStudioTitle}
+            placeholder="Sketch Title…"
+            placeholderTextColor="#956F92"
+            maxLength={48}
+            style={styles.titleEditInput}
+          />
+          <Text style={styles.topMeta} numberOfLines={1}>
+            {activeLayer?.name ?? 'Layer'} · {Math.round(zoom * 100)}%
+          </Text>
+          <TouchableOpacity
+            onPress={handleUndo}
+            disabled={undoStack.length === 0}
+            style={[styles.iconBtn, undoStack.length === 0 && styles.disabled]}
+          >
+            <Ionicons name="arrow-undo" size={16} color="#FFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={handleRedo}
+            disabled={redoStack.length === 0}
+            style={[styles.iconBtn, redoStack.length === 0 && styles.disabled]}
+          >
+            <Ionicons name="arrow-redo" size={16} color="#FFF" />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setBrushModalOpen(true)} style={styles.badgeBtn}>
+            <Ionicons name="brush" size={14} color="#FF5AA8" />
+            <Text style={[styles.badgeTxt, { color: '#FF94C8' }]}>{brushSettings.size}px</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setColorOpen(true)} style={styles.iconBtn} accessibilityLabel="Color Studio">
+            <View style={[styles.swatchCircle, { backgroundColor: color }]} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setLayersOpen(true)} style={styles.badgeBtn}>
+            <Ionicons name="layers-outline" size={14} color="#5EEAD4" />
+            <Text style={styles.badgeTxt}>{(doc.layers ?? []).length}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setAdvancedDrawerOpen((v) => !v)}
+            style={[styles.iconBtn, advancedDrawerOpen && { backgroundColor: '#D62482' }]}
+            accessibilityLabel="Toggle Advanced Tools Panel"
+          >
+            <Ionicons name="options-outline" size={16} color="#FFF" />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setExtrasOpen(true)} style={styles.iconBtn} accessibilityLabel="Templates Timelapse Stickers Export">
+            <Ionicons name="ellipsis-horizontal" size={16} color="#F5D28A" />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => void handleDone()} disabled={saving} style={styles.saveBtn}>
+            <Text style={styles.saveTxt}>{saving ? 'Saving…' : saveLabel}</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Reference Side-by-Side Banner when enabled */}
+        {doc.referenceImage?.visible && doc.referenceImage.mode === 'side-by-side' && (
+          <View style={styles.refSideStrip}>
+            <ExpoImage source={{ uri: doc.referenceImage.uri }} style={styles.refSideImg} contentFit="contain" />
+            <Text style={styles.refSideLabel}>Reference Image (Side-by-Side)</Text>
+          </View>
+        )}
+
+        {/* MAIN HORIZONTAL WORKSPACE: Left Dock + Maximized Landscape Stage + Collapsible Right Inspector */}
+        <View style={{ flex: 1, flexDirection: 'row', gap: 6, minHeight: 0 }}>
+          {/* Left Compact Tool Dock */}
+          <ScrollView
+            style={{ width: leftDockW, flexGrow: 0 }}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.leftDockCol}
+          >
+            {TOOL_ITEMS.map((item) => {
+              const active = tool === item.id;
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  onPress={() => {
+                    if (isBrushTool(item.id) && item.id !== 'eraser') {
+                      setLastDrawBrush(item.id);
+                      setActiveBrush(item.id);
+                    }
+                    setTool(item.id);
+                  }}
+                  style={[styles.leftToolBtn, active && styles.toolChipActive]}
+                >
+                  <Ionicons name={item.icon} size={15} color={active ? '#FFFFFF' : '#DFBBD2'} />
+                  <Text style={[styles.leftToolLbl, active && { color: '#FFFFFF' }]} numberOfLines={1}>
+                    {item.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {/* Center Maximized Landscape Canvas Area */}
+          <View style={{ flex: 1, justifyContent: 'space-between', minWidth: 0 }}>
+            <View style={styles.stageWrap}>
+              {(zoom !== 1 || pan.x !== 0 || pan.y !== 0 || canvasRotDeg !== 0) && (
+                <TouchableOpacity
+                  onPress={() => {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                    setCanvasRotDeg(0);
+                  }}
+                  style={styles.resetViewChip}
+                >
+                  <Text style={styles.resetViewTxt}>Reset View ({Math.round(zoom * 100)}%)</Text>
+                </TouchableOpacity>
+              )}
+
+              <View
+                style={[
+                  styles.canvasFrame,
+                  {
+                    width: canvasBox.width,
+                    height: canvasBox.height,
+                    transform: [
+                      { translateX: pan.x },
+                      { translateY: pan.y },
+                      { scale: zoom },
+                      { rotate: `${canvasRotDeg}deg` },
+                    ],
+                  },
+                ]}
+                {...panResponder.panHandlers}
               >
-                <Ionicons name="arrow-undo" size={16} color="#FDE68A" />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleRedo}
-                disabled={redoStack.length === 0}
-                style={[styles.iconBtn, redoStack.length === 0 && styles.disabledBtn]}
-                accessibilityLabel="Redo"
-              >
-                <Ionicons name="arrow-redo" size={16} color="#FDE68A" />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setShowGrid((g) => !g)}
-                style={[styles.iconBtn, showGrid && styles.iconBtnActive]}
-                accessibilityLabel="Toggle dot grid"
-              >
-                <Ionicons name="grid-outline" size={15} color={showGrid ? '#1E092C' : '#F3CBDF'} />
-              </TouchableOpacity>
-              <TouchableOpacity onPress={handleClear} style={styles.iconBtn} accessibilityLabel="Clear canvas">
-                <Ionicons name="trash-outline" size={15} color="#FCA5A5" />
-              </TouchableOpacity>
-              <TouchableOpacity onPress={onClose} style={styles.iconBtn} accessibilityLabel="Close paint studio">
-                <Ionicons name="close" size={18} color="#FFEBF6" />
-              </TouchableOpacity>
+                <PaintCanvasSvg
+                  data={displayDoc}
+                  svgRef={svgRef}
+                  liveStroke={liveStroke}
+                  liveSymmetryStrokes={liveSymStrokes}
+                  liveShape={liveShape}
+                  selectedObject={selectedObj}
+                  showGuides={!timelapseOpen}
+                  exportTransparent={exportTransparentFlag}
+                  patternIdSuffix="studio-main"
+                />
+
+                {doc.referenceImage?.visible && doc.referenceImage.mode === 'overlay' && (
+                  <ExpoImage
+                    pointerEvents="none"
+                    source={{ uri: doc.referenceImage.uri }}
+                    style={[StyleSheet.absoluteFill, { opacity: doc.referenceImage.opacity }]}
+                    contentFit="contain"
+                  />
+                )}
+              </View>
+            </View>
+
+            {/* Bottom Compact Swatch + Size + Guides Horizontal Strip */}
+            <View style={styles.bottomHorizontalStrip}>
+              {tool === 'sticker' ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subStrip}>
+                  {STICKERS.map((g) => (
+                    <TouchableOpacity
+                      key={g}
+                      onPress={() => setActiveSticker(g)}
+                      style={[styles.stampBtn, activeSticker === g && styles.stampBtnActive]}
+                    >
+                      <Text style={styles.stampTxt}>{g}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              ) : (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subStrip}>
+                  {PAINT_COLORS.slice(0, 10).map((hex) => (
+                    <TouchableOpacity
+                      key={hex}
+                      onPress={() => pushColorChoice(hex)}
+                      style={[
+                        styles.quickSwatchBtn,
+                        { backgroundColor: hex },
+                        color === hex && styles.quickSwatchActive,
+                      ]}
+                    />
+                  ))}
+                  {[2, 5, 10, 18, 28].map((sz) => (
+                    <TouchableOpacity
+                      key={`sz-${sz}`}
+                      onPress={() => setBrushSettings((b) => ({ ...b, size: sz }))}
+                      style={[
+                        styles.quickChip,
+                        brushSettings.size === sz && { backgroundColor: '#D62482', borderColor: '#FF9AD0' },
+                      ]}
+                    >
+                      <Text style={styles.smallChipTxt}>{sz}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {[1, 0.65, 0.35].map((op) => (
+                    <TouchableOpacity
+                      key={`op-${op}`}
+                      onPress={() => setBrushSettings((b) => ({ ...b, opacity: op }))}
+                      style={[
+                        styles.quickChip,
+                        Math.abs(brushSettings.opacity - op) < 0.05 && { backgroundColor: '#7C3AED' },
+                      ]}
+                    >
+                      <Text style={styles.smallChipTxt}>{Math.round(op * 100)}%</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {(tool === 'circle' || tool === 'rect' || tool === 'heart' || tool === 'star') && (
+                    <TouchableOpacity
+                      onPress={() => setShapeFilled((v) => !v)}
+                      style={[styles.quickChip, shapeFilled && styles.accentChip]}
+                    >
+                      <Text style={styles.smallChipTxt}>{shapeFilled ? 'Filled' : 'Outline'}</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity onPress={() => setGuidesOpen(true)} style={styles.quickChip}>
+                    <Ionicons name="grid-outline" size={13} color="#38BDF8" />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => setCanvasRotDeg((r) => (r + 90) % 360)}
+                    style={styles.quickChip}
+                    accessibilityLabel="Rotate canvas 90 degrees"
+                  >
+                    <Ionicons name="refresh-outline" size={13} color="#F5D28A" />
+                  </TouchableOpacity>
+                </ScrollView>
+              )}
             </View>
           </View>
 
-          {/* Tools Row (Brushes + Shapes + Stamps + Eraser) */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
-            {BRUSH_MODES.map((m) => {
-              const active = tool === m.id;
-              return (
-                <TouchableOpacity
-                  key={m.id}
-                  onPress={() => setTool(m.id)}
-                  style={[styles.toolChip, active && styles.toolChipActive]}
-                >
-                  <Ionicons name={m.icon} size={13.5} color={active ? '#1E092C' : '#F3CBDF'} />
-                  <Text style={[styles.toolTxt, active && styles.toolTxtActive]}>{m.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          {/* Color Palette */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
-            {PAINT_COLORS.map((c) => {
-              const selected = penColor === c && tool !== 'eraser' && tool !== 'sticker';
-              return (
-                <TouchableOpacity
-                  key={c}
-                  onPress={() => {
-                    if (tool === 'eraser') setTool('brush');
-                    setPenColor(c);
-                  }}
-                  style={[
-                    styles.swatch,
-                    { backgroundColor: c },
-                    c === '#111827' && { borderColor: 'rgba(255,255,255,0.4)' },
-                    selected && styles.swatchActive,
-                  ]}
-                />
-              );
-            })}
-          </ScrollView>
-
-          {/* Contextual Controls: Brush sizes + Opacity OR Paper BG / Fill / Stickers */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
-            {BRUSH_SIZES.map((sz) => {
-              const active = brushSize === sz;
-              return (
-                <TouchableOpacity
-                  key={sz}
-                  onPress={() => setBrushSize(sz)}
-                  style={[styles.sizeChip, active && styles.sizeChipActive]}
-                >
-                  <View
-                    style={{
-                      width: Math.max(4, Math.min(18, sz * 0.65)),
-                      height: Math.max(4, Math.min(18, sz * 0.65)),
-                      borderRadius: 10,
-                      backgroundColor: tool === 'eraser' ? '#FCA5A5' : penColor,
-                    }}
-                  />
-                  <Text style={styles.miniTxt}>{sz}</Text>
-                </TouchableOpacity>
-              );
-            })}
-            <View style={styles.dividerV} />
-            {OPACITY_STEPS.map((op) => (
-              <TouchableOpacity
-                key={op.label}
-                onPress={() => setOpacity(op.value)}
-                style={[styles.miniChip, opacity === op.value && styles.miniChipActive]}
-              >
-                <Text style={styles.miniTxt}>{op.label}</Text>
-              </TouchableOpacity>
-            ))}
-            {isShapeTool && tool !== 'line' ? (
-              <TouchableOpacity
-                onPress={() => setShapeFilled((f) => !f)}
-                style={[styles.miniChip, shapeFilled && styles.miniChipActive]}
-              >
-                <Text style={styles.miniTxt}>{shapeFilled ? 'Filled' : 'Outline'}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </ScrollView>
-
-          {/* Paper Background Swatches + Stamp Picker */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
-            <Text style={styles.barLabel}>Paper:</Text>
-            {CANVAS_BACKGROUNDS.map((paper) => (
-              <TouchableOpacity
-                key={paper.id}
-                onPress={() => setCanvasBg(paper.bg)}
-                style={[styles.paperChip, canvasBg === paper.bg && styles.paperChipActive]}
-              >
-                <View style={[styles.paperDot, { backgroundColor: paper.bg }]} />
-                <Text style={styles.miniTxt}>{paper.label}</Text>
-              </TouchableOpacity>
-            ))}
-            <View style={styles.dividerV} />
-            <Text style={styles.barLabel}>Stamp:</Text>
-            {STICKERS.map((glyph) => {
-              const active = tool === 'sticker' && activeSticker === glyph;
-              return (
-                <TouchableOpacity
-                  key={glyph}
-                  onPress={() => {
-                    setTool('sticker');
-                    setActiveSticker(glyph);
-                  }}
-                  style={[styles.stickerChip, active && styles.stickerChipActive]}
-                >
-                  <Text style={styles.stickerTxt}>{glyph}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          {/* Live Paint Canvas */}
-          <View
-            style={[styles.canvasFrame, { height: canvasHeight }]}
-            onLayout={(e) => {
-              const { width, height } = e.nativeEvent.layout;
-              if (width > 40 && height > 40) {
-                setCanvasSize({ width: Math.round(width), height: Math.round(height) });
-              }
-            }}
-            {...panResponder.panHandlers}
-          >
-            <PaintCanvasRenderer data={previewData} patternIdSuffix="studio" />
-            {!hasContent && !livePath && liveSprayDots.length === 0 && !liveShapePreview ? (
-              <View pointerEvents="none" style={styles.canvasHint}>
-                <Text style={styles.canvasHintTxt}>
-                  {tool === 'sticker'
-                    ? `Tap anywhere on the canvas to place "${activeSticker}"`
-                    : 'Draw freely with Brush, Neon, Spray, Shapes & Paper colors'}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          {/* Save Button */}
-          <TouchableOpacity
-            disabled={!hasContent || saving}
-            onPress={() => void handleSavePress()}
-            style={[styles.saveBtn, (!hasContent || saving) && { opacity: 0.45 }]}
-          >
-            <LinearGradient
-              colors={['#F472B6', '#C92A82']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.saveGrad}
+          {/* Collapsible Right Advanced Panel (Hidden while drawing for max canvas!) */}
+          {advancedDrawerOpen && (
+            <ScrollView
+              style={{ width: rightDrawerW, flexGrow: 0 }}
+              contentContainerStyle={styles.rightInspectorCard}
+              showsVerticalScrollIndicator={false}
             >
-              <Ionicons name="color-palette" size={17} color="#FFFFFF" />
-              <Text style={styles.saveTxt}>{saving ? 'Saving…' : saveLabel}</Text>
-            </LinearGradient>
-          </TouchableOpacity>
-        </LinearGradient>
+              <Text style={styles.inspectorHeading}>Brush Studio</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
+                {STUDIO_BRUSH_DEFINITIONS.map((b) => (
+                  <TouchableOpacity
+                    key={b.id}
+                    onPress={() => {
+                      setActiveBrush(b.id);
+                      if (b.id !== 'eraser') setLastDrawBrush(b.id);
+                      setTool(b.id);
+                    }}
+                    style={[
+                      styles.quickChip,
+                      activeBrush === b.id && { backgroundColor: '#D62482' },
+                    ]}
+                  >
+                    <Text style={styles.smallChipTxt}>{b.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.inspectorHeading}>Paper & Canvas</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {CANVAS_BACKGROUNDS.map((bg) => (
+                  <TouchableOpacity
+                    key={bg.id}
+                    onPress={() => commitDocMutation({ ...doc, canvasBg: bg.bg, transparentBg: false })}
+                    style={[
+                      styles.quickSwatchBtn,
+                      { backgroundColor: bg.bg, width: 24, height: 24, borderRadius: 6 },
+                      doc.canvasBg === bg.bg && styles.quickSwatchActive,
+                    ]}
+                  />
+                ))}
+              </View>
+
+              <TouchableOpacity onPress={() => setGuidesOpen(true)} style={styles.inspectorActionBtn}>
+                <Ionicons name="grid-outline" size={14} color="#38BDF8" />
+                <Text style={styles.smallChipTxt}>Guides, Symmetry & Reference</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setLayersOpen(true)} style={styles.inspectorActionBtn}>
+                <Ionicons name="layers-outline" size={14} color="#5EEAD4" />
+                <Text style={styles.smallChipTxt}>Layers ({(doc.layers ?? []).length})</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setExtrasOpen(true)} style={styles.inspectorActionBtn}>
+                <Ionicons name="share-outline" size={14} color="#F5D28A" />
+                <Text style={styles.smallChipTxt}>Templates, Timelapse & Export</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          )}
+        </View>
+
+        {/* Floating Selection Transform Controls when object selected */}
+        {selectedObj && !timelapseOpen && (
+          <View style={styles.selectionBar}>
+            <Text style={styles.selLabel}>Transform:</Text>
+            <TouchableOpacity
+              onPress={() => commitDocMutation(transformSelectedObject(doc, selectedObj, { rotateDeltaDeg: -15 }))}
+              style={styles.selPill}
+            >
+              <Text style={styles.selTxt}>↺ 15°</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => commitDocMutation(transformSelectedObject(doc, selectedObj, { rotateDeltaDeg: 15 }))}
+              style={styles.selPill}
+            >
+              <Text style={styles.selTxt}>↻ 15°</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => commitDocMutation(transformSelectedObject(doc, selectedObj, { scaleFactor: 1.15 }))}
+              style={styles.selPill}
+            >
+              <Text style={styles.selTxt}>+ Size</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => commitDocMutation(transformSelectedObject(doc, selectedObj, { scaleFactor: 0.87 }))}
+              style={styles.selPill}
+            >
+              <Text style={styles.selTxt}>− Size</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => commitDocMutation(transformSelectedObject(doc, selectedObj, { flipH: true }))}
+              style={styles.selPill}
+            >
+              <Text style={styles.selTxt}>Flip</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Interactive Timelapse Replay Bar */}
+        {timelapseOpen && (
+          <View style={styles.timelapseBar}>
+            <TouchableOpacity
+              onPress={() => {
+                if (timelapseIdx >= (doc.timelapse?.length ?? 0)) setTimelapseIdx(0);
+                setTimelapsePlaying((p) => !p);
+              }}
+              style={styles.accentChip}
+            >
+              <Ionicons name={timelapsePlaying ? 'pause' : 'play'} size={14} color="#FFF" />
+              <Text style={styles.accentChipTxt}>{timelapsePlaying ? 'Pause' : 'Play'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => {
+                setTimelapseIdx(0);
+                setTimelapsePlaying(true);
+              }}
+              style={styles.smallChip}
+            >
+              <Text style={styles.smallChipTxt}>Restart</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setTimelapseSpeed((sp) => (sp === 1 ? 2 : sp === 2 ? 4 : 1))}
+              style={styles.smallChip}
+            >
+              <Text style={styles.smallChipTxt}>{timelapseSpeed}x</Text>
+            </TouchableOpacity>
+            <Text style={styles.topMeta}>
+              {timelapseIdx}/{(doc.timelapse ?? []).length}
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                setTimelapsePlaying(false);
+                setTimelapseOpen(false);
+              }}
+              style={styles.smallChip}
+            >
+              <Text style={styles.smallChipTxt}>Done</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Sub-modals */}
+        <StudioLayersModal
+          visible={layersOpen}
+          doc={doc}
+          onClose={() => setLayersOpen(false)}
+          onSelectLayer={(id) => setDoc((prev) => ({ ...prev, activeLayerId: id }))}
+          onAddLayer={() => commitDocMutation(addStudioLayer(doc))}
+          onDuplicateLayer={(id) => commitDocMutation(duplicateStudioLayer(doc, id))}
+          onDeleteLayer={(id) => commitDocMutation(deleteStudioLayer(doc, id))}
+          onRenameLayer={(id, name) => setDoc((prev) => renameStudioLayer(prev, id, name))}
+          onReorderLayer={(from, to) => commitDocMutation(reorderStudioLayer(doc, from, to))}
+          onUpdateLayerFlags={(id, patch) => setDoc((prev) => updateStudioLayerFlags(prev, id, patch))}
+          onMergeDown={(id) => commitDocMutation(mergeStudioLayerDown(doc, id))}
+        />
+
+        <StudioColorModal
+          visible={colorOpen}
+          color={color}
+          gradient={strokeGradient}
+          recentColors={recentColors}
+          favoriteColors={favoriteColors}
+          palettes={palettes}
+          onClose={() => setColorOpen(false)}
+          onSelectColor={pushColorChoice}
+          onChangeGradient={setStrokeGradient}
+          onToggleFavoriteColor={(hex) =>
+            setFavoriteColors((prev) => (prev.includes(hex) ? prev.filter((c) => c !== hex) : [hex, ...prev]))
+          }
+          onPickEyedropper={() => setTool('eyedropper')}
+          onSavePalettes={(next) => {
+            setPalettes(next);
+            void saveStudioPalettes(next);
+          }}
+        />
+
+        <StudioBrushModal
+          visible={brushModalOpen}
+          brush={activeBrush}
+          settings={brushSettings}
+          color={color}
+          onClose={() => setBrushModalOpen(false)}
+          onSelectBrush={(id) => {
+            setActiveBrush(id);
+            if (id !== 'eraser') setLastDrawBrush(id);
+            setTool(id);
+          }}
+          onUpdateSettings={setBrushSettings}
+        />
+
+        <StudioGuidesAndCanvasModal
+          visible={guidesOpen}
+          doc={doc}
+          guides={guidesMerged}
+          reference={doc.referenceImage ?? null}
+          onClose={() => setGuidesOpen(false)}
+          onUpdateGuides={(nextGuides) =>
+            setDoc((prev) => ({ ...prev, guides: nextGuides, showGrid: nextGuides.gridEnabled }))
+          }
+          onChangeBackground={(bg, transparent) =>
+            commitDocMutation({ ...doc, canvasBg: bg, transparentBg: transparent })
+          }
+          onResizeCanvas={(w, h, presetId) =>
+            commitDocMutation({ ...doc, canvasWidth: w, canvasHeight: h, presetId })
+          }
+          onPickReference={() => void handlePickReferencePhoto()}
+          onUpdateReference={(nextRef) => setDoc((prev) => ({ ...prev, referenceImage: nextRef }))}
+        />
+
+        <StudioExtrasModal
+          visible={extrasOpen}
+          doc={doc}
+          stickerCollections={stickerCollections}
+          onClose={() => setExtrasOpen(false)}
+          onApplyTemplate={(tpl) => {
+            const tplDoc = createDocumentFromTemplate(tpl, doc.canvasWidth, doc.canvasHeight);
+            commitDocMutation(tplDoc);
+          }}
+          onOpenTimelapse={() => {
+            setTimelapseIdx(0);
+            setTimelapseOpen(true);
+            setTimelapsePlaying(true);
+          }}
+          onRestoreVersion={(verId) => {
+            const found = (doc.versions ?? []).find((v) => v.id === verId);
+            if (!found) return;
+            commitDocMutation({
+              ...doc,
+              canvasBg: found.canvasBg,
+              layers: found.layers,
+            });
+          }}
+          onSaveStickerCollection={(next) => {
+            setStickerCollections(next);
+            void saveCustomStickerCollections(next);
+          }}
+          onStampCustomSticker={(item: CustomStickerItem) => {
+            if (!activeLayer || activeLayer.locked) return;
+            const stamped: PaintStickerItem = {
+              id: makeStudioId('stk'),
+              glyph: '✦',
+              x: (doc.canvasWidth ?? 900) * 0.5,
+              y: (doc.canvasHeight ?? 1120) * 0.5,
+              size: 160,
+              customSvgPaths: item.paths,
+            };
+            const nextLayers = (doc.layers ?? []).map((l) =>
+              l.id === activeLayer.id ? { ...l, stickers: [...l.stickers, stamped] } : l,
+            );
+            commitDocMutation({ ...doc, layers: nextLayers });
+          }}
+          onConvertActiveLayerToSticker={() => {
+            const paths = buildCustomStickerPathsFromLayer(activeLayer);
+            if (paths.length === 0) {
+              Alert.alert('Nothing on Layer', 'Draw vector strokes on the active layer first.');
+              return;
+            }
+            const firstCol = stickerCollections[0] ?? { id: 'col-ours', name: 'Our Stickers', items: [] };
+            const created: CustomStickerItem = {
+              id: makeStudioId('cstk'),
+              name: `${activeLayer?.name ?? 'Custom'} ${firstCol.items.length + 1}`,
+              viewBoxSize: doc.canvasWidth ?? 900,
+              paths,
+              createdAtIso: new Date().toISOString(),
+            };
+            const updatedCols = [
+              { ...firstCol, items: [created, ...firstCol.items] },
+              ...stickerCollections.slice(1),
+            ];
+            setStickerCollections(updatedCols);
+            void saveCustomStickerCollections(updatedCols);
+            Alert.alert('Custom Sticker Saved', `Saved "${created.name}" to ${firstCol.name}.`);
+          }}
+          onExportImage={(mode) => void handleExport(mode)}
+          onShareWithPartner={() => {
+            if (!onShareWithPartner) {
+              Alert.alert('Pair Required', 'Open from Diary while unlocked & paired to send artwork to your partner.');
+              return;
+            }
+            void Promise.resolve(onShareWithPartner(flattenDocView(doc), studioTitle.trim() || title)).then(() => {
+              setExtrasOpen(false);
+            });
+          }}
+        />
+
+        {/* Inline Typography / Text Tool Modal */}
+        <Modal visible={Boolean(textPromptPt)} transparent animationType="fade" onRequestClose={() => setTextPromptPt(null)}>
+          <View style={styles.textBackdrop}>
+            <View style={styles.textCard}>
+              <Text style={styles.textTitle}>Add Canvas Text</Text>
+              <TextInput
+                value={textDraft}
+                onChangeText={setTextDraft}
+                placeholder="Type greeting or caption…"
+                placeholderTextColor="#94A3B8"
+                autoFocus
+                style={styles.textInput}
+              />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <TouchableOpacity onPress={() => setTextPromptPt(null)} style={[styles.smallChip, { flex: 1, alignItems: 'center' }]}>
+                  <Text style={styles.smallChipTxt}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={handleSaveTextItem} style={[styles.accentChip, { flex: 1, justifyContent: 'center' }]}>
+                  <Text style={styles.accentChipTxt}>Place Text</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </View>
     </Modal>
   );
 }
 
+export default RealPaintStudioModal;
+
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(6, 1, 14, 0.88)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 8,
-  },
-  sheet: {
-    borderRadius: 24,
-    padding: 14,
-    gap: 9,
-    borderWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.34)',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  title: {
-    color: '#FFF7FB',
-    fontSize: 18,
+  root: { flex: 1, justifyContent: 'space-between', gap: 4 },
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 40 },
+  titleEditInput: {
+    minWidth: 96,
+    maxWidth: 180,
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    color: '#FFF6FA',
+    fontSize: 13,
     fontWeight: '800',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255,160,212,0.25)',
   },
   iconBtn: {
     width: 32,
     height: 32,
-    borderRadius: 16,
+    borderRadius: 10,
     backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconBtnActive: {
-    backgroundColor: '#F5D28A',
-    borderColor: '#FEF3C7',
-  },
-  disabledBtn: { opacity: 0.35 },
-  scrollRow: {
+  disabled: { opacity: 0.35 },
+  badgeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    paddingVertical: 1,
-    paddingRight: 8,
+    gap: 4,
+    paddingHorizontal: 8,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(94,234,212,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(94,234,212,0.35)',
   },
-  toolChip: {
-    flexDirection: 'row',
+  badgeTxt: { color: '#5EEAD4', fontSize: 11.5, fontWeight: '800' },
+  topTitle: { color: '#FFF6FA', fontSize: 14, fontWeight: '800' },
+  topMeta: { color: '#C9A4C0', fontSize: 10.5 },
+  saveBtn: {
+    paddingHorizontal: 12,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: '#D62482',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6.5,
-    borderRadius: 999,
+    justifyContent: 'center',
+  },
+  saveTxt: { color: '#FFF', fontSize: 12, fontWeight: '800' },
+  leftDockCol: { gap: 4, paddingBottom: 8 },
+  leftToolBtn: {
+    width: 54,
+    paddingVertical: 6,
+    borderRadius: 10,
     backgroundColor: 'rgba(255,255,255,0.07)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-  },
-  toolChipActive: {
-    backgroundColor: '#F5D28A',
-    borderColor: '#FEF3C7',
-  },
-  toolTxt: {
-    color: '#F3CBDF',
-    fontSize: 11.5,
-    fontWeight: '800',
-  },
-  toolTxtActive: {
-    color: '#1E092C',
-  },
-  swatch: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.2)',
-  },
-  swatchActive: {
-    borderColor: '#FFFFFF',
-    transform: [{ scale: 1.16 }],
-  },
-  sizeChip: {
-    flexDirection: 'row',
+    borderColor: 'rgba(255,255,255,0.1)',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
-    height: 28,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
+    justifyContent: 'center',
+    gap: 2,
   },
-  sizeChipActive: {
-    borderColor: '#F472B6',
-    backgroundColor: 'rgba(244,114,182,0.2)',
+  leftToolLbl: { color: '#DFBBD2', fontSize: 9, fontWeight: '800' },
+  bottomHorizontalStrip: { height: 38, justifyContent: 'center' },
+  quickSwatchBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.35)',
   },
-  miniChip: {
-    paddingHorizontal: 9,
+  quickSwatchActive: { borderWidth: 2.5, borderColor: '#FFFFFF', transform: [{ scale: 1.12 }] },
+  quickChip: {
     height: 28,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    paddingHorizontal: 9,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255,255,255,0.09)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
+    borderColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  miniChipActive: {
-    borderColor: '#F5D28A',
-    backgroundColor: 'rgba(245,210,138,0.22)',
-  },
-  miniTxt: {
-    color: '#FFF4FA',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  dividerV: {
-    width: 1,
-    height: 18,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-  },
-  barLabel: {
-    color: '#D8B8D0',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  paperChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 8,
-    height: 28,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-  },
-  paperChipActive: {
-    borderColor: '#F5D28A',
-    backgroundColor: 'rgba(245,210,138,0.2)',
-  },
-  paperDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.45)',
-  },
-  stickerChip: {
-    width: 28,
-    height: 28,
+  rightInspectorCard: {
+    padding: 10,
     borderRadius: 14,
-    backgroundColor: 'rgba(245,210,138,0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.07)',
     borderWidth: 1,
-    borderColor: 'transparent',
+    borderColor: 'rgba(255,160,212,0.24)',
+    gap: 8,
   },
-  stickerChipActive: {
-    borderColor: '#F5D28A',
-    backgroundColor: 'rgba(245,210,138,0.34)',
+  inspectorHeading: { color: '#F5D28A', fontSize: 10.5, fontWeight: '900', letterSpacing: 0.8 },
+  inspectorActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.08)',
   },
-  stickerTxt: {
-    color: '#F5D28A',
-    fontSize: 15,
+  refSideStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderRadius: 10,
+    padding: 4,
   },
+  refSideImg: { width: 42, height: 42, borderRadius: 6 },
+  refSideLabel: { color: '#E2E8F0', fontSize: 11.5, fontWeight: '700' },
+  stageWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  resetViewChip: {
+    position: 'absolute',
+    top: 4,
+    zIndex: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(13,0,24,0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,210,138,0.45)',
+  },
+  resetViewTxt: { color: '#F5D28A', fontSize: 10.5, fontWeight: '800' },
   canvasFrame: {
-    borderRadius: 18,
+    borderRadius: 12,
     overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: 'rgba(245, 210, 138, 0.34)',
+    borderColor: 'rgba(255, 160, 212, 0.34)',
   },
-  canvasHint: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 28,
-  },
-  canvasHintTxt: {
-    color: 'rgba(255,240,248,0.42)',
-    fontSize: 12.5,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  saveBtn: {
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  saveGrad: {
+  selectionBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
+    gap: 6,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: 'rgba(20, 184, 166, 0.16)',
+    borderWidth: 1,
+    borderColor: '#5EEAD4',
   },
-  saveTxt: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
+  selLabel: { color: '#5EEAD4', fontSize: 11, fontWeight: '800' },
+  selPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.12)' },
+  selTxt: { color: '#FFF', fontSize: 10.5, fontWeight: '700' },
+  timelapseBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 6,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    gap: 6,
+  },
+  swatchCircle: { width: 15, height: 15, borderRadius: 8, borderWidth: 1.5, borderColor: '#FFF' },
+  subStrip: { flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 4 },
+  stampBtn: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.08)' },
+  stampBtnActive: { backgroundColor: 'rgba(255,90,168,0.3)', borderWidth: 1, borderColor: '#FF5AA8' },
+  stampTxt: { fontSize: 17 },
+  toolChipActive: { backgroundColor: '#D62482', borderColor: 'rgba(255,220,240,0.45)' },
+  accentChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 9,
+    backgroundColor: '#D62482',
+  },
+  accentChipTxt: { color: '#FFF', fontSize: 11.5, fontWeight: '800' },
+  smallChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  smallChipTxt: { color: '#FFF4FA', fontSize: 11, fontWeight: '700' },
+  textBackdrop: { flex: 1, backgroundColor: 'rgba(6,2,14,0.8)', justifyContent: 'center', padding: 20 },
+  textCard: {
+    backgroundColor: '#19072E',
+    borderRadius: 20,
+    padding: 16,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,90,168,0.35)',
+  },
+  textTitle: { color: '#FFF6FA', fontSize: 16, fontWeight: '800' },
+  textInput: {
+    height: 44,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    backgroundColor: '#0C0318',
+    color: '#FFF',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
   },
 });
-
-export default RealPaintStudioModal;

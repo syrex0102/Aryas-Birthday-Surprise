@@ -29,12 +29,12 @@ export const MAX_QUEUE_LENGTH = 50;
 
 export function normalizeCrossfadeDuration(value: unknown): CrossfadeDurationSec {
   if (value === 0 || value === 3 || value === 5 || value === 8) return value;
-  return 3;
+  return 0;
 }
 
 export function nextCrossfadeDuration(current: CrossfadeDurationSec): CrossfadeDurationSec {
   const index = CROSSFADE_OPTIONS.indexOf(current);
-  if (index < 0) return 3;
+  if (index < 0) return 0;
   return CROSSFADE_OPTIONS[(index + 1) % CROSSFADE_OPTIONS.length];
 }
 

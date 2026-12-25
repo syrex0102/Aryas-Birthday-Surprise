@@ -78,11 +78,25 @@ export function evaluateBackgroundTransition(
     !input.provisioningVisible &&
     (!input.pairingVisible || sharingFromPairing);
 
+  if (canResumeAfterQuickReturn) {
+    // Ordinary temporary app switching (e.g. Android Home / Recents within the
+    // configured biometric inactivity timeout) must preserve the unlocked UI and
+    // navigation tree in memory so tabs/stack routes, drafts, scroll positions,
+    // and canvas state are never unmounted or reset to Home. Timeout expiration
+    // and cold restarts still enforce full lock + 7-tap + fingerprint auth.
+    return {
+      preserveUnlockInMemory: true,
+      shouldClearPrivateContent: false,
+      shouldLockVault: false,
+      restorePairingOnActive: sharingFromPairing,
+    };
+  }
+
   return {
     preserveUnlockInMemory: false,
-    shouldClearPrivateContent: canResumeAfterQuickReturn,
-    shouldLockVault: !canResumeAfterQuickReturn,
-    restorePairingOnActive: sharingFromPairing,
+    shouldClearPrivateContent: false,
+    shouldLockVault: true,
+    restorePairingOnActive: false,
   };
 }
 

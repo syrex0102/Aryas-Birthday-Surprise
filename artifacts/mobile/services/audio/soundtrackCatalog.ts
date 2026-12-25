@@ -24,7 +24,14 @@ export type TrackId =
   | 'alfaaz'
   | 'romantic_mashup'
   | 'duniya_bhula_de'
-  | 'teri_aahatein';
+  | 'teri_aahatein'
+  | 'jvke_her'
+  | 'reflections'
+  | 'khat'
+  | 'perfect'
+  | 'soch_na_sake'
+  | 'tenu_sang_rakhna'
+  | 'sweater_weather';
 
 export type TrackCollectionId = 'soundtrack' | 'special' | 'library';
 
@@ -269,6 +276,111 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
     expectedDurationSec: 322.99,
     dedicatedNote: 'Every quiet heartbeat still calls your name. ♡',
     accentColor: '#C084FC',
+  },
+  {
+    id: 'jvke_her',
+    order: 15,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'her (feat. Annika Wells)',
+    artist: 'JVKE',
+    album: 'JVKE - her (feat. Annika Wells)',
+    bundledAudioFilename: 'jvke_her.m4a',
+    artworkFilename: 'jvke-her.png',
+    expectedDurationSec: 167.63,
+    dedicatedNote: 'A warm melody held inside our private library. ♡',
+    accentColor: '#6EE7B7',
+  },
+  {
+    id: 'reflections',
+    order: 16,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Reflections',
+    artist: 'The Neighbourhood',
+    album: 'The Neighbourhood - Reflections',
+    bundledAudioFilename: 'reflections.m4a',
+    artworkFilename: 'reflections.png',
+    expectedDurationSec: 245.71,
+    dedicatedNote: 'Late-night echo saved in our library. ♡',
+    accentColor: '#94A3B8',
+  },
+  {
+    id: 'khat',
+    order: 17,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Khat',
+    artist: 'Navjot Ahuja',
+    album: 'Khat',
+    bundledAudioFilename: 'khat.ogg',
+    artworkFilename: 'khat.png',
+    expectedDurationSec: 296.24,
+    dedicatedNote: 'An acoustic letter pressed straight into melody. ♡',
+    accentColor: '#60A5FA',
+  },
+  {
+    id: 'perfect',
+    order: 18,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Perfect',
+    artist: 'Ed Sheeran (TikTok Version)',
+    album: 'Perfect by Ed Sheeran (TikTok Version)',
+    bundledAudioFilename: 'perfect.m4a',
+    artworkFilename: 'perfect.png',
+    expectedDurationSec: 270.19,
+    dedicatedNote: 'Dancing in the dark, with you between my arms. ♡',
+    accentColor: '#F472B6',
+  },
+  {
+    id: 'soch_na_sake',
+    order: 19,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Soch Na Sake',
+    artist: 'Arijit Singh',
+    album: 'Soch Na Sake (Kuch Bhi Nahi Hai Ye Jahaan)',
+    bundledAudioFilename: 'soch_na_sake.m4a',
+    artworkFilename: 'soch-na-sake.png',
+    expectedDurationSec: 281.8,
+    dedicatedNote: 'Tu hai to hai isme zindagi. ♡',
+    accentColor: '#FB923C',
+  },
+  {
+    id: 'tenu_sang_rakhna',
+    order: 20,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Tenu Sang Rakhna',
+    artist: 'Achint, Anumita Nadesan & Arijit Singh',
+    album: 'Jigra',
+    bundledAudioFilename: 'tenu_sang_rakhna.ogg',
+    artworkFilename: 'tenu-sang-rakhna.png',
+    expectedDurationSec: 249.99,
+    dedicatedNote: 'Taara na disse ya chann kho jaave, tenu sang rakhna. ♡',
+    accentColor: '#FBBF24',
+  },
+  {
+    id: 'sweater_weather',
+    order: 21,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Sweater Weather',
+    artist: 'The Neighbourhood',
+    album: 'Sweater Weather (Lyrics)',
+    bundledAudioFilename: 'sweater_weather.mp3',
+    artworkFilename: 'sweater-weather.png',
+    expectedDurationSec: 236.21,
+    dedicatedNote: 'Hold both your hands in the holes of my sweater. ♡',
+    accentColor: '#38BDF8',
   },
 ] as const;
 

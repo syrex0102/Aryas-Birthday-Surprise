@@ -7,6 +7,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type DiaryPaperStyle = 'plain' | 'lined' | 'dotted' | 'grid';
 export type DiaryFontScale = 'compact' | 'normal' | 'large';
+export type DiaryHeadingStyle = 'serif' | 'editorial' | 'clean';
+export type DiaryBorderStyle = 'subtle' | 'gold' | 'rose' | 'none';
 
 export interface DiaryThemeDef {
   id: string;
@@ -18,6 +20,8 @@ export interface DiaryThemeDef {
   accentColor: string;
   paperStyle: DiaryPaperStyle;
   fontScale: DiaryFontScale;
+  headingStyle?: DiaryHeadingStyle;
+  borderStyle?: DiaryBorderStyle;
 }
 
 export interface DiaryThemePreferences {
@@ -39,10 +43,38 @@ export const BUILT_IN_DIARY_THEMES: DiaryThemeDef[] = [
     accentColor: '#F5D28A',
     paperStyle: 'plain',
     fontScale: 'normal',
+    headingStyle: 'serif',
+    borderStyle: 'gold',
+  },
+  {
+    id: 'romantic_pink',
+    name: 'Romantic Pink',
+    category: 'dark',
+    backgroundColors: ['#310B23', '#150311'],
+    cardSurface: 'rgba(255, 90, 168, 0.11)',
+    textColor: '#FFF1F7',
+    accentColor: '#FF66B2',
+    paperStyle: 'lined',
+    fontScale: 'normal',
+    headingStyle: 'editorial',
+    borderStyle: 'rose',
+  },
+  {
+    id: 'lavender_dreams',
+    name: 'Lavender Dreams',
+    category: 'pastel',
+    backgroundColors: ['#EFE3FF', '#DDD0F8'],
+    cardSurface: 'rgba(88, 28, 135, 0.08)',
+    textColor: '#2E1065',
+    accentColor: '#7E22CE',
+    paperStyle: 'dotted',
+    fontScale: 'normal',
+    headingStyle: 'serif',
+    borderStyle: 'subtle',
   },
   {
     id: 'warm_parchment',
-    name: 'Warm Parchment',
+    name: 'Warm Paper',
     category: 'light',
     backgroundColors: ['#FAF3E0', '#EFE3C8'],
     cardSurface: 'rgba(92,64,34,0.08)',
@@ -50,10 +82,38 @@ export const BUILT_IN_DIARY_THEMES: DiaryThemeDef[] = [
     accentColor: '#9A6B2F',
     paperStyle: 'lined',
     fontScale: 'normal',
+    headingStyle: 'serif',
+    borderStyle: 'gold',
+  },
+  {
+    id: 'minimal_ivory',
+    name: 'Minimal Ivory',
+    category: 'light',
+    backgroundColors: ['#FFFDF8', '#F4EFE6'],
+    cardSurface: 'rgba(30, 41, 59, 0.05)',
+    textColor: '#1E293B',
+    accentColor: '#B45309',
+    paperStyle: 'plain',
+    fontScale: 'normal',
+    headingStyle: 'clean',
+    borderStyle: 'subtle',
+  },
+  {
+    id: 'classic_journal',
+    name: 'Classic Journal',
+    category: 'premium',
+    backgroundColors: ['#23160E', '#110A06'],
+    cardSurface: 'rgba(234, 179, 8, 0.09)',
+    textColor: '#FBF5EA',
+    accentColor: '#F5C451',
+    paperStyle: 'lined',
+    fontScale: 'large',
+    headingStyle: 'serif',
+    borderStyle: 'gold',
   },
   {
     id: 'blush_pastel',
-    name: 'Blush Pastel',
+    name: 'Soft Pastel',
     category: 'pastel',
     backgroundColors: ['#FCE7F3', '#F5D0FE'],
     cardSurface: 'rgba(131,24,67,0.08)',
@@ -61,6 +121,8 @@ export const BUILT_IN_DIARY_THEMES: DiaryThemeDef[] = [
     accentColor: '#BE185D',
     paperStyle: 'dotted',
     fontScale: 'normal',
+    headingStyle: 'editorial',
+    borderStyle: 'rose',
   },
   {
     id: 'obsidian_minimal',
@@ -72,6 +134,8 @@ export const BUILT_IN_DIARY_THEMES: DiaryThemeDef[] = [
     accentColor: '#38BDF8',
     paperStyle: 'grid',
     fontScale: 'compact',
+    headingStyle: 'clean',
+    borderStyle: 'subtle',
   },
   {
     id: 'velvet_gold',
@@ -83,6 +147,8 @@ export const BUILT_IN_DIARY_THEMES: DiaryThemeDef[] = [
     accentColor: '#F4C97A',
     paperStyle: 'lined',
     fontScale: 'large',
+    headingStyle: 'serif',
+    borderStyle: 'gold',
   },
 ];
 

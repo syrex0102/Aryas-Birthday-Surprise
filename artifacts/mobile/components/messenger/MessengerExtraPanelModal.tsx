@@ -22,6 +22,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { PrivateVault } from '@/modules/private-vault/src';
+import { ensureAppSubdirectory } from '@/services/storage/safeFilePaths';
 import { deriveSanctuaryArchiveKey } from '@/services/privacy/SanctuaryVaultAndPrefs';
 import type { LocalChatMessage, NotificationPrivacyMode } from '@/services/sync/privateSpaceModel';
 import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
@@ -165,8 +166,7 @@ export function MessengerExtraPanelModal({
       return await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
     });
     if (!res || res.canceled || !res.assets?.[0]?.uri) return;
-    const targetDir = `${FileSystem.documentDirectory ?? ''}private-chat-wallpaper/`;
-    await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
+    const targetDir = await ensureAppSubdirectory('private-chat-wallpaper', 'document');
     const dest = `${targetDir}wallpaper-${Date.now()}.jpg`;
     await FileSystem.copyAsync({ from: res.assets[0].uri, to: dest });
     onSetWallpaper('custom', dest);
@@ -192,14 +192,19 @@ export function MessengerExtraPanelModal({
       });
       const ciphertext = await PrivateVault.encryptTextWithKey(payload, keyBase64, aad);
       const outJson = JSON.stringify({ format: 'arya-e2ee-chat-backup-v2', vaultId, salt, ciphertext });
-      const fileUri = `${FileSystem.cacheDirectory ?? ''}arya-encrypted-chat-backup-${Date.now()}.aryabak`;
+      const dir = await ensureAppSubdirectory('chat-backups', 'cache');
+      const fileUri = `${dir}arya-encrypted-chat-backup-${Date.now()}.aryabak`;
       await FileSystem.writeAsStringAsync(fileUri, outJson);
+      if (!(await Sharing.isAvailableAsync())) {
+        throw new Error('Sharing is unavailable on this device.');
+      }
       await runWithExternalActivity('share', () =>
         Sharing.shareAsync(fileUri, {
           mimeType: 'application/json',
           dialogTitle: 'Save Encrypted Chat Backup',
         }),
       );
+      Alert.alert('Backup Exported', 'Encrypted chat backup shared safely.');
       setBackupPassphrase('');
     } catch (err) {
       Alert.alert('Backup Export Failed', err instanceof Error ? err.message : 'Could not seal chat backup.');

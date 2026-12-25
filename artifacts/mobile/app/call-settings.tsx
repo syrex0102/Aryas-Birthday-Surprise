@@ -21,6 +21,7 @@ import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import * as Notifications from 'expo-notifications';
 import { usePrivateSpace } from '@/context/PrivateSpaceContext';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import {
   ensureAndroidNotificationChannels,
   registerDevicePushToken,
@@ -55,6 +56,7 @@ export default function CallSettingsScreen() {
   const [fullScreenBlocked, setFullScreenBlocked] = useState(false);
   const [notificationsBlocked, setNotificationsBlocked] = useState(false);
   const privateSpace = usePrivateSpace();
+  const { runWithExternalActivity } = usePrivateAccess();
   const { pause: pauseBackgroundMusic } = useMusicPlayer();
 
   useEffect(() => {
@@ -179,7 +181,7 @@ export default function CallSettingsScreen() {
     if (importing) return;
     setImporting(true);
     try {
-      const result = await importCustomRingtone();
+      const result = await runWithExternalActivity('picker', () => importCustomRingtone());
       if (!result.canceled) {
         stopPreview();
         Alert.alert('Ringtone added', `"${result.ringtone.name}" is now your incoming-call ringtone.`);
@@ -192,7 +194,7 @@ export default function CallSettingsScreen() {
     } finally {
       setImporting(false);
     }
-  }, [importing, stopPreview]);
+  }, [importing, runWithExternalActivity, stopPreview]);
 
   const handleDeleteCustom = useCallback(
     (id: string, name: string) => {

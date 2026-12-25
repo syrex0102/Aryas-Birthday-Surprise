@@ -29,6 +29,15 @@ import {
   type DiaryHabitsState,
 } from '../diary/diaryHabits.ts';
 import {
+  sanitizeCalendarEvents,
+  type DiaryCalendarEvent,
+} from '../diary/diaryCalendarModel.ts';
+import {
+  DIARY_CALENDAR_EVENTS_KEY,
+  loadCalendarEvents,
+  saveCalendarEvents,
+} from '../diary/diaryCalendarEvents.ts';
+import {
   DIARY_THEMES_STORAGE_KEY,
   loadDiaryThemePrefs,
   sanitizeDiaryThemePrefs,
@@ -90,6 +99,7 @@ export interface AryaBackupPayload {
     collection: CollectionState;
     diaryThemes: DiaryThemePreferences;
     diaryHabits?: DiaryHabitsState;
+    diaryCalendarEvents?: DiaryCalendarEvent[];
     galleryOrg?: GalleryOrganizationState;
     musicStateJson?: string | null;
     diaryEntriesBackup?: DiaryEntryBackupItem[];
@@ -166,12 +176,13 @@ export function validateBackupJson(rawJson: string): BackupValidationResult {
 export async function createFullLocalBackup(
   diaryEntriesBackup?: DiaryEntryBackupItem[],
 ): Promise<string> {
-  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson, twoPersonState, chessHistory, dailyChallengeState] = await Promise.all([
+  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, diaryCalendarEvents, galleryOrg, musicStateJson, twoPersonState, chessHistory, dailyChallengeState] = await Promise.all([
     loadArcadeStats(),
     loadTournaments(),
     loadCollectionState(),
     loadDiaryThemePrefs(),
     loadDiaryHabits(),
+    loadCalendarEvents(),
     loadGalleryOrg(),
     AsyncStorage.getItem(MUSIC_STATE_STORAGE_KEY).catch(() => null),
     loadTwoPersonState(),
@@ -184,6 +195,7 @@ export async function createFullLocalBackup(
     collection,
     diaryThemes,
     diaryHabits,
+    diaryCalendarEvents,
     galleryOrg,
     musicStateJson,
     twoPersonState,
@@ -247,17 +259,40 @@ export function mergeBackupData(
   }
   const mergedStats = arcadeStatsUpdated ? incoming.arcadeStats : current.arcadeStats;
 
-  // 5. Merge diary habits non-destructively (union of completed habit IDs per date)
+  // 5. Merge diary habits non-destructively (union of custom habit definitions & completed IDs per date)
   const mergedHabits = current.diaryHabits
     ? sanitizeDiaryHabitsState(current.diaryHabits)
     : undefined;
   if (incoming.diaryHabits && mergedHabits) {
     const incH = sanitizeDiaryHabitsState(incoming.diaryHabits);
+    const seenHabitIds = new Set(mergedHabits.habits.map((h) => h.id));
+    for (const h of incH.habits) {
+      if (!seenHabitIds.has(h.id)) {
+        mergedHabits.habits.push(h);
+        seenHabitIds.add(h.id);
+      }
+    }
+    if (!mergedHabits.personalGoal.trim() && incH.personalGoal.trim()) {
+      mergedHabits.personalGoal = incH.personalGoal;
+    }
     for (const [ymd, ids] of Object.entries(incH.completedByDate)) {
       const existing = mergedHabits.completedByDate[ymd] ?? [];
       mergedHabits.completedByDate[ymd] = Array.from(new Set([...existing, ...ids]));
     }
   }
+
+  // 5b. Merge interactive diary calendar events idempotently by ID
+  const curCalEvents = sanitizeCalendarEvents(current.diaryCalendarEvents ?? []);
+  const incCalEvents = sanitizeCalendarEvents(incoming.diaryCalendarEvents ?? []);
+  const calById = new Map<string, DiaryCalendarEvent>();
+  for (const ev of curCalEvents) calById.set(ev.id, ev);
+  for (const ev of incCalEvents) {
+    const prev = calById.get(ev.id);
+    if (!prev || Date.parse(ev.updatedAt) > Date.parse(prev.updatedAt)) {
+      calById.set(ev.id, ev);
+    }
+  }
+  const mergedCalEvents = Array.from(calById.values());
 
   // 6. Merge Gallery custom albums & soft-hide IDs non-destructively
   const curGal = sanitizeGalleryOrg(current.galleryOrg);
@@ -298,6 +333,7 @@ export function mergeBackupData(
       chessHistory: mergedChess,
       dailyChallengeState: current.dailyChallengeState ?? incoming.dailyChallengeState,
       musicStateJson: current.musicStateJson ?? incoming.musicStateJson ?? null,
+      diaryCalendarEvents: mergedCalEvents,
       ...(mergedHabits ? { diaryHabits: mergedHabits } : incoming.diaryHabits ? { diaryHabits: sanitizeDiaryHabitsState(incoming.diaryHabits) } : {}),
     },
     report: {
@@ -317,12 +353,13 @@ export async function restoreFromBackupJson(rawJson: string): Promise<BackupRest
   if (!check.valid || !check.payload) {
     throw new Error(check.error ?? 'Invalid backup file.');
   }
-  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson, twoPersonState, chessHistory, dailyChallengeState] = await Promise.all([
+  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, diaryCalendarEvents, galleryOrg, musicStateJson, twoPersonState, chessHistory, dailyChallengeState] = await Promise.all([
     loadArcadeStats(),
     loadTournaments(),
     loadCollectionState(),
     loadDiaryThemePrefs(),
     loadDiaryHabits(),
+    loadCalendarEvents(),
     loadGalleryOrg(),
     AsyncStorage.getItem(MUSIC_STATE_STORAGE_KEY).catch(() => null),
     loadTwoPersonState(),
@@ -330,13 +367,14 @@ export async function restoreFromBackupJson(rawJson: string): Promise<BackupRest
     loadDailyChallengeState(),
   ]);
   const { merged, report } = mergeBackupData(
-    { arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson, twoPersonState, chessHistory, dailyChallengeState },
+    { arcadeStats, tournaments, collection, diaryThemes, diaryHabits, diaryCalendarEvents, galleryOrg, musicStateJson, twoPersonState, chessHistory, dailyChallengeState },
     check.payload.data,
   );
   await Promise.all([
     saveTournaments(merged.tournaments),
     saveCollectionState(merged.collection),
     saveDiaryThemePrefs(merged.diaryThemes),
+    merged.diaryCalendarEvents ? saveCalendarEvents(merged.diaryCalendarEvents) : Promise.resolve(),
     merged.twoPersonState ? saveTwoPersonState(merged.twoPersonState) : Promise.resolve(),
     merged.chessHistory && merged.chessHistory.length > 0
       ? AsyncStorage.setItem(CHESS_HISTORY_STORAGE_KEY, JSON.stringify(merged.chessHistory)).catch(() => undefined)
@@ -355,5 +393,6 @@ export async function restoreFromBackupJson(rawJson: string): Promise<BackupRest
   void COLLECTION_STORAGE_KEY;
   void DIARY_THEMES_STORAGE_KEY;
   void DIARY_HABITS_STORAGE_KEY;
+  void DIARY_CALENDAR_EVENTS_KEY;
   return report;
 }

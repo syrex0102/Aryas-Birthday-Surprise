@@ -71,11 +71,24 @@ module.exports = function withPrivateVault(config) {
         const name = act.$?.['android:name'] ?? '';
         if (name === '.MainActivity' || name.endsWith('.MainActivity')) {
           act.$['android:supportsPictureInPicture'] = 'true';
+          act.$['android:alwaysRetainTaskState'] = 'true';
+          if (!act.$['android:launchMode']) {
+            act.$['android:launchMode'] = 'singleTask';
+          }
           const existingCfg = String(act.$['android:configChanges'] ?? '')
             .split('|')
             .map((s) => s.trim())
             .filter(Boolean);
-          for (const requiredToken of ['screenSize', 'smallestScreenSize', 'screenLayout', 'orientation']) {
+          for (const requiredToken of [
+            'screenSize',
+            'smallestScreenSize',
+            'screenLayout',
+            'orientation',
+            'keyboard',
+            'keyboardHidden',
+            'uiMode',
+            'density',
+          ]) {
             if (!existingCfg.includes(requiredToken)) {
               existingCfg.push(requiredToken);
             }

@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import type { DiaryThemeDef } from '@/services/diary/diaryThemes';
 import {
   DIARY_MOODS,
   estimateReadingMinutes,
@@ -14,6 +15,7 @@ interface DiaryEntryCardProps {
   entry: LocalDiaryEntry;
   authorLabel: string;
   isMe: boolean;
+  theme?: DiaryThemeDef;
   onPress: (entry: LocalDiaryEntry) => void;
   onToggleBookmark: (entryId: string) => void;
 }
@@ -38,6 +40,7 @@ function DiaryEntryCardInner({
   entry,
   authorLabel,
   isMe,
+  theme,
   onPress,
   onToggleBookmark,
 }: DiaryEntryCardProps) {
@@ -46,21 +49,48 @@ function DiaryEntryCardInner({
   const readMins = estimateReadingMinutes(entry.body);
   const progress = Math.max(0, Math.min(1, entry.readingProgress ?? 0));
 
+  const isLightTheme = theme?.category === 'light' || theme?.category === 'pastel';
+  const accent = theme?.accentColor ?? '#F5D28A';
+  const primaryText = theme?.textColor ?? '#FFF7EE';
+  const secondaryText = isLightTheme ? 'rgba(46,31,17,0.74)' : '#D5BBD2';
+  const mutedText = isLightTheme ? 'rgba(46,31,17,0.58)' : '#A784A5';
+  const cardBg = theme?.cardSurface ?? '#190A2B';
+  const cardBorder = isLightTheme ? 'rgba(92, 64, 34, 0.20)' : `${accent}38`;
+  const titleSize =
+    theme?.fontScale === 'large' ? 20 : theme?.fontScale === 'compact' ? 16.5 : 18;
+  const excerptSize =
+    theme?.fontScale === 'large' ? 15 : theme?.fontScale === 'compact' ? 12.5 : 13.5;
+
   return (
     <Pressable
       onPress={() => onPress(entry)}
-      style={({ pressed }) => [styles.card, pressed && { opacity: 0.92 }]}
+      style={({ pressed }) => [
+        styles.card,
+        { backgroundColor: cardBg, borderColor: cardBorder },
+        pressed && { opacity: 0.92 },
+      ]}
       accessibilityRole="button"
       accessibilityLabel={`Diary entry ${entry.title || 'Untitled Page'} on ${entry.entryDate} by ${authorLabel}`}
     >
+      {/* Subtle stationery paper indicator */}
+      {theme?.paperStyle === 'lined' && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.paperHairline,
+            { backgroundColor: isLightTheme ? 'rgba(120,80,40,0.08)' : 'rgba(255,255,255,0.05)' },
+          ]}
+        />
+      )}
+
       {/* Left Date Column */}
       <View style={styles.dateColumn}>
-        <Text style={styles.dateMonth}>{dateBadge.month}</Text>
-        <Text style={styles.dateDay}>{dateBadge.day}</Text>
-        <Text style={styles.dateWeekday}>{dateBadge.weekday}</Text>
+        <Text style={[styles.dateMonth, { color: accent }]}>{dateBadge.month}</Text>
+        <Text style={[styles.dateDay, { color: primaryText }]}>{dateBadge.day}</Text>
+        <Text style={[styles.dateWeekday, { color: mutedText }]}>{dateBadge.weekday}</Text>
       </View>
 
-      <View style={styles.goldRule} />
+      <View style={[styles.goldRule, { backgroundColor: cardBorder }]} />
 
       {/* Right Stationery Body */}
       <View style={styles.contentColumn}>
@@ -69,22 +99,29 @@ function DiaryEntryCardInner({
             <View
               style={[
                 styles.authorDot,
-                { backgroundColor: isMe ? '#F5D28A' : '#FF8CCB' },
+                { backgroundColor: isMe ? accent : '#FF5AA8' },
               ]}
             />
-            <Text numberOfLines={1} style={styles.authorText}>
+            <Text numberOfLines={1} style={[styles.authorText, { color: primaryText }]}>
               {authorLabel}
             </Text>
             <View
               style={[
                 styles.sharedChip,
-                entry.visibility !== 'shared' && { backgroundColor: 'rgba(255,255,255,0.08)' },
+                {
+                  backgroundColor:
+                    entry.visibility !== 'shared'
+                      ? isLightTheme
+                        ? 'rgba(0,0,0,0.06)'
+                        : 'rgba(255,255,255,0.08)'
+                      : `${accent}1F`,
+                },
               ]}
             >
               <Text
                 style={[
                   styles.sharedChipText,
-                  entry.visibility !== 'shared' && { color: '#C7A3C4' },
+                  { color: entry.visibility !== 'shared' ? mutedText : accent },
                 ]}
               >
                 {entry.visibility !== 'shared'
@@ -104,17 +141,23 @@ function DiaryEntryCardInner({
             <Ionicons
               name={entry.isBookmarked ? 'bookmark' : 'bookmark-outline'}
               size={18}
-              color={entry.isBookmarked ? '#F5D28A' : '#A882A8'}
+              color={entry.isBookmarked ? accent : mutedText}
             />
           </TouchableOpacity>
         </View>
 
-        <Text numberOfLines={2} style={styles.title}>
+        <Text
+          numberOfLines={2}
+          style={[styles.title, { color: primaryText, fontSize: titleSize, lineHeight: titleSize + 6 }]}
+        >
           {entry.title || 'Untitled Journal Page'}
         </Text>
 
         {entry.body.trim().length > 0 ? (
-          <Text numberOfLines={3} style={styles.excerpt}>
+          <Text
+            numberOfLines={3}
+            style={[styles.excerpt, { color: secondaryText, fontSize: excerptSize, lineHeight: excerptSize + 6 }]}
+          >
             {entry.body.trim()}
           </Text>
         ) : null}
@@ -130,16 +173,16 @@ function DiaryEntryCardInner({
               </View>
             ) : null}
             {entry.tags && entry.tags.length > 0 ? (
-              <Text style={styles.readTimeText} numberOfLines={1}>
+              <Text style={[styles.readTimeText, { color: mutedText }]} numberOfLines={1}>
                 #{entry.tags[0]}
               </Text>
             ) : null}
             {entry.locationTag?.label ? (
-              <Text style={styles.readTimeText} numberOfLines={1}>
+              <Text style={[styles.readTimeText, { color: mutedText }]} numberOfLines={1}>
                 · {entry.locationTag.label}
               </Text>
             ) : null}
-            <Text style={styles.readTimeText}>{readMins} min read</Text>
+            <Text style={[styles.readTimeText, { color: mutedText }]}>{readMins} min read</Text>
           </View>
 
           <View style={styles.rightStatus}>
@@ -167,7 +210,7 @@ function DiaryEntryCardInner({
               <Ionicons
                 name={entry.keyVersion === 2 ? 'shield-checkmark-outline' : 'lock-closed-outline'}
                 size={13}
-                color={entry.keyVersion === 2 ? '#5EEAD4' : '#B992B5'}
+                color={entry.keyVersion === 2 ? '#5EEAD4' : mutedText}
               />
             )}
           </View>
@@ -175,7 +218,7 @@ function DiaryEntryCardInner({
 
         {progress > 0.05 ? (
           <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
+            <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%`, backgroundColor: accent }]} />
           </View>
         ) : null}
       </View>
@@ -194,6 +237,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(245, 210, 138, 0.22)',
     gap: 12,
+    overflow: 'hidden',
+  },
+  paperHairline: {
+    position: 'absolute',
+    left: 64,
+    right: 16,
+    top: '54%',
+    height: 1,
   },
   dateColumn: {
     width: 46,
@@ -284,6 +335,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexWrap: 'wrap',
+    flex: 1,
   },
   moodPill: {
     flexDirection: 'row',

@@ -19,10 +19,12 @@ import {
   removeProfilePhoto,
   useProfilePhoto,
 } from '@/services/profile/profilePhotoStore';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 
 export default function ProfilePhotoScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { runWithExternalActivity } = usePrivateAccess();
   const photo = useProfilePhoto();
   const [busy, setBusy] = useState(false);
 
@@ -30,7 +32,7 @@ export default function ProfilePhotoScreen() {
     if (busy) return;
     setBusy(true);
     try {
-      const result = await pickProfilePhoto();
+      const result = await runWithExternalActivity('picker', () => pickProfilePhoto());
       if (!result.canceled) {
         Alert.alert('Photo saved', 'Your profile photo was updated.');
       }
@@ -42,7 +44,7 @@ export default function ProfilePhotoScreen() {
     } finally {
       setBusy(false);
     }
-  }, [busy]);
+  }, [busy, runWithExternalActivity]);
 
   const handleRemove = useCallback(() => {
     Alert.alert('Remove profile photo?', 'Your current profile photo will be deleted from this phone.', [

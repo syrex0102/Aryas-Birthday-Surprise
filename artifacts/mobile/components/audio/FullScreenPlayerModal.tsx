@@ -36,6 +36,10 @@ import {
   type PlaybackSpeedOption,
 } from '@/services/audio/AudioPlaybackFeatures';
 import { formatAudioTime, getTrackById, type TrackId } from '@/services/audio/soundtrackCatalog';
+import {
+  resolveTrackWithOverrides,
+  useTrackMetadataOverrides,
+} from '@/services/audio/trackMetadataStore';
 
 const SERIF_FONT = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
@@ -51,8 +55,8 @@ export default function FullScreenPlayerModal() {
   const { appForeground, tier } = useAdaptivePerformance();
   const reduceMotion = useReducedMotion();
   const {
-    tracks,
-    currentTrack,
+    tracks: rawTracks,
+    currentTrack: rawCurrentTrack,
     currentTrackId,
     playbackStatus,
     isPlaying,
@@ -72,12 +76,12 @@ export default function FullScreenPlayerModal() {
     normalizationEnabled,
     soundProfileId,
     equalizerCapabilities,
+    liveSpectrumLevels,
     songMemories,
     currentTrackWaveform,
     waveformLoading,
     isFavoriteTrack,
     toggleFavoriteTrack,
-    setCrossfadeDuration,
     enqueueTrack,
     playNextTrack,
     removeQueuedTrack,
@@ -92,6 +96,7 @@ export default function FullScreenPlayerModal() {
     playTrack,
     selectTrack,
     togglePlayPause,
+    stop,
     next,
     previous,
     seekTo,
@@ -107,15 +112,40 @@ export default function FullScreenPlayerModal() {
     toggleListeningTogether,
   } = useMusicPlayer();
 
+  const metadataOverrides = useTrackMetadataOverrides();
+  const tracks = useMemo(
+    () => rawTracks.map((t) => resolveTrackWithOverrides(t, metadataOverrides)),
+    [metadataOverrides, rawTracks],
+  );
+  const currentTrack = useMemo(
+    () => resolveTrackWithOverrides(rawCurrentTrack, metadataOverrides),
+    [metadataOverrides, rawCurrentTrack],
+  );
+
   const [activeTab, setActiveTab] = useState<PlayerTab>('now');
   const isCurrentFavorite = isFavoriteTrack(currentTrackId);
   const haloAnim = useRef(new Animated.Value(0)).current;
+  const artSwapAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     if (isFullPlayerOpen) {
       setActiveTab(fullPlayerShowQueue ? 'queue' : 'now');
     }
   }, [fullPlayerShowQueue, isFullPlayerOpen]);
+
+  useEffect(() => {
+    if (!isFullPlayerOpen || reduceMotion) {
+      artSwapAnim.setValue(1);
+      return;
+    }
+    artSwapAnim.setValue(0.88);
+    Animated.timing(artSwapAnim, {
+      toValue: 1,
+      duration: 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: USE_NATIVE_DRIVER,
+    }).start();
+  }, [artSwapAnim, currentTrackId, isFullPlayerOpen, reduceMotion]);
 
   useEffect(() => {
     if (!isFullPlayerOpen || !isPlaying || !appForeground || tier === 'low' || reduceMotion) {
@@ -277,7 +307,7 @@ export default function FullScreenPlayerModal() {
                   ]}
                 />
 
-                <View
+                <Animated.View
                   style={[
                     styles.artworkPedestal,
                     {
@@ -286,6 +316,8 @@ export default function FullScreenPlayerModal() {
                       borderColor: isAakhriSaans
                         ? 'rgba(245, 210, 138, 0.65)'
                         : 'rgba(255, 198, 232, 0.36)',
+                      opacity: artSwapAnim,
+                      transform: [{ scale: artSwapAnim }],
                     },
                   ]}
                 >
@@ -295,8 +327,27 @@ export default function FullScreenPlayerModal() {
                       <MusicEqualizer active={appForeground} size="sm" color="#F5D28A" />
                     </View>
                   )}
-                </View>
+                </Animated.View>
               </View>
+
+              {/* Real-Time Spectrum Visualizer Strip when active */}
+              {liveSpectrumLevels.length > 0 && isPlaying && (
+                <View style={styles.spectrumRow} accessibilityLabel="Live audio spectrum">
+                  {liveSpectrumLevels.slice(0, 16).map((lv, idx) => (
+                    <View
+                      key={`spec-${idx}`}
+                      style={[
+                        styles.spectrumBar,
+                        {
+                          height: Math.max(4, Math.round(lv * 22)),
+                          backgroundColor:
+                            idx % 3 === 0 ? '#FF5AA8' : isAakhriSaans ? '#F5D28A' : currentTrack.accentColor,
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+              )}
 
               <View style={styles.metaBlock}>
                 <Text style={styles.songTitle} numberOfLines={1}>
@@ -426,8 +477,19 @@ export default function FullScreenPlayerModal() {
                 </TouchableOpacity>
               </View>
 
-              {/* Uniform Equal-Width 3-Pill Status Strip */}
+              {/* Uniform Equal-Width Status & Stop Action Strip */}
               <View style={styles.statusFooterStrip}>
+                <TouchableOpacity
+                  onPress={() => void stop()}
+                  style={[styles.footerPill, styles.footerPillStop]}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Stop audio playback"
+                >
+                  <AppIcon name="stop" size={12.5} color="#FDA4AF" />
+                  <Text numberOfLines={1} style={[styles.footerPillTxt, { color: '#FECDD3' }]}>Stop</Text>
+                </TouchableOpacity>
+
                 <TouchableOpacity
                   onPress={() => setBackgroundPlaybackEnabled(!backgroundPlaybackEnabled)}
                   style={[styles.footerPill, backgroundPlaybackEnabled && styles.footerPillActive]}
@@ -444,7 +506,7 @@ export default function FullScreenPlayerModal() {
                 >
                   <AppIcon name="users" size={13} color={listeningTogetherOn ? '#5EEAD4' : '#F5D28A'} />
                   <Text numberOfLines={1} style={styles.footerPillTxt}>
-                    {listeningTogetherOn ? 'Pair Sync: On' : 'Together Room'}
+                    {listeningTogetherOn ? 'Synced' : 'Together'}
                   </Text>
                 </TouchableOpacity>
 
@@ -455,7 +517,7 @@ export default function FullScreenPlayerModal() {
                 >
                   <AppIcon name="sliders" size={13} color="#F5D28A" />
                   <Text numberOfLines={1} style={styles.footerPillTxt}>
-                    {muted ? 'Muted' : `${Math.round(volume * 100)}% · ${playbackRate}x`}
+                    {muted ? 'Muted' : `${Math.round(volume * 100)}%`}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -714,17 +776,11 @@ export default function FullScreenPlayerModal() {
                   ))}
                 </View>
 
-                <Text style={[styles.tuningLabel, { marginTop: 14 }]}>Crossfade Duration</Text>
-                <View style={styles.tuningRow}>
-                  {([0, 3, 5, 8] as CrossfadeDurationSec[]).map((sec) => (
-                    <TouchableOpacity
-                      key={sec}
-                      onPress={() => setCrossfadeDuration(sec)}
-                      style={[styles.tuningChip, crossfadeDurationSec === sec && styles.tuningChipActive]}
-                    >
-                      <Text style={styles.tuningChipTxt}>{sec === 0 ? 'Off' : `${sec}s`}</Text>
-                    </TouchableOpacity>
-                  ))}
+                <Text style={[styles.tuningLabel, { marginTop: 14 }]}>Track Transition Mode</Text>
+                <View style={styles.tuningChipRowSingle}>
+                  <View style={[styles.tuningChip, styles.tuningChipActive, { paddingHorizontal: 14 }]}>
+                    <Text style={styles.tuningChipTxt}>Single-Source Clean Cut (Zero Overlap)</Text>
+                  </View>
                 </View>
 
                 <View style={[styles.sectionHeaderRow, { marginTop: 16 }]}>
@@ -927,7 +983,28 @@ const styles = StyleSheet.create({
     borderColor: '#5EEAD4',
     backgroundColor: 'rgba(20, 184, 166, 0.2)',
   },
+  footerPillStop: {
+    borderColor: 'rgba(251, 113, 133, 0.36)',
+    backgroundColor: 'rgba(190, 18, 60, 0.16)',
+  },
   footerPillTxt: { color: '#F5D8EA', fontSize: 11, fontWeight: '700' },
+  spectrumRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    gap: 5,
+    height: 24,
+    paddingHorizontal: 12,
+  },
+  spectrumBar: {
+    width: 4,
+    borderRadius: 2,
+    opacity: 0.9,
+  },
+  tuningChipRowSingle: {
+    flexDirection: 'row',
+    marginTop: 4,
+  },
   flexScroll: { flex: 1 },
   scrollPad: { paddingBottom: 24, gap: 10 },
   sectionHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

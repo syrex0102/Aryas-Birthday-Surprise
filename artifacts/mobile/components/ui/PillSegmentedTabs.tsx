@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
+import { triggerGentleHaptic } from '@/utils/haptics';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -42,20 +43,20 @@ export const SECTION_TAB_PALETTES = {
     inactiveTextColor: '#F3CBDF',
   },
   diary: {
-    gradient: ['#F59E0B', '#B45309'] as const,
-    trackBg: 'rgba(26, 12, 32, 0.76)',
-    trackBorder: 'rgba(245, 210, 138, 0.28)',
-    pillBorder: 'rgba(254, 243, 199, 0.52)',
-    activeTextColor: '#FFFBEB',
-    inactiveTextColor: '#E5D3B3',
+    gradient: ['#FF5AA8', '#D62482'] as const,
+    trackBg: 'rgba(28, 7, 42, 0.84)',
+    trackBorder: 'rgba(255, 196, 228, 0.22)',
+    pillBorder: 'transparent',
+    activeTextColor: '#FFFFFF',
+    inactiveTextColor: '#F3CBDF',
   },
   diaryLight: {
-    gradient: ['#D97706', '#92400E'] as const,
-    trackBg: 'rgba(92, 64, 34, 0.12)',
-    trackBorder: 'rgba(92, 64, 34, 0.26)',
-    pillBorder: 'rgba(255, 251, 235, 0.6)',
-    activeTextColor: '#FFFBEB',
-    inactiveTextColor: '#5C4022',
+    gradient: ['#EC4899', '#BE185D'] as const,
+    trackBg: 'rgba(131, 24, 67, 0.10)',
+    trackBorder: 'rgba(190, 24, 93, 0.24)',
+    pillBorder: 'transparent',
+    activeTextColor: '#FFFFFF',
+    inactiveTextColor: '#831843',
   },
   bookmarks: {
     gradient: ['#F5D28A', '#D97706'] as const,
@@ -225,9 +226,7 @@ export function PillSegmentedTabs<T extends string>({
   const handlePress = useCallback(
     (nextId: T) => {
       if (nextId === value) return;
-      if (Platform.OS !== 'web') {
-        void Haptics.selectionAsync().catch(() => undefined);
-      }
+      triggerGentleHaptic('selection');
       onChange(nextId);
     },
     [onChange, value],
@@ -465,7 +464,11 @@ const styles = StyleSheet.create({
     top: GUTTER,
     borderRadius: 999,
     overflow: 'hidden',
-    borderWidth: 1,
+    shadowColor: '#F472B6',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    elevation: 4,
   },
   equalButton: {
     flex: 1,
@@ -527,7 +530,7 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   scrollItemActive: {
-    borderWidth: 1,
+    borderWidth: 0,
   },
 });
 

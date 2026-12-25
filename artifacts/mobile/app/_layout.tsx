@@ -27,6 +27,7 @@ import { ProfileAvatarSyncCoordinator } from '@/services/profile/profileAvatarSy
 import { CarromProvider } from '@/context/CarromContext';
 import { CarromInviteBanner } from '@/components/carrom/CarromInviteBanner';
 import CelebrationOverlay from '@/components/common/CelebrationOverlay';
+import { InAppNotificationHost } from '@/components/ui/InAppNotificationHost';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { enableFreeze } from 'react-native-screens';
 
@@ -209,6 +210,7 @@ export default function RootLayout() {
                                   <CarromInviteBanner />
                                   <CallOverlay />
                                   <CelebrationOverlay />
+                                  <InAppNotificationHost />
                                   <AppDialogHost />
                                 </GalleryViewProvider>
                               </KeyboardProvider>

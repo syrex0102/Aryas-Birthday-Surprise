@@ -36,8 +36,15 @@ import {
   type CollectionState,
 } from '@/services/collection/collectionCatalog';
 import { DataBackupModal } from '@/components/backup/DataBackupModal';
+import { SanctuaryTrustAndVaultModal } from '@/components/messenger/SanctuaryTrustAndVaultModal';
 import { DailyChallengeCard } from '@/components/games/DailyChallengeCard';
 import { useAppThemeMode } from '@/context/ThemePreferenceContext';
+import { useSanctuaryPrefs } from '@/services/privacy/SanctuaryVaultAndPrefs';
+import {
+  resolveAccentDef,
+  resolveAvatarDef,
+  resolveBackdropDef,
+} from '@/services/privacy/sanctuaryPrefsModel';
 import { getUtcDailyKey } from '@/services/tournaments/tournamentEngine';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
@@ -68,11 +75,16 @@ export default function PlayerProfileScreen() {
   const music = useMusicPlayer();
   const photo = useProfilePhoto();
   const { mode: appThemeMode, toggleMode: toggleAppTheme } = useAppThemeMode();
+  const sanctuaryPrefs = useSanctuaryPrefs();
+  const personalAccent = resolveAccentDef(sanctuaryPrefs.accentColorId);
+  const personalAvatar = resolveAvatarDef(sanctuaryPrefs.avatarPresetId);
+  const personalBackdrop = resolveBackdropDef(sanctuaryPrefs.backdropStyle);
 
   const [stats, setStats] = useState<ArcadeStatsSnapshot>(createEmptyArcadeStats);
   const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
   const [collection, setCollection] = useState<CollectionState>(createDefaultCollectionState);
   const [backupOpen, setBackupOpen] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
 
   const reload = useCallback(() => {
     void Promise.all([loadArcadeStats(), loadTournaments(), loadCollectionState()]).then(
@@ -126,7 +138,11 @@ export default function PlayerProfileScreen() {
 
   return (
     <LinearGradient
-      colors={appThemeMode === 'light' ? ['#3B1D5E', '#4C1D95', '#1E1B4B'] : ['#090412', '#17082B', '#06030C']}
+      colors={
+        appThemeMode === 'light'
+          ? ['#3B1D5E', '#4C1D95', '#1E1B4B']
+          : [personalBackdrop.darkColors[0], personalBackdrop.darkColors[1], personalBackdrop.darkColors[3]]
+      }
       style={styles.root}
     >
       <ScrollView
@@ -148,6 +164,13 @@ export default function PlayerProfileScreen() {
             <Text style={styles.eyebrow}>PRIVATE 2-PLAYER PROFILE</Text>
             <Text style={styles.title}>Player Profile</Text>
           </View>
+          <TouchableOpacity
+            onPress={() => setStudioOpen(true)}
+            style={styles.iconBtn}
+            accessibilityLabel="Open Personalization Studio"
+          >
+            <Ionicons name="color-palette-outline" size={18} color={personalAccent.primary} />
+          </TouchableOpacity>
           <TouchableOpacity
             onPress={toggleAppTheme}
             style={styles.iconBtn}
@@ -172,7 +195,13 @@ export default function PlayerProfileScreen() {
                 <Image source={{ uri: photo.uri }} style={styles.avatarImg} contentFit="cover" />
               ) : (
                 <View style={styles.avatarFallback}>
-                  <Ionicons name="person" size={32} color="#FFF8ED" />
+                  {sanctuaryPrefs.avatarPresetId !== 'custom-photo' ? (
+                    <Text style={{ fontSize: 28, color: personalAvatar.ringColors[0] }}>
+                      {personalAvatar.glyph}
+                    </Text>
+                  ) : (
+                    <Ionicons name="person" size={32} color="#FFF8ED" />
+                  )}
                 </View>
               )}
             </LinearGradient>
@@ -328,6 +357,12 @@ export default function PlayerProfileScreen() {
         visible={backupOpen}
         onClose={() => setBackupOpen(false)}
         onRestored={reload}
+      />
+
+      <SanctuaryTrustAndVaultModal
+        visible={studioOpen}
+        initialTab="studio"
+        onClose={() => setStudioOpen(false)}
       />
     </LinearGradient>
   );

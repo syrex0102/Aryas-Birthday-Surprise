@@ -27,6 +27,7 @@ import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
 import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import { DailyChallengeCard } from '@/components/games/DailyChallengeCard';
+import { SanctuaryTrustAndVaultModal } from '@/components/messenger/SanctuaryTrustAndVaultModal';
 import AppDisguiseModal, { DisguiseIconPreview } from '@/components/AppDisguiseModal';
 import {
   AppDisguise,
@@ -77,6 +78,7 @@ function HomeScreenContent() {
   const [cakeTop, setCakeTop] = useState<number | null>(null);
   const [activeDisguiseId, setActiveDisguiseId] = useState<AppDisguiseId>('default');
   const [disguiseModalVisible, setDisguiseModalVisible] = useState(false);
+  const [personalizationOpen, setPersonalizationOpen] = useState(false);
   const hiddenTap = useRef({ count: 0, lastAt: 0 });
   const activeDisguisePreset = getAppDisguisePreset(activeDisguiseId);
   const todayLetter = loveLetters.length
@@ -550,11 +552,38 @@ function HomeScreenContent() {
           </TouchableOpacity>
         )}
 
+        {unlocked && (
+          <TouchableOpacity
+            activeOpacity={0.82}
+            style={[styles.manageDevicesCard, styles.manageDevicesCardSpaced]}
+            onPress={() => setPersonalizationOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Open Personalization Studio"
+          >
+            <GlassGradient colors={['rgba(255, 90, 168, 0.16)', 'rgba(147, 51, 234, 0.08)']} style={styles.manageDevicesInner}>
+              <View style={styles.manageDevicesIcon}>
+                <AppIcon name="sliders" size={17} color="#FF9AD2" />
+              </View>
+              <View style={styles.manageDevicesTextWrap}>
+                <Text style={styles.manageDevicesTitle}>Personalization Studio</Text>
+                <Text style={styles.manageDevicesSub}>Avatar seal, accent colour, backdrop, sound effects & motion</Text>
+              </View>
+              <AppIcon name="chevron-right" size={17} color="#FFB3D9" />
+            </GlassGradient>
+          </TouchableOpacity>
+        )}
+
         <AppDisguiseModal
           visible={disguiseModalVisible}
           activeId={activeDisguiseId}
           onClose={() => setDisguiseModalVisible(false)}
           onApplied={(nextId) => setActiveDisguiseId(nextId)}
+        />
+
+        <SanctuaryTrustAndVaultModal
+          visible={personalizationOpen}
+          initialTab="studio"
+          onClose={() => setPersonalizationOpen(false)}
         />
 
       </Animated.ScrollView>

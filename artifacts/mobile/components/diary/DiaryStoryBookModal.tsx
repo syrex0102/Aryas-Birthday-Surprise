@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { PrivateVault } from '@/modules/private-vault/src';
 import { bytesToBase64, type LocalDiaryEntry } from '@/services/sync/privateSpaceModel';
+import { ensureAppSubdirectory } from '@/services/storage/safeFilePaths';
 import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
@@ -94,17 +95,22 @@ export function DiaryStoryBookModal({
         })),
       });
       const ciphertext = await PrivateVault.encryptTextWithKey(plaintext, key, aad);
-      const fileUri = `${FileSystem.cacheDirectory ?? ''}our-story-book-${Date.now()}.aryabook`;
+      const dir = await ensureAppSubdirectory('story-books', 'cache');
+      const fileUri = `${dir}our-story-book-${Date.now()}.aryabook`;
       await FileSystem.writeAsStringAsync(
         fileUri,
         JSON.stringify({ format: 'arya-storybook-encrypted-v1', vaultId, salt, ciphertext }),
       );
+      if (!(await Sharing.isAvailableAsync())) {
+        throw new Error('Sharing is unavailable on this device.');
+      }
       await runWithExternalActivity('share', () =>
         Sharing.shareAsync(fileUri, {
           mimeType: 'application/json',
           dialogTitle: 'Export Encrypted Story Book',
         }),
       );
+      Alert.alert('Export Ready', 'Encrypted Story Book shared cleanly.');
       setPassphrase('');
     } catch (err) {
       Alert.alert('Export Error', err instanceof Error ? err.message : 'Could not export Story Book.');

@@ -17,8 +17,12 @@ export interface VaultLockedItem {
 
 import {
   DEFAULT_SANCTUARY_PREFS,
+  PERSONALIZATION_ACCENTS,
+  PERSONALIZATION_AVATARS,
+  PERSONALIZATION_BACKDROPS,
   type SanctuaryAppPrefs,
 } from './sanctuaryPrefsModel';
+import { setGameSfxMuted } from '@/services/games/gameSfx';
 
 export type { SanctuaryAppPrefs };
 export { DEFAULT_SANCTUARY_PREFS };
@@ -34,17 +38,37 @@ export function subscribeSanctuaryPrefs(listener: (prefs: SanctuaryAppPrefs) => 
   };
 }
 
+const validAccents = new Set(PERSONALIZATION_ACCENTS.map((a) => a.id));
+const validBackdrops = new Set(PERSONALIZATION_BACKDROPS.map((b) => b.id));
+const validAvatars = new Set(PERSONALIZATION_AVATARS.map((a) => a.id));
+
 export async function loadSanctuaryPrefs(): Promise<SanctuaryAppPrefs> {
   try {
     const raw = await AsyncStorage.getItem(SANCTUARY_PREFS_KEY);
     if (!raw) return DEFAULT_SANCTUARY_PREFS;
     const parsed = JSON.parse(raw) as Partial<SanctuaryAppPrefs>;
+    const soundEffectsEnabled = parsed.soundEffectsEnabled !== false;
+    void setGameSfxMuted(!soundEffectsEnabled);
     return {
       reduceMotion: Boolean(parsed.reduceMotion),
       highContrastBorders: Boolean(parsed.highContrastBorders),
       largeTouchTargets: Boolean(parsed.largeTouchTargets),
       hapticsEnabled: parsed.hapticsEnabled !== false,
       hasSeenFirstUseGuide: Boolean(parsed.hasSeenFirstUseGuide),
+      avatarPresetId:
+        parsed.avatarPresetId && validAvatars.has(parsed.avatarPresetId)
+          ? parsed.avatarPresetId
+          : DEFAULT_SANCTUARY_PREFS.avatarPresetId,
+      accentColorId:
+        parsed.accentColorId && validAccents.has(parsed.accentColorId)
+          ? parsed.accentColorId
+          : DEFAULT_SANCTUARY_PREFS.accentColorId,
+      backdropStyle:
+        parsed.backdropStyle && validBackdrops.has(parsed.backdropStyle)
+          ? parsed.backdropStyle
+          : DEFAULT_SANCTUARY_PREFS.backdropStyle,
+      visualEffectsEnabled: parsed.visualEffectsEnabled !== false,
+      soundEffectsEnabled,
     };
   } catch {
     return DEFAULT_SANCTUARY_PREFS;
@@ -53,6 +77,7 @@ export async function loadSanctuaryPrefs(): Promise<SanctuaryAppPrefs> {
 
 export async function saveSanctuaryPrefs(prefs: SanctuaryAppPrefs): Promise<void> {
   await AsyncStorage.setItem(SANCTUARY_PREFS_KEY, JSON.stringify(prefs));
+  void setGameSfxMuted(!prefs.soundEffectsEnabled);
   for (const listener of sanctuaryPrefListeners) {
     listener(prefs);
   }

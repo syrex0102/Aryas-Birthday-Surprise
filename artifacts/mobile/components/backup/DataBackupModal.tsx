@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,6 +12,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import { Ionicons } from '@expo/vector-icons';
+import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { ensureAppSubdirectory } from '@/services/storage/safeFilePaths';
 import {
   createFullLocalBackup,
   restoreFromBackupJson,
@@ -27,45 +29,55 @@ interface DataBackupModalProps {
 }
 
 export function DataBackupModal({ visible, onClose, onRestored, diaryEntries }: DataBackupModalProps) {
+  const { runWithExternalActivity } = usePrivateAccess();
   const [busy, setBusy] = useState(false);
+  const opLockRef = useRef(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const handleExport = async () => {
-    if (busy) return;
+    if (busy || opLockRef.current) return;
+    opLockRef.current = true;
     setBusy(true);
     setStatusMessage(null);
     try {
       const json = await createFullLocalBackup(diaryEntries);
-      const dir = `${FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? ''}backups/`;
-      await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+      const dir = await ensureAppSubdirectory('backups', 'cache');
       const dateTag = new Date().toISOString().slice(0, 10);
-      const uri = `${dir}project-arya-backup-${dateTag}.json`;
+      const uri = `${dir}project-arya-backup-${dateTag}-${Date.now()}.json`;
       await FileSystem.writeAsStringAsync(uri, json, { encoding: FileSystem.EncodingType.UTF8 });
       if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
-          mimeType: 'application/json',
-          dialogTitle: 'Save Project Arya Backup',
-        });
+        await runWithExternalActivity('share', () =>
+          Sharing.shareAsync(uri, {
+            mimeType: 'application/json',
+            dialogTitle: 'Save Project Arya Backup',
+          }),
+        );
+      } else {
+        throw new Error('Sharing is unavailable on this device.');
       }
-      setStatusMessage(`Backup created (${(json.length / 1024).toFixed(1)} KB) with integrity checksum.`);
+      setStatusMessage(`Backup exported (${(json.length / 1024).toFixed(1)} KB) with integrity checksum.`);
     } catch (err) {
       Alert.alert('Export failed', err instanceof Error ? err.message : 'Could not create backup.');
     } finally {
+      opLockRef.current = false;
       setBusy(false);
     }
   };
 
   const handleImport = async () => {
-    if (busy) return;
+    if (busy || opLockRef.current) return;
+    opLockRef.current = true;
     setBusy(true);
     setStatusMessage(null);
+    let awaitingAlertConfirm = false;
     try {
-      const picked = await DocumentPicker.getDocumentAsync({
-        type: 'application/json',
-        copyToCacheDirectory: true,
-      });
+      const picked = await runWithExternalActivity('picker', () =>
+        DocumentPicker.getDocumentAsync({
+          type: 'application/json',
+          copyToCacheDirectory: true,
+        }),
+      );
       if (picked.canceled || !picked.assets?.[0]?.uri) {
-        setBusy(false);
         return;
       }
       const raw = await FileSystem.readAsStringAsync(picked.assets[0].uri, {
@@ -74,15 +86,22 @@ export function DataBackupModal({ visible, onClose, onRestored, diaryEntries }: 
       const check = validateBackupJson(raw);
       if (!check.valid || !check.payload) {
         Alert.alert('Invalid backup', check.error ?? 'This file cannot be restored.');
-        setBusy(false);
         return;
       }
       const preview = check.payload.data;
+      awaitingAlertConfirm = true;
       Alert.alert(
         'Restore this backup?',
         `Found ${preview.tournaments.length} tournament(s) and ${preview.diaryThemes.customThemes.length} custom diary theme(s).\n\nMerge mode keeps newer local data and prevents duplicates.`,
         [
-          { text: 'Cancel', style: 'cancel', onPress: () => setBusy(false) },
+          {
+            text: 'Cancel',
+            style: 'cancel',
+            onPress: () => {
+              opLockRef.current = false;
+              setBusy(false);
+            },
+          },
           {
             text: 'Merge & Restore',
             onPress: () => {
@@ -101,14 +120,28 @@ export function DataBackupModal({ visible, onClose, onRestored, diaryEntries }: 
                 .catch((err) => {
                   Alert.alert('Restore failed', err instanceof Error ? err.message : 'Unknown error.');
                 })
-                .finally(() => setBusy(false));
+                .finally(() => {
+                  opLockRef.current = false;
+                  setBusy(false);
+                });
             },
           },
         ],
+        {
+          cancelable: true,
+          onDismiss: () => {
+            opLockRef.current = false;
+            setBusy(false);
+          },
+        },
       );
     } catch (err) {
       Alert.alert('Import failed', err instanceof Error ? err.message : 'Could not read backup file.');
-      setBusy(false);
+    } finally {
+      if (!awaitingAlertConfirm) {
+        opLockRef.current = false;
+        setBusy(false);
+      }
     }
   };
 

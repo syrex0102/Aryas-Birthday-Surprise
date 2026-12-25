@@ -24,7 +24,15 @@ import { useLettersExperience } from '@/context/LettersExperienceContext';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import { PrivateVault } from '@/modules/private-vault/src';
+import { ensureAppSubdirectory } from '@/services/storage/safeFilePaths';
 import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
+import { useAppThemeMode } from '@/context/ThemePreferenceContext';
+import { setCachedHapticsEnabled } from '@/utils/haptics';
+import {
+  PERSONALIZATION_ACCENTS,
+  PERSONALIZATION_AVATARS,
+  PERSONALIZATION_BACKDROPS,
+} from '@/services/privacy/sanctuaryPrefsModel';
 import {
   decryptVaultLockerFileToCache,
   DEFAULT_SANCTUARY_PREFS,
@@ -39,7 +47,7 @@ import {
   type VaultLockedItem,
 } from '@/services/privacy/SanctuaryVaultAndPrefs';
 
-type TrustTab = 'trust' | 'locker' | 'storage' | 'migration' | 'access';
+type TrustTab = 'trust' | 'studio' | 'locker' | 'storage' | 'migration' | 'access';
 
 interface SanctuaryTrustAndVaultModalProps {
   visible: boolean;
@@ -77,6 +85,7 @@ export function SanctuaryTrustAndVaultModal({
     recordShayariContentDisplayed,
     refreshRemoteReadingProgress,
   } = useLettersExperience();
+  const { mode: appThemeMode, setMode: setAppThemeMode } = useAppThemeMode();
 
   const [tab, setTab] = useState<TrustTab>(initialTab);
   const [lockerItems, setLockerItems] = useState<VaultLockedItem[]>([]);
@@ -112,6 +121,9 @@ export function SanctuaryTrustAndVaultModal({
 
   const updatePref = async (patch: Partial<SanctuaryAppPrefs>) => {
     const next = { ...prefs, ...patch };
+    if (patch.hapticsEnabled !== undefined) {
+      setCachedHapticsEnabled(patch.hapticsEnabled);
+    }
     setPrefs(next);
     await saveSanctuaryPrefs(next);
   };
@@ -237,17 +249,22 @@ export function SanctuaryTrustAndVaultModal({
         },
       });
       const ciphertext = await PrivateVault.encryptTextWithKey(bundle, key, aad);
-      const fileUri = `${FileSystem.cacheDirectory ?? ''}arya-sanctuary-migration-${Date.now()}.aryafull`;
+      const dir = await ensureAppSubdirectory('sanctuary-backups', 'cache');
+      const fileUri = `${dir}arya-sanctuary-migration-${Date.now()}.aryafull`;
       await FileSystem.writeAsStringAsync(
         fileUri,
         JSON.stringify({ format: 'arya-full-migration-v2', vaultId: identity.vaultId, salt, ciphertext }),
       );
+      if (!(await Sharing.isAvailableAsync())) {
+        throw new Error('Sharing is unavailable on this device.');
+      }
       await runWithExternalActivity('share', () =>
         Sharing.shareAsync(fileUri, {
           mimeType: 'application/json',
           dialogTitle: 'Export Zero-Loss Encrypted Sanctuary Archive',
         }),
       );
+      Alert.alert('Archive Exported', 'Encrypted Sanctuary migration archive exported safely.');
       setPassphrase('');
     } catch (err) {
       Alert.alert('Export Error', err instanceof Error ? err.message : 'Migration export failed.');
@@ -342,15 +359,142 @@ export function SanctuaryTrustAndVaultModal({
             accessibilityLabel="Security and Vault tabs"
             style={{ marginBottom: 10 }}
             items={[
-              { id: 'trust', label: 'Trust & Queue' },
-              { id: 'locker', label: 'Media Locker' },
+              { id: 'trust', label: 'Trust' },
+              { id: 'studio', label: 'Studio' },
+              { id: 'locker', label: 'Locker' },
               { id: 'storage', label: 'Storage' },
-              { id: 'migration', label: 'Migration' },
-              { id: 'access', label: 'Alerts & A11y' },
+              { id: 'migration', label: 'Backup' },
+              { id: 'access', label: 'Alerts' },
             ]}
           />
 
           <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+            {tab === 'studio' ? (
+              <View style={styles.gap}>
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Theme Appearance</Text>
+                  <Text style={styles.muted}>Switch between dark midnight plum and bright pastel sanctuary styling.</Text>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    {(['dark', 'light'] as const).map((tm) => {
+                      const active = appThemeMode === tm;
+                      return (
+                        <TouchableOpacity
+                          key={tm}
+                          onPress={() => void setAppThemeMode(tm)}
+                          style={[
+                            active ? styles.primaryBtn : styles.secondaryBtn,
+                            { flex: 1 },
+                          ]}
+                        >
+                          <Text style={active ? styles.primaryTxt : styles.secondaryTxt}>
+                            {tm === 'dark' ? 'Midnight Dark' : 'Light & Pastel'}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Couple Avatar Seal</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {PERSONALIZATION_AVATARS.map((av) => {
+                      const active = prefs.avatarPresetId === av.id;
+                      return (
+                        <TouchableOpacity
+                          key={av.id}
+                          onPress={() => void updatePref({ avatarPresetId: av.id })}
+                          style={[
+                            styles.studioTile,
+                            active && { borderColor: '#FF5AA8', backgroundColor: 'rgba(255,90,168,0.18)' },
+                          ]}
+                        >
+                          <Text style={{ fontSize: 18, color: av.ringColors[0] }}>{av.glyph}</Text>
+                          <Text style={styles.studioTileLabel} numberOfLines={1}>{av.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Accent Colour</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {PERSONALIZATION_ACCENTS.map((ac) => {
+                      const active = prefs.accentColorId === ac.id;
+                      return (
+                        <TouchableOpacity
+                          key={ac.id}
+                          onPress={() => void updatePref({ accentColorId: ac.id })}
+                          style={[
+                            styles.studioTile,
+                            active && { borderColor: ac.primary, backgroundColor: `${ac.primary}22` },
+                          ]}
+                        >
+                          <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: ac.primary }} />
+                          <Text style={styles.studioTileLabel} numberOfLines={1}>{ac.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Canvas Backdrop</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {PERSONALIZATION_BACKDROPS.map((bg) => {
+                      const active = prefs.backdropStyle === bg.id;
+                      return (
+                        <TouchableOpacity
+                          key={bg.id}
+                          onPress={() => void updatePref({ backdropStyle: bg.id })}
+                          style={[
+                            styles.studioTile,
+                            active && { borderColor: '#F5D28A', backgroundColor: 'rgba(245,210,138,0.16)' },
+                          ]}
+                        >
+                          <View style={{ width: 16, height: 16, borderRadius: 4, backgroundColor: bg.darkColors[0], borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)' }} />
+                          <Text style={styles.studioTileLabel} numberOfLines={1}>{bg.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Atmosphere &amp; Sound Effects</Text>
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowText}>Ambient Visual Glow &amp; Shimmer</Text>
+                    <Switch
+                      value={prefs.visualEffectsEnabled}
+                      onValueChange={(v) => void updatePref({ visualEffectsEnabled: v })}
+                    />
+                  </View>
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowText}>Interactive Sound Effects</Text>
+                    <Switch
+                      value={prefs.soundEffectsEnabled}
+                      onValueChange={(v) => void updatePref({ soundEffectsEnabled: v })}
+                    />
+                  </View>
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowText}>Tactile Haptics</Text>
+                    <Switch
+                      value={prefs.hapticsEnabled}
+                      onValueChange={(v) => void updatePref({ hapticsEnabled: v })}
+                    />
+                  </View>
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowText}>Reduced Motion</Text>
+                    <Switch
+                      value={prefs.reduceMotion}
+                      onValueChange={(v) => void updatePref({ reduceMotion: v })}
+                    />
+                  </View>
+                </View>
+              </View>
+            ) : null}
+
             {tab === 'trust' ? (
               <View style={styles.gap}>
                 <View style={styles.card}>
@@ -666,6 +810,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 9,
+  },
+  studioTile: {
+    width: '31%',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    gap: 5,
+  },
+  studioTileLabel: {
+    color: '#FFEBF6',
+    fontSize: 11,
+    fontWeight: '700',
   },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
 });

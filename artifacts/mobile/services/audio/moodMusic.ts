@@ -21,28 +21,28 @@ export const MOOD_CATEGORIES: readonly MoodCategoryDef[] = [
     label: 'Late Night',
     subtitle: 'Soft whispers after midnight',
     accent: '#C084FC',
-    trackIds: ['romantic_mashup', 'raatan-lambiyan', 'teri_aahatein', 'alfaaz'],
+    trackIds: ['romantic_mashup', 'raatan-lambiyan', 'teri_aahatein', 'alfaaz', 'reflections', 'soch_na_sake', 'sweater_weather'],
   },
   {
     id: 'heartbeats',
     label: 'Heartbeats',
     subtitle: 'Our signature love themes',
     accent: '#FF4B9E',
-    trackIds: ['sab-tere', 'aakhri_saans_ho', 'heeriye', 'apna-bana-le'],
+    trackIds: ['sab-tere', 'aakhri_saans_ho', 'heeriye', 'apna-bana-le', 'jvke_her', 'perfect'],
   },
   {
     id: 'sunset_drive',
     label: 'Golden Hour',
     subtitle: 'Warm dusk & long roads',
     accent: '#F59E0B',
-    trackIds: ['tum-se-hi', 'hawayein', 'duniya_bhula_de'],
+    trackIds: ['tum-se-hi', 'hawayein', 'duniya_bhula_de', 'tenu_sang_rakhna'],
   },
   {
     id: 'poetic',
     label: 'Shayari Mood',
     subtitle: 'Deep verses & promises',
     accent: '#38BDF8',
-    trackIds: ['o-maahi', 'tera_ban_jaunga', 'phir-aur-kya-chahiye', 'alfaaz'],
+    trackIds: ['o-maahi', 'tera_ban_jaunga', 'phir-aur-kya-chahiye', 'alfaaz', 'khat', 'soch_na_sake'],
   },
 ] as const;
 

@@ -130,7 +130,11 @@ export function OurLittleWorldModal({
   const milestoneList = useMemo(
     () =>
       activeRecords
-        .filter((r) => r.recordType === 'milestone' || r.recordType === 'memory_moment')
+        .filter(
+          (r) =>
+            (r.recordType === 'milestone' || r.recordType === 'memory_moment') &&
+            r.data?.kind !== 'gallery_drawing',
+        )
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
     [activeRecords],
   );

@@ -44,6 +44,7 @@ export interface PendingCallAction {
 
 interface NativeAaruAudioSystem {
   addListener?: (eventName: string, listener: (event: Record<string, unknown>) => void) => { remove: () => void };
+  setScreenOrientation?: (mode: 'landscape' | 'portrait' | 'unspecified') => Promise<boolean>;
   startSystemAudioMonitoring(): Promise<SystemAudioCapabilities>;
   stopSystemAudioMonitoring(): Promise<void>;
   setPlaybackWakeLock(active: boolean): Promise<boolean>;
@@ -120,6 +121,16 @@ function getNativeModule(): NativeAaruAudioSystem | null {
 export const AaruAudioSystem = {
   isNativeAvailable(): boolean {
     return getNativeModule() !== null;
+  },
+
+  async setScreenOrientation(mode: 'landscape' | 'portrait' | 'unspecified'): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.setScreenOrientation !== 'function') return false;
+    try {
+      return await mod.setScreenOrientation(mode);
+    } catch {
+      return false;
+    }
   },
 
   async startMonitoring(handlers: {

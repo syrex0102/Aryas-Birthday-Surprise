@@ -35,6 +35,7 @@ export function VoiceMessagePlayer({
   const [transcribing, setTranscribing] = useState(false);
   const [transcript, setTranscript] = useState<string | null>(null);
   const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
+  const endForegroundRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (localUri && localUri !== resolvedUri) {
@@ -44,6 +45,8 @@ export function VoiceMessagePlayer({
 
   useEffect(() => {
     return () => {
+      endForegroundRef.current?.();
+      endForegroundRef.current = null;
       if (playerRef.current) {
         try {
           playerRef.current.pause();
@@ -84,6 +87,10 @@ export function VoiceMessagePlayer({
         setPlaying(Boolean(s.playing));
         setCurrentSec(Number.isFinite(s.currentTime) ? s.currentTime : 0);
         setTotalSec(Number.isFinite(s.duration) ? s.duration : 0);
+        if (s.didJustFinish) {
+          endForegroundRef.current?.();
+          endForegroundRef.current = null;
+        }
       });
       try {
         nextPlayer.setPlaybackRate(SPEEDS[speedIndex]);
@@ -91,7 +98,8 @@ export function VoiceMessagePlayer({
         // Ignore rate setting failure before buffer load
       }
       playerRef.current = nextPlayer;
-      beginForegroundAudio(() => {
+      endForegroundRef.current?.();
+      endForegroundRef.current = beginForegroundAudio(() => {
         try {
           nextPlayer.pause();
         } catch {
@@ -104,12 +112,15 @@ export function VoiceMessagePlayer({
 
     if (playerRef.current.playing) {
       playerRef.current.pause();
+      endForegroundRef.current?.();
+      endForegroundRef.current = null;
     } else {
       if (totalSec > 0 && currentSec >= totalSec - 0.2) {
         await playerRef.current.seekTo(0).catch(() => undefined);
       }
       const cur = playerRef.current;
-      beginForegroundAudio(() => {
+      endForegroundRef.current?.();
+      endForegroundRef.current = beginForegroundAudio(() => {
         try {
           cur.pause();
         } catch {

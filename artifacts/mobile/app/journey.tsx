@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
@@ -96,7 +97,6 @@ function JourneyContent() {
         router.push('/bucket-list' as never);
         return;
       case 'memory':
-      case 'scrapbook':
         router.push('/(tabs)/gallery' as never);
         return;
       case 'milestone':
@@ -207,7 +207,10 @@ function JourneyContent() {
       </ScrollView>
 
       <Modal visible={modalOpen} transparent animationType="fade" onRequestClose={() => setModalOpen(false)}>
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}
+        >
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>{editingId ? 'Edit Milestone' : 'New Milestone'}</Text>
             <TextInput
@@ -242,7 +245,7 @@ function JourneyContent() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </LinearGradient>
   );

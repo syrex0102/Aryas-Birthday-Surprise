@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { router, Tabs } from 'expo-router';
+import { Tabs } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Defs, Line, Path, RadialGradient, Stop } from 'react-native-svg';
@@ -12,17 +12,27 @@ import FullScreenPlayerModal from '@/components/audio/FullScreenPlayerModal';
 import PersistentMiniPlayer from '@/components/audio/PersistentMiniPlayer';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import {
+  evaluateSevenTapProgress,
+  getCachedLastTabRoute,
+  loadLastTabRoute,
+  resolvePostUnlockTabRoute,
+  sanitizeTabRouteName,
+  saveLastTabRoute,
+  type TabRouteName,
+} from '@/services/navigation/lastSectionNavigation';
 
 const LOCK_SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
-// Remember the last open tab so returning from a lock screen or background
-// resume restores the same tab instead of jumping back to Home.
-let lastActiveTabRoute: string | null = null;
+// Remember the last open tab so returning from a lock screen, timeout re-auth,
+// or cold process recreation restores the same section after fingerprint unlock.
+let lastActiveTabRoute: TabRouteName | null = null;
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 
 function LockedLandingScreen() {
-  const { activateHiddenAccess } = usePrivateAccess();
+  const { activateHiddenAccess, authStatusMessage, authStatusTone } = usePrivateAccess();
   const { appForeground, tier } = useAdaptivePerformance();
   const taps = useRef({ count: 0, lastAt: 0 });
+  const authInFlightRef = useRef(false);
   const auraAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -52,16 +62,22 @@ function LockedLandingScreen() {
   }, [appForeground, auraAnim, tier]);
 
   const handleTap = useCallback(() => {
-    const now = Date.now();
-    const previous = taps.current;
-    const count = now - previous.lastAt > 1800 ? 1 : previous.count + 1;
-    taps.current = { count, lastAt: now };
-    if (count < 7) return;
-    taps.current = { count: 0, lastAt: 0 };
+    const progress = evaluateSevenTapProgress({
+      previousCount: taps.current.count,
+      previousTapAtMs: taps.current.lastAt,
+      nowMs: Date.now(),
+      authInFlight: authInFlightRef.current,
+    });
+    taps.current = { count: progress.nextCount, lastAt: progress.nextLastAtMs };
+    if (!progress.shouldTriggerAuth) return;
+
+    authInFlightRef.current = true;
     if (Platform.OS !== 'web') {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     }
-    void activateHiddenAccess();
+    void activateHiddenAccess().finally(() => {
+      authInFlightRef.current = false;
+    });
   }, [activateHiddenAccess]);
 
   const auraScale = auraAnim.interpolate({
@@ -181,6 +197,11 @@ function LockedLandingScreen() {
 
             <Text style={styles.lockedTagline}>KEPT IN STARLIGHT</Text>
             <Text style={styles.lockedPoem}>Quietly held beneath midnight skies</Text>
+            {authStatusMessage && authStatusTone === 'error' ? (
+              <Text style={styles.lockedAuthStatus} numberOfLines={2}>
+                {authStatusMessage}
+              </Text>
+            ) : null}
           </View>
 
           <Text style={styles.lockedFooterMark}>✦   ♡   ✦</Text>
@@ -190,30 +211,78 @@ function LockedLandingScreen() {
   );
 }
 
+function ActiveTabPersistence({
+  activeRouteName,
+  onPersistRoute,
+}: {
+  activeRouteName?: string;
+  onPersistRoute: (routeName: TabRouteName) => void;
+}) {
+  useEffect(() => {
+    if (!activeRouteName) return;
+    const safeName = sanitizeTabRouteName(activeRouteName);
+    lastActiveTabRoute = safeName;
+    onPersistRoute(safeName);
+    void saveLastTabRoute(safeName);
+  }, [activeRouteName, onPersistRoute]);
+  return null;
+}
+
 export default function TabLayout() {
   const { unlocked } = usePrivateAccess();
+  const [persistedTab, setPersistedTab] = useState<TabRouteName | null>(() => getCachedLastTabRoute());
+  const wasUnlockedRef = useRef(unlocked);
+  const restoredForCurrentSessionRef = useRef<TabRouteName | null>(null);
 
   useEffect(() => {
-    if (!unlocked) return;
-    const target = lastActiveTabRoute;
-    lastActiveTabRoute = null;
-    if (!target || target === 'index') return;
-    const timer = setTimeout(() => {
-      router.navigate(`/(tabs)/${target}` as never);
-    }, 0);
-    return () => clearTimeout(timer);
+    let active = true;
+    void loadLastTabRoute().then((tab) => {
+      if (active) setPersistedTab(tab);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Capture the exact initial route when transitioning locked -> unlocked so <Tabs>
+  // mounts directly onto Gallery/Diary/Melody/etc. without flashing Home (`index`)
+  // or allowing frame-0 tabBar render to overwrite `lastActiveTabRoute`.
+  const initialTabRoute = useMemo(() => {
+    if (!unlocked) return 'index' as TabRouteName;
+    if (!wasUnlockedRef.current || !restoredForCurrentSessionRef.current) {
+      restoredForCurrentSessionRef.current = resolvePostUnlockTabRoute({
+        inMemoryTab: lastActiveTabRoute,
+        persistedTab,
+      });
+    }
+    return restoredForCurrentSessionRef.current;
+  }, [persistedTab, unlocked]);
+
+  useEffect(() => {
+    wasUnlockedRef.current = unlocked;
+    if (!unlocked) {
+      restoredForCurrentSessionRef.current = null;
+    }
   }, [unlocked]);
 
-  const renderTabBar = useCallback((props: TabBarProps) => {
-    const activeRoute = props.state.routes[props.state.index];
-    if (activeRoute?.name) lastActiveTabRoute = activeRoute.name;
-    return (
-      <View pointerEvents="box-none" style={styles.tabDockColumn}>
-        <PersistentMiniPlayer activeRouteName={activeRoute?.name} />
-        <BottomNavigation {...props} />
-      </View>
-    );
+  const handlePersistRoute = useCallback((routeName: TabRouteName) => {
+    restoredForCurrentSessionRef.current = routeName;
+    setPersistedTab((prev) => (prev === routeName ? prev : routeName));
   }, []);
+
+  const renderTabBar = useCallback(
+    (props: TabBarProps) => {
+      const activeRoute = props.state.routes[props.state.index];
+      return (
+        <View pointerEvents="box-none" style={styles.tabDockColumn}>
+          <ActiveTabPersistence activeRouteName={activeRoute?.name} onPersistRoute={handlePersistRoute} />
+          <PersistentMiniPlayer activeRouteName={activeRoute?.name} />
+          <BottomNavigation {...props} />
+        </View>
+      );
+    },
+    [handlePersistRoute],
+  );
 
   if (!unlocked) return <LockedLandingScreen />;
 
@@ -222,6 +291,7 @@ export default function TabLayout() {
       <AmbientBackdrop />
       <FullScreenPlayerModal />
       <Tabs
+        initialRouteName={initialTabRoute}
         tabBar={renderTabBar}
         screenOptions={{
           headerShown: false,
@@ -388,6 +458,17 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     fontFamily: LOCK_SERIF,
     textAlign: 'center',
+  },
+  lockedAuthStatus: {
+    marginTop: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 92, 148, 0.14)',
+    color: 'rgba(255, 208, 224, 0.88)',
+    fontSize: 11.5,
+    textAlign: 'center',
+    maxWidth: 290,
   },
   lockedFooterMark: {
     color: 'rgba(255, 198, 228, 0.36)',

@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
@@ -118,6 +119,16 @@ class AaruAudioSystemModule : Module() {
     AsyncFunction("isPipSupported") {
       hasPipSupport()
     }
+
+    AsyncFunction("setScreenOrientation") { mode: String ->
+      val activity = appContext.currentActivity ?: return@AsyncFunction false
+      activity.requestedOrientation = when (mode.lowercase()) {
+        "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+      }
+      true
+    }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("setAutoEnterCallPip") { enabled: Boolean, isVideo: Boolean ->
       autoEnterCallPip = enabled

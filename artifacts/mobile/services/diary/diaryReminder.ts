@@ -3,6 +3,10 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
+import {
+  CALENDAR_CATEGORY_META,
+  type DiaryCalendarEvent,
+} from './diaryCalendarModel';
 
 export interface DiaryReminderSettings {
   enabled: boolean;
@@ -72,4 +76,40 @@ export async function toggleDailyDiaryReminder(
   const saved: DiaryReminderSettings = { enabled: true, hour, minute, notificationId: id };
   await saveDiaryReminder(saved);
   return saved;
+}
+
+export async function scheduleCalendarEventReminder(
+  event: DiaryCalendarEvent,
+): Promise<string | null> {
+  if (event.notificationId) {
+    await Notifications.cancelScheduledNotificationAsync(event.notificationId).catch(() => undefined);
+  }
+  if (!event.reminderEnabled) return null;
+  const [y, m, d] = event.dateYmd.split('-').map(Number);
+  const [hh, mm] = (event.timeLabel ?? '09:00').split(':').map((n) => Number(n));
+  const target = new Date(
+    y,
+    (m || 1) - 1,
+    d || 1,
+    Number.isFinite(hh) ? hh : 9,
+    Number.isFinite(mm) ? mm : 0,
+    0,
+  );
+  if (target.getTime() <= Date.now() + 10_000) return null;
+  const perms = await Notifications.getPermissionsAsync().catch(() => null);
+  const granted =
+    perms?.status === 'granted' ||
+    (await Notifications.requestPermissionsAsync().catch(() => null))?.status === 'granted';
+  if (!granted) return null;
+  return await Notifications.scheduleNotificationAsync({
+    content: {
+      title: `${CALENDAR_CATEGORY_META[event.category].label}: ${event.title}`,
+      body: event.description || `Calendar note for ${event.dateYmd}`,
+      data: { type: 'diary_calendar_event', dateYmd: event.dateYmd, eventId: event.id },
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DATE,
+      date: target,
+    },
+  }).catch(() => null);
 }

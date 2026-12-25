@@ -64,6 +64,34 @@ export const BUNDLED_SOUNDTRACK_ASSETS: Record<TrackId, BundledTrackAssets> = {
     audioAsset: require('../../assets/audio/teri_aahatein.m4a'),
     artworkAsset: require('../../assets/artwork/teri-aahatein.png'),
   },
+  jvke_her: {
+    audioAsset: require('../../assets/audio/jvke_her.m4a'),
+    artworkAsset: require('../../assets/artwork/jvke-her.png'),
+  },
+  reflections: {
+    audioAsset: require('../../assets/audio/reflections.m4a'),
+    artworkAsset: require('../../assets/artwork/reflections.png'),
+  },
+  khat: {
+    audioAsset: require('../../assets/audio/khat.ogg'),
+    artworkAsset: require('../../assets/artwork/khat.png'),
+  },
+  perfect: {
+    audioAsset: require('../../assets/audio/perfect.m4a'),
+    artworkAsset: require('../../assets/artwork/perfect.png'),
+  },
+  soch_na_sake: {
+    audioAsset: require('../../assets/audio/soch_na_sake.m4a'),
+    artworkAsset: require('../../assets/artwork/soch-na-sake.png'),
+  },
+  tenu_sang_rakhna: {
+    audioAsset: require('../../assets/audio/tenu_sang_rakhna.ogg'),
+    artworkAsset: require('../../assets/artwork/tenu-sang-rakhna.png'),
+  },
+  sweater_weather: {
+    audioAsset: require('../../assets/audio/sweater_weather.mp3'),
+    artworkAsset: require('../../assets/artwork/sweater-weather.png'),
+  },
 };
 
 export const CELEBRATION_PIANO_ASSET: number = require('../../assets/audio/happy-birthday-piano.wav');

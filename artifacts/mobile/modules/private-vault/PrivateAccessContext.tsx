@@ -108,6 +108,8 @@ type PrivateAccessContextValue = {
   isPrimaryDevice: boolean;
   availability: BiometricAvailability | null;
   privateContent: PrivateContentData | null;
+  authStatusMessage: string;
+  authStatusTone: StatusTone;
   activateHiddenAccess(): Promise<void>;
   unlockForActiveCall(): Promise<boolean>;
   openDeviceManagement(): Promise<void>;
@@ -209,12 +211,15 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   const [pairingBusy, setPairingBusy] = useState(false);
   const [primarySyncReady, setPrimarySyncReady] = useState(false);
   const handlingCode = useRef(false);
+  const activatingAccessRef = useRef(false);
   const completingPairingRef = useRef(false);
   const revokingLocalRef = useRef(false);
   const nativeAuthenticationActive = useRef(false);
   const externalActivityRef = useRef<'picker' | 'share' | 'permission' | null>(null);
   const externalActivityDepthRef = useRef(0);
   const externalResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const externalPendingClearRef = useRef(false);
+  const externalBackgroundedAtRef = useRef<number | null>(null);
   const activeCallSessionRef = useRef<ActiveCallSessionClaim | null>(null);
   const callBackgroundedAtRef = useRef<number | null>(null);
   const restorePairingOnActiveRef = useRef(false);
@@ -242,19 +247,44 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       nativeAuthenticationActive.current = false;
     }
   }, []);
-  const setExternalActivity = useCallback((kind: 'picker' | 'share' | 'permission' | null) => {
+  const scheduleExternalActivityClear = useCallback((delayMs = 950) => {
     if (externalResetTimerRef.current) {
       clearTimeout(externalResetTimerRef.current);
       externalResetTimerRef.current = null;
     }
-    externalActivityRef.current = kind;
+    externalPendingClearRef.current = true;
+    // Wait until Android has returned to active foreground before clearing so
+    // an early Sharing/DocumentPicker resolve in background never drops the lock guard.
+    if (appStateRef.current !== 'active') return;
+    externalResetTimerRef.current = setTimeout(() => {
+      externalResetTimerRef.current = null;
+      if (externalActivityDepthRef.current === 0 && appStateRef.current === 'active') {
+        externalPendingClearRef.current = false;
+        externalActivityRef.current = null;
+      }
+    }, delayMs);
   }, []);
+
+  const setExternalActivity = useCallback((kind: 'picker' | 'share' | 'permission' | null) => {
+    if (kind !== null) {
+      if (externalResetTimerRef.current) {
+        clearTimeout(externalResetTimerRef.current);
+        externalResetTimerRef.current = null;
+      }
+      externalPendingClearRef.current = false;
+      externalActivityRef.current = kind;
+    } else if (externalActivityDepthRef.current === 0) {
+      scheduleExternalActivityClear(950);
+    }
+  }, [scheduleExternalActivityClear]);
+
   const runWithExternalActivity = useCallback(
     async <T,>(kind: 'picker' | 'share' | 'permission', operation: () => Promise<T>) => {
       if (externalResetTimerRef.current) {
         clearTimeout(externalResetTimerRef.current);
         externalResetTimerRef.current = null;
       }
+      externalPendingClearRef.current = false;
       const prevKind = externalActivityRef.current;
       externalActivityDepthRef.current += 1;
       externalActivityRef.current = kind;
@@ -263,18 +293,13 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       } finally {
         externalActivityDepthRef.current = Math.max(0, externalActivityDepthRef.current - 1);
         if (externalActivityDepthRef.current === 0) {
-          externalResetTimerRef.current = setTimeout(() => {
-            externalResetTimerRef.current = null;
-            if (externalActivityDepthRef.current === 0) {
-              externalActivityRef.current = null;
-            }
-          }, 650);
+          scheduleExternalActivityClear(950);
         } else {
           externalActivityRef.current = prevKind ?? kind;
         }
       }
     },
-    [],
+    [scheduleExternalActivityClear],
   );
   const runWithSystemPermissionPrompt = useCallback(
     <T,>(operation: () => Promise<T>) => runWithExternalActivity('permission', operation),
@@ -636,7 +661,14 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
           activeCall: activeCallSessionRef.current,
         });
         if (decision.preserveUnlockInMemory) {
-          callBackgroundedAtRef.current = Date.now();
+          if (activeCallSessionRef.current) {
+            callBackgroundedAtRef.current = Date.now();
+          } else if (externalActivityRef.current) {
+            externalBackgroundedAtRef.current = Date.now();
+          } else if (backgroundedAt.current === null) {
+            backgroundedAt.current = Date.now();
+          }
+          restorePairingOnActiveRef.current = decision.restorePairingOnActive;
           return;
         }
         if (
@@ -677,7 +709,13 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
         return;
       }
       const preservedAwayAt = callBackgroundedAtRef.current;
+      const externalAwayAt = externalBackgroundedAtRef.current;
+      const quickAwayAt = backgroundedAt.current;
       callBackgroundedAtRef.current = null;
+      externalBackgroundedAtRef.current = null;
+      if (externalPendingClearRef.current && externalActivityDepthRef.current === 0) {
+        scheduleExternalActivityClear(950);
+      }
       if (
         preservedAwayAt !== null &&
         Date.now() - preservedAwayAt > INACTIVITY_TIMEOUT_MS &&
@@ -693,10 +731,39 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
         void PrivateVault.setScreenSecure(false).catch(() => undefined);
         return;
       }
-      if (unlockedRef.current && (activeCallSessionRef.current || preservedAwayAt !== null)) {
+      if (
+        unlockedRef.current &&
+        quickAwayAt !== null &&
+        !resumeSessionAfterBackground.current &&
+        !activeCallSessionRef.current &&
+        !externalActivityRef.current &&
+        Date.now() - quickAwayAt > INACTIVITY_TIMEOUT_MS
+      ) {
+        lockPrivateSession();
+        setPairingVisible(false);
+        setPairingInvitation(null);
+        setPairingRequests([]);
+        setAuthorizedDevices([]);
+        void PrivateVault.lock().catch(() => undefined);
+        setStatus('Private session expired. Authenticate again to continue.', 'info');
+        void PrivateVault.setScreenSecure(false).catch(() => undefined);
+        return;
+      }
+      if (
+        unlockedRef.current &&
+        (activeCallSessionRef.current ||
+          preservedAwayAt !== null ||
+          externalAwayAt !== null ||
+          (quickAwayAt !== null && !resumeSessionAfterBackground.current))
+      ) {
         backgroundedAt.current = null;
         resumeSessionAfterBackground.current = false;
+        const shouldRestorePairing = restorePairingOnActiveRef.current;
         restorePairingOnActiveRef.current = false;
+        if (shouldRestorePairing) {
+          void PrivateVault.setScreenSecure(false).catch(() => undefined);
+          setPairingVisible(true);
+        }
         resetInactivityTimer();
         return;
       }
@@ -892,97 +959,104 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
   }, [lockPrivateSession]);
 
   const activateHiddenAccess = useCallback(async () => {
-    if (!ready) return;
-    if (unlockedRef.current) {
-      try {
-        await startPairing();
-      } catch (error) {
-        setStatus(errorMessage(error, 'Pairing could not be started.'), 'error');
+    if (!ready || activatingAccessRef.current) return;
+    activatingAccessRef.current = true;
+    try {
+      if (unlockedRef.current) {
+        try {
+          await startPairing();
+        } catch (error) {
+          setStatus(errorMessage(error, 'Pairing could not be started.'), 'error');
+        }
+        return;
       }
-      return;
-    }
-    let currentAvailability = availability;
-    if (Platform.OS === 'android' && !currentAvailability?.available) {
-      currentAvailability = await PrivateVault.getBiometricAvailability().catch(
-        () => currentAvailability,
-      );
-      if (currentAvailability) setAvailability(currentAvailability);
-    }
-    if (Platform.OS !== 'android' || !currentAvailability?.available) {
-      setStatus(
-        currentAvailability?.available === false && currentAvailability.reason === 'not_enrolled'
-          ? 'Enroll a strong fingerprint in Android Settings before continuing.'
-          : 'Strong biometric authentication is not available on this device.',
-        'error',
-      );
-      setProvisioningVisible(true);
-      await PrivateVault.setScreenSecure(false).catch(() => undefined);
-      return;
-    }
-    if (!provisioned) {
-      if (deviceRole === 'pending' && pairingIdentity && pairingRequestId && pairingInvitation) {
-        setStatus('Waiting for the primary device to approve this phone.', 'info');
-        setPairingVisible(true);
+      let currentAvailability = availability;
+      if (Platform.OS === 'android' && !currentAvailability?.available) {
+        currentAvailability = await PrivateVault.getBiometricAvailability().catch(
+          () => currentAvailability,
+        );
+        if (currentAvailability) setAvailability(currentAvailability);
+      }
+      if (Platform.OS !== 'android' || !currentAvailability?.available) {
+        setStatus(
+          currentAvailability?.available === false && currentAvailability.reason === 'not_enrolled'
+            ? 'Enroll a strong fingerprint in Android Settings before continuing.'
+            : 'Strong biometric authentication is not available on this device.',
+          'error',
+        );
+        setProvisioningVisible(true);
         await PrivateVault.setScreenSecure(false).catch(() => undefined);
         return;
       }
-      setStatus('');
-      setCameraReady(false);
-      setProvisioningVisible(true);
-      await PrivateVault.setScreenSecure(false).catch(() => undefined);
-      return;
-    }
-
-    try {
-      const sessionAtStart = sessionVersion.current;
-      await PrivateVault.setScreenSecure(false).catch(() => undefined);
-      assertActiveSession(sessionAtStart);
-      await runWithBiometricPrompt(() => PrivateVault.unlock());
-      assertActiveSession(sessionAtStart);
-      await loadContentPackage();
-      assertActiveSession(sessionAtStart);
-      const identity = await PrivateVault.getDeviceIdentity();
-      assertActiveSession(sessionAtStart);
-      unlockedRef.current = true;
-      setDeviceRole(identity.role);
-      setUnlocked(true);
-      setStatus('');
-      if (identity.role === 'primary' && isVaultSyncConfigured()) {
-        void PrivateVault.getPrimaryVerifier()
-          .catch(() => null)
-          .then((vaultVerifier) => registerPrimaryDevice(identity, vaultVerifier))
-          .catch(() => undefined);
-      }
-    } catch (error) {
-      await PrivateVault.lock().catch((lockError) => {
-        console.warn('Private session could not be locked after an unlock error:', lockError);
-      });
-      await clearPrivateCache();
-      setPrivateContent(null);
-      if (appStateRef.current === 'active') {
-        await PrivateVault.setScreenSecure(false).catch((screenError) => {
-          console.warn('Screen privacy state could not be restored:', screenError);
-        });
-      }
-      const code = (error as { code?: string } | null)?.code;
-      setStatus(
-        code === 'BIOMETRIC_ENROLLMENT_CHANGED'
-          ? 'Biometric enrollment changed. Set up this phone again with the saved bootstrap code or an authorized device invitation.'
-          : error instanceof Error && error.message.includes('has not been generated')
-            ? 'The encrypted content package is not included in this build.'
-            : errorMessage(error, 'Authentication was not completed.'),
-        'error',
-      );
-      if (code === 'BIOMETRIC_ENROLLMENT_CHANGED') {
-        setProvisioned(false);
-        setDeviceRole(null);
-        setPairingIdentity(null);
-        setPairingRequestId(null);
-        setPairingInvitation(null);
-        void clearPendingPairingState();
+      if (!provisioned) {
+        if (deviceRole === 'pending' && pairingIdentity && pairingRequestId && pairingInvitation) {
+          setStatus('Waiting for the primary device to approve this phone.', 'info');
+          setPairingVisible(true);
+          await PrivateVault.setScreenSecure(false).catch(() => undefined);
+          return;
+        }
+        setStatus('');
+        setCameraReady(false);
         setProvisioningVisible(true);
         await PrivateVault.setScreenSecure(false).catch(() => undefined);
+        return;
       }
+
+      try {
+        const sessionAtStart = sessionVersion.current;
+        await PrivateVault.setScreenSecure(false).catch(() => undefined);
+        assertActiveSession(sessionAtStart);
+        await runWithBiometricPrompt(() => PrivateVault.unlock());
+        assertActiveSession(sessionAtStart);
+        await loadContentPackage();
+        assertActiveSession(sessionAtStart);
+        const identity = await PrivateVault.getDeviceIdentity();
+        assertActiveSession(sessionAtStart);
+        backgroundedAt.current = null;
+        resumeSessionAfterBackground.current = false;
+        unlockedRef.current = true;
+        setDeviceRole(identity.role);
+        setUnlocked(true);
+        setStatus('');
+        if (identity.role === 'primary' && isVaultSyncConfigured()) {
+          void PrivateVault.getPrimaryVerifier()
+            .catch(() => null)
+            .then((vaultVerifier) => registerPrimaryDevice(identity, vaultVerifier))
+            .catch(() => undefined);
+        }
+      } catch (error) {
+        await PrivateVault.lock().catch((lockError) => {
+          console.warn('Private session could not be locked after an unlock error:', lockError);
+        });
+        await clearPrivateCache();
+        setPrivateContent(null);
+        if (appStateRef.current === 'active') {
+          await PrivateVault.setScreenSecure(false).catch((screenError) => {
+            console.warn('Screen privacy state could not be restored:', screenError);
+          });
+        }
+        const code = (error as { code?: string } | null)?.code;
+        setStatus(
+          code === 'BIOMETRIC_ENROLLMENT_CHANGED'
+            ? 'Biometric enrollment changed. Set up this phone again with the saved bootstrap code or an authorized device invitation.'
+            : error instanceof Error && error.message.includes('has not been generated')
+              ? 'The encrypted content package is not included in this build.'
+              : errorMessage(error, 'Authentication was not completed.'),
+          'error',
+        );
+        if (code === 'BIOMETRIC_ENROLLMENT_CHANGED') {
+          setProvisioned(false);
+          setDeviceRole(null);
+          setPairingIdentity(null);
+          setPairingRequestId(null);
+          setPairingInvitation(null);
+          void clearPendingPairingState();
+          setProvisioningVisible(true);
+          await PrivateVault.setScreenSecure(false).catch(() => undefined);
+        }
+      }
+    } finally {
+      activatingAccessRef.current = false;
     }
   }, [
     assertActiveSession,
@@ -1647,6 +1721,8 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       isPrimaryDevice,
       availability,
       privateContent,
+      authStatusMessage: statusMessage,
+      authStatusTone: statusTone,
       loadPrivateImage,
       getCachedPrivateImageUri,
       activateHiddenAccess,
@@ -1664,6 +1740,8 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       isPrimaryDevice,
       availability,
       privateContent,
+      statusMessage,
+      statusTone,
       loadPrivateImage,
       getCachedPrivateImageUri,
       activateHiddenAccess,

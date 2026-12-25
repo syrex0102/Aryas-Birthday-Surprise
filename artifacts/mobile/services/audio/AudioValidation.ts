@@ -36,6 +36,13 @@ const VALID_TRACK_IDS = new Set<TrackId>([
   'romantic_mashup',
   'duniya_bhula_de',
   'teri_aahatein',
+  'jvke_her',
+  'reflections',
+  'khat',
+  'perfect',
+  'soch_na_sake',
+  'tenu_sang_rakhna',
+  'sweater_weather',
 ]);
 
 function isValidTrackId(value: unknown): value is TrackId {
@@ -175,7 +182,7 @@ export const DEFAULT_PERSISTED_PLAYBACK_STATE: PersistedPlaybackState = {
   importedTracks: {},
   favoriteTrackIds: [],
   recentlyPlayed: [],
-  crossfadeDurationSec: 3,
+  crossfadeDurationSec: 0,
   upNextQueue: [],
   allowQueueDuplicates: true,
   playbackRate: 1,

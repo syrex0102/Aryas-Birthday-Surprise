@@ -15,6 +15,10 @@ import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { shouldShowMiniPlayer } from '@/services/audio/AudioPlaybackFeatures';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
+import {
+  resolveTrackWithOverrides,
+  useTrackMetadataOverrides,
+} from '@/services/audio/trackMetadataStore';
 
 interface PersistentMiniPlayerProps {
   activeRouteName?: string;
@@ -29,8 +33,9 @@ export default React.memo(function PersistentMiniPlayer({
   activeRouteName,
 }: PersistentMiniPlayerProps) {
   const { appForeground } = useAdaptivePerformance();
+  const metadataOverrides = useTrackMetadataOverrides();
   const {
-    currentTrack,
+    currentTrack: rawCurrentTrack,
     currentTrackId,
     playbackStatus,
     isPlaying,
@@ -46,6 +51,10 @@ export default React.memo(function PersistentMiniPlayer({
   const handleExpand = useCallback(() => {
     openFullPlayer({ showQueue: false });
   }, [openFullPlayer]);
+
+  const currentTrack = rawCurrentTrack
+    ? resolveTrackWithOverrides(rawCurrentTrack, metadataOverrides)
+    : rawCurrentTrack;
 
   // Render the mini-player ONLY when music is actively playing (and outside Melody).
   // When paused, stopped, idle, buffering without active play, or no track selected,

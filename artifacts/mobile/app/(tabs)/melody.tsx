@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -16,7 +18,7 @@ import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import TabScene, { useScreenFocused } from '@/components/TabScene';
-import { MusicEqualizer } from '@/components/audio/MusicEqualizer';
+import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import { MusicSyncCard } from '@/components/audio/MusicSyncCard';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
@@ -38,11 +40,17 @@ import {
 } from '@/services/audio/sharedMusicModel';
 import {
   OUR_SOUNDTRACK_TRACKS,
+  SOUNDTRACK_TRACKS,
   SPECIAL_SONGS_TRACKS,
   formatAudioTime,
   type SoundtrackTrackMetadata,
   type TrackId,
 } from '@/services/audio/soundtrackCatalog';
+import {
+  resolveTrackWithOverrides,
+  saveTrackMetadataOverride,
+  useTrackMetadataOverrides,
+} from '@/services/audio/trackMetadataStore';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 type CollectionFilter = 'all' | 'soundtrack' | 'special' | 'favorites' | 'recent';
@@ -198,6 +206,7 @@ export default function AarusMelodyScreen() {
     playTrack,
     selectTrack,
     togglePlayPause,
+    stop,
     next,
     previous,
     openFullPlayer,
@@ -207,12 +216,27 @@ export default function AarusMelodyScreen() {
     toggleListeningTogether,
   } = useMusicPlayer();
 
+  const metadataOverrides = useTrackMetadataOverrides();
+  const displayTracks = useMemo(
+    () => tracks.map((t) => resolveTrackWithOverrides(t, metadataOverrides)),
+    [metadataOverrides, tracks],
+  );
+  const displayCurrentTrack = useMemo(
+    () => resolveTrackWithOverrides(currentTrack, metadataOverrides),
+    [currentTrack, metadataOverrides],
+  );
+
   const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>('all');
   const [selectedMood, setSelectedMood] = useState<MoodCategoryId>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [customMoods, setCustomMoods] = useState<CustomMoodTagMap>({});
   const [memoryDraft, setMemoryDraft] = useState('');
   const [memorySavedToast, setMemorySavedToast] = useState(false);
+  const [infoModalOpen, setInfoModalOpen] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editArtist, setEditArtist] = useState('');
+  const [editAlbum, setEditAlbum] = useState('');
+  const [editNote, setEditNote] = useState('');
 
   useEffect(() => {
     void loadCustomMoodTags().then(setCustomMoods);
@@ -228,11 +252,11 @@ export default function AarusMelodyScreen() {
 
   const partnerListening = useMemo(() => {
     if (listenTogetherPartner) {
-      const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === listenTogetherPartner.trackId);
-      if (track) {
+      const baseTrack = displayTracks.find((t) => t.id === listenTogetherPartner.trackId);
+      if (baseTrack) {
         const ageSec = Math.max(0, (Date.now() - listenTogetherPartner.sentAtMs) / 1000);
         return {
-          track,
+          track: baseTrack,
           playing: listenTogetherPartner.isPlaying,
           estimatedPos: listenTogetherPartner.estimatedPos,
           senderName: listenTogetherPartner.senderName,
@@ -253,7 +277,7 @@ export default function AarusMelodyScreen() {
     if (!match || !match.data || match.data.active === false) {
       const persisted = pickPartnerPlayback(privateSpace.sharedRecords, privateSpace.identity.deviceId);
       if (!persisted) return null;
-      const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === persisted.trackId);
+      const track = displayTracks.find((t) => t.id === persisted.trackId);
       if (!track) return null;
       const ageSec = Math.max(0, (Date.now() - Date.parse(persisted.updatedAtIso)) / 1000);
       return {
@@ -267,7 +291,7 @@ export default function AarusMelodyScreen() {
       };
     }
     const rawTrackId = typeof match.data.trackId === 'string' ? match.data.trackId : '';
-    const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === rawTrackId);
+    const track = displayTracks.find((t) => t.id === rawTrackId);
     if (!track) return null;
     const basePos =
       typeof match.data.positionSec === 'number' && Number.isFinite(match.data.positionSec)
@@ -336,18 +360,20 @@ export default function AarusMelodyScreen() {
   }, [trackSources, tracks]);
 
   const visibleTracks = useMemo(() => {
-    let base: readonly SoundtrackTrackMetadata[] = tracks;
+    let base: readonly SoundtrackTrackMetadata[] = displayTracks;
     if (selectedMood !== 'all') {
-      base = getTracksForMood(selectedMood, customMoods, availableIdSet);
+      base = getTracksForMood(selectedMood, customMoods, availableIdSet).map((t) =>
+        resolveTrackWithOverrides(t, metadataOverrides),
+      );
     } else if (collectionFilter === 'soundtrack') {
-      base = OUR_SOUNDTRACK_TRACKS;
+      base = displayTracks.filter((t) => t.collection === 'soundtrack');
     } else if (collectionFilter === 'special') {
-      base = SPECIAL_SONGS_TRACKS;
+      base = displayTracks.filter((t) => t.collection === 'special');
     } else if (collectionFilter === 'favorites') {
       const favSet = new Set(favoriteTrackIds);
-      base = tracks.filter((t) => favSet.has(t.id));
+      base = displayTracks.filter((t) => favSet.has(t.id));
     } else if (collectionFilter === 'recent') {
-      const byId = new Map(tracks.map((t) => [t.id, t] as const));
+      const byId = new Map(displayTracks.map((t) => [t.id, t] as const));
       const out: SoundtrackTrackMetadata[] = [];
       for (const entry of recentlyPlayed) {
         const hit = byId.get(entry.trackId);
@@ -364,7 +390,7 @@ export default function AarusMelodyScreen() {
         t.album.toLowerCase().includes(q) ||
         t.sectionLabel.toLowerCase().includes(q),
     );
-  }, [availableIdSet, collectionFilter, customMoods, favoriteTrackIds, recentlyPlayed, searchQuery, selectedMood, tracks]);
+  }, [availableIdSet, collectionFilter, customMoods, displayTracks, favoriteTrackIds, metadataOverrides, recentlyPlayed, searchQuery, selectedMood]);
 
   const handleTrackPress = useCallback(
     (trackId: TrackId) => {
@@ -444,38 +470,65 @@ export default function AarusMelodyScreen() {
             </View>
           </View>
 
-          {/* Compact Now Spinning Player Bridge Card */}
+          {/* Redesigned Hero Now Spinning Card with Visualizer, Transport + Stop, and Progress Hairline */}
           <TouchableOpacity
             onPress={() => openFullPlayer({ showQueue: false })}
-            activeOpacity={0.88}
+            activeOpacity={0.9}
             accessibilityRole="button"
             accessibilityLabel="Open full screen music player"
           >
-            <GlassView radius={22} tintColor="rgba(76, 14, 72, 0.42)" style={styles.nowSpinningCard}>
+            <GlassView radius={24} tintColor="rgba(76, 14, 72, 0.48)" style={styles.nowSpinningCard}>
               <LinearGradient
-                colors={['rgba(104, 18, 76, 0.65)', 'rgba(32, 6, 44, 0.92)']}
+                colors={[
+                  isPlaying ? 'rgba(136, 20, 96, 0.72)' : 'rgba(92, 16, 72, 0.65)',
+                  'rgba(24, 4, 36, 0.96)',
+                ]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={StyleSheet.absoluteFill}
               />
-              <Image source={currentArtwork} style={styles.nowArt} />
-              <View style={{ flex: 1, gap: 2 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  {isPlaying && <MusicEqualizer active={isFocused && appForeground} size="sm" color="#F5D28A" />}
-                  <Text style={styles.nowEyebrow}>
-                    {listeningTogetherOn ? 'SYNCED WITH PARTNER' : isPlaying ? 'NOW PLAYING' : 'TAP FOR FULL PLAYER'}
+              <View style={styles.nowHeroTop}>
+                <View style={[styles.nowArtFrame, { borderColor: `${currentTrack.accentColor}88` }]}>
+                  <Image source={currentArtwork} style={styles.nowArt} />
+                </View>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {isPlaying && <MusicEqualizer active={isFocused && appForeground} size="sm" color="#F5D28A" />}
+                    <Text style={styles.nowEyebrow}>
+                      {listeningTogetherOn
+                        ? 'SYNCED WITH PARTNER'
+                        : isPlaying
+                          ? 'NOW PLAYING · TAP TO EXPAND'
+                          : 'READY IN MELODY'}
+                    </Text>
+                  </View>
+                  <Text numberOfLines={1} style={styles.nowTitle}>{displayCurrentTrack.title}</Text>
+                  <Text numberOfLines={1} style={styles.nowArtist}>
+                    {displayCurrentTrack.artist} · {displayCurrentTrack.album}
                   </Text>
                 </View>
-                <Text numberOfLines={1} style={styles.nowTitle}>{currentTrack.title}</Text>
-                <Text numberOfLines={1} style={styles.nowArtist}>{currentTrack.artist}</Text>
               </View>
-              <View style={styles.nowControls}>
+
+              <View style={styles.nowHeroBottom}>
+                <TouchableOpacity
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    void stop();
+                  }}
+                  style={styles.miniTransportBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Stop audio"
+                >
+                  <AppIcon name="stop" size={13} color="#FDA4AF" />
+                </TouchableOpacity>
                 <TouchableOpacity
                   onPress={(e) => {
                     e.stopPropagation();
                     void previous();
                   }}
                   style={styles.miniTransportBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous song"
                 >
                   <AppIcon name="skip-back" size={15} color="#FDE68A" />
                 </TouchableOpacity>
@@ -485,6 +538,8 @@ export default function AarusMelodyScreen() {
                     void togglePlayPause();
                   }}
                   style={styles.miniPlayBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
                 >
                   {isLoading ? (
                     <ActivityIndicator size="small" color="#FFFFFF" />
@@ -498,12 +553,74 @@ export default function AarusMelodyScreen() {
                     void next();
                   }}
                   style={styles.miniTransportBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Next song"
                 >
                   <AppIcon name="skip-forward" size={15} color="#FDE68A" />
                 </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    openFullPlayer({ showQueue: false });
+                  }}
+                  style={styles.expandChipBtn}
+                >
+                  <AppIcon name="maximize" size={13} color="#FFF4FA" />
+                  <Text style={styles.expandChipTxt}>Player</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.nowProgressWrap}>
+                <MiniProgressHairline
+                  durationFallbackSec={trackSources[currentTrackId]?.durationSec ?? currentTrack.expectedDurationSec}
+                  visible
+                  accentColor={currentTrack.accentColor}
+                />
               </View>
             </GlassView>
           </TouchableOpacity>
+
+          {/* Featured Soundtrack & Special Artwork Shelf */}
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionTopRow}>
+              <Text style={styles.sectionHeading}>Curated Highlights</Text>
+              <Text style={styles.clearLinkTxt}>{tracks.length} Bundled Offline</Text>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.moodRail}>
+              {displayTracks
+                .filter((t) =>
+                  ['jvke_her', 'reflections', 'khat', 'heeriye', 'tera_ban_jaunga', 'aakhri_saans_ho', 'sab-tere', 'tum-se-hi'].includes(t.id),
+                )
+                .map((item) => {
+                const art = BUNDLED_SOUNDTRACK_ASSETS[item.id].artworkAsset;
+                const active = item.id === currentTrackId;
+                return (
+                  <TouchableOpacity
+                    key={`feat-${item.id}`}
+                    onPress={() => handleTrackPress(item.id)}
+                    activeOpacity={0.86}
+                    style={[
+                      styles.featuredCard,
+                      active && { borderColor: '#FF5AA8', backgroundColor: 'rgba(255, 90, 168, 0.16)' },
+                    ]}
+                  >
+                    <View style={styles.featuredArtWrap}>
+                      <Image source={art} style={styles.featuredArt} />
+                      <View style={styles.featuredPlayBadge}>
+                        <AppIcon
+                          name={active && isPlaying ? 'pause' : 'play'}
+                          size={12}
+                          color="#FFFFFF"
+                        />
+                      </View>
+                    </View>
+                    <Text numberOfLines={1} style={styles.featuredTitle}>{item.title}</Text>
+                    <Text numberOfLines={1} style={styles.featuredArtist}>{item.artist}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
 
           {/* Mood-Based Discovery Shelf */}
           <View style={styles.sectionBlock}>
@@ -624,11 +741,23 @@ export default function AarusMelodyScreen() {
 
           <View style={styles.memoryBox}>
             <View style={styles.sectionTopRow}>
-              <Text style={styles.memoryHeading}>Note for &quot;{currentTrack.title}&quot;</Text>
-              <Text style={styles.statsMini}>
-                {Math.floor(listeningStats.totalListeningSec / 60)}m listened together
-              </Text>
+              <Text style={styles.memoryHeading}>Note for &quot;{displayCurrentTrack.title}&quot;</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setEditTitle(displayCurrentTrack.title);
+                  setEditArtist(displayCurrentTrack.artist);
+                  setEditAlbum(displayCurrentTrack.album);
+                  setEditNote(displayCurrentTrack.dedicatedNote);
+                  setInfoModalOpen(true);
+                }}
+                style={styles.clearLink}
+              >
+                <Text style={styles.clearLinkTxt}>Edit Track Info</Text>
+              </TouchableOpacity>
             </View>
+            <Text style={styles.statsMini}>
+              {Math.floor(listeningStats.totalListeningSec / 60)}m listened together · {SOUNDTRACK_TRACKS.length} total songs
+            </Text>
             <View style={styles.memoryInputRow}>
               <TextInput
                 value={memoryDraft}
@@ -643,6 +772,80 @@ export default function AarusMelodyScreen() {
             </View>
           </View>
         </ScrollView>
+
+        <Modal
+          visible={infoModalOpen}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setInfoModalOpen(false)}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={{ flex: 1, backgroundColor: 'rgba(8,2,16,0.82)', justifyContent: 'center', padding: 18 }}
+          >
+            <View style={[styles.memoryBox, { backgroundColor: '#19062C', borderColor: 'rgba(245,210,138,0.45)' }]}>
+              <View style={styles.sectionTopRow}>
+                <Text style={styles.sectionHeading}>Track Details</Text>
+                <TouchableOpacity onPress={() => setInfoModalOpen(false)} style={styles.clearLink}>
+                  <Text style={styles.clearLinkTxt}>Close</Text>
+                </TouchableOpacity>
+              </View>
+              <TextInput
+                value={editTitle}
+                onChangeText={setEditTitle}
+                placeholder="Song title"
+                placeholderTextColor="rgba(220,184,210,0.45)"
+                style={styles.memoryInput}
+              />
+              <TextInput
+                value={editArtist}
+                onChangeText={setEditArtist}
+                placeholder="Artist"
+                placeholderTextColor="rgba(220,184,210,0.45)"
+                style={styles.memoryInput}
+              />
+              <TextInput
+                value={editAlbum}
+                onChangeText={setEditAlbum}
+                placeholder="Album"
+                placeholderTextColor="rgba(220,184,210,0.45)"
+                style={styles.memoryInput}
+              />
+              <TextInput
+                value={editNote}
+                onChangeText={setEditNote}
+                placeholder="Personal dedication note"
+                placeholderTextColor="rgba(220,184,210,0.45)"
+                style={styles.memoryInput}
+              />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <TouchableOpacity
+                  onPress={() => {
+                    void saveTrackMetadataOverride(currentTrackId, null);
+                    setInfoModalOpen(false);
+                  }}
+                  style={[styles.filterPill, { flex: 1 }]}
+                >
+                  <Text style={styles.filterPillTxt}>Reset Default</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    void saveTrackMetadataOverride(currentTrackId, {
+                      title: editTitle,
+                      artist: editArtist,
+                      album: editAlbum,
+                      dedicatedNote: editNote,
+                    });
+                    setInfoModalOpen(false);
+                  }}
+                  style={[styles.memorySaveBtn, { flex: 1 }]}
+                >
+                  <Text style={styles.memorySaveTxt}>Save Info</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
       </View>
     </TabScene>
   );
@@ -689,15 +892,73 @@ const styles = StyleSheet.create({
   },
   queueDotTxt: { color: '#FFF', fontSize: 9.5, fontWeight: '900' },
   nowSpinningCard: {
+    gap: 10,
+    paddingTop: 14,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 136, 198, 0.36)',
+    overflow: 'hidden',
+  },
+  nowHeroTop: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(245,210,138,0.34)',
-    overflow: 'hidden',
   },
-  nowArt: { width: 52, height: 52, borderRadius: 14 },
+  nowHeroBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  nowArtFrame: {
+    padding: 2,
+    borderRadius: 16,
+    borderWidth: 1.5,
+  },
+  nowArt: { width: 58, height: 58, borderRadius: 13 },
+  expandChipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  expandChipTxt: { color: '#FFF4FA', fontSize: 11.5, fontWeight: '800' },
+  nowProgressWrap: { marginHorizontal: -14, marginTop: 2 },
+  featuredCard: {
+    width: 136,
+    padding: 10,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    gap: 6,
+  },
+  featuredArtWrap: {
+    width: '100%',
+    height: 114,
+    borderRadius: 12,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  featuredArt: { width: '100%', height: '100%' },
+  featuredPlayBadge: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(214, 36, 130, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  featuredTitle: { color: '#FFF6FA', fontSize: 13, fontWeight: '800' },
+  featuredArtist: { color: '#D4B2C9', fontSize: 11 },
   nowEyebrow: { color: '#F5D28A', fontSize: 9.5, fontWeight: '800', letterSpacing: 1 },
   nowTitle: { color: '#FFF8FB', fontSize: 15.5, fontWeight: '800', fontFamily: SERIF },
   nowArtist: { color: '#DFB6D0', fontSize: 12 },

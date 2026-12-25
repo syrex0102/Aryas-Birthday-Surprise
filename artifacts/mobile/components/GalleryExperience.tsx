@@ -24,17 +24,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon, { type AppIconName } from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import {
-  PaintCanvasRenderer,
-  RealPaintStudioModal,
-  type PaintDocumentData,
-} from '@/components/common/RealPaintStudio';
-import {
-  deleteGalleryDrawing,
-  loadGalleryDrawings,
-  saveGalleryDrawing,
-  type SavedGalleryDrawing,
-} from '@/services/gallery/galleryDrawingsStore';
-import {
   addPhotosToAlbum,
   createAlbum,
   createEmptyGalleryOrg,
@@ -143,14 +132,8 @@ export default function GalleryExperience() {
   const [memTags, setMemTags] = useState('');
   const [memShare, setMemShare] = useState(false);
 
-  // Real Paint Studio inside Gallery
-  const [drawings, setDrawings] = useState<SavedGalleryDrawing[]>([]);
-  const [paintOpen, setPaintOpen] = useState(false);
-  const [editingDrawing, setEditingDrawing] = useState<SavedGalleryDrawing | null>(null);
-
   useEffect(() => {
     void loadGalleryOrg().then(setGalleryOrg);
-    void loadGalleryDrawings().then(setDrawings);
   }, []);
 
   const persistGalleryOrg = useCallback((next: GalleryOrganizationState) => {
@@ -306,29 +289,6 @@ export default function GalleryExperience() {
     setMemoryModalPhoto(null);
   };
 
-  const handleSaveDrawing = async (data: PaintDocumentData) => {
-    const next = await saveGalleryDrawing({
-      id: editingDrawing?.id,
-      title: editingDrawing?.title,
-      data,
-    });
-    setDrawings(next);
-    setEditingDrawing(null);
-  };
-
-  const handleDeleteDrawing = (drawing: SavedGalleryDrawing) => {
-    Alert.alert('Delete Drawing?', `Remove "${drawing.title}" from your Gallery studio?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          void deleteGalleryDrawing(drawing.id).then(setDrawings);
-        },
-      },
-    ]);
-  };
-
   const copy = SECTION_COPY[mode];
   const activeItem = items[Math.min(Math.max(slideshowIndex, 0), Math.max(0, items.length - 1))];
 
@@ -477,22 +437,6 @@ export default function GalleryExperience() {
                 <AppIcon name="check-circle" size={12.5} color={selectMode ? '#1A0420' : '#FFE4F1'} />
                 <Text style={[styles.sortPillText, selectMode && { color: '#1A0420' }]} numberOfLines={1}>
                   {selectMode ? 'Done Selecting' : 'Select'}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  selectionFeedback();
-                  setEditingDrawing(null);
-                  setPaintOpen(true);
-                }}
-                style={[styles.sortPill, styles.paintActionPill]}
-                accessibilityRole="button"
-                accessibilityLabel="Open Gallery Paint Studio"
-              >
-                <AppIcon name="feather" size={12.5} color="#1E092C" />
-                <Text style={[styles.sortPillText, { color: '#1E092C' }]} numberOfLines={1}>
-                  Paint Studio{drawings.length > 0 ? ` (${drawings.length})` : ''}
                 </Text>
               </Pressable>
 
@@ -701,66 +645,6 @@ export default function GalleryExperience() {
           </View>
         )}
 
-        {/* Real Paint Studio & Drawings Showcase inside Gallery */}
-        <View style={[styles.page, { width: pageWidth }]}>
-          <GlassView radius={24} intensity={38} style={styles.drawCard}>
-            <View style={styles.drawHeader}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={styles.drawEyebrow}>DRAWING STUDIO · FREEHAND PAINT</Text>
-                <Text style={styles.drawTitle}>Canvas &amp; Sketches</Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => {
-                  selectionFeedback();
-                  setEditingDrawing(null);
-                  setPaintOpen(true);
-                }}
-                style={styles.drawNewBtn}
-                activeOpacity={0.85}
-              >
-                <LinearGradient
-                  colors={['#F472B6', '#C92A82']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.drawNewGrad}
-                >
-                  <AppIcon name="feather" size={14} color="#FFFFFF" />
-                  <Text style={styles.drawNewTxt}>Paint Now</Text>
-                </LinearGradient>
-              </TouchableOpacity>
-            </View>
-
-            {drawings.length === 0 ? (
-              <Text style={styles.drawEmptyTxt}>
-                Draw freely with smooth brushes, Neon glow, Spray paint, Hearts, Circles &amp; Paper colors.
-              </Text>
-            ) : (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.drawRail}>
-                {drawings.map((drw) => (
-                  <View key={drw.id} style={styles.drawThumbWrap}>
-                    <TouchableOpacity
-                      onPress={() => {
-                        setEditingDrawing(drw);
-                        setPaintOpen(true);
-                      }}
-                      activeOpacity={0.88}
-                      style={styles.drawThumbCanvas}
-                    >
-                      <PaintCanvasRenderer data={drw.data} patternIdSuffix={drw.id} />
-                    </TouchableOpacity>
-                    <View style={styles.drawThumbFooter}>
-                      <Text numberOfLines={1} style={styles.drawThumbTitle}>{drw.title}</Text>
-                      <TouchableOpacity onPress={() => handleDeleteDrawing(drw)} hitSlop={8}>
-                        <AppIcon name="x" size={14} color="#FCA5A5" />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                ))}
-              </ScrollView>
-            )}
-          </GlassView>
-        </View>
-
         <View style={[styles.page, { width: pageWidth }]}>
           <EmotionalLines width={contentWidth} mode={mode} />
         </View>
@@ -936,20 +820,6 @@ export default function GalleryExperience() {
           </View>
         </View>
       </Modal>
-
-      {paintOpen && (
-        <RealPaintStudioModal
-          visible={paintOpen}
-          title={editingDrawing ? `Edit · ${editingDrawing.title}` : 'Gallery Paint Studio'}
-          saveLabel={editingDrawing ? 'Update Painting' : 'Save to Gallery'}
-          initialData={editingDrawing?.data}
-          onClose={() => {
-            setPaintOpen(false);
-            setEditingDrawing(null);
-          }}
-          onSave={handleSaveDrawing}
-        />
-      )}
 
       {viewer && (
         <Viewer
@@ -1152,88 +1022,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#F472B6',
     borderColor: '#FBCFE8',
   },
-  paintActionPill: {
-    backgroundColor: '#F5D28A',
-    borderColor: '#FEF3C7',
-  },
   sortPillText: {
     color: '#FFE4F1',
     fontSize: 11.5,
     fontWeight: '800',
-  },
-  drawCard: {
-    padding: 16,
-    gap: 12,
-  },
-  drawHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  drawEyebrow: {
-    color: '#F5D28A',
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 1.4,
-  },
-  drawTitle: {
-    color: '#FFF8F2',
-    fontSize: 19,
-    fontWeight: '800',
-    fontFamily: SERIF,
-  },
-  drawNewBtn: {
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  drawNewGrad: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-  },
-  drawNewTxt: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  drawEmptyTxt: {
-    color: 'rgba(255, 236, 245, 0.72)',
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  drawRail: {
-    gap: 10,
-    paddingRight: 8,
-  },
-  drawThumbWrap: {
-    width: 144,
-    borderRadius: 16,
-    overflow: 'hidden',
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(245,210,138,0.28)',
-  },
-  drawThumbCanvas: {
-    width: 144,
-    height: 116,
-    overflow: 'hidden',
-  },
-  drawThumbFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-    paddingHorizontal: 9,
-    paddingVertical: 7,
-    backgroundColor: 'rgba(20, 4, 34, 0.85)',
-  },
-  drawThumbTitle: {
-    flex: 1,
-    color: '#FFF4FA',
-    fontSize: 11.5,
-    fontWeight: '700',
   },
   empty: {
     alignItems: 'center',

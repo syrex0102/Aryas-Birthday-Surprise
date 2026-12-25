@@ -27,6 +27,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { pauseActiveForegroundAudio } from '@/context/AudioCoordinator';
 import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { ensureAppSubdirectory } from '@/services/storage/safeFilePaths';
 import { formatAudioTime } from '@/services/audio/soundtrackCatalog';
 import type {
   ChatContactCardPayload,
@@ -255,8 +256,7 @@ export function MessengerComposerExtrasModal({
       });
     });
     if (!res || res.canceled || !res.assets?.[0]?.uri) return;
-    const dir = `${FileSystem.documentDirectory ?? ''}private-stickers/`;
-    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+    const dir = await ensureAppSubdirectory('private-stickers', 'document');
     const dest = `${dir}sticker-${Date.now()}.jpg`;
     await FileSystem.copyAsync({ from: res.assets[0].uri, to: dest });
     onSaveSticker(dest);

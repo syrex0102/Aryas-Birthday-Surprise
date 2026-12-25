@@ -61,16 +61,27 @@ test('incoming calls ring and vibrate only while ringing and stay silent in ever
   assert.equal(shouldPostJsIncomingCallNotification({ appActive: true, hasNativeRing: false }), false);
 });
 
-test('call biometric continuity preserves unlock only during verified active calls', () => {
-  const noCallDecision = evaluateBackgroundTransition({
+test('background continuity preserves unlock across ordinary app switches and calls, while locking sensitive pairing or unauthenticated states', () => {
+  const quickSwitchDecision = evaluateBackgroundTransition({
     unlocked: true,
     provisioningVisible: false,
     pairingVisible: false,
     externalActivity: null,
     activeCall: null,
   });
-  assert.equal(noCallDecision.preserveUnlockInMemory, false);
-  assert.equal(noCallDecision.shouldClearPrivateContent, true);
+  assert.equal(quickSwitchDecision.preserveUnlockInMemory, true);
+  assert.equal(quickSwitchDecision.shouldClearPrivateContent, false);
+  assert.equal(quickSwitchDecision.shouldLockVault, false);
+
+  const pairingIdleDecision = evaluateBackgroundTransition({
+    unlocked: true,
+    provisioningVisible: false,
+    pairingVisible: true,
+    externalActivity: null,
+    activeCall: null,
+  });
+  assert.equal(pairingIdleDecision.preserveUnlockInMemory, false);
+  assert.equal(pairingIdleDecision.shouldLockVault, true);
 
   const activeCallDecision = evaluateBackgroundTransition({
     unlocked: true,

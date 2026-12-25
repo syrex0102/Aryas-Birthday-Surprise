@@ -113,8 +113,11 @@ function DiaryVoiceChip({ uri, durationSec, isIvory }: { uri: string; durationSe
   const [playing, setPlaying] = useState(false);
   const [finished, setFinished] = useState(false);
   const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
+  const endForegroundRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     return () => {
+      endForegroundRef.current?.();
+      endForegroundRef.current = null;
       try {
         playerRef.current?.pause();
         playerRef.current?.remove();
@@ -123,17 +126,23 @@ function DiaryVoiceChip({ uri, durationSec, isIvory }: { uri: string; durationSe
       }
       playerRef.current = null;
     };
-  }, []);
+  }, [uri]);
   const toggle = () => {
     if (!playerRef.current) {
       const p = createAudioPlayer(uri);
       p.addListener('playbackStatusUpdate', (s) => {
         setPlaying(Boolean(s.playing));
-        if (s.didJustFinish) setFinished(true);
-        else if (s.playing) setFinished(false);
+        if (s.didJustFinish) {
+          setFinished(true);
+          endForegroundRef.current?.();
+          endForegroundRef.current = null;
+        } else if (s.playing) {
+          setFinished(false);
+        }
       });
       playerRef.current = p;
-      beginForegroundAudio(() => {
+      endForegroundRef.current?.();
+      endForegroundRef.current = beginForegroundAudio(() => {
         try {
           p.pause();
         } catch {
@@ -146,8 +155,11 @@ function DiaryVoiceChip({ uri, durationSec, isIvory }: { uri: string; durationSe
     const p = playerRef.current;
     if (p.playing) {
       p.pause();
+      endForegroundRef.current?.();
+      endForegroundRef.current = null;
     } else {
-      beginForegroundAudio(() => {
+      endForegroundRef.current?.();
+      endForegroundRef.current = beginForegroundAudio(() => {
         try {
           p.pause();
         } catch {
@@ -322,7 +334,10 @@ export function DiaryReaderModal({
       ? '#FAF2E3'
       : activeTheme?.backgroundColors[0] ?? '#120520';
   const paperStyle = activeTheme?.paperStyle ?? 'plain';
-  const bodyInkColor = activeTheme?.textColor ?? (isIvory ? '#2E1A2B' : '#F6EBF4');
+  const bodyInkColor =
+    paperMode === 'ivory'
+      ? '#2E1A2B'
+      : activeTheme?.textColor ?? '#F6EBF4';
   const moodMeta = DIARY_MOODS.find((m) => m.id === entry.mood) ?? null;
   const mins = estimateReadingMinutes(entry.body);
   const isShared = entry.visibility === 'shared';

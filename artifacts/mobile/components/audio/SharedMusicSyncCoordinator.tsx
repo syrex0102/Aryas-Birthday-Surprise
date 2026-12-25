@@ -10,6 +10,7 @@ import { isVaultSyncConfigured } from '@/modules/private-vault/VaultSyncService'
 import { useCallManager } from '@/services/calls/CallManagerContext';
 import {
   OUR_SOUNDTRACK_TRACKS,
+  SOUNDTRACK_TRACKS,
   type TrackId,
 } from '@/services/audio/soundtrackCatalog';
 import { PRIMARY_PERMANENT_DISPLAY_NAME } from '@/services/sync/privateSpaceModel';
@@ -29,6 +30,7 @@ import {
   type ListenSyncKind,
   type ListenSyncOrderState,
 } from '@/services/audio/sharedMusicModel';
+import { shouldSuppressRemoteEcho } from '@/services/audio/singlePlayerLifecycle';
 
 const DRIFT_PULSE_INTERVAL_MS = 4500;
 const REMOTE_APPLY_SUPPRESS_MS = 2200;
@@ -70,6 +72,7 @@ export function SharedMusicSyncCoordinator() {
     selectTrack,
     resume,
     pause,
+    stop,
     seekTo,
     getLivePositionSec,
     favoriteTrackIds,
@@ -112,6 +115,12 @@ export function SharedMusicSyncCoordinator() {
     isPlaying: boolean;
     atMs: number;
   } | null>(null);
+  const pendingRemoteEchoGuardRef = useRef<{
+    trackId: string;
+    isPlaying: boolean;
+    expiresAtMs: number;
+  } | null>(null);
+  const lastPublishedTrackIdRef = useRef<string | null>(null);
   const lastPublishedStopRevisionRef = useRef(stopRevision);
   const lastLocalPublishAtRef = useRef(0);
   const lastSyncOnAtRef = useRef(0);
@@ -167,7 +176,7 @@ export function SharedMusicSyncCoordinator() {
           overrides?.trackTitle ??
           (trackId === stateRef.current.currentTrackId
             ? stateRef.current.currentTrackTitle
-            : OUR_SOUNDTRACK_TRACKS.find((t) => t.id === trackId)?.title ?? ''),
+            : SOUNDTRACK_TRACKS.find((t) => t.id === trackId)?.title ?? ''),
         isPlaying: overrides?.isPlaying ?? stateRef.current.isPlaying,
         positionSec,
         senderName,
@@ -247,7 +256,7 @@ export function SharedMusicSyncCoordinator() {
 
       // Always keep the latest partner track cached (even while Sync is OFF) so
       // tapping Sync On or Join IMMEDIATELY adopts the partner's active song!
-      const partnerTrackMeta = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === payload.trackId);
+      const partnerTrackMeta = SOUNDTRACK_TRACKS.find((t) => t.id === payload.trackId);
       if (!payload.active) {
         latestPartnerPayloadRef.current = null;
         if (!stateRef.current.listeningTogetherOn && !options?.force) {
@@ -330,7 +339,7 @@ export function SharedMusicSyncCoordinator() {
         globalOrderRef.current = orderNext;
       }
 
-      const track = OUR_SOUNDTRACK_TRACKS.find((t) => t.id === payload.trackId);
+      const track = SOUNDTRACK_TRACKS.find((t) => t.id === payload.trackId);
       if (!track) {
         // Unknown song ID: do not play another song in its place.
         setListenTogetherPartner(null);
@@ -372,12 +381,15 @@ export function SharedMusicSyncCoordinator() {
         isPlaying: isPlayingTarget,
         atMs: now,
       };
+      pendingRemoteEchoGuardRef.current = {
+        trackId: track.id,
+        isPlaying: isPlayingTarget,
+        expiresAtMs: now + 4800,
+      };
       try {
         setListeningTogetherOn(true);
         if (kind === 'stop') {
-          pause();
-          if (generation !== applyGenerationRef.current) return true;
-          await seekTo(0);
+          await stop();
           return true;
         }
 
@@ -441,6 +453,7 @@ export function SharedMusicSyncCoordinator() {
       selectTrack,
       setListenTogetherPartner,
       setListeningTogetherOn,
+      stop,
     ],
   );
 
@@ -634,10 +647,12 @@ export function SharedMusicSyncCoordinator() {
     sharedRecords,
   ]);
 
-  // Push local track / play / pause / stop / seek updates immediately while Sync is ON.
-  // Remote-applied state & remote-applied seeks are skipped so phones never ping-pong!
+  // Push local track / play / pause / stop / seek updates reliably while Sync is ON.
+  // Defers while native playbackStatus === 'loading' so settled state always broadcasts
+  // without dropping track switches or echoing remote buffering transitions back.
   useEffect(() => {
     if (!listeningTogetherOn || !unlocked || !identity || !broadcastListenSync) {
+      lastPublishedTrackIdRef.current = currentTrackId;
       lastPublishedStopRevisionRef.current = stopRevision;
       lastPublishedSeekRevisionRef.current = seekRevision;
       return;
@@ -648,29 +663,52 @@ export function SharedMusicSyncCoordinator() {
     }
 
     const seekChanged = seekRevision !== lastPublishedSeekRevisionRef.current;
-    const kind: ListenSyncKind =
-      stopRevision !== lastPublishedStopRevisionRef.current
-        ? 'stop'
-        : seekChanged
-          ? 'seek'
-          : 'state';
+    const stopChanged = stopRevision !== lastPublishedStopRevisionRef.current;
+    const kind: ListenSyncKind = stopChanged
+      ? 'stop'
+      : seekChanged
+        ? 'seek'
+        : 'state';
 
+    const nowMs = Date.now();
     const lastRemote = lastRemoteAppliedRef.current;
     const withinRemoteWindow =
-      lastRemote !== null && Date.now() - lastRemote.atMs < REMOTE_APPLY_SUPPRESS_MS;
+      lastRemote !== null && nowMs - lastRemote.atMs < REMOTE_APPLY_SUPPRESS_MS;
     const matchesRemoteEcho =
       withinRemoteWindow &&
       (lastRemote.trackId === currentTrackId || lastRemote.isPlaying === isPlaying);
+    const matchesSlowLoadRemoteEcho =
+      !stopChanged &&
+      !seekChanged &&
+      shouldSuppressRemoteEcho({
+        pendingRemote: pendingRemoteEchoGuardRef.current,
+        currentTrackId,
+        currentIsPlaying: isPlaying,
+        nowMs,
+      });
     // Ignore echo caused by a remote seek triggering seekRevision right after applyingRemoteCount drops to 0
     const isRemoteSeekEcho =
-      seekChanged && Date.now() - lastRemoteSeekAtRef.current < REMOTE_APPLY_SUPPRESS_MS;
+      seekChanged && nowMs - lastRemoteSeekAtRef.current < REMOTE_APPLY_SUPPRESS_MS;
 
-    if (matchesRemoteEcho || isRemoteSeekEcho) {
+    if (matchesRemoteEcho || matchesSlowLoadRemoteEcho || isRemoteSeekEcho) {
+      if (
+        pendingRemoteEchoGuardRef.current &&
+        pendingRemoteEchoGuardRef.current.trackId === currentTrackId &&
+        pendingRemoteEchoGuardRef.current.isPlaying === isPlaying
+      ) {
+        pendingRemoteEchoGuardRef.current = {
+          ...pendingRemoteEchoGuardRef.current,
+          expiresAtMs: nowMs + REMOTE_APPLY_SUPPRESS_MS,
+        };
+      }
+      lastPublishedTrackIdRef.current = currentTrackId;
       lastPublishedStopRevisionRef.current = stopRevision;
       lastPublishedSeekRevisionRef.current = seekRevision;
       return;
     }
 
+    pendingRemoteEchoGuardRef.current = null;
+    lastPublishedTrackIdRef.current = currentTrackId;
     lastPublishedStopRevisionRef.current = stopRevision;
     lastPublishedSeekRevisionRef.current = seekRevision;
     const payload = buildPayload(true, kind);
@@ -695,6 +733,7 @@ export function SharedMusicSyncCoordinator() {
     identity,
     isPlaying,
     listeningTogetherOn,
+    playbackStatus,
     publishSharedMusicRecords,
     seekRevision,
     stopRevision,
