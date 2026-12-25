@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Modal,
   Platform,
   Pressable,
@@ -13,19 +14,26 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming, Easing } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import AppIcon, { type AppIconName } from '@/components/AppIcon';
-import { GlassView } from '@/components/Glass';
 import { useGalleryView, type GalleryViewMode } from '@/components/gallery/GalleryViewContext';
 import { useScreenFocused } from '@/components/TabScene';
 import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
-import { useLikes } from '@/context/LikesContext';
-import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
-import type { GalleryItem } from '@/modules/private-vault/types';
-import { useTwoPersonFeatures } from '@/hooks/useTwoPersonFeatures';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AppIcon, { type AppIconName } from '@/components/AppIcon';
+import { GlassView } from '@/components/Glass';
+import {
+  PaintCanvasRenderer,
+  RealPaintStudioModal,
+  type PaintDocumentData,
+} from '@/components/common/RealPaintStudio';
+import {
+  deleteGalleryDrawing,
+  loadGalleryDrawings,
+  saveGalleryDrawing,
+  type SavedGalleryDrawing,
+} from '@/services/gallery/galleryDrawingsStore';
 import {
   addPhotosToAlbum,
   createAlbum,
@@ -37,39 +45,76 @@ import {
   saveGalleryOrg,
   type GalleryOrganizationState,
 } from '@/services/gallery/galleryAlbums';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useLikes } from '@/context/LikesContext';
+import { useTwoPersonFeatures } from '@/hooks/useTwoPersonFeatures';
+import type { GalleryItem } from '@/modules/private-vault/types';
+import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
+import EmotionalLines from '@/components/gallery/EmotionalLines';
 import Collage from '@/components/gallery/Collage';
 import Masonry from '@/components/gallery/Masonry';
 import Polaroids from '@/components/gallery/Polaroids';
-import Slideshow from '@/components/gallery/Slideshow';
+import Slideshow, { SLIDE_MS } from '@/components/gallery/Slideshow';
 import Viewer from '@/components/gallery/Viewer';
-import { MAX_CONTENT_WIDTH, PAGE_PADDING, SERIF, selectionFeedback } from '@/components/gallery/shared';
+import {
+  MAX_CONTENT_WIDTH,
+  PAGE_PADDING,
+  SERIF,
+  SectionHeading,
+  selectionFeedback,
+} from '@/components/gallery/shared';
 
 type GalleryFilter = 'All' | GalleryItem['category'] | 'Loved' | 'Memories';
 
 const MODES: { value: GalleryViewMode; label: string; icon: AppIconName }[] = [
   { value: 'slideshow', label: 'Slideshow', icon: 'play' },
   { value: 'collage', label: 'Collage', icon: 'grid' },
-  { value: 'masonry', label: 'Wall', icon: 'image' },
+  { value: 'masonry', label: 'Masonry', icon: 'image' },
   { value: 'prints', label: 'Prints', icon: 'star' },
 ];
 
+const MODE_GUTTER = 5;
+const MODE_SETTLE_MS = 210;
+const MODE_SETTLE_EASING = Easing.out(Easing.cubic);
+const HAPTIC_THROTTLE_MS = 35;
+
 const FILTERS: { value: GalleryFilter; label: string }[] = [
-  { value: 'All', label: 'All' },
+  { value: 'All', label: 'All moments' },
   { value: 'Portraits', label: 'Portraits' },
   { value: 'Together', label: 'Together' },
   { value: 'Keepsakes', label: 'Keepsakes' },
   { value: 'Loved', label: 'Loved' },
-  { value: 'Memories', label: 'Memories' },
+  { value: 'Memories', label: 'Notes' },
 ];
 
-/**
- * Redesigned Existing Gallery UI (in-place inside `/(tabs)/gallery`).
- * Preserves existing Vault biometric gate, thumbnails, Viewer, Collage, Masonry,
- * Polaroids, Slideshow, and Custom Albums, while adding Interactive Gallery Memories
- * and a balanced, non-overlapping responsive control hierarchy.
- */
+const SECTION_COPY: Record<GalleryViewMode, { eyebrow: string; title: string; accent: string; note: string }> = {
+  slideshow: {
+    eyebrow: 'NOW PLAYING',
+    title: 'Her story,',
+    accent: 'one by one.',
+    note: `Each memory lingers for ${SLIDE_MS / 1000} quiet seconds. Tap any frame for full screen.`,
+  },
+  collage: {
+    eyebrow: 'THE MEMORY BOARD',
+    title: 'A gallery',
+    accent: 'of us.',
+    note: 'One favorite frame, with little moments gathered around it.',
+  },
+  masonry: {
+    eyebrow: 'THE WALL',
+    title: 'Little pieces',
+    accent: 'of forever.',
+    note: 'Two staggered columns that keep every picture as it was taken.',
+  },
+  prints: {
+    eyebrow: 'KEEPSAKE PRINTS',
+    title: 'Pinned for',
+    accent: 'you, Arya.',
+    note: 'Swipe sideways through the little pile of prints.',
+  },
+};
+
 export default function GalleryExperience() {
-  const router = useRouter();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isLiked, toggleLike, likedIds } = useLikes();
@@ -78,28 +123,34 @@ export default function GalleryExperience() {
   const { loadPrivateImage, unlocked } = usePrivateAccess();
   const { setActiveSection } = useMusicPlayer();
   const isFocused = useScreenFocused();
-  const { galleryMemories, saveGalleryMemoryMeta, upsertScrapbook } = useTwoPersonFeatures();
+  const { galleryMemories, saveGalleryMemoryMeta } = useTwoPersonFeatures();
 
   const [filter, setFilter] = useState<GalleryFilter>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<'default' | 'title' | 'reverse'>('default');
+  const reduceMotion = useReducedMotion();
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [galleryOrg, setGalleryOrg] = useState<GalleryOrganizationState>(createEmptyGalleryOrg);
   const [activeAlbumId, setActiveAlbumId] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
-  const [albumModalOpen, setAlbumModalOpen] = useState(false);
   const [newAlbumName, setNewAlbumName] = useState('');
+  const [albumModalOpen, setAlbumModalOpen] = useState(false);
+
   const [memoryModalPhoto, setMemoryModalPhoto] = useState<GalleryItem | null>(null);
   const [memNote, setMemNote] = useState('');
   const [memDate, setMemDate] = useState('');
   const [memTags, setMemTags] = useState('');
   const [memShare, setMemShare] = useState(false);
-  const [viewer, setViewer] = useState<{ items: GalleryItem[]; index: number } | null>(null);
-  const [slideshowIndex, setSlideshowIndex] = useState(0);
+
+  // Real Paint Studio inside Gallery
+  const [drawings, setDrawings] = useState<SavedGalleryDrawing[]>([]);
+  const [paintOpen, setPaintOpen] = useState(false);
+  const [editingDrawing, setEditingDrawing] = useState<SavedGalleryDrawing | null>(null);
 
   useEffect(() => {
     void loadGalleryOrg().then(setGalleryOrg);
+    void loadGalleryDrawings().then(setDrawings);
   }, []);
 
   const persistGalleryOrg = useCallback((next: GalleryOrganizationState) => {
@@ -113,6 +164,32 @@ export default function GalleryExperience() {
     }
   }, [isFocused, mode, setActiveSection]);
 
+  const isShortScreen = screenHeight < 820;
+  const [viewer, setViewer] = useState<{ items: GalleryItem[]; index: number } | null>(null);
+  const [slideshowIndex, setSlideshowIndex] = useState(0);
+
+  const pageWidth = Math.min(screenWidth, MAX_CONTENT_WIDTH);
+  const contentWidth = pageWidth - PAGE_PADDING * 2;
+  const barTop = insets.top + (Platform.OS === 'web' ? 12 : 6);
+  const barHeight = 60;
+  const barWidth = Math.min(contentWidth, 400);
+
+  const initialAvailableWidth = barWidth - MODE_GUTTER * 2;
+  const segmentWidth = Math.max(0, initialAvailableWidth / MODES.length);
+  const activeModeIndex = Math.max(0, MODES.findIndex((entry) => entry.value === mode));
+  const pillTranslateX = useSharedValue(activeModeIndex * segmentWidth);
+
+  useEffect(() => {
+    pillTranslateX.value = withTiming(activeModeIndex * segmentWidth, {
+      duration: reduceMotion ? 0 : MODE_SETTLE_MS,
+      easing: MODE_SETTLE_EASING,
+    });
+  }, [activeModeIndex, pillTranslateX, reduceMotion, segmentWidth]);
+
+  const activePillStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: pillTranslateX.value }],
+  }));
+
   const items = useMemo(() => {
     let list =
       filter === 'All'
@@ -122,7 +199,6 @@ export default function GalleryExperience() {
           : filter === 'Memories'
             ? galleryItems.filter((item) => Boolean(galleryMemories[item.id]?.captionNote))
             : galleryItems.filter((item) => item.category === filter);
-
     if (activeAlbumId) {
       const alb = galleryOrg.albums.find((a) => a.id === activeAlbumId);
       if (alb) {
@@ -130,9 +206,13 @@ export default function GalleryExperience() {
         list = list.filter((item) => set.has(item.id));
       }
     }
-    const hid = new Set(galleryOrg.hiddenIds);
-    list = showHidden ? list.filter((i) => hid.has(i.id)) : list.filter((i) => !hid.has(i.id));
-
+    if (showHidden) {
+      const hid = new Set(galleryOrg.hiddenIds);
+      list = list.filter((item) => hid.has(item.id));
+    } else if (galleryOrg.hiddenIds.length > 0) {
+      const hid = new Set(galleryOrg.hiddenIds);
+      list = list.filter((item) => !hid.has(item.id));
+    }
     const q = searchQuery.trim().toLowerCase();
     if (q) {
       list = list.filter((item) => {
@@ -140,29 +220,42 @@ export default function GalleryExperience() {
         return (
           item.title.toLowerCase().includes(q) ||
           item.caption.toLowerCase().includes(q) ||
+          item.category.toLowerCase().includes(q) ||
           (mem?.captionNote ?? '').toLowerCase().includes(q) ||
           (mem?.tags ?? []).some((t) => t.toLowerCase().includes(q))
         );
       });
     }
-    if (sortOrder === 'title') return [...list].sort((a, b) => a.title.localeCompare(b.title));
-    if (sortOrder === 'reverse') return [...list].reverse();
+    if (sortOrder === 'title') {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    if (sortOrder === 'reverse') {
+      return [...list].reverse();
+    }
     return list;
   }, [activeAlbumId, filter, galleryItems, galleryMemories, galleryOrg.albums, galleryOrg.hiddenIds, likedIds.photo, searchQuery, showHidden, sortOrder]);
 
   useEffect(() => {
     if (!isFocused || !unlocked || items.length === 0) return;
-    const idx = Math.min(Math.max(slideshowIndex, 0), items.length - 1);
-    const cur = items[idx];
-    if (cur) void loadPrivateImage(cur.assetId, mode === 'slideshow' ? 'high' : 'low').catch(() => undefined);
+    const activeIndex = Math.min(Math.max(slideshowIndex, 0), items.length - 1);
+    const current = items[activeIndex];
+    if (!current) return;
+    void loadPrivateImage(current.assetId, mode === 'slideshow' ? 'high' : 'low').catch(() => undefined);
+    if (mode !== 'slideshow') return;
+    const next = items[(activeIndex + 1) % items.length];
+    const prev = items[(activeIndex - 1 + items.length) % items.length];
+    if (next) void loadPrivateImage(next.assetId, 'normal').catch(() => undefined);
+    if (prev && prev.id !== next?.id) {
+      void loadPrivateImage(prev.assetId, 'normal').catch(() => undefined);
+    }
   }, [isFocused, items, loadPrivateImage, mode, slideshowIndex, unlocked]);
 
   const counts = useMemo<Record<GalleryFilter, number>>(
     () => ({
       All: galleryItems.length,
-      Portraits: galleryItems.filter((i) => i.category === 'Portraits').length,
-      Together: galleryItems.filter((i) => i.category === 'Together').length,
-      Keepsakes: galleryItems.filter((i) => i.category === 'Keepsakes').length,
+      Portraits: galleryItems.filter((item) => item.category === 'Portraits').length,
+      Together: galleryItems.filter((item) => item.category === 'Together').length,
+      Keepsakes: galleryItems.filter((item) => item.category === 'Keepsakes').length,
       Loved: likedIds.photo.length,
       Memories: Object.values(galleryMemories).filter((m) => Boolean(m.captionNote)).length,
     }),
@@ -176,8 +269,20 @@ export default function GalleryExperience() {
     setViewer({ items, index });
   }, [items]);
   const closeViewer = useCallback((lastIndex?: number) => {
-    if (typeof lastIndex === 'number') setSlideshowIndex(lastIndex);
+    if (typeof lastIndex === 'number') {
+      setSlideshowIndex(lastIndex);
+    }
     setViewer(null);
+  }, []);
+  const lastHapticAtRef = useRef(0);
+  const setModeRef = useRef(setMode);
+  setModeRef.current = setMode;
+
+  const triggerThrottledHaptic = useCallback(() => {
+    const now = Date.now();
+    if (now - lastHapticAtRef.current < HAPTIC_THROTTLE_MS) return;
+    lastHapticAtRef.current = now;
+    selectionFeedback();
   }, []);
 
   const openMemoryEditor = (item: GalleryItem) => {
@@ -201,8 +306,30 @@ export default function GalleryExperience() {
     setMemoryModalPhoto(null);
   };
 
-  const pageWidth = Math.min(screenWidth, MAX_CONTENT_WIDTH);
-  const contentWidth = pageWidth - PAGE_PADDING * 2;
+  const handleSaveDrawing = async (data: PaintDocumentData) => {
+    const next = await saveGalleryDrawing({
+      id: editingDrawing?.id,
+      title: editingDrawing?.title,
+      data,
+    });
+    setDrawings(next);
+    setEditingDrawing(null);
+  };
+
+  const handleDeleteDrawing = (drawing: SavedGalleryDrawing) => {
+    Alert.alert('Delete Drawing?', `Remove "${drawing.title}" from your Gallery studio?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          void deleteGalleryDrawing(drawing.id).then(setDrawings);
+        },
+      },
+    ]);
+  };
+
+  const copy = SECTION_COPY[mode];
   const activeItem = items[Math.min(Math.max(slideshowIndex, 0), Math.max(0, items.length - 1))];
 
   return (
@@ -215,38 +342,125 @@ export default function GalleryExperience() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingTop: Math.max(insets.top, 10) + 8,
-            paddingBottom: Math.max(insets.bottom, 14) + (selectMode ? 168 : 112),
+            paddingTop: barTop + barHeight + (isShortScreen ? 8 : 16),
+            paddingBottom: Math.max(insets.bottom, 12) + 124,
+            gap: isShortScreen ? 10 : 18,
           },
         ]}
       >
-        <View style={[styles.page, { width: pageWidth }]}>
-          {/* Redesigned Aligned Header */}
-          <View style={styles.headerRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.eyebrow}>OUR PRIVATE VAULT · {items.length} FRAMES</Text>
-              <Text style={styles.screenTitle}>Gallery</Text>
+        <View style={[styles.page, { width: pageWidth, gap: isShortScreen ? 10 : 16 }]}>
+          <View style={styles.masthead}>
+            <View style={styles.mastheadTop}>
+              <View style={styles.mastheadBrandRow}>
+                <Text style={styles.mastheadStar}>✦</Text>
+                <Text style={styles.mastheadBrand}>ANUP × ARYA</Text>
+              </View>
+              <View style={styles.mastheadCountPill}>
+                <View style={styles.mastheadDot} />
+                <Text style={styles.mastheadCount}>{galleryItems.length} MOMENTS</Text>
+              </View>
             </View>
-            <View style={styles.headerActions}>
-              <TouchableOpacity
-                onPress={() => router.push('/scrapbook' as never)}
-                style={styles.headerBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Open Memory Scrapbook"
-              >
-                <AppIcon name="book-open" size={16} color="#F5D28A" />
-              </TouchableOpacity>
-              {galleryOrg.hiddenIds.length > 0 && (
-                <TouchableOpacity
-                  onPress={() => setShowHidden((v) => !v)}
-                  style={[styles.headerBtn, showHidden && styles.headerBtnWarn]}
+            <Text style={styles.mastheadTitle}>
+              Our story,{isShortScreen ? ' ' : '\n'}
+              <Text style={styles.mastheadAccent}>in frames.</Text>
+            </Text>
+            {!isShortScreen && (
+              <View style={styles.mastheadQuoteWrap}>
+                <View style={styles.mastheadQuoteAccent} />
+                <Text style={styles.mastheadQuote}>
+                  “In every little moment, I find my forever with you.”
+                </Text>
+              </View>
+            )}
+            <View style={styles.mastheadRule} />
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filters}
+            accessibilityLabel="Gallery filters"
+          >
+            {FILTERS.map((entry) => {
+              const selected = !activeAlbumId && entry.value === filter;
+              return (
+                <Pressable
+                  key={entry.value}
+                  onPress={() => {
+                    selectionFeedback();
+                    setActiveAlbumId(null);
+                    setSlideshowIndex(0);
+                    setFilter(entry.value);
+                  }}
                   accessibilityRole="button"
-                  accessibilityLabel={showHidden ? 'Show visible photos' : 'Show hidden photos'}
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${entry.label}, ${counts[entry.value]} photos`}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    selected && styles.chipSelected,
+                    pressed && { opacity: 0.82 },
+                  ]}
                 >
-                  <AppIcon name="star" size={16} color={showHidden ? '#1A0420' : '#FDE68A'} />
-                </TouchableOpacity>
-              )}
-              <TouchableOpacity
+                  {selected && (
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={['rgba(255, 150, 202, 0.88)', 'rgba(214, 56, 146, 0.88)']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={[StyleSheet.absoluteFill, { borderRadius: 20 }]}
+                    />
+                  )}
+                  <Text style={[styles.chipText, selected && styles.chipTextSelected]} numberOfLines={1}>
+                    {entry.label}
+                  </Text>
+                  <View style={[styles.chipCountBubble, selected && styles.chipCountBubbleSelected]}>
+                    <Text style={[styles.chipCount, selected && styles.chipTextSelected]}>{counts[entry.value]}</Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {/* Clean Unclipped Search & Wrapping Action Row */}
+          <View style={styles.toolbarWrap}>
+            <View style={styles.searchBox}>
+              <AppIcon name="search" size={14} color="#E9BBD4" />
+              <TextInput
+                value={searchQuery}
+                onChangeText={(txt) => {
+                  setSlideshowIndex(0);
+                  setSearchQuery(txt);
+                }}
+                placeholder="Search memories by title, caption, or tag…"
+                placeholderTextColor="rgba(243,203,223,0.52)"
+                style={styles.searchInput}
+                accessibilityLabel="Search gallery memories"
+              />
+              {searchQuery.length > 0 ? (
+                <Pressable onPress={() => setSearchQuery('')} accessibilityLabel="Clear gallery search">
+                  <AppIcon name="x" size={14} color="#E9BBD4" />
+                </Pressable>
+              ) : null}
+            </View>
+
+            <View style={styles.actionChipRow}>
+              <Pressable
+                onPress={() => {
+                  selectionFeedback();
+                  setSlideshowIndex(0);
+                  setSortOrder((prev) => (prev === 'default' ? 'title' : prev === 'title' ? 'reverse' : 'default'));
+                }}
+                style={styles.sortPill}
+                accessibilityRole="button"
+                accessibilityLabel={`Sort gallery, currently ${sortOrder}`}
+              >
+                <AppIcon name="list" size={12.5} color="#FFE4F1" />
+                <Text style={styles.sortPillText} numberOfLines={1}>
+                  {sortOrder === 'default' ? 'Order: Classic' : sortOrder === 'title' ? 'Order: A–Z' : 'Order: Newest'}
+                </Text>
+              </Pressable>
+
+              <Pressable
                 onPress={() => {
                   selectionFeedback();
                   if (selectMode) {
@@ -256,145 +470,51 @@ export default function GalleryExperience() {
                     setSelectMode(true);
                   }
                 }}
-                style={[styles.selectPill, selectMode && styles.selectPillActive]}
+                style={[styles.sortPill, selectMode && styles.sortPillActive]}
                 accessibilityRole="button"
-                accessibilityLabel={selectMode ? 'Finish selection' : 'Select multiple'}
+                accessibilityLabel={selectMode ? 'Exit multi-select' : 'Select multiple photos'}
               >
-                <Text style={[styles.selectPillTxt, selectMode && { color: '#1A0420' }]}>
-                  {selectMode ? 'Done' : 'Select'}
+                <AppIcon name="check-circle" size={12.5} color={selectMode ? '#1A0420' : '#FFE4F1'} />
+                <Text style={[styles.sortPillText, selectMode && { color: '#1A0420' }]} numberOfLines={1}>
+                  {selectMode ? 'Done Selecting' : 'Select'}
                 </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+              </Pressable>
 
-          {/* Symmetric 4-Segment View Mode Strip */}
-          <View style={styles.modeRail}>
-            {MODES.map((entry) => {
-              const active = entry.value === mode;
-              return (
-                <Pressable
-                  key={entry.value}
-                  onPress={() => {
-                    selectionFeedback();
-                    setMode(entry.value);
-                  }}
-                  style={[styles.modeBtn, active && styles.modeBtnActive]}
-                >
-                  <AppIcon name={entry.icon} size={14} color={active ? '#FFFFFF' : '#E2BFD4'} />
-                  <Text numberOfLines={1} style={[styles.modeTxt, active && styles.modeTxtActive]}>
-                    {entry.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {/* Search & Sort Row (Uniform 40px Height) */}
-          <View style={styles.searchSortRow}>
-            <View style={styles.searchBox}>
-              <AppIcon name="search" size={15} color="#E9BBD4" />
-              <TextInput
-                value={searchQuery}
-                onChangeText={(txt) => {
-                  setSlideshowIndex(0);
-                  setSearchQuery(txt);
+              <Pressable
+                onPress={() => {
+                  selectionFeedback();
+                  setEditingDrawing(null);
+                  setPaintOpen(true);
                 }}
-                placeholder="Search title, caption, or memory tags…"
-                placeholderTextColor="rgba(243,203,223,0.48)"
-                style={styles.searchInput}
-              />
-              {searchQuery.length > 0 && (
-                <Pressable onPress={() => setSearchQuery('')}>
-                  <AppIcon name="x" size={15} color="#E9BBD4" />
+                style={[styles.sortPill, styles.paintActionPill]}
+                accessibilityRole="button"
+                accessibilityLabel="Open Gallery Paint Studio"
+              >
+                <AppIcon name="feather" size={12.5} color="#1E092C" />
+                <Text style={[styles.sortPillText, { color: '#1E092C' }]} numberOfLines={1}>
+                  Paint Studio{drawings.length > 0 ? ` (${drawings.length})` : ''}
+                </Text>
+              </Pressable>
+
+              {activeItem ? (
+                <Pressable
+                  onPress={() => openMemoryEditor(activeItem)}
+                  style={styles.sortPill}
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit note for active photo"
+                >
+                  <AppIcon name="book-open" size={12.5} color="#F5D28A" />
+                  <Text style={[styles.sortPillText, { color: '#F5D28A' }]} numberOfLines={1}>
+                    Memory Note
+                  </Text>
                 </Pressable>
-              )}
+              ) : null}
             </View>
-            <TouchableOpacity
-              onPress={() => {
-                selectionFeedback();
-                setSlideshowIndex(0);
-                setSortOrder((prev) => (prev === 'default' ? 'title' : prev === 'title' ? 'reverse' : 'default'));
-              }}
-              style={styles.sortBtn}
-            >
-              <Text style={styles.sortBtnTxt}>
-                {sortOrder === 'default' ? 'Order' : sortOrder === 'title' ? 'A–Z' : 'Newest'}
-              </Text>
-            </TouchableOpacity>
           </View>
 
-          {/* Single-Height Category & Custom Album Filter Strip */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRail}>
-            {FILTERS.map((entry) => {
-              const active = !activeAlbumId && filter === entry.value;
-              return (
-                <TouchableOpacity
-                  key={entry.value}
-                  onPress={() => {
-                    selectionFeedback();
-                    setActiveAlbumId(null);
-                    setSlideshowIndex(0);
-                    setFilter(entry.value);
-                  }}
-                  style={[styles.filterPill, active && styles.filterPillActive]}
-                >
-                  <Text style={[styles.filterTxt, active && styles.filterTxtActive]}>
-                    {entry.label} ({counts[entry.value]})
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-            {galleryOrg.albums.map((alb) => {
-              const active = activeAlbumId === alb.id;
-              return (
-                <TouchableOpacity
-                  key={alb.id}
-                  onPress={() => {
-                    selectionFeedback();
-                    setActiveAlbumId(active ? null : alb.id);
-                    setSlideshowIndex(0);
-                  }}
-                  onLongPress={() => {
-                    if (selectMode) {
-                      persistGalleryOrg(deleteAlbum(galleryOrg, alb.id));
-                      if (active) setActiveAlbumId(null);
-                    }
-                  }}
-                  style={[styles.filterPill, active && styles.filterPillActive]}
-                >
-                  <Text style={[styles.filterTxt, active && styles.filterTxtActive]}>
-                    {alb.name} ({alb.photoIds.length})
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          {/* Interactive Memory Caption Ribbon for active/first visible photo */}
-          {activeItem && (
-            <TouchableOpacity
-              onPress={() => openMemoryEditor(activeItem)}
-              activeOpacity={0.85}
-              style={styles.memoryStrip}
-            >
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={styles.memoryEyebrow}>
-                  {galleryMemories[activeItem.id]?.sharedWithPartner ? 'SHARED MEMORY NOTE' : 'INTERACTIVE MEMORY CAPTION'}
-                </Text>
-                <Text numberOfLines={1} style={styles.memoryCaption}>
-                  {galleryMemories[activeItem.id]?.captionNote ||
-                    activeItem.caption ||
-                    'Tap to write a caption, date & tags for this memory'}
-                </Text>
-              </View>
-              <Text style={styles.memoryEditBtn}>Edit Note</Text>
-            </TouchableOpacity>
-          )}
-
-          {selectMode && (
-            <View style={styles.selectChipWrap}>
-              <Text style={styles.selectHint}>Tap frames below to include them:</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+          {selectMode ? (
+            <View style={{ gap: 8 }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingRight: 16 }}>
                 {items.map((it) => {
                   const picked = selectedIds.includes(it.id);
                   return (
@@ -406,42 +526,151 @@ export default function GalleryExperience() {
                           prev.includes(it.id) ? prev.filter((x) => x !== it.id) : [...prev, it.id],
                         );
                       }}
-                      style={[styles.filterPill, picked && styles.filterPillActive]}
+                      style={[
+                        styles.sortPill,
+                        picked && { backgroundColor: 'rgba(244,114,182,0.34)', borderColor: '#F472B6' },
+                      ]}
                     >
-                      <Text style={[styles.filterTxt, picked && styles.filterTxtActive]} numberOfLines={1}>
+                      <Text style={styles.sortPillText} numberOfLines={1}>
                         {picked ? '♥ ' : ''}{it.title}
                       </Text>
                     </Pressable>
                   );
                 })}
               </ScrollView>
+              {selectedIds.length > 0 ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  <Pressable
+                    onPress={() => {
+                      selectionFeedback();
+                      selectedIds.forEach((id) => {
+                        if (!isLiked('photo', id)) toggleLike('photo', id);
+                      });
+                      setSelectedIds([]);
+                      setSelectMode(false);
+                    }}
+                    style={[styles.sortPill, { backgroundColor: '#EC4899', borderColor: '#F9A8D4' }]}
+                  >
+                    <Text style={[styles.sortPillText, { color: '#FFFFFF' }]}>
+                      Love ({selectedIds.length})
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setAlbumModalOpen(true)}
+                    style={styles.sortPill}
+                  >
+                    <Text style={styles.sortPillText}>+ Add to Album</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      selectionFeedback();
+                      persistGalleryOrg(
+                        showHidden
+                          ? restoreHiddenPhotos(galleryOrg, selectedIds)
+                          : hidePhotos(galleryOrg, selectedIds),
+                      );
+                      setSelectedIds([]);
+                      setSelectMode(false);
+                    }}
+                    style={styles.sortPill}
+                  >
+                    <Text style={styles.sortPillText}>
+                      {showHidden ? `Restore (${selectedIds.length})` : `Hide (${selectedIds.length})`}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+              <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                <TextInput
+                  value={newAlbumName}
+                  onChangeText={setNewAlbumName}
+                  placeholder="New album name…"
+                  placeholderTextColor="rgba(243,203,223,0.52)"
+                  style={[styles.searchBox, { paddingVertical: 7, color: '#FFFFFF', fontSize: 12 }]}
+                />
+                <Pressable
+                  onPress={() => {
+                    if (!newAlbumName.trim()) return;
+                    persistGalleryOrg(createAlbum(galleryOrg, newAlbumName, selectedIds));
+                    setNewAlbumName('');
+                  }}
+                  style={styles.sortPill}
+                >
+                  <Text style={styles.sortPillText}>+ Create Album</Text>
+                </Pressable>
+              </View>
             </View>
-          )}
+          ) : null}
+
+          {galleryOrg.albums.length > 0 || galleryOrg.hiddenIds.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingRight: 16 }}>
+              {galleryOrg.albums.map((alb) => {
+                const active = activeAlbumId === alb.id;
+                return (
+                  <View key={alb.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <Pressable
+                      onPress={() => setActiveAlbumId(active ? null : alb.id)}
+                      style={[styles.sortPill, active && { backgroundColor: '#F472B6', borderColor: '#FBCFE8' }]}
+                    >
+                      <Text style={[styles.sortPillText, active && { color: '#1A0420' }]}>
+                        {alb.name} ({alb.photoIds.length})
+                      </Text>
+                    </Pressable>
+                    {selectMode ? (
+                      <Pressable
+                        onPress={() => {
+                          persistGalleryOrg(deleteAlbum(galleryOrg, alb.id));
+                          if (active) setActiveAlbumId(null);
+                        }}
+                      >
+                        <AppIcon name="x" size={14} color="#FCA5A5" />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                );
+              })}
+              {galleryOrg.hiddenIds.length > 0 ? (
+                <Pressable
+                  onPress={() => setShowHidden((v) => !v)}
+                  style={[styles.sortPill, showHidden && { backgroundColor: '#F59E0B', borderColor: '#FDE68A' }]}
+                >
+                  <Text style={[styles.sortPillText, showHidden && { color: '#1A0420' }]}>
+                    {showHidden ? 'Showing Hidden' : `Hidden (${galleryOrg.hiddenIds.length})`}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </ScrollView>
+          ) : null}
 
           {mode !== 'slideshow' && <SectionSoundtrackBar section="gallery" />}
+
+          <SectionHeading
+            eyebrow={copy.eyebrow}
+            title={copy.title}
+            accent={copy.accent}
+            note={isShortScreen ? undefined : copy.note}
+          />
         </View>
 
         {items.length === 0 ? (
           <View style={[styles.page, { width: pageWidth }]}>
-            <GlassView radius={24} intensity={40} style={styles.emptyCard}>
+            <GlassView radius={26} intensity={40} style={styles.empty}>
               <AppIcon name="heart" size={28} color="#FF8AB8" />
-              <Text style={styles.emptyTitle}>No memories here yet</Text>
-              <Text style={styles.emptyCopy}>
-                {showHidden
-                  ? 'No hidden photos. Tap All to return to your gallery.'
-                  : 'Try clearing filters or heart photos to build Loved & Memory albums.'}
-              </Text>
-              <TouchableOpacity
+              <Text style={styles.emptyTitle}>Your keepsakes start here</Text>
+              <Text style={styles.emptyCopy}>Tap the heart on any photo and it will wait for you in Loved.</Text>
+              <Pressable
                 onPress={() => {
                   setActiveAlbumId(null);
                   setShowHidden(false);
                   setSearchQuery('');
+                  setSlideshowIndex(0);
                   setFilter('All');
                 }}
-                style={styles.resetBtn}
+                accessibilityRole="button"
+                style={styles.browse}
               >
-                <Text style={styles.resetBtnTxt}>Show All Moments</Text>
-              </TouchableOpacity>
+                <Text style={styles.browseText}>Browse all moments</Text>
+              </Pressable>
             </GlassView>
           </View>
         ) : mode === 'prints' ? (
@@ -449,7 +678,7 @@ export default function GalleryExperience() {
             <Polaroids items={items} width={pageWidth} isLiked={checkLiked} onToggleLike={toggle} onOpen={open} />
           </View>
         ) : (
-          <View style={[styles.page, { width: pageWidth }]}>
+          <View style={[styles.page, { width: pageWidth, gap: isShortScreen ? 10 : 16 }]}>
             {mode === 'slideshow' && (
               <Slideshow
                 key={`${filter}-${activeAlbumId ?? 'none'}`}
@@ -472,64 +701,154 @@ export default function GalleryExperience() {
           </View>
         )}
 
+        {/* Real Paint Studio & Drawings Showcase inside Gallery */}
         <View style={[styles.page, { width: pageWidth }]}>
-          <EmotionalLinesFallback mode={mode} heightShort={screenHeight < 760} />
+          <GlassView radius={24} intensity={38} style={styles.drawCard}>
+            <View style={styles.drawHeader}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.drawEyebrow}>DRAWING STUDIO · FREEHAND PAINT</Text>
+                <Text style={styles.drawTitle}>Canvas &amp; Sketches</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  selectionFeedback();
+                  setEditingDrawing(null);
+                  setPaintOpen(true);
+                }}
+                style={styles.drawNewBtn}
+                activeOpacity={0.85}
+              >
+                <LinearGradient
+                  colors={['#F472B6', '#C92A82']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.drawNewGrad}
+                >
+                  <AppIcon name="feather" size={14} color="#FFFFFF" />
+                  <Text style={styles.drawNewTxt}>Paint Now</Text>
+                </LinearGradient>
+              </TouchableOpacity>
+            </View>
+
+            {drawings.length === 0 ? (
+              <Text style={styles.drawEmptyTxt}>
+                Draw freely with smooth brushes, Neon glow, Spray paint, Hearts, Circles &amp; Paper colors.
+              </Text>
+            ) : (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.drawRail}>
+                {drawings.map((drw) => (
+                  <View key={drw.id} style={styles.drawThumbWrap}>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setEditingDrawing(drw);
+                        setPaintOpen(true);
+                      }}
+                      activeOpacity={0.88}
+                      style={styles.drawThumbCanvas}
+                    >
+                      <PaintCanvasRenderer data={drw.data} patternIdSuffix={drw.id} />
+                    </TouchableOpacity>
+                    <View style={styles.drawThumbFooter}>
+                      <Text numberOfLines={1} style={styles.drawThumbTitle}>{drw.title}</Text>
+                      <TouchableOpacity onPress={() => handleDeleteDrawing(drw)} hitSlop={8}>
+                        <AppIcon name="x" size={14} color="#FCA5A5" />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+          </GlassView>
+        </View>
+
+        <View style={[styles.page, { width: pageWidth }]}>
+          <EmotionalLines width={contentWidth} mode={mode} />
+        </View>
+
+        <View style={[styles.page, styles.closing, { width: pageWidth }]}>
+          <View style={styles.closingDivider}>
+            <View style={styles.closingLine} />
+            <AppIcon name="heart-filled" size={13} color="#F5D28A" />
+            <View style={styles.closingLine} />
+          </View>
+          <Text style={styles.closingQuote}>Every picture is a little piece of forever.</Text>
+          <Text style={styles.closingSignature}>WITH ALL MY LOVE, ANUP</Text>
         </View>
       </ScrollView>
 
-      {/* Aligned Multi-Select Bottom Action Dock */}
-      {selectMode && selectedIds.length > 0 && (
-        <View style={[styles.selectionDock, { bottom: Math.max(insets.bottom, 10) + 74 }]}>
-          <TouchableOpacity
-            onPress={() => {
-              selectedIds.forEach((id) => {
-                if (!isLiked('photo', id)) toggleLike('photo', id);
-              });
-              setSelectedIds([]);
-              setSelectMode(false);
-            }}
-            style={[styles.dockBtn, { backgroundColor: '#EC4899' }]}
-          >
-            <Text style={styles.dockBtnTxt}>Love ({selectedIds.length})</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setAlbumModalOpen(true)} style={styles.dockBtn}>
-            <Text style={styles.dockBtnTxt}>+ Album</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => {
-              void upsertScrapbook({
-                title: `Memory Page (${selectedIds.length})`,
-                caption: 'Gathered from our Gallery',
-                dateYmd: new Date().toISOString().slice(0, 10),
-                photoIds: selectedIds,
-              }).then(() => {
-                setSelectedIds([]);
-                setSelectMode(false);
-                router.push('/scrapbook' as never);
-              });
-            }}
-            style={styles.dockBtn}
-          >
-            <Text style={styles.dockBtnTxt}>+ Scrapbook</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => {
-              persistGalleryOrg(
-                showHidden
-                  ? restoreHiddenPhotos(galleryOrg, selectedIds)
-                  : hidePhotos(galleryOrg, selectedIds),
-              );
-              setSelectedIds([]);
-              setSelectMode(false);
-            }}
-            style={styles.dockBtn}
-          >
-            <Text style={styles.dockBtnTxt}>{showHidden ? 'Restore' : 'Hide'}</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(18,4,30,0.92)', 'rgba(18,4,30,0.6)', 'rgba(18,4,30,0)']}
+        locations={[0, 0.55, 1]}
+        style={[styles.topScrim, { height: barTop + barHeight + 28 }]}
+      />
 
-      {/* Create / Assign Custom Album Modal */}
+      {/* Restored Floating Capsule Mode Bar (Image 3 style) */}
+      <View style={[styles.floatingBar, { top: barTop }]} pointerEvents="box-none">
+        <View style={[styles.modeBarShell, { width: barWidth, height: barHeight }]}>
+          <GlassView
+            radius={30}
+            intensity={50}
+            floating
+            tintColor="rgba(24, 6, 40, 0.78)"
+            style={StyleSheet.absoluteFill}
+          />
+          <View collapsable={false} style={styles.modeTrack}>
+            <Animated.View
+              pointerEvents="none"
+              collapsable={false}
+              style={[
+                styles.activeModePill,
+                { width: segmentWidth, height: barHeight - MODE_GUTTER * 2 },
+                activePillStyle,
+              ]}
+            >
+              <LinearGradient
+                colors={['#F472B6', '#C92A82']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
+            {MODES.map((entry) => {
+              const selected = entry.value === mode;
+              const iconColor = selected ? '#FFFFFF' : '#F3CBDF';
+              return (
+                <Pressable
+                  key={entry.value}
+                  collapsable={false}
+                  onPress={() => {
+                    if (!selected) {
+                      triggerThrottledHaptic();
+                      setModeRef.current(entry.value);
+                    }
+                  }}
+                  android_disableSound
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${entry.label} view`}
+                  style={[styles.modeButton, { width: segmentWidth }]}
+                >
+                  <View collapsable={false} style={styles.modeButtonContent}>
+                    <AppIcon name={entry.icon} size={16} color={iconColor} />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.modeLabel,
+                        selected ? styles.modeLabelSelected : styles.modeLabelUnselected,
+                      ]}
+                    >
+                      {entry.label}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      </View>
+
+      {/* Album Assignment Modal */}
       <Modal visible={albumModalOpen} transparent animationType="fade" onRequestClose={() => setAlbumModalOpen(false)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
@@ -552,7 +871,7 @@ export default function GalleryExperience() {
               }}
               style={styles.modalPrimaryBtn}
             >
-              <Text style={styles.modalPrimaryTxt}>Create & Add</Text>
+              <Text style={styles.modalPrimaryTxt}>Create &amp; Add</Text>
             </TouchableOpacity>
             {galleryOrg.albums.map((alb) => (
               <TouchableOpacity
@@ -575,7 +894,7 @@ export default function GalleryExperience() {
         </View>
       </Modal>
 
-      {/* Interactive Gallery Memory Modal */}
+      {/* Interactive Memory Note Modal */}
       <Modal visible={Boolean(memoryModalPhoto)} transparent animationType="fade" onRequestClose={() => setMemoryModalPhoto(null)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
@@ -618,6 +937,20 @@ export default function GalleryExperience() {
         </View>
       </Modal>
 
+      {paintOpen && (
+        <RealPaintStudioModal
+          visible={paintOpen}
+          title={editingDrawing ? `Edit · ${editingDrawing.title}` : 'Gallery Paint Studio'}
+          saveLabel={editingDrawing ? 'Update Painting' : 'Save to Gallery'}
+          initialData={editingDrawing?.data}
+          onClose={() => {
+            setPaintOpen(false);
+            setEditingDrawing(null);
+          }}
+          onSave={handleSaveDrawing}
+        />
+      )}
+
       {viewer && (
         <Viewer
           items={viewer.items}
@@ -633,171 +966,402 @@ export default function GalleryExperience() {
   );
 }
 
-function EmotionalLinesFallback({ mode, heightShort }: { mode: GalleryViewMode; heightShort: boolean }) {
-  if (heightShort) return null;
-  const note =
-    mode === 'slideshow'
-      ? 'Every picture lingers gently — tap any frame to inspect full-screen.'
-      : 'Every picture is a little piece of forever.';
-  return (
-    <View style={styles.closingBlock}>
-      <Text style={styles.closingQuote}>{note}</Text>
-      <Text style={styles.closingSig}>ANUP × ARYA</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  scrollContent: { alignItems: 'center', gap: 14 },
-  page: { paddingHorizontal: PAGE_PADDING, gap: 12 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  eyebrow: { color: '#F5D28A', fontSize: 10, fontWeight: '800', letterSpacing: 1.4 },
-  screenTitle: { color: '#FFF8F4', fontSize: 30, fontWeight: '900', fontFamily: SERIF },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headerBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(245,210,138,0.28)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerBtnWarn: { backgroundColor: '#F59E0B', borderColor: '#FDE68A' },
-  selectPill: {
-    height: 38,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,150,202,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,206,232,0.34)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  selectPillActive: { backgroundColor: '#F472B6', borderColor: '#FBCFE8' },
-  selectPillTxt: { color: '#FFE4F1', fontSize: 12, fontWeight: '800' },
-  modeRail: {
-    flexDirection: 'row',
-    gap: 6,
-    padding: 4,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,210,234,0.18)',
-  },
-  modeBtn: {
+  screen: {
     flex: 1,
-    height: 38,
-    borderRadius: 10,
+  },
+  scrollContent: {
+    alignItems: 'center',
+    gap: 18,
+  },
+  page: {
+    paddingHorizontal: PAGE_PADDING,
+    gap: 16,
+  },
+  masthead: {
+    paddingHorizontal: 2,
+    paddingTop: 2,
+    gap: 8,
+  },
+  mastheadTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
+    justifyContent: 'space-between',
   },
-  modeBtnActive: {
-    backgroundColor: '#C92A82',
+  mastheadBrandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  mastheadStar: {
+    color: '#F5D28A',
+    fontSize: 9.5,
+  },
+  mastheadBrand: {
+    color: '#F5D28A',
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 2.6,
+  },
+  mastheadCountPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: 'rgba(245, 210, 138, 0.08)',
     borderWidth: 1,
-    borderColor: 'rgba(255,206,232,0.5)',
+    borderColor: 'rgba(245, 210, 138, 0.28)',
   },
-  modeTxt: { color: '#E2BFD4', fontSize: 11.5, fontWeight: '700' },
-  modeTxtActive: { color: '#FFFFFF', fontWeight: '800' },
-  searchSortRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  mastheadDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#F5D28A',
+  },
+  mastheadCount: {
+    color: '#FFF2E0',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    fontVariant: ['tabular-nums'],
+  },
+  mastheadTitle: {
+    color: '#FFF8F2',
+    fontSize: 38,
+    lineHeight: 44,
+    fontWeight: '700',
+    fontFamily: SERIF,
+    letterSpacing: -0.4,
+  },
+  mastheadAccent: {
+    color: '#FF9AC8',
+    fontStyle: 'italic',
+  },
+  mastheadQuoteWrap: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 10,
+    marginTop: 2,
+  },
+  mastheadQuoteAccent: {
+    width: 2,
+    borderRadius: 2,
+    backgroundColor: 'rgba(245, 210, 138, 0.56)',
+  },
+  mastheadQuote: {
+    flex: 1,
+    color: 'rgba(255, 236, 245, 0.78)',
+    fontSize: 13.5,
+    lineHeight: 20,
+    fontStyle: 'italic',
+    maxWidth: 340,
+  },
+  mastheadRule: {
+    height: 1,
+    backgroundColor: 'rgba(245, 210, 138, 0.16)',
+    marginTop: 6,
+  },
+  filters: {
+    gap: 8,
+    paddingVertical: 2,
+    paddingLeft: 1,
+    paddingRight: 20,
+  },
+  chip: {
+    flexShrink: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingLeft: 14,
+    paddingRight: 9,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 210, 234, 0.18)',
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    overflow: 'hidden',
+  },
+  chipSelected: {
+    borderColor: 'rgba(255, 210, 238, 0.55)',
+  },
+  chipText: {
+    color: '#FFD9E8',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  chipCountBubble: {
+    minWidth: 22,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  chipCountBubbleSelected: {
+    backgroundColor: 'rgba(28, 6, 40, 0.32)',
+  },
+  chipCount: {
+    color: 'rgba(255,217,232,0.72)',
+    fontSize: 10.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  chipTextSelected: {
+    color: '#FFFFFF',
+  },
+  toolbarWrap: {
+    gap: 8,
+  },
   searchBox: {
     flex: 1,
-    height: 40,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    backgroundColor: 'rgba(255,255,255,0.07)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,206,232,0.2)',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  searchInput: { flex: 1, color: '#FFFFFF', fontSize: 13 },
-  sortBtn: {
-    height: 40,
-    paddingHorizontal: 14,
-    borderRadius: 12,
+    paddingHorizontal: 13,
+    paddingVertical: Platform.OS === 'ios' ? 10 : 7,
+    borderRadius: 999,
     backgroundColor: 'rgba(255,255,255,0.08)',
     borderWidth: 1,
-    borderColor: 'rgba(255,206,232,0.25)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: 'rgba(255,206,232,0.22)',
   },
-  sortBtnTxt: { color: '#FFE4F1', fontSize: 12, fontWeight: '800' },
-  filterRail: { gap: 8 },
-  filterPill: {
-    height: 34,
+  searchInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    paddingVertical: 0,
+  },
+  actionChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  sortPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 13,
-    borderRadius: 17,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,150,202,0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(255,210,234,0.18)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: 'rgba(255,206,232,0.32)',
   },
-  filterPillActive: {
-    backgroundColor: 'rgba(244,114,182,0.28)',
-    borderColor: '#F472B6',
+  sortPillActive: {
+    backgroundColor: '#F472B6',
+    borderColor: '#FBCFE8',
   },
-  filterTxt: { color: '#E2BFD4', fontSize: 11.5, fontWeight: '700' },
-  filterTxtActive: { color: '#FFFFFF', fontWeight: '800' },
-  memoryStrip: {
+  paintActionPill: {
+    backgroundColor: '#F5D28A',
+    borderColor: '#FEF3C7',
+  },
+  sortPillText: {
+    color: '#FFE4F1',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  drawCard: {
+    padding: 16,
+    gap: 12,
+  },
+  drawHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: 'rgba(245,210,138,0.09)',
-    borderWidth: 1,
-    borderColor: 'rgba(245,210,138,0.26)',
   },
-  memoryEyebrow: { color: '#F5D28A', fontSize: 9.5, fontWeight: '900', letterSpacing: 1 },
-  memoryCaption: { color: '#FFF4FA', fontSize: 12.5, fontWeight: '600' },
-  memoryEditBtn: { color: '#FDE68A', fontSize: 11.5, fontWeight: '800' },
-  selectChipWrap: { gap: 6 },
-  selectHint: { color: '#E2BFD4', fontSize: 11.5, fontWeight: '700' },
-  emptyCard: { padding: 26, alignItems: 'center', gap: 10 },
-  emptyTitle: { color: '#FFF8F4', fontSize: 17, fontWeight: '800', fontFamily: SERIF },
-  emptyCopy: { color: '#E2BFD4', fontSize: 12.5, textAlign: 'center' },
-  resetBtn: {
-    marginTop: 4,
-    height: 38,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-    backgroundColor: '#FF2D95',
-    alignItems: 'center',
-    justifyContent: 'center',
+  drawEyebrow: {
+    color: '#F5D28A',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.4,
   },
-  resetBtnTxt: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' },
-  closingBlock: { alignItems: 'center', paddingVertical: 14, gap: 4 },
-  closingQuote: { color: '#EAD0DE', fontSize: 13.5, fontStyle: 'italic', fontFamily: SERIF, textAlign: 'center' },
-  closingSig: { color: '#F5D28A', fontSize: 10, fontWeight: '800', letterSpacing: 2 },
-  selectionDock: {
-    position: 'absolute',
-    left: 14,
-    right: 14,
+  drawTitle: {
+    color: '#FFF8F2',
+    fontSize: 19,
+    fontWeight: '800',
+    fontFamily: SERIF,
+  },
+  drawNewBtn: {
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  drawNewGrad: {
     flexDirection: 'row',
-    gap: 8,
-    padding: 8,
-    borderRadius: 16,
-    backgroundColor: 'rgba(20, 4, 34, 0.96)',
-    borderWidth: 1,
-    borderColor: '#F472B6',
-  },
-  dockBtn: {
-    flex: 1,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  drawNewTxt: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  drawEmptyTxt: {
+    color: 'rgba(255, 236, 245, 0.72)',
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  drawRail: {
+    gap: 10,
+    paddingRight: 8,
+  },
+  drawThumbWrap: {
+    width: 144,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,210,138,0.28)',
+  },
+  drawThumbCanvas: {
+    width: 144,
+    height: 116,
+    overflow: 'hidden',
+  },
+  drawThumbFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    backgroundColor: 'rgba(20, 4, 34, 0.85)',
+  },
+  drawThumbTitle: {
+    flex: 1,
+    color: '#FFF4FA',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  empty: {
+    alignItems: 'center',
+    padding: 28,
+    gap: 10,
+  },
+  emptyTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '700',
+    fontFamily: SERIF,
+    textAlign: 'center',
+  },
+  emptyCopy: {
+    color: 'rgba(255,240,247,0.78)',
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
+  browse: {
+    marginTop: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,236,245,0.95)',
+  },
+  browseText: {
+    color: '#3B0F2A',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  closing: {
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 12,
+    paddingBottom: 6,
+  },
+  closingDivider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    width: 160,
+    marginBottom: 4,
+  },
+  closingLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(245, 210, 138, 0.36)',
+  },
+  closingQuote: {
+    color: '#FFF4EA',
+    fontSize: 16,
+    fontStyle: 'italic',
+    fontFamily: SERIF,
+    textAlign: 'center',
+  },
+  closingSignature: {
+    color: '#F5D28A',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 2.2,
+  },
+  topScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+  },
+  floatingBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  modeBarShell: {
+    position: 'relative',
+    borderRadius: 30,
     justifyContent: 'center',
   },
-  dockBtnTxt: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.78)', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  modeTrack: {
+    flex: 1,
+    width: '100%',
+    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: MODE_GUTTER,
+  },
+  activeModePill: {
+    position: 'absolute',
+    left: MODE_GUTTER,
+    top: MODE_GUTTER,
+    borderRadius: 25,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 206, 232, 0.48)',
+  },
+  modeButton: {
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
+  },
+  modeButtonContent: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  modeLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    textShadowColor: 'rgba(20,0,30,0.55)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  modeLabelSelected: {
+    color: '#FFFFFF',
+  },
+  modeLabelUnselected: {
+    color: '#F3CBDF',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
   modalCard: {
     width: '100%',
     maxWidth: 360,
@@ -808,7 +1372,12 @@ const styles = StyleSheet.create({
     borderColor: '#F5D28A',
     gap: 10,
   },
-  modalTitle: { color: '#FFF7ED', fontSize: 17, fontWeight: '800', fontFamily: SERIF },
+  modalTitle: {
+    color: '#FFF7ED',
+    fontSize: 17,
+    fontWeight: '800',
+    fontFamily: SERIF,
+  },
   modalInput: {
     width: '100%',
     height: 42,
@@ -820,7 +1389,12 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
   },
-  shareToggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 },
+  shareToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
   modalPrimaryBtn: {
     height: 42,
     borderRadius: 12,
@@ -828,7 +1402,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  modalPrimaryTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  modalPrimaryTxt: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
   modalGhostBtn: {
     height: 40,
     borderRadius: 12,
@@ -837,6 +1415,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 12,
   },
-  modalCancelBtn: { height: 36, alignItems: 'center', justifyContent: 'center' },
-  modalGhostTxt: { color: '#F3D4E7', fontSize: 12.5, fontWeight: '700' },
+  modalCancelBtn: {
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalGhostTxt: {
+    color: '#F3D4E7',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
 });

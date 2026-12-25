@@ -32,6 +32,7 @@ import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissi
 import { pauseActiveForegroundAudio } from '@/context/AudioCoordinator';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import AppIcon from '@/components/AppIcon';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import TabScene, { useScreenFocused } from '@/components/TabScene';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { usePrivateSpace } from '@/context/PrivateSpaceContext';
@@ -545,45 +546,20 @@ function DiaryJournalContent() {
           </TouchableOpacity>
         </View>
 
-        {/* Equal-Width 4-Mode Diary View Switcher */}
-        <View style={[styles.newSegRail, { backgroundColor: glassBg, borderColor: glassBorder }]}>
-          {(
-            [
-              { id: 'entries', label: 'Entries' },
-              { id: 'calendar', label: 'Calendar' },
-              { id: 'habits', label: 'Habits' },
-              { id: 'themes', label: 'Themes' },
-            ] as const
-          ).map((tab) => {
-            const active = diaryViewMode === tab.id;
-            return (
-              <TouchableOpacity
-                key={tab.id}
-                onPress={() => setDiaryViewMode(tab.id)}
-                style={[
-                  styles.newSegTab,
-                  active && {
-                    backgroundColor: isLightTheme ? activeDiaryTheme.accentColor : 'rgba(245,210,138,0.22)',
-                    borderColor: activeDiaryTheme.accentColor,
-                    borderWidth: 1,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.newSegTxt,
-                    {
-                      color: active ? (isLightTheme ? '#FFFFFF' : '#FFF7ED') : inkMuted,
-                      fontWeight: active ? '800' : '700',
-                    },
-                  ]}
-                >
-                  {tab.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+        {/* Capsule 4-Mode Diary View Switcher (unique Honey Gold palette) */}
+        <PillSegmentedTabs
+          value={diaryViewMode}
+          onChange={setDiaryViewMode}
+          palette={isLightTheme ? SECTION_TAB_PALETTES.diaryLight : SECTION_TAB_PALETTES.diary}
+          height={44}
+          accessibilityLabel="Diary views"
+          items={[
+            { id: 'entries', label: 'Entries' },
+            { id: 'calendar', label: 'Calendar' },
+            { id: 'habits', label: 'Habits' },
+            { id: 'themes', label: 'Themes' },
+          ]}
+        />
 
         {/* Unsaved Draft / Offline Banner */}
         {diaryDraft && !diaryDraft.id && (diaryDraft.title.trim() || diaryDraft.body.trim()) ? (

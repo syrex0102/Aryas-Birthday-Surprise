@@ -14,6 +14,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import TabScene, { useScreenFocused } from '@/components/TabScene';
 import { MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import { MusicSyncCard } from '@/components/audio/MusicSyncCard';
@@ -555,33 +556,23 @@ export default function AarusMelodyScreen() {
             )}
           </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRail}>
-            {(
-              [
-                { id: 'all', label: `All (${tracks.length})` },
-                { id: 'soundtrack', label: `Soundtrack (${OUR_SOUNDTRACK_TRACKS.length})` },
-                { id: 'special', label: `Special (${SPECIAL_SONGS_TRACKS.length})` },
-                { id: 'favorites', label: `Favorites (${favoriteTrackIds.length})` },
-                { id: 'recent', label: `Recent (${recentlyPlayed.length})` },
-              ] as const
-            ).map((chip) => {
-              const active = selectedMood === 'all' && collectionFilter === chip.id;
-              return (
-                <TouchableOpacity
-                  key={chip.id}
-                  onPress={() => {
-                    setSelectedMood('all');
-                    setCollectionFilter(chip.id);
-                  }}
-                  style={[styles.filterPill, active && styles.filterPillActive]}
-                >
-                  <Text style={[styles.filterPillTxt, active && styles.filterPillTxtActive]}>
-                    {chip.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+          <PillSegmentedTabs
+            value={(selectedMood === 'all' ? collectionFilter : '') as CollectionFilter}
+            onChange={(next) => {
+              setSelectedMood('all');
+              setCollectionFilter(next);
+            }}
+            palette={SECTION_TAB_PALETTES.melody}
+            scrollable
+            accessibilityLabel="Melody collection filters"
+            items={[
+              { id: 'all', label: 'All', count: tracks.length },
+              { id: 'soundtrack', label: 'Soundtrack', count: OUR_SOUNDTRACK_TRACKS.length },
+              { id: 'special', label: 'Special', count: SPECIAL_SONGS_TRACKS.length },
+              { id: 'favorites', label: 'Favorites', count: favoriteTrackIds.length },
+              { id: 'recent', label: 'Recent', count: recentlyPlayed.length },
+            ]}
+          />
 
           {/* Track Catalog List */}
           {visibleTracks.length === 0 ? (

@@ -15,6 +15,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import type { DecryptedSharedFeatureRecord } from '@/context/PrivateSpaceContext';
 import type { LocalChatMessage, PairRole } from '@/services/sync/privateSpaceModel';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
@@ -246,28 +247,20 @@ export function OurLittleWorldModal({
             </TouchableOpacity>
           </View>
 
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.tabRow}
-          >
-            {(
-              [
-                ['mood', 'Mood & Status'],
-                ['open_when', 'Open When'],
-                ['moments', 'Our Moments'],
-                ['schedule', 'Capsules & Reminders'],
-              ] as const
-            ).map(([key, label]) => (
-              <TouchableOpacity
-                key={key}
-                onPress={() => setTab(key)}
-                style={[styles.tabPill, tab === key && styles.tabPillActive]}
-              >
-                <Text style={[styles.tabTxt, tab === key && styles.tabTxtActive]}>{label}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+          <PillSegmentedTabs
+            value={tab}
+            onChange={setTab}
+            palette={SECTION_TAB_PALETTES.messenger}
+            scrollable
+            accessibilityLabel="Our Little World tabs"
+            style={{ marginBottom: 10 }}
+            items={[
+              { id: 'mood', label: 'Mood & Status' },
+              { id: 'open_when', label: 'Open When' },
+              { id: 'moments', label: 'Our Moments' },
+              { id: 'schedule', label: 'Capsules & Reminders' },
+            ]}
+          />
 
           <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
             {tab === 'mood' ? (

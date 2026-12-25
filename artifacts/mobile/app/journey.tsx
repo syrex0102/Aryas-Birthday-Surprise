@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import { useTwoPersonFeatures } from '@/hooks/useTwoPersonFeatures';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import { type JourneyEventKind, type TimelineEntryView } from '@/services/features/twoPersonStore';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
@@ -23,7 +24,6 @@ const FILTERS: Array<{ id: 'all' | JourneyEventKind; label: string }> = [
   { id: 'all', label: 'Everything' },
   { id: 'milestone', label: 'Milestones' },
   { id: 'diary', label: 'Shared Diary' },
-  { id: 'scrapbook', label: 'Scrapbook' },
   { id: 'bucket', label: 'Bucket Wins' },
   { id: 'memory', label: 'Memories' },
 ];
@@ -31,7 +31,7 @@ const FILTERS: Array<{ id: 'all' | JourneyEventKind; label: string }> = [
 const KIND_BADGES: Record<JourneyEventKind, { label: string; color: string }> = {
   milestone: { label: 'MILESTONE', color: '#F5D28A' },
   diary: { label: 'SHARED DIARY', color: '#F472B6' },
-  scrapbook: { label: 'SCRAPBOOK', color: '#C084FC' },
+  scrapbook: { label: 'MEMORY', color: '#C084FC' },
   bucket: { label: 'BUCKET GOAL', color: '#34D399' },
   memory: { label: 'GALLERY NOTE', color: '#38BDF8' },
 };
@@ -92,13 +92,11 @@ function JourneyContent() {
       case 'diary':
         router.push('/(tabs)/diary' as never);
         return;
-      case 'scrapbook':
-        router.push('/scrapbook' as never);
-        return;
       case 'bucket':
         router.push('/bucket-list' as never);
         return;
       case 'memory':
+      case 'scrapbook':
         router.push('/(tabs)/gallery' as never);
         return;
       case 'milestone':
@@ -137,20 +135,14 @@ function JourneyContent() {
           Private Diary pages stay strictly private unless explicitly marked Shared.
         </Text>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRail}>
-          {FILTERS.map((f) => {
-            const active = filter === f.id;
-            return (
-              <TouchableOpacity
-                key={f.id}
-                onPress={() => setFilter(f.id)}
-                style={[styles.filterPill, active && styles.filterPillActive]}
-              >
-                <Text style={[styles.filterTxt, active && styles.filterTxtActive]}>{f.label}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+        <PillSegmentedTabs
+          value={filter}
+          onChange={setFilter}
+          palette={SECTION_TAB_PALETTES.journey}
+          scrollable
+          accessibilityLabel="Journey timeline filter"
+          items={FILTERS.map((f) => ({ id: f.id, label: f.label }))}
+        />
 
         {!loaded ? (
           <View style={styles.emptyBox}>

@@ -16,7 +16,7 @@ export default function AchievementsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { listeningStats } = useMusicPlayer();
-  const { milestones, scrapbooks, bucketItems } = useTwoPersonFeatures();
+  const { milestones, bucketItems } = useTwoPersonFeatures();
 
   const [stats, setStats] = useState<ArcadeStatsSnapshot>(createEmptyArcadeStats);
   const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
@@ -36,11 +36,10 @@ export default function AchievementsScreen() {
         stats,
         tournaments,
         milestones,
-        scrapbooks,
         bucketItems,
         musicStats: listeningStats,
       }),
-    [bucketItems, listeningStats, milestones, scrapbooks, stats, tournaments],
+    [bucketItems, listeningStats, milestones, stats, tournaments],
   );
 
   const unlockedCount = list.filter((a) => a.unlocked).length;

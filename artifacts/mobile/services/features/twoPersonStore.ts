@@ -328,7 +328,7 @@ export function resolveSurpriseStatus(
 export function buildJourneyTimeline(params: {
   milestones: JourneyMilestone[];
   diaryEntries: LocalDiaryEntry[];
-  scrapbooks: ScrapbookPage[];
+  scrapbooks?: ScrapbookPage[];
   bucketItems: BucketItem[];
   galleryMemories: GalleryMemoryMeta[];
   filter?: 'all' | JourneyEventKind;
@@ -359,19 +359,6 @@ export function buildJourneyTimeline(params: {
       subtitle: d.body.slice(0, 120),
       dateYmd: d.entryDate,
       authorLabel: d.authorRole === 'primary' ? 'Anup' : 'Arya',
-    });
-  }
-
-  for (const s of params.scrapbooks) {
-    out.push({
-      id: `tl-s-${s.id}`,
-      sourceId: s.id,
-      kind: 'scrapbook',
-      title: s.title,
-      subtitle: s.caption || `${s.photoIds.length} framed memories`,
-      dateYmd: s.dateYmd,
-      photoId: s.coverPhotoId ?? s.photoIds[0] ?? null,
-      authorLabel: s.authorRole === 'primary' ? 'Anup' : 'Arya',
     });
   }
 

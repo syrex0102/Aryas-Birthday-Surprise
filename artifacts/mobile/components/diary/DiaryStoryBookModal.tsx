@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { PrivateVault } from '@/modules/private-vault/src';
 import { bytesToBase64, type LocalDiaryEntry } from '@/services/sync/privateSpaceModel';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
@@ -128,20 +129,18 @@ export function DiaryStoryBookModal({
             </TouchableOpacity>
           </View>
 
-          <View style={styles.filterRow}>
-            <TouchableOpacity
-              onPress={() => setSharedOnly(true)}
-              style={[styles.pill, sharedOnly && styles.pillActive]}
-            >
-              <Text style={styles.pillTxt}>Shared Story</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setSharedOnly(false)}
-              style={[styles.pill, !sharedOnly && styles.pillActive]}
-            >
-              <Text style={styles.pillTxt}>Include Private</Text>
-            </TouchableOpacity>
-          </View>
+          <PillSegmentedTabs
+            value={sharedOnly ? 'shared' : 'all'}
+            onChange={(id) => setSharedOnly(id === 'shared')}
+            palette={SECTION_TAB_PALETTES.diary}
+            height={40}
+            style={{ marginHorizontal: 16, marginTop: 10 }}
+            accessibilityLabel="Story book filter"
+            items={[
+              { id: 'shared', label: 'Shared Story' },
+              { id: 'all', label: 'Include Private' },
+            ]}
+          />
 
           <ScrollView contentContainerStyle={styles.bookScroll}>
             {bookPages.length === 0 ? (

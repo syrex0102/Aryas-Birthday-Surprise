@@ -35,6 +35,7 @@ import {
 import { loadTournaments, type TournamentRecord } from '@/services/tournaments/tournamentEngine';
 import { ChessPieceSvg } from '@/components/chess/ChessPieceSvg';
 import { playGameSfx } from '@/services/games/gameSfx';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
@@ -130,22 +131,19 @@ export default function CollectionScreen() {
           </View>
         </View>
 
-        {/* Category Tabs */}
-        <View style={styles.tabRow}>
-          {([
+        {/* Capsule Category Tabs */}
+        <PillSegmentedTabs
+          value={tab}
+          onChange={setTab}
+          palette={SECTION_TAB_PALETTES.collection}
+          height={44}
+          accessibilityLabel="Collection categories"
+          items={[
             { id: 'frames', label: 'Frames' },
             { id: 'airhockey', label: 'Air Hockey' },
             { id: 'chess', label: 'Chess' },
-          ] as Array<{ id: CollectionTab; label: string }>).map((item) => (
-            <TouchableOpacity
-              key={item.id}
-              onPress={() => setTab(item.id)}
-              style={[styles.tabPill, tab === item.id && styles.tabPillActive]}
-            >
-              <Text style={[styles.tabTxt, tab === item.id && styles.tabTxtActive]}>{item.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+          ]}
+        />
 
         {tab === 'frames' &&
           PROFILE_FRAMES.map((frame) => {

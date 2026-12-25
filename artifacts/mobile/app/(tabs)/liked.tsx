@@ -24,6 +24,7 @@ import { useLikes } from '@/context/LikesContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import { getShayariSignature } from '@/services/letters/shayariSignatures';
 import type { GalleryItem, LoveLetter, Shayari } from '@/modules/private-vault/types';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
@@ -207,26 +208,20 @@ function LikedScreenContent() {
           <SectionSoundtrackBar section="liked" />
         </View>
 
-        <View style={styles.filterRow}>
-          {([
-            ['all', 'All', totalCount],
-            ['letters', 'Letters', likedLetters.length],
-            ['shayaris', 'Shayari', likedShayaris.length],
-            ['photos', 'Photos', likedPhotos.length],
-          ] as const).map(([value, label, count]) => (
-            <TouchableOpacity
-              key={value}
-              onPress={() => setFilter(value)}
-              activeOpacity={0.8}
-              style={[styles.filterButton, filter === value && styles.filterButtonActive]}
-            >
-              <Text style={[styles.filterLabel, filter === value && styles.filterLabelActive]}>{label}</Text>
-              <View style={[styles.filterCount, filter === value && styles.filterCountActive]}>
-                <Text style={[styles.filterCountText, filter === value && styles.filterCountTextActive]}>{count}</Text>
-              </View>
-            </TouchableOpacity>
-          ))}
-        </View>
+        <PillSegmentedTabs
+          value={filter}
+          onChange={setFilter}
+          palette={SECTION_TAB_PALETTES.liked}
+          scrollable
+          accessibilityLabel="Liked filter"
+          style={styles.filterRow}
+          items={[
+            { id: 'all', label: 'All', count: totalCount },
+            { id: 'letters', label: 'Letters', count: likedLetters.length },
+            { id: 'shayaris', label: 'Shayari', count: likedShayaris.length },
+            { id: 'photos', label: 'Photos', count: likedPhotos.length },
+          ]}
+        />
 
         {/* Empty state */}
         {visibleCount === 0 && (
@@ -406,7 +401,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0D0018' },
   scrollView: { flex: 1 },
   scroll: { paddingHorizontal: 16 },
-  scrollbar: { top: 88, bottom: 92 },
+  scrollbar: { top: 136, bottom: 104 },
   header: { alignItems: 'stretch', paddingTop: 18, paddingBottom: 8 },
   mastheadEyebrow: {
     color: '#FFB8D3',
@@ -443,8 +438,6 @@ const styles = StyleSheet.create({
   headerSub: { color: 'rgba(255, 236, 246, 0.72)', fontSize: 13, lineHeight: 19, marginTop: 4 },
   soundtrackWrap: { marginBottom: 16 },
   filterRow: {
-    flexDirection: 'row',
-    gap: 8,
     marginBottom: 18,
   },
   filterButton: {

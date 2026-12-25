@@ -25,6 +25,7 @@ import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { useProfilePhoto } from '@/services/profile/profilePhotoStore';
 import { usePartnerAvatar } from '@/services/profile/profileAvatarSync';
 import { PRIMARY_PERMANENT_DISPLAY_NAME } from '@/services/sync/privateSpaceModel';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
@@ -269,6 +270,7 @@ export default function CarromScreen() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [roomModalOpen, setRoomModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const toastAnim = useRef(new Animated.Value(0)).current;
   const [sfxMuted, setSfxMuted] = useState(() => isGameSfxMuted());
   const [floatingEmote, setFloatingEmote] = useState<{ emoji: string; name: string } | null>(null);
   const emoteAnim = useRef(new Animated.Value(0)).current;
@@ -447,7 +449,16 @@ export default function CarromScreen() {
     return [myDisplayName, 'Player 2'];
   }, [activeRoom, aiDifficulty, carrom.activeOnlineMatch, myDisplayName, playType]);
 
-  const showToast = useCallback((msg: string) => setToast(msg), []);
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    toastAnim.setValue(0);
+    Animated.spring(toastAnim, {
+      toValue: 1,
+      friction: 7,
+      tension: 110,
+      useNativeDriver: true,
+    }).start();
+  }, [toastAnim]);
 
   useEffect(() => {
     if (!toast) return;
@@ -945,38 +956,20 @@ export default function CarromScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Segmented Play / Powers / Gear Switcher (instant switching, zero double-activation) */}
-          <View style={styles.hubTabBar}>
-            <TouchableOpacity
-              activeOpacity={0.82}
-              onPress={() => switchHubTab('play')}
-              style={[styles.hubTabBtn, hubTab === 'play' && styles.hubTabBtnActive]}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: hubTab === 'play' }}
-            >
-              <Ionicons name="game-controller" size={14} color={hubTab === 'play' ? '#451A03' : '#FDE6C4'} />
-              <Text style={[styles.hubTabTxt, hubTab === 'play' && styles.hubTabTxtActive]} numberOfLines={1}>Play</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              activeOpacity={0.82}
-              onPress={() => switchHubTab('powers')}
-              style={[styles.hubTabBtn, hubTab === 'powers' && styles.hubTabBtnActive]}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: hubTab === 'powers' }}
-            >
-              <Ionicons name="flash" size={14} color={hubTab === 'powers' ? '#451A03' : '#FDE6C4'} />
-              <Text style={[styles.hubTabTxt, hubTab === 'powers' && styles.hubTabTxtActive]} numberOfLines={1}>Powers</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              activeOpacity={0.82}
-              onPress={() => switchHubTab('gear')}
-              style={[styles.hubTabBtn, hubTab === 'gear' && styles.hubTabBtnActive]}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: hubTab === 'gear' }}
-            >
-              <Ionicons name="color-palette" size={14} color={hubTab === 'gear' ? '#451A03' : '#FDE6C4'} />
-              <Text style={[styles.hubTabTxt, hubTab === 'gear' && styles.hubTabTxtActive]} numberOfLines={1}>Gear</Text>
-            </TouchableOpacity>
+          {/* Capsule Play / Powers / Gear Switcher */}
+          <View style={styles.hubTabBarWrap}>
+            <PillSegmentedTabs
+              value={hubTab}
+              onChange={switchHubTab}
+              palette={SECTION_TAB_PALETTES.carrom}
+              height={46}
+              accessibilityLabel="Carrom sections"
+              items={[
+                { id: 'play', label: 'Play', icon: 'play' },
+                { id: 'powers', label: 'Powers', icon: 'sliders' },
+                { id: 'gear', label: 'Gear', icon: 'disc' },
+              ]}
+            />
           </View>
 
           {hubTab !== 'play' ? (
@@ -1072,19 +1065,18 @@ export default function CarromScreen() {
 
               {/* Bot Difficulty Picker */}
               <Text style={styles.sectionLabel}>Bot Difficulty</Text>
-              <View style={styles.diffStrip}>
-                {(['easy', 'medium', 'pro'] as CarromAiDifficulty[]).map((d) => (
-                  <TouchableOpacity
-                    key={d}
-                    onPress={() => setAiDifficulty(d)}
-                    style={[styles.diffBtn, aiDifficulty === d && styles.diffBtnActive]}
-                  >
-                    <Text style={[styles.diffBtnText, aiDifficulty === d && styles.diffBtnTextActive]}>
-                      {d.toUpperCase()}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              <PillSegmentedTabs
+                value={aiDifficulty}
+                onChange={setAiDifficulty}
+                palette={SECTION_TAB_PALETTES.carrom}
+                height={40}
+                accessibilityLabel="Carrom bot difficulty"
+                items={[
+                  { id: 'easy', label: 'NOOB' },
+                  { id: 'medium', label: 'PRO' },
+                  { id: 'pro', label: 'HARD' },
+                ]}
+              />
 
               {/* 3 Complete Carrom Modes */}
               <Text style={styles.sectionLabel}>Select Mode</Text>
@@ -1272,9 +1264,19 @@ export default function CarromScreen() {
 
           <View style={styles.centerStatus}>
             {toast ? (
-              <View style={styles.arenaToast}>
+              <Animated.View
+                style={[
+                  styles.arenaToast,
+                  {
+                    opacity: toastAnim,
+                    transform: [
+                      { scale: toastAnim.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }) },
+                    ],
+                  },
+                ]}
+              >
                 <Text style={styles.arenaToastText}>{toast}</Text>
-              </View>
+              </Animated.View>
             ) : gameState.queenPendingCover !== null ? (
               <View style={[styles.arenaToast, { borderColor: '#FB7185' }]}>
                 <Text style={[styles.arenaToastText, { color: '#FECDD3' }]}>
@@ -1520,30 +1522,11 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   profileAvatarImg: { width: '100%', height: '100%' },
-  hubTabBar: {
-    flexDirection: 'row',
+  hubTabBarWrap: {
     marginHorizontal: 16,
     marginTop: 10,
     marginBottom: 4,
-    padding: 4,
-    borderRadius: 14,
-    backgroundColor: 'rgba(0,0,0,0.34)',
-    borderWidth: 1,
-    borderColor: 'rgba(244,201,122,0.28)',
-    gap: 6,
   },
-  hubTabBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    borderRadius: 10,
-  },
-  hubTabBtnActive: { backgroundColor: '#FACC15' },
-  hubTabTxt: { color: '#FDE6C4', fontSize: 13, fontWeight: '800' },
-  hubTabTxtActive: { color: '#451A03' },
   equippedSummaryCard: {
     flexDirection: 'row',
     alignItems: 'center',

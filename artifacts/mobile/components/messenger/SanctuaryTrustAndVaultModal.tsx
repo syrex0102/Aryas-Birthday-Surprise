@@ -24,6 +24,7 @@ import { useLettersExperience } from '@/context/LettersExperienceContext';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
 import { PrivateVault } from '@/modules/private-vault/src';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import {
   decryptVaultLockerFileToCache,
   DEFAULT_SANCTUARY_PREFS,
@@ -333,25 +334,21 @@ export function SanctuaryTrustAndVaultModal({
             </TouchableOpacity>
           </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
-            {(
-              [
-                ['trust', 'Trust & Queue'],
-                ['locker', 'Media Locker'],
-                ['storage', 'Storage'],
-                ['migration', 'Migration'],
-                ['access', 'Alerts & A11y'],
-              ] as const
-            ).map(([k, label]) => (
-              <TouchableOpacity
-                key={k}
-                onPress={() => setTab(k)}
-                style={[styles.tabPill, tab === k && styles.tabPillActive]}
-              >
-                <Text style={[styles.tabTxt, tab === k && styles.tabTxtActive]}>{label}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+          <PillSegmentedTabs
+            value={tab}
+            onChange={setTab}
+            palette={SECTION_TAB_PALETTES.messenger}
+            scrollable
+            accessibilityLabel="Security and Vault tabs"
+            style={{ marginBottom: 10 }}
+            items={[
+              { id: 'trust', label: 'Trust & Queue' },
+              { id: 'locker', label: 'Media Locker' },
+              { id: 'storage', label: 'Storage' },
+              { id: 'migration', label: 'Migration' },
+              { id: 'access', label: 'Alerts & A11y' },
+            ]}
+          />
 
           <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
             {tab === 'trust' ? (

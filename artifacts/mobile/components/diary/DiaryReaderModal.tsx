@@ -14,7 +14,8 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
-import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Line } from 'react-native-svg';
+import { PaintCanvasRenderer, type PaintDocumentData } from '@/components/common/RealPaintStudio';
 import type { DiaryThemeDef } from '@/services/diary/diaryThemes';
 import { createAudioPlayer } from 'expo-audio';
 import { VideoView, useVideoPlayer } from 'expo-video';
@@ -77,41 +78,33 @@ function formatUpdatedTimestamp(iso: string): string {
 }
 
 function SketchPreviewCard({ uri }: { uri: string }) {
-  const [strokes, setStrokes] = useState<Array<{ d: string; color: string; width?: number }>>([]);
-  const [stickers, setStickers] = useState<Array<{ id: string; glyph: string; x: number; y: number }>>([]);
+  const [paintData, setPaintData] = useState<PaintDocumentData | null>(null);
   useEffect(() => {
     void FileSystem.readAsStringAsync(uri)
       .then((raw) => {
-        const parsed = JSON.parse(raw) as {
-          strokes?: Array<{ d: string; color: string; width?: number }>;
-          stickers?: Array<{ id: string; glyph: string; x: number; y: number }>;
-        };
-        if (Array.isArray(parsed.strokes)) setStrokes(parsed.strokes);
-        if (Array.isArray(parsed.stickers)) setStickers(parsed.stickers);
+        const parsed = JSON.parse(raw) as Partial<PaintDocumentData>;
+        const strokes = Array.isArray(parsed.strokes) ? parsed.strokes : [];
+        const shapes = Array.isArray(parsed.shapes) ? parsed.shapes : [];
+        const stickers = Array.isArray(parsed.stickers) ? parsed.stickers : [];
+        if (strokes.length > 0 || shapes.length > 0 || stickers.length > 0) {
+          setPaintData({
+            version: parsed.version,
+            canvasBg: parsed.canvasBg,
+            showGrid: parsed.showGrid,
+            canvasWidth: parsed.canvasWidth,
+            canvasHeight: parsed.canvasHeight,
+            strokes,
+            shapes,
+            stickers,
+          });
+        }
       })
       .catch(() => undefined);
   }, [uri]);
-  if (strokes.length === 0 && stickers.length === 0) return null;
+  if (!paintData) return null;
   return (
-    <View style={{ height: 210, borderRadius: 14, backgroundColor: '#120521', overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(245, 210, 138, 0.25)' }}>
-      <Svg style={StyleSheet.absoluteFill}>
-        {strokes.map((s, idx) => (
-          <Path
-            key={idx}
-            d={s.d}
-            stroke={s.color}
-            strokeWidth={typeof s.width === 'number' && Number.isFinite(s.width) ? s.width : 3}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            fill="none"
-          />
-        ))}
-        {stickers.map((stk) => (
-          <SvgText key={stk.id} x={stk.x} y={stk.y} fill="#F5D28A" fontSize={28} fontWeight="700">
-            {stk.glyph}
-          </SvgText>
-        ))}
-      </Svg>
+    <View style={{ height: 220, borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(245, 210, 138, 0.25)' }}>
+      <PaintCanvasRenderer data={paintData} patternIdSuffix={uri.replace(/[^a-zA-Z0-9]/g, '').slice(-12)} />
     </View>
   );
 }

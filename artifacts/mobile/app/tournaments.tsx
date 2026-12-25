@@ -14,6 +14,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useAppThemeMode } from '@/context/ThemePreferenceContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import {
   TOURNAMENT_GAMES,
   cancelTournament,
@@ -291,54 +292,41 @@ export default function TournamentsScreen() {
           <Text style={styles.sectionTitle}>Start Private 1v1 Series</Text>
 
           <Text style={styles.fieldLabel}>Game</Text>
-          <View style={styles.chipRow}>
-            {TOURNAMENT_GAMES.map((g) => {
-              const active = selectedGame === g.id;
-              return (
-                <TouchableOpacity
-                  key={g.id}
-                  onPress={() => setSelectedGame(g.id)}
-                  style={[styles.chip, active && { borderColor: g.color, backgroundColor: `${g.color}22` }]}
-                >
-                  <Text style={[styles.chipText, active && { color: g.color }]}>{g.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          <PillSegmentedTabs
+            value={selectedGame}
+            onChange={setSelectedGame}
+            palette={SECTION_TAB_PALETTES.tournaments}
+            height={42}
+            accessibilityLabel="Tournament game"
+            items={TOURNAMENT_GAMES.map((g) => ({ id: g.id, label: g.label }))}
+          />
 
-          <View style={styles.dualRow}>
-            <View style={{ flex: 1, gap: 6 }}>
-              <Text style={styles.fieldLabel}>Format</Text>
-              <View style={styles.chipRow}>
-                {(['bo3', 'bo5'] as TournamentFormat[]).map((f) => (
-                  <TouchableOpacity
-                    key={f}
-                    onPress={() => setSelectedFormat(f)}
-                    style={[styles.chip, selectedFormat === f && styles.chipActiveGold]}
-                  >
-                    <Text style={[styles.chipText, selectedFormat === f && styles.chipTextGold]}>
-                      {f === 'bo3' ? 'Best of 3' : 'Best of 5'}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          </View>
+          <Text style={styles.fieldLabel}>Format</Text>
+          <PillSegmentedTabs
+            value={selectedFormat}
+            onChange={setSelectedFormat}
+            palette={SECTION_TAB_PALETTES.tournaments}
+            height={40}
+            accessibilityLabel="Tournament format"
+            items={[
+              { id: 'bo3', label: 'Best of 3' },
+              { id: 'bo5', label: 'Best of 5' },
+            ]}
+          />
 
           <Text style={styles.fieldLabel}>Schedule (UTC)</Text>
-          <View style={styles.chipRow}>
-            {(['daily', 'weekly', 'custom'] as TournamentCadence[]).map((c) => (
-              <TouchableOpacity
-                key={c}
-                onPress={() => setSelectedCadence(c)}
-                style={[styles.chip, selectedCadence === c && styles.chipActiveGold]}
-              >
-                <Text style={[styles.chipText, selectedCadence === c && styles.chipTextGold]}>
-                  {c === 'daily' ? 'Daily' : c === 'weekly' ? 'Weekly' : 'Custom'}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <PillSegmentedTabs
+            value={selectedCadence}
+            onChange={setSelectedCadence}
+            palette={SECTION_TAB_PALETTES.tournaments}
+            height={40}
+            accessibilityLabel="Tournament schedule"
+            items={[
+              { id: 'daily', label: 'Daily' },
+              { id: 'weekly', label: 'Weekly' },
+              { id: 'custom', label: 'Custom' },
+            ]}
+          />
 
           <TouchableOpacity onPress={() => void handleCreate()} style={styles.primaryBtn}>
             <Ionicons name="add-circle" size={18} color="#0A0614" />

@@ -18,6 +18,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import AudioSeekBar from '@/components/audio/AudioSeekBar';
 import { LiveAudioWaveform } from '@/components/audio/LiveAudioWaveform';
 import { MusicEqualizer } from '@/components/audio/MusicEqualizer';
@@ -238,34 +239,21 @@ export default function FullScreenPlayerModal() {
             </TouchableOpacity>
           </View>
 
-          {/* Clean Equal-Width 4-Mode Switcher */}
-          <View style={styles.modeRail}>
-            {(
-              [
-                { id: 'now', label: 'Player' },
-                { id: 'queue', label: upNextQueue.length > 0 ? `Queue (${upNextQueue.length})` : 'Queue' },
-                { id: 'room', label: listeningTogetherOn ? 'Room ●' : 'Together' },
-                { id: 'tuning', label: 'Tuning' },
-              ] as const
-            ).map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <TouchableOpacity
-                  key={tab.id}
-                  onPress={() => setActiveTab(tab.id)}
-                  activeOpacity={0.82}
-                  style={[styles.modeTab, active && styles.modeTabActive]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.modeTabText, active && styles.modeTabTextActive]}
-                  >
-                    {tab.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          {/* Smooth Capsule 4-Mode Switcher */}
+          <PillSegmentedTabs
+            value={activeTab}
+            onChange={setActiveTab}
+            palette={SECTION_TAB_PALETTES.player}
+            height={42}
+            style={{ marginBottom: 10 }}
+            accessibilityLabel="Music player tabs"
+            items={[
+              { id: 'now', label: 'Player' },
+              { id: 'queue', label: 'Queue', count: upNextQueue.length > 0 ? upNextQueue.length : undefined },
+              { id: 'room', label: listeningTogetherOn ? 'Room ●' : 'Together' },
+              { id: 'tuning', label: 'Tuning' },
+            ]}
+          />
 
           {/* TAB 1: NOW PLAYING */}
           {activeTab === 'now' && (

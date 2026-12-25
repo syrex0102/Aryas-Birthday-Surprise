@@ -24,6 +24,7 @@ import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { PrivateVault } from '@/modules/private-vault/src';
 import { deriveSanctuaryArchiveKey } from '@/services/privacy/SanctuaryVaultAndPrefs';
 import type { LocalChatMessage, NotificationPrivacyMode } from '@/services/sync/privateSpaceModel';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import { ChatWallpaperPattern } from './ChatWallpaperPattern';
 import {
   CHAT_WALLPAPERS,
@@ -273,31 +274,20 @@ export function MessengerExtraPanelModal({
           </View>
 
           <View style={styles.tabBarWrap}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.tabRow}
-            >
-              {(
-                [
-                  ['gallery', 'Media'],
-                  ['saved', `Saved (${savedList.length})`],
-                  ['timeline', 'Timeline'],
-                  ['customize', 'Appearance'],
-                  ['backup', 'Backup'],
-                ] as const
-              ).map(([k, label]) => (
-                <TouchableOpacity
-                  key={k}
-                  onPress={() => setTab(k)}
-                  style={[styles.tabPill, tab === k && styles.tabPillActive]}
-                >
-                  <Text numberOfLines={1} style={[styles.tabTxt, tab === k && styles.tabTxtActive]}>
-                    {label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
+            <PillSegmentedTabs
+              value={tab}
+              onChange={setTab}
+              palette={SECTION_TAB_PALETTES.messenger}
+              scrollable
+              accessibilityLabel="Messenger tools tabs"
+              items={[
+                { id: 'gallery', label: 'Media' },
+                { id: 'saved', label: 'Saved', count: savedList.length },
+                { id: 'timeline', label: 'Timeline' },
+                { id: 'customize', label: 'Appearance' },
+                { id: 'backup', label: 'Backup' },
+              ]}
+            />
           </View>
 
           {tab === 'gallery' ? (

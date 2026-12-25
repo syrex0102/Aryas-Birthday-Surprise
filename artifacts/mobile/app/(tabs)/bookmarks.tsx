@@ -12,6 +12,7 @@ import { useBookmarks, BookmarkKind } from '@/context/BookmarksContext';
 import BookmarkButton from '@/components/BookmarkButton';
 import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import { getShayariSignature } from '@/services/letters/shayariSignatures';
 import type { LoveLetter, Shayari } from '@/modules/private-vault/types';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
@@ -137,16 +138,18 @@ function BookmarksScreenContent() {
           <SectionSoundtrackBar section="bookmarks" />
         </View>
 
-        <View style={styles.filters}>
-          {([
-            ['all', 'All', total], ['letter', 'Letters', letters.length], ['shayari', 'Shayari', shayaris.length],
-          ] as const).map(([value, label, count]) => (
-            <TouchableOpacity key={value} onPress={() => setFilter(value)} style={[styles.filter, filter === value && styles.filterActive]} activeOpacity={0.8} accessibilityRole="button" accessibilityState={{ selected: filter === value }}>
-              <Text style={[styles.filterLabel, filter === value && styles.filterLabelActive]}>{label}</Text>
-              <View style={[styles.filterCount, filter === value && styles.filterCountActive]}><Text style={[styles.filterCountText, filter === value && styles.filterCountTextActive]}>{count}</Text></View>
-            </TouchableOpacity>
-          ))}
-        </View>
+        <PillSegmentedTabs
+          value={filter}
+          onChange={setFilter}
+          palette={SECTION_TAB_PALETTES.bookmarks}
+          accessibilityLabel="Bookmarks filter"
+          style={styles.filters}
+          items={[
+            { id: 'all', label: 'All', count: total },
+            { id: 'letter', label: 'Letters', count: letters.length },
+            { id: 'shayari', label: 'Shayari', count: shayaris.length },
+          ]}
+        />
 
         {total === 0 && (
           <View style={styles.empty}>
@@ -209,10 +212,7 @@ const styles = StyleSheet.create({
   count: { minWidth: 30, height: 26, paddingHorizontal: 9, borderRadius: 13, backgroundColor: 'rgba(214, 150, 72, 0.88)', alignItems: 'center', justifyContent: 'center' },
   countText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' }, subtitle: { color: 'rgba(255, 236, 246, 0.72)', fontSize: 13, lineHeight: 19, marginTop: 4 },
   soundtrackWrap: { marginBottom: 16 },
-  filters: { flexDirection: 'row', gap: 8, marginBottom: 18 }, filter: { flex: 1, minHeight: 40, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255, 196, 226, 0.18)', backgroundColor: 'rgba(255, 255, 255, 0.045)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  filterActive: { backgroundColor: 'rgba(214, 150, 72, 0.24)', borderColor: 'rgba(255, 214, 150, 0.6)' }, filterLabel: { color: '#E3C3D6', fontSize: 12, fontWeight: '700' }, filterLabelActive: { color: '#FFE8F0' },
-  filterCount: { minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' }, filterCountActive: { backgroundColor: '#FF1493' },
-  filterCountText: { color: '#A86491', fontSize: 10, fontWeight: '800' }, filterCountTextActive: { color: '#FFFFFF' },
+  filters: { marginBottom: 18 },
   empty: { alignItems: 'center', paddingVertical: 40, paddingHorizontal: 30 }, emptyIcon: { width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(255,20,147,0.12)', alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
   emptyTitle: { color: '#FFE5F1', fontSize: 17, fontWeight: '700', marginBottom: 8 }, emptyText: { color: '#CC88AA', fontSize: 14, lineHeight: 22, textAlign: 'center' },
   section: { marginBottom: 4 }, sectionSpaced: { marginTop: 20 }, sectionTitle: { color: '#FFD700', fontSize: 16, fontWeight: '800', marginBottom: 12 }, sectionCount: { color: '#FF8CCB', fontSize: 13, fontWeight: '700' },
@@ -225,7 +225,7 @@ const styles = StyleSheet.create({
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'flex-end' }, modal: { borderTopLeftRadius: 26, borderTopRightRadius: 26, maxHeight: '88%', minHeight: '60%', paddingTop: 8 },
   modalHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,20,147,0.15)' }, kicker: { color: '#FF1493', fontSize: 12, fontWeight: '700', marginBottom: 3 }, modalTitle: { color: '#FFD700', fontSize: 18, fontWeight: '800' },
   actionButton: { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,20,147,0.13)', alignItems: 'center', justifyContent: 'center', marginLeft: 8 }, reader: { flex: 1, paddingHorizontal: 24 }, readerContent: { paddingTop: 22, paddingBottom: 26 }, readerIcon: { width: 58, height: 58, borderRadius: 29, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,20,147,0.12)', marginBottom: 18 }, letterLine: { color: '#FFE0EE', fontSize: 15, lineHeight: 26 },
-  poemBox: { borderRadius: 18, padding: 20, marginTop: 20 }, poemLine: { color: '#FFE0EE', fontSize: 15, lineHeight: 28, fontStyle: 'italic' }, signature: { color: '#FF69B4', fontSize: 14, fontWeight: '600', textAlign: 'center', marginTop: 18 }, scrollbar: { top: 88, bottom: 92 },
+  poemBox: { borderRadius: 18, padding: 20, marginTop: 20 }, poemLine: { color: '#FFE0EE', fontSize: 15, lineHeight: 28, fontStyle: 'italic' }, signature: { color: '#FF69B4', fontSize: 14, fontWeight: '600', textAlign: 'center', marginTop: 18 }, scrollbar: { top: 136, bottom: 104 },
 });
 
 export default function BookmarksScreen() {

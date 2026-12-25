@@ -42,17 +42,23 @@ import { getUtcDailyKey } from '@/services/tournaments/tournamentEngine';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
-const GAME_LABELS: Array<{ id: ArcadeGameId; label: string }> = [
-  { id: 'carrom', label: 'Carrom' },
-  { id: 'airhockey', label: 'Air Hockey' },
-  { id: 'chess', label: 'Chess' },
-  { id: 'ludo', label: 'Ludo' },
-  { id: 'snakes', label: 'Snake & Ladders' },
-  { id: 'connect4', label: 'Connect 4' },
-  { id: 'cardmatch', label: 'Memory Cards' },
-  { id: 'dots', label: 'Dots & Boxes' },
-  { id: 'rope', label: 'Pull the Rope' },
-  { id: 'tictactoe', label: 'Tic-Tac-Toe' },
+const GAME_LABELS: Array<{
+  id: ArcadeGameId;
+  label: string;
+  route: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  accent: string;
+}> = [
+  { id: 'carrom', label: 'Carrom', route: '/carrom', icon: 'disc-outline', accent: '#FACC15' },
+  { id: 'airhockey', label: 'Air Hockey', route: '/airhockey', icon: 'flash-outline', accent: '#38BDF8' },
+  { id: 'chess', label: 'Chess', route: '/chess', icon: 'shield-outline', accent: '#FDE68A' },
+  { id: 'ludo', label: 'Ludo', route: '/ludo', icon: 'apps-outline', accent: '#4ADE80' },
+  { id: 'snakes', label: 'Snake & Ladders', route: '/snakes', icon: 'git-network-outline', accent: '#2DD4BF' },
+  { id: 'connect4', label: 'Connect 4', route: '/connect4', icon: 'ellipse-outline', accent: '#FB923C' },
+  { id: 'cardmatch', label: 'Memory Cards', route: '/cardmatch', icon: 'albums-outline', accent: '#E879F9' },
+  { id: 'tictactoe', label: 'Tic-Tac-Toe', route: '/tictactoe', icon: 'grid-outline', accent: '#34D399' },
+  { id: 'rope', label: 'Pull the Rope', route: '/rope', icon: 'barbell-outline', accent: '#FB7185' },
+  { id: 'dots', label: 'Dots & Boxes', route: '/dots', icon: 'stop-outline', accent: '#A78BFA' },
 ];
 
 export default function PlayerProfileScreen() {
@@ -180,17 +186,30 @@ export default function PlayerProfileScreen() {
           </View>
         </View>
 
-        {/* Quick Actions */}
-        <View style={styles.quickRow}>
-          <TouchableOpacity onPress={() => router.push('/carrom' as never)} style={styles.quickBtn}>
-            <Text style={styles.quickTxt}>Challenge Carrom</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => router.push('/airhockey' as never)} style={styles.quickBtn}>
-            <Text style={styles.quickTxt}>Air Hockey</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => router.push('/chess' as never)} style={styles.quickBtn}>
-            <Text style={styles.quickTxt}>Chess</Text>
-          </TouchableOpacity>
+        {/* Quick Challenge Launcher for ALL Games */}
+        <Text style={styles.sectionHeader}>Challenge Partner · All Games</Text>
+        <View style={styles.gamesGrid}>
+          {GAME_LABELS.map((game) => {
+            const s = stats[game.id];
+            return (
+              <TouchableOpacity
+                key={game.id}
+                onPress={() => router.push(game.route as never)}
+                activeOpacity={0.84}
+                style={[styles.gameQuickCard, { borderColor: `${game.accent}44` }]}
+              >
+                <View style={[styles.gameQuickIcon, { backgroundColor: `${game.accent}22` }]}>
+                  <Ionicons name={game.icon} size={15} color={game.accent} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.quickTxt} numberOfLines={1}>{game.label}</Text>
+                  <Text style={styles.gameQuickSub} numberOfLines={1}>
+                    {s.anup} – {s.arya}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         {/* Shared Listening Status */}
@@ -352,17 +371,27 @@ const styles = StyleSheet.create({
   playerName: { color: '#FFF8ED', fontSize: 20, fontWeight: '800', fontFamily: SERIF },
   playerMeta: { color: '#D8CAE6', fontSize: 11.5, fontWeight: '600' },
   statusPill: { color: '#4ADE80', fontSize: 11, fontWeight: '800' },
-  quickRow: { flexDirection: 'row', gap: 8 },
-  quickBtn: {
-    flex: 1,
+  gamesGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  gameQuickCard: {
+    width: '48.6%',
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 11,
     paddingVertical: 10,
-    borderRadius: 999,
-    backgroundColor: 'rgba(244,201,122,0.14)',
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.055)',
     borderWidth: 1,
-    borderColor: 'rgba(244,201,122,0.36)',
   },
-  quickTxt: { color: '#FDE68A', fontSize: 11.5, fontWeight: '800' },
+  gameQuickIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickTxt: { color: '#FFF8ED', fontSize: 12, fontWeight: '800' },
+  gameQuickSub: { color: '#BFAFD0', fontSize: 10.5, fontWeight: '700' },
   listeningCard: {
     flexDirection: 'row',
     alignItems: 'center',

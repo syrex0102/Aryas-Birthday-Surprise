@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import {
   CARROM_POCKETS,
   CARROM_POWERS,
@@ -120,23 +121,19 @@ export function CarromEquipmentView({
       {/* Sub-tabs for Gear only (Powers opens directly from top bar for instant navigation) */}
       {section === 'gear' && (
         <View style={styles.tabRow}>
-          {GEAR_TABS.map((t) => {
-            const active = activeTab === t.id;
-            return (
-              <TouchableOpacity
-                key={t.id}
-                activeOpacity={0.82}
-                onPress={() => setActiveTab(t.id)}
-                style={[styles.tabBtn, active && styles.tabBtnActive]}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-              >
-                <Text style={[styles.tabText, active && styles.tabTextActive]} numberOfLines={1}>
-                  {t.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+          <PillSegmentedTabs
+            value={activeTab}
+            onChange={(next) => {
+              if (next === 'strikers' || next === 'pucks' || next === 'trails' || next === 'pockets') {
+                setActiveTab(next);
+              }
+            }}
+            palette={SECTION_TAB_PALETTES.carrom}
+            height={42}
+            style={{ flex: 1 }}
+            accessibilityLabel="Carrom gear tabs"
+            items={GEAR_TABS.map((t) => ({ id: t.id, label: t.label }))}
+          />
           <TouchableOpacity onPress={() => setInfoTip((v) => !v)} style={styles.infoBtn}>
             <Text style={styles.infoBtnText}>i</Text>
           </TouchableOpacity>

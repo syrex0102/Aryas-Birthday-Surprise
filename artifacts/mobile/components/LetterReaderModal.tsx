@@ -60,12 +60,14 @@ export default function LetterReaderModal({
     resetReadingProgress,
   } = useLettersExperience();
   const [phase, setPhase] = useState<'opening' | 'reading'>('opening');
+  const [envelopeMounted, setEnvelopeMounted] = useState(true);
   const [reduceMotion, setReduceMotion] = useState(false);
   const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const envelopeOverlayOpacity = useRef(new Animated.Value(1)).current;
   const sheetOpacity = useRef(new Animated.Value(0)).current;
-  const sheetTranslateY = useRef(new Animated.Value(30)).current;
+  const sheetTranslateY = useRef(new Animated.Value(18)).current;
   const displayedRecordedForRef = useRef<number | null>(null);
-  const sheetScale = useRef(new Animated.Value(0.95)).current;
+  const sheetScale = useRef(new Animated.Value(0.985)).current;
   const closingRef = useRef(false);
   const scrollRef = useRef<ScrollView | null>(null);
   const contentHeightRef = useRef(0);
@@ -92,7 +94,6 @@ export default function LetterReaderModal({
   }, [letter.id, recordLetterOpened]);
 
   const tryRestoreSavedScroll = useCallback(() => {
-    if (phase !== 'reading') return;
     if (restoredForLetterRef.current === letter.id) return;
     const contentH = contentHeightRef.current;
     const viewH = viewportHeightRef.current;
@@ -107,7 +108,7 @@ export default function LetterReaderModal({
         scrollRef.current?.scrollTo({ y: targetOffset, animated: false });
       });
     }
-  }, [letter.id, phase, savedProgress?.offset]);
+  }, [letter.id, savedProgress?.offset]);
 
   const handleReaderLayout = useCallback(
     (event: { nativeEvent: { layout: { height: number } } }) => {
@@ -190,40 +191,55 @@ export default function LetterReaderModal({
     }).start();
   }, [backdropOpacity, reduceMotion]);
 
-  useEffect(() => {
-    if (phase !== 'reading') return;
-    sheetOpacity.setValue(0);
-    sheetTranslateY.setValue(reduceMotion ? 0 : 28);
-    sheetScale.setValue(reduceMotion ? 1 : 0.96);
-
-    Animated.parallel([
-      Animated.timing(sheetOpacity, {
-        toValue: 1,
-        duration: reduceMotion ? 160 : 290,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: USE_NATIVE_DRIVER,
-      }),
-      Animated.timing(sheetTranslateY, {
-        toValue: 0,
-        duration: reduceMotion ? 160 : 310,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: USE_NATIVE_DRIVER,
-      }),
-      Animated.timing(sheetScale, {
-        toValue: 1,
-        duration: reduceMotion ? 160 : 310,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: USE_NATIVE_DRIVER,
-      }),
-    ]).start();
-  }, [phase, reduceMotion, sheetOpacity, sheetScale, sheetTranslateY]);
-
   const handleEnvelopeDone = useCallback(() => {
     if (Platform.OS !== 'web') {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     }
     setPhase('reading');
-  }, []);
+    if (letter.content.trim().length > 0 && displayedRecordedForRef.current !== letter.id) {
+      displayedRecordedForRef.current = letter.id;
+      recordLetterContentDisplayed(letter.id);
+    }
+    tryRestoreSavedScroll();
+    Animated.parallel([
+      Animated.timing(envelopeOverlayOpacity, {
+        toValue: 0,
+        duration: reduceMotion ? 110 : 210,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.timing(sheetOpacity, {
+        toValue: 1,
+        duration: reduceMotion ? 130 : 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.timing(sheetTranslateY, {
+        toValue: 0,
+        duration: reduceMotion ? 130 : 260,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.timing(sheetScale, {
+        toValue: 1,
+        duration: reduceMotion ? 130 : 260,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+    ]).start(({ finished }) => {
+      if (finished) setEnvelopeMounted(false);
+    });
+  }, [
+    envelopeOverlayOpacity,
+    letter.content,
+    letter.id,
+    recordLetterContentDisplayed,
+    reduceMotion,
+    sheetOpacity,
+    sheetScale,
+    sheetTranslateY,
+    tryRestoreSavedScroll,
+  ]);
 
   const handleRequestClose = useCallback(() => {
     if (closingRef.current) return;
@@ -278,36 +294,29 @@ export default function LetterReaderModal({
           onPress={phase === 'reading' ? handleRequestClose : undefined}
         />
 
-        {phase === 'opening' ? (
-          <View style={styles.openingStage} pointerEvents="box-none">
-            <EnvelopeOpening
-              title={letter.title}
-              letterNum={letter.id}
-              isSurprise={isSurprise}
-              onDone={handleEnvelopeDone}
-            />
-          </View>
-        ) : (
-          <Animated.View
+        {/* Pre-mounted letter sheet underneath eliminates any frame drop / Android layout flicker on handoff */}
+        <Animated.View
+          pointerEvents={phase === 'reading' ? 'auto' : 'none'}
+          needsOffscreenAlphaCompositing={Platform.OS === 'android'}
+          style={[
+            styles.sheetWrapper,
+            {
+              opacity: sheetOpacity,
+              transform: [{ translateY: sheetTranslateY }, { scale: sheetScale }],
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={palette.gradientColors}
+            locations={[0, 0.55, 1]}
             style={[
-              styles.sheetWrapper,
+              styles.modalContainer,
               {
-                opacity: sheetOpacity,
-                transform: [{ translateY: sheetTranslateY }, { scale: sheetScale }],
+                paddingBottom: insets.bottom + 20,
+                borderColor: palette.borderColor,
               },
             ]}
           >
-            <LinearGradient
-              colors={palette.gradientColors}
-              locations={[0, 0.55, 1]}
-              style={[
-                styles.modalContainer,
-                {
-                  paddingBottom: insets.bottom + 20,
-                  borderColor: palette.borderColor,
-                },
-              ]}
-            >
               <View pointerEvents="none" style={[styles.topGoldSheen, { backgroundColor: palette.sheenColor }]} />
 
               <View style={[styles.modalHeader, { borderBottomColor: palette.hairlineColor }]}>
@@ -486,6 +495,20 @@ export default function LetterReaderModal({
                 </View>
               </ScrollView>
             </LinearGradient>
+        </Animated.View>
+
+        {envelopeMounted && (
+          <Animated.View
+            style={[styles.openingStage, { opacity: envelopeOverlayOpacity }]}
+            pointerEvents={phase === 'opening' ? 'auto' : 'none'}
+          >
+            <EnvelopeOpening
+              title={letter.title}
+              letterNum={letter.id}
+              isSurprise={isSurprise}
+              externalExitFade
+              onDone={handleEnvelopeDone}
+            />
           </Animated.View>
         )}
       </Animated.View>

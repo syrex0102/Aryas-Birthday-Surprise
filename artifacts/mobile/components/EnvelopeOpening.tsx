@@ -38,6 +38,7 @@ type Props = {
   title: string;
   letterNum: number;
   isSurprise?: boolean;
+  externalExitFade?: boolean;
   onDone: () => void;
 };
 
@@ -108,6 +109,7 @@ export default function EnvelopeOpening({
   title,
   letterNum,
   isSurprise = false,
+  externalExitFade = false,
   onDone,
 }: Props) {
   const { width: viewportWidth } = useWindowDimensions();
@@ -252,11 +254,15 @@ export default function EnvelopeOpening({
             useNativeDriver: USE_NATIVE_DRIVER,
           }),
         ]),
-        Animated.timing(exitOpacity, {
-          toValue: 0,
-          duration: 160,
-          useNativeDriver: USE_NATIVE_DRIVER,
-        }),
+        ...(externalExitFade
+          ? [Animated.delay(90)]
+          : [
+              Animated.timing(exitOpacity, {
+                toValue: 0,
+                duration: 160,
+                useNativeDriver: USE_NATIVE_DRIVER,
+              }),
+            ]),
       ]);
       calm.start(({ finished }) => {
         if (finished && !cancelled) completeOnce();
@@ -448,23 +454,27 @@ export default function EnvelopeOpening({
       ]),
 
       // 4. Momentary hold before handing off to reader sheet
-      Animated.delay(240),
+      Animated.delay(externalExitFade ? 180 : 240),
 
-      // 5. Gentle fade-out into reading modal
-      Animated.parallel([
-        Animated.timing(exitOpacity, {
-          toValue: 0,
-          duration: 220,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: USE_NATIVE_DRIVER,
-        }),
-        Animated.timing(exitScale, {
-          toValue: 1.04,
-          duration: 220,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: USE_NATIVE_DRIVER,
-        }),
-      ]),
+      ...(externalExitFade
+        ? []
+        : [
+            // 5. Gentle fade-out into reading modal when self-managed
+            Animated.parallel([
+              Animated.timing(exitOpacity, {
+                toValue: 0,
+                duration: 220,
+                easing: Easing.inOut(Easing.quad),
+                useNativeDriver: USE_NATIVE_DRIVER,
+              }),
+              Animated.timing(exitScale, {
+                toValue: 1.04,
+                duration: 220,
+                easing: Easing.out(Easing.cubic),
+                useNativeDriver: USE_NATIVE_DRIVER,
+              }),
+            ]),
+          ]),
     ]);
 
     run.start(({ finished }) => {
@@ -485,6 +495,7 @@ export default function EnvelopeOpening({
     envelopeY,
     exitOpacity,
     exitScale,
+    externalExitFade,
     flapProgress,
     isSurprise,
     paperOpacity,

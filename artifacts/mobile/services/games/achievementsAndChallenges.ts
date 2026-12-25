@@ -103,7 +103,7 @@ export const ACHIEVEMENTS_CATALOG: readonly AchievementDef[] = [
   {
     id: 'story_keeper',
     title: 'Story Keepers',
-    description: 'Save 3 Journey Timeline milestones or Scrapbook pages.',
+    description: 'Save 3 Journey Timeline milestones or completed Bucket List goals.',
     category: 'Memories',
     target: 3,
     icon: 'book',
@@ -130,7 +130,7 @@ export function evaluateAchievements(params: {
   stats: ArcadeStatsSnapshot;
   tournaments: TournamentRecord[];
   milestones: JourneyMilestone[];
-  scrapbooks: ScrapbookPage[];
+  scrapbooks?: ScrapbookPage[];
   bucketItems: BucketItem[];
   musicStats?: MusicListeningStats;
 }): AchievementProgress[] {
@@ -139,8 +139,8 @@ export function evaluateAchievements(params: {
   const carromCount = params.stats.carrom.totalMatches;
   const chessCount = params.stats.chess.totalMatches;
   const airCount = params.stats.airhockey.totalMatches;
-  const storyCount = params.milestones.length + params.scrapbooks.length;
   const bucketDone = params.bucketItems.filter((b) => b.status === 'completed').length;
+  const storyCount = params.milestones.length + bucketDone;
   const musicMins = Math.floor((params.musicStats?.totalListeningSec ?? 0) / 60);
 
   const values: Record<string, number> = {

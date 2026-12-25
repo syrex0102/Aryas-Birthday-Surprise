@@ -6,7 +6,6 @@ import {
   createEmptyTwoPersonState,
   extractSharedFeatureCollections,
   mergeByRev,
-  removePhotoFromScrapbooks,
   resolveSurpriseStatus,
 } from '../twoPersonStore.ts';
 import { getTracksForMood, MOOD_CATEGORIES } from '../../audio/moodMusic.ts';
@@ -125,19 +124,20 @@ test('Surprise Box redacts locked payloads and checks trusted timestamp before o
   );
 });
 
-test('Bucket List rev conflict resolution & Scrapbook non-destructive deletion behave safely', () => {
+test('Bucket List rev conflict resolution & non-destructive Journey Timeline omission of removed Scrapbook', () => {
   const merged = mergeByRev(
     [{ id: 'bl-1', rev: 1, updatedAt: '2026-12-20T00:00:00Z', val: 'old' }],
     [{ id: 'bl-1', rev: 2, updatedAt: '2026-12-20T00:01:00Z', val: 'new' }],
     new Set(),
   );
   assert.equal(merged[0].val, 'new');
-
-  const cleaned = removePhotoFromScrapbooks(
-    [
+  const timeline = buildJourneyTimeline({
+    milestones: [],
+    diaryEntries: [],
+    scrapbooks: [
       {
         id: 'sb-1',
-        title: 'Trip',
+        title: 'Legacy Page',
         caption: '',
         dateYmd: '2026-12-20',
         coverPhotoId: 7,
@@ -150,10 +150,10 @@ test('Bucket List rev conflict resolution & Scrapbook non-destructive deletion b
         updatedAt: '2026-12-20T00:00:00Z',
       },
     ],
-    7,
-  );
-  assert.deepEqual(cleaned[0].photoIds, [8]);
-  assert.equal(cleaned[0].coverPhotoId, null);
+    bucketItems: [],
+    galleryMemories: [],
+  });
+  assert.equal(timeline.some((t) => t.kind === 'scrapbook'), false);
   assert.equal(createEmptyTwoPersonState().bucketItems.length, 0);
 });
 

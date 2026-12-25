@@ -16,10 +16,13 @@ import {
 } from 'react-native';
 import Animated, {
   Easing,
+  cancelAnimation,
   runOnJS,
   useAnimatedStyle,
   useFrameCallback,
   useSharedValue,
+  withRepeat,
+  withSequence,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -562,6 +565,7 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
   coordsSV,
   flipSV,
   sizeSV,
+  turnPulseSV,
   puck,
   strikerId,
   power,
@@ -576,6 +580,7 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
   coordsSV: SharedValue<number[]>;
   flipSV: SharedValue<number>;
   sizeSV: SharedValue<number>;
+  turnPulseSV: SharedValue<number>;
   puck: PuckDef;
   strikerId: string;
   power: PowerDef | null;
@@ -586,11 +591,12 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
   const half = diameter / 2;
   const animatedStyle = useAnimatedStyle(() => {
     const arr = coordsSV.value;
-    const base = slotIndex * 4;
+    const base = slotIndex * 5;
     const x = arr[base] ?? -500;
     const y = arr[base + 1] ?? -500;
     const opacity = arr[base + 2] ?? 0;
     const scale = arr[base + 3] ?? 1;
+    const rotDeg = arr[base + 4] ?? 0;
     const s = sizeSV.value / VIEW_SIZE;
     const bx = flipSV.value === 1 ? BOARD_SIZE - x : x;
     const by = flipSV.value === 1 ? BOARD_SIZE - y : y;
@@ -600,7 +606,17 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
         { translateX: (bx - VIEW_MIN) * s - half },
         { translateY: (by - VIEW_MIN) * s - half },
         { scale },
+        { rotate: `${rotDeg}deg` },
       ],
+    };
+  });
+
+  const turnHaloStyle = useAnimatedStyle(() => {
+    if (!isStriker) return { opacity: 0 };
+    const p = turnPulseSV.value;
+    return {
+      opacity: p > 0 ? 0.25 + (1 - p) * 0.45 : 0,
+      transform: [{ scale: 1.05 + p * 0.28 }],
     };
   });
 
@@ -619,6 +635,23 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
     >
       {isStriker ? (
         <View style={styles.strikerSpriteWrap}>
+          {canShoot && !dragActive && strikerValid && (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                {
+                  position: 'absolute',
+                  width: diameter * 1.42,
+                  height: diameter * 1.42,
+                  borderRadius: diameter * 0.71,
+                  borderWidth: 2.2,
+                  borderColor: '#FEF08A',
+                  backgroundColor: 'rgba(250, 204, 21, 0.14)',
+                },
+                turnHaloStyle,
+              ]}
+            />
+          )}
           {power && canShoot && (
             <View
               style={{
@@ -750,9 +783,29 @@ export const CarromBoardView = React.memo(
     // Shared values driving ALL 120 FPS UI-thread visuals
     const sizeSV = useSharedValue(size);
     const flipSV = useSharedValue(flipBoard ? 1 : 0);
-    const coordsSV = useSharedValue<number[]>(new Array(MAX_PIECE_SLOTS * 4).fill(0));
+    const coordsSV = useSharedValue<number[]>(new Array(MAX_PIECE_SLOTS * 5).fill(0));
     const trailSV = useSharedValue<number[]>(new Array(TRAIL_SLOT_COUNT * 4).fill(0));
     const trailEnabledSV = useSharedValue(trailId !== 'none' ? 1 : 0);
+    const turnPulseSV = useSharedValue(0);
+
+    useEffect(() => {
+      if (canShoot && !dragState.active) {
+        turnPulseSV.value = withRepeat(
+          withSequence(
+            withTiming(1, { duration: 780, easing: Easing.out(Easing.quad) }),
+            withTiming(0, { duration: 780, easing: Easing.in(Easing.quad) }),
+          ),
+          -1,
+          false,
+        );
+      } else {
+        cancelAnimation(turnPulseSV);
+        turnPulseSV.value = 0;
+      }
+      return () => {
+        cancelAnimation(turnPulseSV);
+      };
+    }, [canShoot, dragState.active, turnPulseSV]);
 
     // UI-thread physics state
     const simActiveSV = useSharedValue(false);
@@ -793,15 +846,16 @@ export const CarromBoardView = React.memo(
 
     const packPieces = useCallback((livePieces: CarromPiece[]) => {
       const slotMap = pieceSlotMapRef.current;
-      const arr = new Array(MAX_PIECE_SLOTS * 4).fill(0);
+      const arr = new Array(MAX_PIECE_SLOTS * 5).fill(0);
       for (const p of livePieces) {
         const idx = slotMap.get(p.id);
         if (idx === undefined || idx >= MAX_PIECE_SLOTS) continue;
-        const base = idx * 4;
+        const base = idx * 5;
         arr[base] = p.x;
         arr[base + 1] = p.y;
         arr[base + 2] = p.pocketed ? 0 : 1;
         arr[base + 3] = 1;
+        arr[base + 4] = 0;
       }
       coordsSV.value = arr;
     }, [coordsSV]);
@@ -1060,35 +1114,38 @@ export const CarromBoardView = React.memo(
         }
       }
 
-      // Advance smooth pocket sink animations & write single packed GPU coords array
-      const coords = new Array(MAX_PIECE_SLOTS * 4).fill(0);
+      // Advance smooth pocket sink spiral animations & write packed GPU coords array
+      const coords = new Array(MAX_PIECE_SLOTS * 5).fill(0);
       let anyMoving = false;
       let anySinking = false;
       for (let i = 0; i < n; i += 1) {
         const p = list[i];
-        const base = i * 4;
+        const base = i * 5;
         if (p.pocketed) {
           if (p.sinkAnim > 0 && p.sinkAnim < 1) {
-            p.sinkAnim = Math.min(1, p.sinkAnim + realDt / 0.17);
+            p.sinkAnim = Math.min(1, p.sinkAnim + realDt / 0.22);
             const t = p.sinkAnim;
-            p.x += (p.pocketX - p.x) * Math.min(1, realDt * 18);
-            p.y += (p.pocketY - p.y) * Math.min(1, realDt * 18);
+            p.x += (p.pocketX - p.x) * Math.min(1, realDt * 20);
+            p.y += (p.pocketY - p.y) * Math.min(1, realDt * 20);
             coords[base] = p.x;
             coords[base + 1] = p.y;
-            coords[base + 2] = 1 - t;
-            coords[base + 3] = 1 - t * 0.72;
+            coords[base + 2] = 1 - Math.pow(t, 1.35);
+            coords[base + 3] = 1 - t * t * 0.76;
+            coords[base + 4] = t * 210;
             anySinking = true;
           } else {
             coords[base] = p.pocketX;
             coords[base + 1] = p.pocketY;
             coords[base + 2] = 0;
-            coords[base + 3] = 0.28;
+            coords[base + 3] = 0.24;
+            coords[base + 4] = 210;
           }
         } else {
           coords[base] = p.x;
           coords[base + 1] = p.y;
           coords[base + 2] = 1;
           coords[base + 3] = 1;
+          coords[base + 4] = 0;
           if (Math.abs(p.vx) > 0.5 || Math.abs(p.vy) > 0.5) anyMoving = true;
         }
       }
@@ -1229,11 +1286,12 @@ export const CarromBoardView = React.memo(
         const idx = pieceSlotMapRef.current.get('striker');
         if (idx === undefined) return;
         const arr = coordsSV.value.slice();
-        const base = idx * 4;
+        const base = idx * 5;
         arr[base] = nextStrikerX;
         arr[base + 1] = getBaselineY(seat);
         arr[base + 2] = 1;
         arr[base + 3] = 1;
+        arr[base + 4] = 0;
         coordsSV.value = arr;
       },
       startShotSimulation(livePieces, sx, seat, vx, vy, isFlipped, callbacks) {
@@ -1424,7 +1482,23 @@ export const CarromBoardView = React.memo(
         transform: [
           { translateX: (bx - VIEW_MIN) * s - 28 },
           { translateY: (by - VIEW_MIN) * s - 28 },
-          { scale: 0.55 + p * 1.75 },
+          { scale: 0.55 + p * 1.9 },
+        ],
+      };
+    });
+
+    const burstInnerStyle = useAnimatedStyle(() => {
+      const s = sizeSV.value / VIEW_SIZE;
+      const bx = flipSV.value === 1 ? BOARD_SIZE - burstXSV.value : burstXSV.value;
+      const by = flipSV.value === 1 ? BOARD_SIZE - burstYSV.value : burstYSV.value;
+      const p = Math.min(1, burstAnimSV.value * 1.35);
+      const op = p <= 0 || p >= 1 ? 0 : 1 - p;
+      return {
+        opacity: op * 0.95,
+        transform: [
+          { translateX: (bx - VIEW_MIN) * s - 18 },
+          { translateY: (by - VIEW_MIN) * s - 18 },
+          { scale: 0.4 + p * 1.45 },
         ],
       };
     });
@@ -1517,6 +1591,7 @@ export const CarromBoardView = React.memo(
             coordsSV={coordsSV}
             flipSV={flipSV}
             sizeSV={sizeSV}
+            turnPulseSV={turnPulseSV}
             puck={
               p.kind === 'white'
                 ? whitePuck
@@ -1675,7 +1750,7 @@ export const CarromBoardView = React.memo(
           ]}
         />
 
-        {/* Layer 6: Pre-mounted GPU Pocket Effect Burst Ring */}
+        {/* Layer 6: Pre-mounted GPU Dual Pocket Effect Burst Waves */}
         <Animated.View
           pointerEvents="none"
           style={[
@@ -1690,6 +1765,22 @@ export const CarromBoardView = React.memo(
               zIndex: 26,
             },
             burstStyle,
+          ]}
+        />
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.sprite,
+            {
+              width: 36,
+              height: 36,
+              borderRadius: 18,
+              borderWidth: 3.5,
+              borderColor: '#FEF9C3',
+              backgroundColor: 'rgba(254, 249, 195, 0.25)',
+              zIndex: 27,
+            },
+            burstInnerStyle,
           ]}
         />
       </View>

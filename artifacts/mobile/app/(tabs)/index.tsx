@@ -395,9 +395,9 @@ function HomeScreenContent() {
                   { route: '/journey', title: 'Journey Timeline', sub: 'Shared chapters', icon: 'calendar' as const, color: '#F5D28A' },
                   { route: '/surprises', title: 'Surprise Box', sub: 'Timed keepsakes', icon: 'gift' as const, color: '#FF9AD2' },
                   { route: '/bucket-list', title: 'Bucket List', sub: 'Dreams together', icon: 'check-circle' as const, color: '#34D399' },
-                  { route: '/scrapbook', title: 'Scrapbook', sub: 'Memory pages', icon: 'book-open' as const, color: '#C084FC' },
+                  { route: '/tournaments', title: 'Tournaments', sub: '1v1 series & cups', icon: 'shield' as const, color: '#38BDF8' },
                   { route: '/achievements', title: 'Achievements', sub: 'Private badges', icon: 'star' as const, color: '#FACC15' },
-                  { route: '/player-profile', title: 'Player Profile', sub: 'Stats & frames', icon: 'users' as const, color: '#38BDF8' },
+                  { route: '/player-profile', title: 'Player Profile', sub: 'Stats & frames', icon: 'users' as const, color: '#C084FC' },
                 ] as const
               ).map((tile) => (
                 <TouchableOpacity

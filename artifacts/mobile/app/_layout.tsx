@@ -121,10 +121,6 @@ function RootLayoutNav() {
           options={{ headerShown: false, animation: 'slide_from_right' }}
         />
         <Stack.Screen
-          name="scrapbook"
-          options={{ headerShown: false, animation: 'slide_from_right' }}
-        />
-        <Stack.Screen
           name="bucket-list"
           options={{ headerShown: false, animation: 'slide_from_right' }}
         />

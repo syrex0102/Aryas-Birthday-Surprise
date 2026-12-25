@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import { useTwoPersonFeatures } from '@/hooks/useTwoPersonFeatures';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import type { BucketCategory, BucketItem, BucketStatus } from '@/services/features/twoPersonStore';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
@@ -92,23 +93,18 @@ function BucketListContent() {
           </TouchableOpacity>
         </View>
 
-        <View style={styles.tabRail}>
-          {(['active', 'completed', 'archived'] as BucketStatus[]).map((st) => {
-            const count = bucketItems.filter((b) => b.status === st).length;
-            const active = statusTab === st;
-            return (
-              <TouchableOpacity
-                key={st}
-                onPress={() => setStatusTab(st)}
-                style={[styles.tabPill, active && styles.tabPillActive]}
-              >
-                <Text style={[styles.tabTxt, active && styles.tabTxtActive]}>
-                  {st[0].toUpperCase() + st.slice(1)} ({count})
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+        <PillSegmentedTabs
+          value={statusTab}
+          onChange={setStatusTab}
+          palette={SECTION_TAB_PALETTES.bucket}
+          height={42}
+          accessibilityLabel="Bucket list filter"
+          items={(['active', 'completed', 'archived'] as BucketStatus[]).map((st) => ({
+            id: st,
+            label: st[0].toUpperCase() + st.slice(1),
+            count: bucketItems.filter((b) => b.status === st).length,
+          }))}
+        />
 
         {visible.length === 0 ? (
           <View style={styles.emptyBox}>

@@ -22,6 +22,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import AppIcon from '@/components/AppIcon';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import * as Haptics from 'expo-haptics';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import type { LoveLetter } from '@/modules/private-vault/types';
@@ -276,45 +277,16 @@ const LettersListHeader = React.memo(function LettersListHeader({
         )}
       </View>
 
-      {/* Filter Chips with Count Bubbles */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
+      {/* Capsule Filter Switcher (Royal Rose palette) */}
+      <PillSegmentedTabs
+        value={filterMode}
+        onChange={onSelectFilter}
+        palette={SECTION_TAB_PALETTES.letters}
+        scrollable
+        accessibilityLabel="Letters filter"
         style={styles.filterScroller}
-        contentContainerStyle={styles.filterScrollContent}
-      >
-        {filters.map((chip) => {
-          const active = chip.id === filterMode;
-          return (
-            <TouchableOpacity
-              key={chip.id}
-              onPress={() => onSelectFilter(chip.id)}
-              activeOpacity={0.82}
-              style={[styles.filterChip, active && styles.filterChipActive]}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-            >
-              {active && (
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={['rgba(244, 114, 182, 0.92)', 'rgba(196, 38, 126, 0.92)']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={[StyleSheet.absoluteFill, { borderRadius: 20 }]}
-                />
-              )}
-              <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                {chip.label}
-              </Text>
-              <View style={[styles.filterCountBubble, active && styles.filterCountBubbleActive]}>
-                <Text style={[styles.filterCountText, active && styles.filterChipTextActive]}>
-                  {chip.count}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
+        items={filters}
+      />
 
       {/* Sculptural Random Letter CTA */}
       <TouchableOpacity

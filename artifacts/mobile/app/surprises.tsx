@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import { useTwoPersonFeatures } from '@/hooks/useTwoPersonFeatures';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import { resolveSurpriseStatus, type SurpriseBoxItem } from '@/services/features/twoPersonStore';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
@@ -113,20 +114,17 @@ function SurpriseBoxContent() {
           </TouchableOpacity>
         </View>
 
-        <View style={styles.tabRail}>
-          <TouchableOpacity
-            onPress={() => setTab('inbox')}
-            style={[styles.tabPill, tab === 'inbox' && styles.tabPillActive]}
-          >
-            <Text style={[styles.tabTxt, tab === 'inbox' && styles.tabTxtActive]}>For You</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setTab('sent')}
-            style={[styles.tabPill, tab === 'sent' && styles.tabPillActive]}
-          >
-            <Text style={[styles.tabTxt, tab === 'sent' && styles.tabTxtActive]}>Sent By You</Text>
-          </TouchableOpacity>
-        </View>
+        <PillSegmentedTabs
+          value={tab}
+          onChange={setTab}
+          palette={SECTION_TAB_PALETTES.surprises}
+          height={42}
+          accessibilityLabel="Surprise box views"
+          items={[
+            { id: 'inbox', label: 'For You' },
+            { id: 'sent', label: 'Sent By You' },
+          ]}
+        />
 
         {visibleList.length === 0 ? (
           <View style={styles.emptyBox}>

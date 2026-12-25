@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import type { SpaceSyncConnectionState } from '@/context/PrivateSpaceContext';
+import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import { useProfilePhoto } from '@/services/profile/profilePhotoStore';
 import { usePartnerAvatar } from '@/services/profile/profileAvatarSync';
 import {
@@ -326,7 +327,7 @@ export function MessengerInboxView({
           <Ionicons name="chevron-back" size={22} color="#FFEBF6" />
         </TouchableOpacity>
         <View style={styles.titleBlock}>
-          <Text style={styles.inboxTitle}>Private Messenger</Text>
+          <Text style={styles.inboxTitle} numberOfLines={1}>Private Messenger</Text>
           <View style={styles.statusSubRow}>
             <Ionicons
               name={connectionState === 'offline' ? 'cloud-offline-outline' : 'shield-checkmark'}
@@ -341,29 +342,18 @@ export function MessengerInboxView({
         {onOpenProfilePhoto ? (
           <TouchableOpacity
             onPress={onOpenProfilePhoto}
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 17,
-              overflow: 'hidden',
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: 'rgba(255,255,255,0.08)',
-              borderWidth: 1,
-              borderColor: 'rgba(255,156,208,0.35)',
-              marginRight: 8,
-            }}
+            style={styles.avatarIconBtn}
             accessibilityRole="button"
             accessibilityLabel="Open my profile photo"
           >
             {myPhoto ? (
               <Image
                 source={{ uri: myPhoto.uri }}
-                style={{ width: 34, height: 34 }}
+                style={styles.avatarIconImg}
                 contentFit="cover"
               />
             ) : (
-              <Ionicons name="person-outline" size={18} color="#FF9CD0" />
+              <Ionicons name="person-outline" size={17} color="#FF9CD0" />
             )}
           </TouchableOpacity>
         ) : null}
@@ -372,7 +362,7 @@ export function MessengerInboxView({
           style={styles.devicesChip}
           accessibilityLabel="Manage linked devices"
         >
-          <Ionicons name="phone-portrait-outline" size={14} color="#FFB2DA" />
+          <Ionicons name="phone-portrait-outline" size={13.5} color="#E9D5FF" />
           <Text style={styles.devicesChipText}>{Math.max(1, activeDeviceCount)}/5</Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -383,142 +373,111 @@ export function MessengerInboxView({
         >
           <Ionicons
             name={hasIdentityWarning ? 'warning' : 'shield-checkmark-outline'}
-            size={20}
+            size={19}
             color={hasIdentityWarning ? '#FCD34D' : '#FF9CD0'}
           />
         </TouchableOpacity>
       </View>
 
-      {/* Search & Filter Row */}
+      {/* Clean Search Bar & Capsule Switcher */}
       <View style={styles.searchWrap}>
-        <View style={styles.searchBox}>
-          <Ionicons name="search" size={16} color="#B58CB2" />
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search decrypted messages locally…"
-            placeholderTextColor="#956F92"
-            style={styles.searchInput}
-            returnKeyType="search"
-          />
-          {searchQuery.length > 0 ? (
-            <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <Ionicons name="close-circle" size={17} color="#B58CB2" />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tabRow}
-        >
-          <TouchableOpacity
-            onPress={() => setActiveTab('all')}
-            style={[styles.filterPill, activeTab === 'all' && styles.filterPillActive]}
-          >
-            <Text style={[styles.filterText, activeTab === 'all' && styles.filterTextActive]}>
-              All {conversationArchived ? '(0)' : `(${conversations.length})`}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setActiveTab('unread')}
-            style={[styles.filterPill, activeTab === 'unread' && styles.filterPillActive]}
-          >
-            <Text style={[styles.filterText, activeTab === 'unread' && styles.filterTextActive]}>
-              Unread {unreadConversationsCount > 0 ? `(${unreadConversationsCount})` : '(0)'}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setActiveTab('archived')}
-            style={[styles.filterPill, activeTab === 'archived' && styles.filterPillActive]}
-          >
-            <Text style={[styles.filterText, activeTab === 'archived' && styles.filterTextActive]}>
-              Archived {conversationArchived ? '(1)' : '(0)'}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => router.push('/games' as never)}
-            style={[
-              styles.filterPill,
-              {
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-                backgroundColor: 'rgba(255, 215, 0, 0.14)',
-                borderColor: 'rgba(255, 215, 0, 0.42)',
-              },
-            ]}
-            accessibilityRole="tab"
-            accessibilityLabel="Open Games section"
-          >
-            <Ionicons name="game-controller" size={14} color="#FDE68A" />
-            <Text style={[styles.filterText, { color: '#FDE68A', fontWeight: '800' }]}>Games</Text>
-          </TouchableOpacity>
+        <View style={styles.searchRow}>
+          <View style={styles.searchBox}>
+            <Ionicons name="search" size={15} color="#B58CB2" />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search messages locally…"
+              placeholderTextColor="#956F92"
+              style={styles.searchInput}
+              returnKeyType="search"
+            />
+            {searchQuery.length > 0 ? (
+              <TouchableOpacity onPress={() => setSearchQuery('')}>
+                <Ionicons name="close-circle" size={16} color="#B58CB2" />
+              </TouchableOpacity>
+            ) : null}
+          </View>
           {connectionState === 'offline' ? (
             <TouchableOpacity onPress={() => void onRetrySync()} style={styles.retryPill}>
               <Ionicons name="refresh" size={13} color="#FDE68A" />
               <Text style={styles.retryPillText}>Sync</Text>
             </TouchableOpacity>
           ) : null}
-        </ScrollView>
+        </View>
+
+        <PillSegmentedTabs
+          value={activeTab}
+          onChange={setActiveTab}
+          palette={SECTION_TAB_PALETTES.messenger}
+          height={40}
+          accessibilityLabel="Messenger filter tabs"
+          items={[
+            { id: 'all', label: 'All', count: conversationArchived ? 0 : conversations.length },
+            { id: 'unread', label: 'Unread', count: unreadConversationsCount },
+            { id: 'archived', label: 'Archived', count: conversationArchived ? 1 : 0 },
+          ]}
+        />
       </View>
 
       <FlatList
         data={searchQuery.trim() ? searchResults : []}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomInset + 24, gap: 12 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomInset + 24, gap: 14 }}
         ListHeaderComponent={
-          <View style={{ gap: 12 }}>
-            {/* Optional Quick Hub Row: Our Little World · Calls · Sanctuary Tools */}
+          <View style={{ gap: 14 }}>
+            {/* Clean 4-Tile Sanctuary Shortcut Strip (zero duplicate buttons, zero truncation) */}
             {(onOpenWorld || onOpenCalls || onOpenExtraPanel) ? (
-              <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View style={styles.quickDock}>
                 {onOpenWorld ? (
                   <TouchableOpacity
                     onPress={onOpenWorld}
-                    style={[styles.filterPill, { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }]}
+                    activeOpacity={0.84}
+                    style={styles.quickTile}
                   >
-                    <Ionicons name="sparkles-outline" size={14} color="#FF9CD0" />
-                    <Text style={styles.filterText} numberOfLines={1}>
-                      {partnerMood ? `${partnerMood.emoji} Our World` : 'Our World'}
-                    </Text>
+                    <View style={[styles.quickBadge, { backgroundColor: 'rgba(244, 114, 182, 0.18)', borderColor: 'rgba(244, 114, 182, 0.42)' }]}>
+                      {partnerMood ? (
+                        <Text style={{ fontSize: 15 }}>{partnerMood.emoji}</Text>
+                      ) : (
+                        <Ionicons name="sparkles-outline" size={16} color="#FF9CD0" />
+                      )}
+                    </View>
+                    <Text style={styles.quickTileLabel} numberOfLines={1}>World</Text>
                   </TouchableOpacity>
                 ) : null}
                 {onOpenCalls ? (
                   <TouchableOpacity
                     onPress={onOpenCalls}
-                    style={[styles.filterPill, { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }]}
+                    activeOpacity={0.84}
+                    style={styles.quickTile}
                   >
-                    <Ionicons name="call-outline" size={14} color="#5EEAD4" />
-                    <Text style={styles.filterText} numberOfLines={1}>Calls</Text>
+                    <View style={[styles.quickBadge, { backgroundColor: 'rgba(94, 234, 212, 0.16)', borderColor: 'rgba(94, 234, 212, 0.38)' }]}>
+                      <Ionicons name="call-outline" size={16} color="#5EEAD4" />
+                    </View>
+                    <Text style={styles.quickTileLabel} numberOfLines={1}>Calls</Text>
                   </TouchableOpacity>
                 ) : null}
                 {onOpenExtraPanel ? (
                   <TouchableOpacity
                     onPress={onOpenExtraPanel}
-                    style={[styles.filterPill, { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }]}
+                    activeOpacity={0.84}
+                    style={styles.quickTile}
                   >
-                    <Ionicons name="grid-outline" size={14} color="#FDE68A" />
-                    <Text style={styles.filterText} numberOfLines={1}>Tools</Text>
+                    <View style={[styles.quickBadge, { backgroundColor: 'rgba(192, 132, 252, 0.18)', borderColor: 'rgba(192, 132, 252, 0.42)' }]}>
+                      <Ionicons name="color-palette-outline" size={16} color="#D8B4FE" />
+                    </View>
+                    <Text style={styles.quickTileLabel} numberOfLines={1}>Tools</Text>
                   </TouchableOpacity>
                 ) : null}
                 <TouchableOpacity
                   onPress={() => router.push('/games' as never)}
-                  style={[
-                    styles.filterPill,
-                    {
-                      flex: 1,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 5,
-                      borderColor: 'rgba(255, 215, 0, 0.36)',
-                      backgroundColor: 'rgba(255, 215, 0, 0.10)',
-                    },
-                  ]}
+                  activeOpacity={0.84}
+                  style={styles.quickTile}
                 >
-                  <Ionicons name="game-controller-outline" size={14} color="#FDE68A" />
-                  <Text style={[styles.filterText, { color: '#FDE68A' }]} numberOfLines={1}>Games</Text>
+                  <View style={[styles.quickBadge, { backgroundColor: 'rgba(250, 204, 21, 0.16)', borderColor: 'rgba(250, 204, 21, 0.42)' }]}>
+                    <Ionicons name="game-controller-outline" size={16} color="#FDE68A" />
+                  </View>
+                  <Text style={styles.quickTileLabel} numberOfLines={1}>Games</Text>
                 </TouchableOpacity>
               </View>
             ) : null}
@@ -884,13 +843,29 @@ const styles = StyleSheet.create({
   },
   titleBlock: {
     flex: 1,
+    minWidth: 0,
   },
   inboxTitle: {
     fontFamily: SERIF,
-    fontSize: 25,
+    fontSize: 22,
     fontWeight: '700',
     letterSpacing: -0.2,
     color: '#FFF8FB',
+  },
+  avatarIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,156,208,0.35)',
+  },
+  avatarIconImg: {
+    width: 36,
+    height: 36,
   },
   statusSubRow: {
     flexDirection: 'row',
@@ -899,70 +874,80 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   statusSubText: {
-    fontSize: 11.5,
+    fontSize: 11,
     color: '#A5E8D8',
   },
   devicesChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: 'rgba(192, 132, 252, 0.12)',
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: 15,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(255, 196, 226, 0.22)',
+    borderColor: 'rgba(192, 132, 252, 0.28)',
   },
   devicesChipText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
-    color: '#FFC7E5',
+    color: '#E9D5FF',
   },
   searchWrap: {
     paddingHorizontal: 16,
     gap: 10,
-    marginBottom: 12,
+    marginBottom: 14,
   },
-  searchBox: {
+  searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.045)',
-    borderRadius: 18,
+  },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.055)',
+    borderRadius: 999,
     paddingHorizontal: 14,
-    paddingVertical: Platform.OS === 'ios' ? 11 : 7,
+    paddingVertical: Platform.OS === 'ios' ? 10 : 7,
     borderWidth: 1,
-    borderColor: 'rgba(255, 196, 226, 0.18)',
+    borderColor: 'rgba(192, 132, 252, 0.22)',
   },
   searchInput: {
     flex: 1,
     color: '#FFF4FA',
-    fontSize: 14,
+    fontSize: 13.5,
   },
-  tabRow: {
+  quickDock: {
     flexDirection: 'row',
-    alignItems: 'center',
     gap: 8,
   },
-  filterPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+  quickTile: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    paddingHorizontal: 6,
     borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.045)',
+    backgroundColor: 'rgba(28, 10, 48, 0.72)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 196, 226, 0.16)',
+    borderColor: 'rgba(192, 132, 252, 0.22)',
   },
-  filterPillActive: {
-    backgroundColor: 'rgba(255, 100, 170, 0.26)',
-    borderColor: 'rgba(255, 190, 224, 0.6)',
+  quickBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  filterText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#D9B8D0',
-  },
-  filterTextActive: {
-    color: '#FFFFFF',
+  quickTileLabel: {
+    color: '#F3E3F8',
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   retryPill: {
     marginLeft: 'auto',
