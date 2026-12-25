@@ -51,6 +51,14 @@ import {
   type DiaryThemePreferences,
 } from '@/services/diary/diaryThemes';
 import {
+  createDefaultDiaryHabitsState,
+  getHabitCompletionStreak,
+  loadDiaryHabits,
+  saveDiaryHabits,
+  toggleHabitForDate,
+  type DiaryHabitsState,
+} from '@/services/diary/diaryHabits';
+import {
   DIARY_MOODS,
   estimateReadingMinutes,
   filterAndGroupDiaryEntries,
@@ -132,10 +140,30 @@ function DiaryJournalContent() {
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [themePrefs, setThemePrefs] = useState<DiaryThemePreferences>(createDefaultDiaryThemePrefs);
+  const [habitsState, setHabitsState] = useState<DiaryHabitsState>(createDefaultDiaryHabitsState);
+  const [showCalendar, setShowCalendar] = useState(false);
 
   useEffect(() => {
     void loadDiaryThemePrefs().then(setThemePrefs);
+    void loadDiaryHabits().then(setHabitsState);
   }, []);
+
+  const todayYmd = formatIsoDateYmd();
+  const habitStreak = useMemo(
+    () => getHabitCompletionStreak(habitsState, todayYmd),
+    [habitsState, todayYmd],
+  );
+  const handleToggleHabit = useCallback((habitId: string) => {
+    setHabitsState((prev) => {
+      const next = toggleHabitForDate(prev, todayYmd, habitId);
+      void saveDiaryHabits(next);
+      return next;
+    });
+  }, [todayYmd]);
+  const entryDatesSet = useMemo(
+    () => new Set(diaryEntries.map((e) => e.entryDate)),
+    [diaryEntries],
+  );
 
   const activeDiaryTheme = useMemo(
     () => resolveDiaryTheme(themePrefs, readerEntryId),
@@ -610,6 +638,20 @@ function DiaryJournalContent() {
         </TouchableOpacity>
 
         <TouchableOpacity
+          onPress={() => setShowCalendar((v) => !v)}
+          style={[styles.chip, showCalendar && styles.chipGoldActive]}
+        >
+          <Ionicons
+            name="calendar-outline"
+            size={13}
+            color={showCalendar ? '#1F092D' : '#F5D28A'}
+          />
+          <Text style={[styles.chipText, showCalendar && styles.chipGoldTextActive]}>
+            Calendar
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
           onPress={() => setBookmarkedOnly((v) => !v)}
           style={[styles.chip, bookmarkedOnly && styles.chipGoldActive]}
         >
@@ -664,6 +706,64 @@ function DiaryJournalContent() {
           );
         })}
       </ScrollView>
+
+      {/* Compact Daily Habits & Calendar Strip */}
+      <View style={{ paddingHorizontal: 2, gap: 8, marginTop: 4 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, alignItems: 'center' }}>
+          <View style={[styles.chip, { borderColor: 'rgba(245,210,138,0.35)' }]}>
+            <Text style={[styles.chipText, { color: '#F5D28A' }]}>
+              Habits {habitStreak > 0 ? `• ${habitStreak}d streak` : ''}
+            </Text>
+          </View>
+          {habitsState.habits.map((h) => {
+            const done = (habitsState.completedByDate[todayYmd] ?? []).includes(h.id);
+            return (
+              <TouchableOpacity
+                key={h.id}
+                onPress={() => handleToggleHabit(h.id)}
+                style={[styles.chip, done && styles.chipGoldActive]}
+              >
+                <Ionicons
+                  name={done ? 'checkmark-circle' : 'ellipse-outline'}
+                  size={13}
+                  color={done ? '#1F092D' : '#F5D28A'}
+                />
+                <Text style={[styles.chipText, done && styles.chipGoldTextActive]}>{h.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {showCalendar ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            {Array.from({ length: 14 }).map((_, i) => {
+              const dYmd = shiftIsoDate(todayYmd, -(13 - i));
+              const hasEntry = entryDatesSet.has(dYmd);
+              return (
+                <TouchableOpacity
+                  key={dYmd}
+                  onPress={() => setSelectedMonth(dYmd.slice(0, 7))}
+                  style={[
+                    styles.chip,
+                    { flexDirection: 'column', paddingVertical: 6, minWidth: 48, alignItems: 'center', gap: 2 },
+                    hasEntry && { borderColor: '#F5D28A', backgroundColor: 'rgba(245,210,138,0.14)' },
+                  ]}
+                >
+                  <Text style={[styles.chipText, { fontSize: 10 }]}>{dYmd.slice(5, 7)}/{dYmd.slice(8, 10)}</Text>
+                  <View
+                    style={{
+                      width: 5,
+                      height: 5,
+                      borderRadius: 3,
+                      backgroundColor: hasEntry ? '#F5D28A' : 'transparent',
+                    }}
+                  />
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+      </View>
     </View>
   );
 
@@ -765,6 +865,7 @@ function DiaryJournalContent() {
       <DiaryThemeModal
         visible={themeModalOpen}
         prefs={themePrefs}
+        activeEntryId={readerEntryId}
         onClose={() => setThemeModalOpen(false)}
         onSavePrefs={handleSaveThemePrefs}
       />
@@ -772,7 +873,10 @@ function DiaryJournalContent() {
       <DataBackupModal
         visible={backupModalOpen}
         onClose={() => setBackupModalOpen(false)}
-        onRestored={() => void loadDiaryThemePrefs().then(setThemePrefs)}
+        onRestored={() => {
+          void loadDiaryThemePrefs().then(setThemePrefs);
+          void loadDiaryHabits().then(setHabitsState);
+        }}
       />
 
       {/* Compose / Edit Page Modal */}

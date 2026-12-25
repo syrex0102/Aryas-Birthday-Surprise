@@ -59,9 +59,9 @@ import {
 import {
   CARROM_POCKETS,
   CARROM_POWERS,
-  CARROM_PUCKS,
   CARROM_TRAILS,
   resolvePuckAppearance,
+  resolvePuckDef,
   type PocketEffectDef,
   type PowerDef,
   type PuckDef,
@@ -1180,10 +1180,7 @@ export const CarromBoardView = React.memo(
       () => CARROM_BOARD_THEMES.find((t) => t.id === boardTheme) ?? CARROM_BOARD_THEMES[0],
       [boardTheme],
     );
-    const puck: PuckDef = useMemo(
-      () => CARROM_PUCKS.find((p) => p.id === puckId) ?? CARROM_PUCKS[0],
-      [puckId],
-    );
+    const puck: PuckDef = useMemo(() => resolvePuckDef(puckId), [puckId]);
     const power: PowerDef | null = useMemo(
       () => CARROM_POWERS.find((p) => p.id === powerId) ?? null,
       [powerId],

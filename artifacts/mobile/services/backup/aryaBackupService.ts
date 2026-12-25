@@ -15,6 +15,13 @@ import {
   type CollectionState,
 } from '../collection/collectionCatalog.ts';
 import {
+  DIARY_HABITS_STORAGE_KEY,
+  loadDiaryHabits,
+  sanitizeDiaryHabitsState,
+  saveDiaryHabits,
+  type DiaryHabitsState,
+} from '../diary/diaryHabits.ts';
+import {
   DIARY_THEMES_STORAGE_KEY,
   loadDiaryThemePrefs,
   sanitizeDiaryThemePrefs,
@@ -45,6 +52,7 @@ export interface AryaBackupPayload {
     tournaments: TournamentRecord[];
     collection: CollectionState;
     diaryThemes: DiaryThemePreferences;
+    diaryHabits?: DiaryHabitsState;
   };
   checksum: string;
 }
@@ -113,13 +121,14 @@ export function validateBackupJson(rawJson: string): BackupValidationResult {
 }
 
 export async function createFullLocalBackup(): Promise<string> {
-  const [arcadeStats, tournaments, collection, diaryThemes] = await Promise.all([
+  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits] = await Promise.all([
     loadArcadeStats(),
     loadTournaments(),
     loadCollectionState(),
     loadDiaryThemePrefs(),
+    loadDiaryHabits(),
   ]);
-  const payload = buildBackupPayload({ arcadeStats, tournaments, collection, diaryThemes });
+  const payload = buildBackupPayload({ arcadeStats, tournaments, collection, diaryThemes, diaryHabits });
   return JSON.stringify(payload, null, 2);
 }
 
@@ -176,12 +185,25 @@ export function mergeBackupData(
   }
   const mergedStats = arcadeStatsUpdated ? incoming.arcadeStats : current.arcadeStats;
 
+  // 5. Merge diary habits non-destructively (union of completed habit IDs per date)
+  const mergedHabits = current.diaryHabits
+    ? sanitizeDiaryHabitsState(current.diaryHabits)
+    : undefined;
+  if (incoming.diaryHabits && mergedHabits) {
+    const incH = sanitizeDiaryHabitsState(incoming.diaryHabits);
+    for (const [ymd, ids] of Object.entries(incH.completedByDate)) {
+      const existing = mergedHabits.completedByDate[ymd] ?? [];
+      mergedHabits.completedByDate[ymd] = Array.from(new Set([...existing, ...ids]));
+    }
+  }
+
   return {
     merged: {
       arcadeStats: mergedStats,
       tournaments: mergedTournaments,
       collection: mergedCollection,
       diaryThemes: mergedThemes,
+      ...(mergedHabits ? { diaryHabits: mergedHabits } : incoming.diaryHabits ? { diaryHabits: sanitizeDiaryHabitsState(incoming.diaryHabits) } : {}),
     },
     report: {
       tournamentsAdded: tournamentsToAdd.length,
@@ -200,25 +222,28 @@ export async function restoreFromBackupJson(rawJson: string): Promise<BackupRest
   if (!check.valid || !check.payload) {
     throw new Error(check.error ?? 'Invalid backup file.');
   }
-  const [arcadeStats, tournaments, collection, diaryThemes] = await Promise.all([
+  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits] = await Promise.all([
     loadArcadeStats(),
     loadTournaments(),
     loadCollectionState(),
     loadDiaryThemePrefs(),
+    loadDiaryHabits(),
   ]);
   const { merged, report } = mergeBackupData(
-    { arcadeStats, tournaments, collection, diaryThemes },
+    { arcadeStats, tournaments, collection, diaryThemes, diaryHabits },
     check.payload.data,
   );
   await Promise.all([
     saveTournaments(merged.tournaments),
     saveCollectionState(merged.collection),
     saveDiaryThemePrefs(merged.diaryThemes),
+    merged.diaryHabits ? saveDiaryHabits(merged.diaryHabits) : Promise.resolve(),
     report.arcadeStatsUpdated
       ? AsyncStorage.setItem('arya_arcade_stats_v2', JSON.stringify(merged.arcadeStats))
       : Promise.resolve(),
   ]);
   void COLLECTION_STORAGE_KEY;
   void DIARY_THEMES_STORAGE_KEY;
+  void DIARY_HABITS_STORAGE_KEY;
   return report;
 }

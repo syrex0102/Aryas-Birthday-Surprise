@@ -10,7 +10,12 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import {
+  CHESS_THEMES,
+  loadCollectionState,
+  type ChessThemeDef,
+} from '@/services/collection/collectionCatalog';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -86,6 +91,22 @@ export default function ChessScreen() {
   const [myColor, setMyColor] = useState<ChessColor>('w');
   const [reconnecting, setReconnecting] = useState(false);
   const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
+  const [boardTheme, setBoardTheme] = useState<ChessThemeDef>(CHESS_THEMES[0]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void loadCollectionState().then((col) => {
+        if (!active) return;
+        const found =
+          CHESS_THEMES.find((t) => t.id === col.equippedChessThemeId) ?? CHESS_THEMES[0];
+        setBoardTheme(found);
+      });
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
 
   const stateRef = useRef<ChessGameState | null>(null);
   stateRef.current = state;
@@ -527,7 +548,7 @@ export default function ChessScreen() {
                             ? '#F59E0B'
                             : isLast
                               ? isLight ? '#EED784' : '#B59B47'
-                              : isLight ? '#F0D9B5' : '#B58863',
+                              : isLight ? boardTheme.lightSquare : boardTheme.darkSquare,
                         },
                       ]}
                     >

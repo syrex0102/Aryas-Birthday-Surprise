@@ -98,6 +98,8 @@ export default function GalleryExperience() {
   const [filter, setFilter] = useState<GalleryFilter>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<'default' | 'title' | 'reverse'>('default');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
   useEffect(() => {
     if (isFocused) {
@@ -328,7 +330,71 @@ export default function GalleryExperience() {
                 {sortOrder === 'default' ? 'Order' : sortOrder === 'title' ? 'A–Z' : 'Newest'}
               </Text>
             </Pressable>
+            <Pressable
+              onPress={() => {
+                selectionFeedback();
+                if (selectMode) {
+                  setSelectMode(false);
+                  setSelectedIds([]);
+                } else {
+                  setSelectMode(true);
+                }
+              }}
+              style={[styles.sortPill, selectMode && { backgroundColor: '#F472B6', borderColor: '#FBCFE8' }]}
+              accessibilityRole="button"
+              accessibilityLabel={selectMode ? 'Exit multi-select' : 'Select multiple photos'}
+            >
+              <Text style={[styles.sortPillText, selectMode && { color: '#1A0420' }]}>
+                {selectMode ? 'Done' : 'Select'}
+              </Text>
+            </Pressable>
           </View>
+
+          {selectMode ? (
+            <View style={{ gap: 8, marginTop: 6 }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                {items.map((it) => {
+                  const picked = selectedIds.includes(it.id);
+                  return (
+                    <Pressable
+                      key={`sel-${it.id}`}
+                      onPress={() => {
+                        selectionFeedback();
+                        setSelectedIds((prev) =>
+                          prev.includes(it.id) ? prev.filter((x) => x !== it.id) : [...prev, it.id],
+                        );
+                      }}
+                      style={[
+                        styles.sortPill,
+                        picked && { backgroundColor: 'rgba(244,114,182,0.34)', borderColor: '#F472B6' },
+                      ]}
+                    >
+                      <Text style={styles.sortPillText} numberOfLines={1}>
+                        {picked ? '♥ ' : ''}{it.title}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+              {selectedIds.length > 0 ? (
+                <Pressable
+                  onPress={() => {
+                    selectionFeedback();
+                    selectedIds.forEach((id) => {
+                      if (!isLiked('photo', id)) toggleLike('photo', id);
+                    });
+                    setSelectedIds([]);
+                    setSelectMode(false);
+                  }}
+                  style={[styles.sortPill, { alignSelf: 'flex-start', backgroundColor: '#EC4899' }]}
+                >
+                  <Text style={[styles.sortPillText, { color: '#FFFFFF' }]}>
+                    Love {selectedIds.length} selected
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
           {mode !== 'slideshow' && <SectionSoundtrackBar section="gallery" />}
 

@@ -550,7 +550,7 @@ export function resolvePuckDef(puckId?: string | null): PuckDef {
 
 export function resolvePuckAppearance(puckId?: string | null): ResolvedPuckAppearance {
   const puck = resolvePuckDef(puckId);
-  if (puck.id === 'white' || puck.id === 'black') {
+  if (puck.id === 'white') {
     return {
       puck,
       whiteBase: '#FBF3E2',
@@ -561,6 +561,19 @@ export function resolvePuckAppearance(puckId?: string | null): ResolvedPuckAppea
       blackBorder: '#090A0C',
       blackRidge: '#525866',
       blackCenter: '#3A404B',
+    };
+  }
+  if (puck.id === 'black') {
+    return {
+      puck,
+      whiteBase: '#1F2329',
+      whiteBorder: '#090A0C',
+      whiteRidge: '#71717A',
+      whiteCenter: '#3A404B',
+      blackBase: '#FBF3E2',
+      blackBorder: '#8B6235',
+      blackRidge: '#C8A574',
+      blackCenter: '#FFFDF7',
     };
   }
   return {

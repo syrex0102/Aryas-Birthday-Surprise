@@ -1354,6 +1354,169 @@ async function handleAction(
       return { restarted: false, room: updated ?? room };
     }
 
+    case 'tournament-list': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      await authorizeDevice(admin, user, vaultId, deviceId);
+
+      const { data: rows, error } = await admin
+        .from('game_tournaments')
+        .select('*')
+        .eq('vault_id', vaultId)
+        .order('updated_at', { ascending: false })
+        .limit(40);
+      if (error) throwDatabaseError(error, 'Could not load tournaments.');
+      return { tournaments: rows ?? [] };
+    }
+
+    case 'tournament-create': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      await authorizeDevice(admin, user, vaultId, deviceId);
+
+      const gameType = requireString(body.gameType, 'Game type', 24);
+      if (gameType !== 'carrom' && gameType !== 'airhockey' && gameType !== 'chess') {
+        throw new RequestError('Unsupported tournament game type.', 400);
+      }
+      const format = requireString(body.format, 'Format', 8);
+      if (format !== 'bo3' && format !== 'bo5') {
+        throw new RequestError('Format must be bo3 or bo5.', 400);
+      }
+      const cadence = requireString(body.cadence, 'Cadence', 16);
+      if (cadence !== 'custom' && cadence !== 'daily' && cadence !== 'weekly') {
+        throw new RequestError('Cadence must be daily, weekly, or custom.', 400);
+      }
+      const periodKey = requireString(body.periodKey, 'Period key', 64);
+      const title = requireString(body.title, 'Title', 120);
+      const targetWins = format === 'bo5' ? 3 : 2;
+      const nowIso = new Date().toISOString();
+
+      const { data: inserted, error } = await admin
+        .from('game_tournaments')
+        .insert({
+          vault_id: vaultId,
+          game_type: gameType,
+          title,
+          format,
+          cadence,
+          period_key: periodKey,
+          status: 'active',
+          target_wins: targetWins,
+          anup_wins: 0,
+          arya_wins: 0,
+          draws: 0,
+          matches_json: [],
+          created_by_device_id: deviceId,
+          updated_at: nowIso,
+        })
+        .select('*')
+        .single();
+      if (error) {
+        if ((error as { code?: string }).code === '23505') {
+          throw new RequestError('An active tournament for this game and period already exists.', 409);
+        }
+        throwDatabaseError(error, 'Could not create tournament.');
+      }
+      return { tournament: inserted };
+    }
+
+    case 'tournament-record': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const tournamentId = requireUuid(body.tournamentId, 'Tournament ID');
+      const matchId = requireString(body.matchId, 'Match ID', 120);
+      const outcome = requireString(body.outcome, 'Outcome', 16);
+      if (outcome !== 'anup' && outcome !== 'arya' && outcome !== 'draw') {
+        throw new RequestError('Outcome must be anup, arya, or draw.', 400);
+      }
+      const auth = await authorizeDevice(admin, user, vaultId, deviceId);
+      const recordedBy = auth.device?.role === 'paired' ? 'arya' : 'anup';
+
+      const { data: row, error } = await admin
+        .from('game_tournaments')
+        .select('*')
+        .eq('vault_id', vaultId)
+        .eq('id', tournamentId)
+        .maybeSingle();
+      if (error) throwDatabaseError(error, 'Tournament lookup failed.');
+      if (!row) throw new RequestError('Tournament not found.', 404);
+
+      const matches = Array.isArray(row.matches_json) ? row.matches_json : [];
+      if (matches.some((m: { matchId?: string }) => m?.matchId === matchId)) {
+        return { duplicate: true, tournament: row };
+      }
+      if (row.status !== 'active') {
+        throw new RequestError('Tournament is no longer active.', 409);
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextMatches = [
+        ...matches,
+        {
+          matchId,
+          gameNumber: matches.length + 1,
+          outcome,
+          reason: typeof body.reason === 'string' ? body.reason.slice(0, 32) : 'normal',
+          recordedAt: nowIso,
+          recordedBy,
+        },
+      ];
+      const anupWins = Number(row.anup_wins ?? 0) + (outcome === 'anup' ? 1 : 0);
+      const aryaWins = Number(row.arya_wins ?? 0) + (outcome === 'arya' ? 1 : 0);
+      const draws = Number(row.draws ?? 0) + (outcome === 'draw' ? 1 : 0);
+      const targetWins = Number(row.target_wins ?? 2);
+
+      let nextStatus = 'active';
+      let winnerRole: string | null = null;
+      let completedAt: string | null = null;
+      if (anupWins >= targetWins) {
+        nextStatus = 'completed';
+        winnerRole = 'anup';
+        completedAt = nowIso;
+      } else if (aryaWins >= targetWins) {
+        nextStatus = 'completed';
+        winnerRole = 'arya';
+        completedAt = nowIso;
+      }
+
+      const { data: updated, error: upErr } = await admin
+        .from('game_tournaments')
+        .update({
+          anup_wins: anupWins,
+          arya_wins: aryaWins,
+          draws,
+          status: nextStatus,
+          winner_role: winnerRole,
+          completed_at: completedAt,
+          matches_json: nextMatches,
+          updated_at: nowIso,
+        })
+        .eq('id', tournamentId)
+        .eq('vault_id', vaultId)
+        .select('*')
+        .single();
+      if (upErr) throwDatabaseError(upErr, 'Could not record tournament result.');
+      return { duplicate: false, tournament: updated };
+    }
+
+    case 'tournament-cancel': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const tournamentId = requireUuid(body.tournamentId, 'Tournament ID');
+      await authorizeDevice(admin, user, vaultId, deviceId);
+
+      const { data: updated, error } = await admin
+        .from('game_tournaments')
+        .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+        .eq('vault_id', vaultId)
+        .eq('id', tournamentId)
+        .eq('status', 'active')
+        .select('*')
+        .maybeSingle();
+      if (error) throwDatabaseError(error, 'Could not cancel tournament.');
+      return { tournament: updated };
+    }
+
     default:
       throw new RequestError('Unknown game-rooms action.', 400);
   }

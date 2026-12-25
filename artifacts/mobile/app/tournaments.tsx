@@ -27,10 +27,39 @@ import {
   type TournamentCadence,
   type TournamentFormat,
   type TournamentGameType,
+  type TournamentMatchRecord,
   type TournamentPlayer,
   type TournamentRecord,
 } from '@/services/tournaments/tournamentEngine';
+import {
+  cancelServerTournament,
+  createServerTournament,
+  listServerTournaments,
+  recordServerTournamentMatch,
+  type ServerTournamentRow,
+} from '@/services/games/gameRoomService';
 import { playGameSfx } from '@/services/games/gameSfx';
+
+function mapServerTournament(row: ServerTournamentRow): TournamentRecord {
+  return {
+    id: row.id,
+    title: row.title,
+    gameType: row.game_type,
+    format: row.format,
+    cadence: row.cadence,
+    periodKey: row.period_key,
+    status: row.status,
+    targetWins: row.target_wins,
+    anupWins: row.anup_wins,
+    aryaWins: row.arya_wins,
+    draws: row.draws,
+    winner: row.winner_role,
+    matches: Array.isArray(row.matches_json) ? (row.matches_json as TournamentMatchRecord[]) : [],
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    completedAt: row.completed_at,
+  };
+}
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
@@ -41,9 +70,13 @@ export default function TournamentsScreen() {
   const myRole: TournamentPlayer = privateSpace?.identity?.role === 'paired' ? 'arya' : 'anup';
 
   const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
+  const [cloudSynced, setCloudSynced] = useState(false);
   const [selectedGame, setSelectedGame] = useState<TournamentGameType>('carrom');
   const [selectedFormat, setSelectedFormat] = useState<TournamentFormat>('bo3');
   const [selectedCadence, setSelectedCadence] = useState<TournamentCadence>('daily');
+
+  const vaultId = privateSpace?.identity?.vaultId ?? null;
+  const deviceId = privateSpace?.identity?.deviceId ?? null;
 
   useFocusEffect(
     useCallback(() => {
@@ -51,10 +84,23 @@ export default function TournamentsScreen() {
       void loadTournaments().then((list) => {
         if (active) setTournaments(list);
       });
+      if (vaultId && deviceId) {
+        void listServerTournaments({ vaultId, deviceId })
+          .then((res) => {
+            if (!active) return;
+            const mapped = res.tournaments.map(mapServerTournament);
+            setCloudSynced(true);
+            setTournaments(mapped);
+            void saveTournaments(mapped);
+          })
+          .catch(() => {
+            if (active) setCloudSynced(false);
+          });
+      }
       return () => {
         active = false;
       };
-    }, []),
+    }, [deviceId, vaultId]),
   );
 
   const activeTournaments = useMemo(
@@ -101,27 +147,70 @@ export default function TournamentsScreen() {
       format: selectedFormat,
       cadence: selectedCadence,
     });
+    if (vaultId && deviceId) {
+      try {
+        const res = await createServerTournament({
+          vaultId,
+          deviceId,
+          gameType: created.gameType,
+          format: created.format,
+          cadence: created.cadence,
+          periodKey: created.periodKey,
+          title: created.title,
+        });
+        setCloudSynced(true);
+        await persist([mapServerTournament(res.tournament), ...tournaments]);
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.toLowerCase().includes('already exists')) {
+          Alert.alert('Series already active', msg);
+          return;
+        }
+        setCloudSynced(false);
+      }
+    }
     await persist([created, ...tournaments]);
-  }, [activeTournaments, persist, selectedCadence, selectedFormat, selectedGame, tournaments]);
+  }, [activeTournaments, deviceId, persist, selectedCadence, selectedFormat, selectedGame, tournaments, vaultId]);
 
   const handleRecordWin = useCallback(
     async (tournament: TournamentRecord, outcome: 'anup' | 'arya' | 'draw') => {
       const matchId = `${tournament.id}-g${tournament.matches.length + 1}-${Date.now().toString(36)}`;
-      const res = recordTournamentMatch(tournament, {
-        matchId,
-        outcome,
-        recordedBy: myRole,
-      });
-      if (res.rejectedReason || res.duplicate) return;
-      const next = tournaments.map((t) => (t.id === tournament.id ? res.tournament : t));
+      let updatedTournament: TournamentRecord | null = null;
+      if (vaultId && deviceId && /^[0-9a-f-]{36}$/i.test(tournament.id)) {
+        try {
+          const serverRes = await recordServerTournamentMatch({
+            vaultId,
+            deviceId,
+            tournamentId: tournament.id,
+            matchId,
+            outcome,
+          });
+          setCloudSynced(true);
+          if (serverRes.duplicate) return;
+          updatedTournament = mapServerTournament(serverRes.tournament);
+        } catch {
+          setCloudSynced(false);
+        }
+      }
+      if (!updatedTournament) {
+        const res = recordTournamentMatch(tournament, {
+          matchId,
+          outcome,
+          recordedBy: myRole,
+        });
+        if (res.rejectedReason || res.duplicate) return;
+        updatedTournament = res.tournament;
+      }
+      const next = tournaments.map((t) => (t.id === tournament.id ? updatedTournament! : t));
       await persist(next);
-      playGameSfx(res.tournament.status === 'completed' ? 'victory' : 'ui_tap', 0.6, 40);
-      if (res.tournament.status === 'completed' && res.tournament.winner) {
-        const winnerName = res.tournament.winner === 'anup' ? 'Anup' : 'Arya';
-        Alert.alert('Tournament Complete!', `${winnerName} wins ${res.tournament.title}!`);
+      playGameSfx(updatedTournament.status === 'completed' ? 'victory' : 'ui_tap', 0.6, 40);
+      if (updatedTournament.status === 'completed' && updatedTournament.winner) {
+        const winnerName = updatedTournament.winner === 'anup' ? 'Anup' : 'Arya';
+        Alert.alert('Tournament Complete!', `${winnerName} wins ${updatedTournament.title}!`);
       }
     },
-    [myRole, persist, tournaments],
+    [deviceId, myRole, persist, tournaments, vaultId],
   );
 
   const handleCancel = useCallback(
@@ -132,6 +221,9 @@ export default function TournamentsScreen() {
           text: 'Cancel series',
           style: 'destructive',
           onPress: () => {
+            if (vaultId && deviceId && /^[0-9a-f-]{36}$/i.test(tournament.id)) {
+              void cancelServerTournament({ vaultId, deviceId, tournamentId: tournament.id }).catch(() => undefined);
+            }
             const next = tournaments.map((t) =>
               t.id === tournament.id ? cancelTournament(t) : t,
             );
@@ -338,7 +430,9 @@ export default function TournamentsScreen() {
         ) : null}
 
         <Text style={styles.footerNote}>
-          Note: Series records are saved locally on this device; server-backed cloud sync requires deploying the updated Supabase Edge Function.
+          {cloudSynced
+            ? 'Synced live with Supabase (strictly 1v1 Anup vs Arya).'
+            : 'Saved locally on this device; will sync automatically when connected.'}
         </Text>
       </ScrollView>
     </LinearGradient>

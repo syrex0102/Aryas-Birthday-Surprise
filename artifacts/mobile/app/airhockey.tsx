@@ -11,7 +11,12 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Line, Rect } from 'react-native-svg';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import {
+  AIR_HOCKEY_THEMES,
+  loadCollectionState,
+  type AirHockeyThemeDef,
+} from '@/services/collection/collectionCatalog';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -84,6 +89,23 @@ export default function AirHockeyScreen() {
   const [localSeat, setLocalSeat] = useState<AirHockeySeat>(0);
   const [reconnecting, setReconnecting] = useState(false);
   const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
+  const [rinkTheme, setRinkTheme] = useState<AirHockeyThemeDef>(AIR_HOCKEY_THEMES[0]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void loadCollectionState().then((col) => {
+        if (!active) return;
+        const found =
+          AIR_HOCKEY_THEMES.find((t) => t.id === col.equippedAirHockeyThemeId) ??
+          AIR_HOCKEY_THEMES[0];
+        setRinkTheme(found);
+      });
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
 
   const stateRef = useRef<AirHockeyState | null>(null);
   stateRef.current = state;
@@ -595,7 +617,7 @@ export default function AirHockeyScreen() {
           onTouchCancel={(e) => handleTouch(e, 'end')}
         >
           <Svg width={tableDims.width} height={tableDims.height} viewBox={`0 0 ${TABLE_W} ${TABLE_H}`}>
-            <Rect x={0} y={0} width={TABLE_W} height={TABLE_H} rx={44} fill="#081C38" stroke="#38BDF8" strokeWidth={10} />
+            <Rect x={0} y={0} width={TABLE_W} height={TABLE_H} rx={44} fill={rinkTheme.tableColors[0]} stroke="#38BDF8" strokeWidth={10} />
             <Line x1={12} y1={TABLE_H / 2} x2={TABLE_W - 12} y2={TABLE_H / 2} stroke="#38BDF8" strokeWidth={5} opacity={0.55} />
             <Circle cx={TABLE_W / 2} cy={TABLE_H / 2} r={140} fill="none" stroke="#38BDF8" strokeWidth={5} opacity={0.5} />
             <Circle cx={TABLE_W / 2} cy={TABLE_H / 2} r={16} fill="#F472B6" />
@@ -615,7 +637,7 @@ export default function AirHockeyScreen() {
                 width: MALLET_R * 2 * sx,
                 height: MALLET_R * 2 * sy,
                 borderRadius: MALLET_R * sx,
-                backgroundColor: '#E11D48',
+                backgroundColor: rinkTheme.malletArya,
                 borderColor: '#FFE4E6',
                 transform: [
                   { translateX: (flipTable ? TABLE_W - m1.x : m1.x) * sx - MALLET_R * sx },
@@ -634,7 +656,7 @@ export default function AirHockeyScreen() {
                 width: MALLET_R * 2 * sx,
                 height: MALLET_R * 2 * sy,
                 borderRadius: MALLET_R * sx,
-                backgroundColor: '#0284C7',
+                backgroundColor: rinkTheme.malletAnup,
                 borderColor: '#E0F2FE',
                 transform: [
                   { translateX: (flipTable ? TABLE_W - m0.x : m0.x) * sx - MALLET_R * sx },
@@ -653,6 +675,7 @@ export default function AirHockeyScreen() {
                 width: PUCK_R * 2 * sx,
                 height: PUCK_R * 2 * sy,
                 borderRadius: PUCK_R * sx,
+                backgroundColor: rinkTheme.puckColor,
                 transform: [
                   { translateX: puckX - PUCK_R * sx },
                   { translateY: puckY - PUCK_R * sy },

@@ -22,6 +22,7 @@ import {
 interface DiaryThemeModalProps {
   visible: boolean;
   prefs: DiaryThemePreferences;
+  activeEntryId?: string | null;
   onClose: () => void;
   onSavePrefs: (next: DiaryThemePreferences) => void;
 }
@@ -36,7 +37,13 @@ const CUSTOM_BG_PRESETS: Array<[string, string]> = [
   ['#F0F9FF', '#E0F2FE'],
 ];
 
-export function DiaryThemeModal({ visible, prefs, onClose, onSavePrefs }: DiaryThemeModalProps) {
+export function DiaryThemeModal({
+  visible,
+  prefs,
+  activeEntryId,
+  onClose,
+  onSavePrefs,
+}: DiaryThemeModalProps) {
   const [selectedId, setSelectedId] = useState(prefs.globalThemeId);
   const [customName, setCustomName] = useState('');
   const [customPaper, setCustomPaper] = useState<DiaryPaperStyle>('lined');
@@ -129,6 +136,23 @@ export function DiaryThemeModal({ visible, prefs, onClose, onSavePrefs }: DiaryT
             <TouchableOpacity onPress={handleApplyGlobal} style={styles.applyBtn}>
               <Text style={styles.applyTxt}>Apply Theme to Diary</Text>
             </TouchableOpacity>
+            {activeEntryId ? (
+              <TouchableOpacity
+                onPress={() => {
+                  onSavePrefs({
+                    ...prefs,
+                    perEntryThemeIds: {
+                      ...prefs.perEntryThemeIds,
+                      [activeEntryId]: previewTheme.id,
+                    },
+                  });
+                  onClose();
+                }}
+                style={styles.saveCustomBtn}
+              >
+                <Text style={styles.saveCustomTxt}>Apply Only to Open Entry</Text>
+              </TouchableOpacity>
+            ) : null}
 
             {/* Custom Builder */}
             <View style={styles.divider} />

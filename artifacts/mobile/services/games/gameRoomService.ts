@@ -258,3 +258,65 @@ export async function voteGameRoomRematch(params: {
 }): Promise<{ restarted: boolean; room: GameRoomRow }> {
   return callRoomAction('game-room-rematch', params);
 }
+
+// ---------------------------------------------------------------------------
+// Private 1v1 Tournament Cloud Sync (strictly Anup vs Arya)
+// ---------------------------------------------------------------------------
+
+export interface ServerTournamentRow {
+  id: string;
+  vault_id: string;
+  game_type: 'carrom' | 'airhockey' | 'chess';
+  title: string;
+  format: 'bo3' | 'bo5';
+  cadence: 'custom' | 'daily' | 'weekly';
+  period_key: string;
+  status: 'active' | 'completed' | 'cancelled';
+  target_wins: 2 | 3;
+  anup_wins: number;
+  arya_wins: number;
+  draws: number;
+  winner_role: 'anup' | 'arya' | null;
+  matches_json: unknown[];
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+export async function listServerTournaments(params: {
+  vaultId: string;
+  deviceId: string;
+}): Promise<{ tournaments: ServerTournamentRow[] }> {
+  return callRoomAction('tournament-list', params);
+}
+
+export async function createServerTournament(params: {
+  vaultId: string;
+  deviceId: string;
+  gameType: 'carrom' | 'airhockey' | 'chess';
+  format: 'bo3' | 'bo5';
+  cadence: 'custom' | 'daily' | 'weekly';
+  periodKey: string;
+  title: string;
+}): Promise<{ tournament: ServerTournamentRow }> {
+  return callRoomAction('tournament-create', params);
+}
+
+export async function recordServerTournamentMatch(params: {
+  vaultId: string;
+  deviceId: string;
+  tournamentId: string;
+  matchId: string;
+  outcome: 'anup' | 'arya' | 'draw';
+  reason?: string;
+}): Promise<{ duplicate: boolean; tournament: ServerTournamentRow }> {
+  return callRoomAction('tournament-record', params);
+}
+
+export async function cancelServerTournament(params: {
+  vaultId: string;
+  deviceId: string;
+  tournamentId: string;
+}): Promise<{ tournament: ServerTournamentRow | null }> {
+  return callRoomAction('tournament-cancel', params);
+}
