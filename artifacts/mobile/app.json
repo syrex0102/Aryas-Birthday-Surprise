@@ -86,14 +86,14 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
-    "owner": "syrex12",
+    "owner": "arya-build-team",
     "extra": {
       "supabaseUrl": "https://zihqtkwwrehfuxoujzsb.supabase.co",
       "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InppaHF0a3d3cmVoZnV4b3VqenNiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzNTQ0MjgsImV4cCI6MjExMTkzMDQyOH0.SRV569JMgwE0Yc3K_szkkzId2qrdw87LtwuHyVFz3OE",
+      "router": {},
       "eas": {
-        "projectId": "8057ae9c-cf69-4103-a639-211271988d7f"
-      },
-      "router": {}
+        "projectId": "d436437e-883d-4a04-b6cd-1feef6667d12"
+      }
     }
   }
 }
