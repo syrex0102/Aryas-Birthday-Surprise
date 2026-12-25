@@ -943,6 +943,16 @@ function DiaryJournalContent() {
       <DataBackupModal
         visible={backupModalOpen}
         onClose={() => setBackupModalOpen(false)}
+        diaryEntries={diaryEntries.map((e) => ({
+          id: e.id,
+          entryDate: e.entryDate,
+          title: e.title,
+          body: e.body,
+          mood: e.mood ?? null,
+          visibility: e.visibility ?? 'private',
+          tags: e.tags,
+          updatedAt: e.updatedAt,
+        }))}
         onRestored={() => {
           void loadDiaryThemePrefs().then(setThemePrefs);
           void loadDiaryHabits().then(setHabitsState);

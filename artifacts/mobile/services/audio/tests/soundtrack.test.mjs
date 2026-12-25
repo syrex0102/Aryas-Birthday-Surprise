@@ -82,8 +82,8 @@ test('Sab Tere home audio asset is preserved intact alongside original attached 
   });
 });
 
-test('all eleven canonical tracks have valid artwork and verified bundled m4a audio assets', () => {
-  assert.equal(SOUNDTRACK_TRACKS.length, 11);
+test('all fourteen canonical tracks have valid artwork and verified bundled m4a audio assets', () => {
+  assert.equal(SOUNDTRACK_TRACKS.length, 14);
   assert.equal(OUR_SOUNDTRACK_TRACKS.length, 7);
   assert.deepEqual(
     SPECIAL_SONGS_TRACKS.map((t) => t.id),
@@ -101,6 +101,9 @@ test('all eleven canonical tracks have valid artwork and verified bundled m4a au
     'tera_ban_jaunga',
     'aakhri_saans_ho',
     'alfaaz',
+    'romantic_mashup',
+    'duniya_bhula_de',
+    'teri_aahatein',
   ]);
   const alfaazMatches = SOUNDTRACK_TRACKS.filter((t) => t.title === 'Alfaaz');
   assert.equal(alfaazMatches.length, 1);
@@ -188,13 +191,13 @@ test('switching sections updates recommendation without interrupting active or u
 test('previous, next, shuffle, and repeat modes resolve accurately', () => {
   assert.deepEqual(
     resolveAdjacentTrackId({
-      currentTrackId: 'alfaaz',
+      currentTrackId: 'teri_aahatein',
       shuffle: false,
       repeatMode: 'off',
       direction: 'next',
       autoAdvance: true,
     }),
-    { nextTrackId: 'alfaaz', shouldPlay: false },
+    { nextTrackId: 'teri_aahatein', shouldPlay: false },
   );
 
   // When a track (e.g. unbundled Heeriye) is absent from playableTrackIds, queue resolution skips directly over it
@@ -224,7 +227,7 @@ test('previous, next, shuffle, and repeat modes resolve accurately', () => {
 
   assert.deepEqual(
     resolveAdjacentTrackId({
-      currentTrackId: 'alfaaz',
+      currentTrackId: 'teri_aahatein',
       shuffle: false,
       repeatMode: 'all',
       direction: 'next',
@@ -251,7 +254,7 @@ test('previous, next, shuffle, and repeat modes resolve accurately', () => {
       repeatMode: 'off',
       direction: 'previous',
     }),
-    { nextTrackId: 'alfaaz', shouldPlay: true },
+    { nextTrackId: 'teri_aahatein', shouldPlay: true },
   );
 
   const restoredAlfaaz = parsePlaybackPersistenceState(

@@ -3,6 +3,7 @@ import { Alert, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View }
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, G, Line, Path, Polygon, Rect } from 'react-native-svg';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useAppThemeMode } from '@/context/ThemePreferenceContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
@@ -311,6 +312,7 @@ const ALL_GAMES: ReadonlyArray<{
 export default function GamesHubScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { mode: appThemeMode } = useAppThemeMode();
   const [stats, setStats] = useState<ArcadeStatsSnapshot>(() => createEmptyArcadeStats());
   const [muted, setMuted] = useState(() => isGameSfxMuted());
 
@@ -364,7 +366,10 @@ export default function GamesHubScreen() {
 
   return (
     <View style={styles.root}>
-      <LinearGradient colors={['#1B0F2E', '#0D0819', '#07040F']} style={StyleSheet.absoluteFill} />
+      <LinearGradient
+        colors={appThemeMode === 'light' ? ['#3B1D5E', '#2A1447', '#160B28'] : ['#1B0F2E', '#0D0819', '#07040F']}
+        style={StyleSheet.absoluteFill}
+      />
       <ScrollView
         contentContainerStyle={[
           styles.content,

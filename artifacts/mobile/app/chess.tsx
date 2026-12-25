@@ -54,16 +54,15 @@ import {
   type ChessGameState,
   type ChessMove,
   type ChessPiece,
+  type ChessPieceType,
   type ChessTimeControlId,
   type PromotionPiece,
   type SquareCoord,
 } from '@/services/chess/chessEngine';
+import { ChessPieceSvg } from '@/components/chess/ChessPieceSvg';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
-const UNICODE_PIECE: Record<string, string> = {
-  wk: '♔', wq: '♕', wr: '♖', wb: '♗', wn: '♘', wp: '♙',
-  bk: '♚', bq: '♛', br: '♜', bb: '♝', bn: '♞', bp: '♟',
-};
+const HERO_PIECES: ChessPieceType[] = ['k', 'q', 'r', 'b', 'n', 'p'];
 
 function formatClock(ms: number | null): string {
   if (ms === null) return '∞';
@@ -411,7 +410,17 @@ export default function ChessScreen() {
           <GameInviteStatusBar />
 
           <View style={styles.heroCard}>
-            <Text style={styles.heroPieces}>♔ ♕ ♖ ♗ ♘ ♙</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+              {HERO_PIECES.map((pt, i) => (
+                <ChessPieceSvg
+                  key={pt}
+                  type={pt}
+                  color={i % 2 === 0 ? 'w' : 'b'}
+                  size={40}
+                  styleDef={pieceStyle}
+                />
+              ))}
+            </View>
             <Text style={styles.heroSub}>Full legal rules · Castling · En passant · Promotion · Clocks</Text>
           </View>
 
@@ -560,18 +569,17 @@ export default function ChessScreen() {
                       ]}
                     >
                       {piece && (
-                        <Text
-                          style={[
-                            styles.pieceText,
-                            {
-                              fontSize: sqSize * 0.72,
-                              color: piece.color === 'w' ? pieceStyle.whiteColor : pieceStyle.blackColor,
-                              textShadowColor: piece.color === 'w' ? 'rgba(0,0,0,0.65)' : 'rgba(255,255,255,0.2)',
-                            },
-                          ]}
-                        >
-                          {UNICODE_PIECE[`${piece.color}${piece.type}`]}
-                        </Text>
+                        <ChessPieceSvg
+                          type={piece.type}
+                          color={piece.color}
+                          size={sqSize * 0.9}
+                          styleDef={pieceStyle}
+                          inCheck={
+                            state.inCheck &&
+                            piece.type === 'k' &&
+                            piece.color === state.turn
+                          }
+                        />
                       )}
                       {isLegal && (
                         <View
@@ -670,9 +678,12 @@ export default function ChessScreen() {
                   onPress={() => pendingPromo && executeMove(pendingPromo.from, pendingPromo.to, pt)}
                   style={styles.promoBtn}
                 >
-                  <Text style={styles.promoGlyph}>
-                    {UNICODE_PIECE[`${state.turn}${pt}`]}
-                  </Text>
+                  <ChessPieceSvg
+                    type={pt}
+                    color={state.turn}
+                    size={42}
+                    styleDef={pieceStyle}
+                  />
                 </TouchableOpacity>
               ))}
             </View>

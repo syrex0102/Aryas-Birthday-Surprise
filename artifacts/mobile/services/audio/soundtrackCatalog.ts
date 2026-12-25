@@ -21,7 +21,10 @@ export type TrackId =
   | 'heeriye'
   | 'tera_ban_jaunga'
   | 'aakhri_saans_ho'
-  | 'alfaaz';
+  | 'alfaaz'
+  | 'romantic_mashup'
+  | 'duniya_bhula_de'
+  | 'teri_aahatein';
 
 export type TrackCollectionId = 'soundtrack' | 'special' | 'library';
 
@@ -221,6 +224,51 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
     expectedDurationSec: 184.48,
     dedicatedNote: 'Every unspoken word held gently in this melody. ♡',
     accentColor: '#F472B6',
+  },
+  {
+    id: 'romantic_mashup',
+    order: 12,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Romantic Mashup',
+    artist: 'Jo Tum Ho To · Nadaan Parinde · Ik Vaari Aa',
+    album: 'Our Late Night Mix',
+    bundledAudioFilename: 'romantic_mashup.m4a',
+    artworkFilename: 'romantic-mashup.png',
+    expectedDurationSec: 274.0,
+    dedicatedNote: 'Every favorite line woven together just for us. ♡',
+    accentColor: '#FB7185',
+  },
+  {
+    id: 'duniya_bhula_de',
+    order: 13,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Duniya Bhula De',
+    artist: 'Baahon Mein · Ajab Si Mashup',
+    album: 'Our Late Night Mix',
+    bundledAudioFilename: 'duniya_bhula_de.m4a',
+    artworkFilename: 'duniya-bhula-de.png',
+    expectedDurationSec: 229.0,
+    dedicatedNote: 'Hold me close and let the whole world fade away. ♡',
+    accentColor: '#F59E0B',
+  },
+  {
+    id: 'teri_aahatein',
+    order: 14,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Teri Aahatein',
+    artist: 'Kahin To Hogi · Meri Jaan Mashup',
+    album: 'Our Late Night Mix',
+    bundledAudioFilename: 'teri_aahatein.m4a',
+    artworkFilename: 'teri-aahatein.png',
+    expectedDurationSec: 322.99,
+    dedicatedNote: 'Every quiet heartbeat still calls your name. ♡',
+    accentColor: '#C084FC',
   },
 ] as const;
 

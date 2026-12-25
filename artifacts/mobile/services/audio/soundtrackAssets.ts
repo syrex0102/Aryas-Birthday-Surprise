@@ -52,6 +52,18 @@ export const BUNDLED_SOUNDTRACK_ASSETS: Record<TrackId, BundledTrackAssets> = {
     audioAsset: require('../../assets/audio/alfaaz.m4a'),
     artworkAsset: require('../../assets/artwork/alfaaz.png'),
   },
+  romantic_mashup: {
+    audioAsset: require('../../assets/audio/romantic_mashup.m4a'),
+    artworkAsset: require('../../assets/artwork/romantic-mashup.png'),
+  },
+  duniya_bhula_de: {
+    audioAsset: require('../../assets/audio/duniya_bhula_de.m4a'),
+    artworkAsset: require('../../assets/artwork/duniya-bhula-de.png'),
+  },
+  teri_aahatein: {
+    audioAsset: require('../../assets/audio/teri_aahatein.m4a'),
+    artworkAsset: require('../../assets/artwork/teri-aahatein.png'),
+  },
 };
 
 export const CELEBRATION_PIANO_ASSET: number = require('../../assets/audio/happy-birthday-piano.wav');

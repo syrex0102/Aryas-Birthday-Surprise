@@ -11,6 +11,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useAppThemeMode } from '@/context/ThemePreferenceContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import {
@@ -66,6 +67,7 @@ const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 export default function TournamentsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { mode: appThemeMode } = useAppThemeMode();
   const privateSpace = useOptionalPrivateSpace();
   const myRole: TournamentPlayer = privateSpace?.identity?.role === 'paired' ? 'arya' : 'anup';
 
@@ -239,7 +241,10 @@ export default function TournamentsScreen() {
   );
 
   return (
-    <LinearGradient colors={['#090412', '#17082B', '#06030C']} style={styles.root}>
+    <LinearGradient
+      colors={appThemeMode === 'light' ? ['#3B1D5E', '#2A1447', '#160B28'] : ['#090412', '#17082B', '#06030C']}
+      style={styles.root}
+    >
       <ScrollView
         contentContainerStyle={[
           styles.content,

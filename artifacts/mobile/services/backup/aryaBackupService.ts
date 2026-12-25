@@ -51,6 +51,17 @@ export const ARYA_BACKUP_APP_ID = 'project-arya-private-backup';
 export const ARYA_BACKUP_SCHEMA_VERSION = 1;
 const MUSIC_STATE_STORAGE_KEY = '@arya_aaru_melody_state_v1';
 
+export interface DiaryEntryBackupItem {
+  id: string;
+  entryDate: string;
+  title: string;
+  body: string;
+  mood: string | null;
+  visibility: string;
+  tags?: string[];
+  updatedAt: string;
+}
+
 export interface AryaBackupPayload {
   appId: typeof ARYA_BACKUP_APP_ID;
   schemaVersion: number;
@@ -63,6 +74,7 @@ export interface AryaBackupPayload {
     diaryHabits?: DiaryHabitsState;
     galleryOrg?: GalleryOrganizationState;
     musicStateJson?: string | null;
+    diaryEntriesBackup?: DiaryEntryBackupItem[];
   };
   checksum: string;
 }
@@ -130,7 +142,9 @@ export function validateBackupJson(rawJson: string): BackupValidationResult {
   return { valid: true, payload: obj as AryaBackupPayload };
 }
 
-export async function createFullLocalBackup(): Promise<string> {
+export async function createFullLocalBackup(
+  diaryEntriesBackup?: DiaryEntryBackupItem[],
+): Promise<string> {
   const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson] = await Promise.all([
     loadArcadeStats(),
     loadTournaments(),
@@ -148,6 +162,7 @@ export async function createFullLocalBackup(): Promise<string> {
     diaryHabits,
     galleryOrg,
     musicStateJson,
+    ...(diaryEntriesBackup ? { diaryEntriesBackup } : {}),
   });
   return JSON.stringify(payload, null, 2);
 }

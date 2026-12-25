@@ -33,6 +33,9 @@ const VALID_TRACK_IDS = new Set<TrackId>([
   'tera_ban_jaunga',
   'aakhri_saans_ho',
   'alfaaz',
+  'romantic_mashup',
+  'duniya_bhula_de',
+  'teri_aahatein',
 ]);
 
 function isValidTrackId(value: unknown): value is TrackId {

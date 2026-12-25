@@ -16,15 +16,17 @@ import {
   createFullLocalBackup,
   restoreFromBackupJson,
   validateBackupJson,
+  type DiaryEntryBackupItem,
 } from '@/services/backup/aryaBackupService';
 
 interface DataBackupModalProps {
   visible: boolean;
   onClose: () => void;
   onRestored?: () => void;
+  diaryEntries?: DiaryEntryBackupItem[];
 }
 
-export function DataBackupModal({ visible, onClose, onRestored }: DataBackupModalProps) {
+export function DataBackupModal({ visible, onClose, onRestored, diaryEntries }: DataBackupModalProps) {
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -33,7 +35,7 @@ export function DataBackupModal({ visible, onClose, onRestored }: DataBackupModa
     setBusy(true);
     setStatusMessage(null);
     try {
-      const json = await createFullLocalBackup();
+      const json = await createFullLocalBackup(diaryEntries);
       const dir = `${FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? ''}backups/`;
       await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
       const dateTag = new Date().toISOString().slice(0, 10);

@@ -10,6 +10,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useAppThemeMode } from '@/context/ThemePreferenceContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AIR_HOCKEY_THEMES,
@@ -32,6 +33,7 @@ import {
   type ArcadeStatsSnapshot,
 } from '@/services/games/gameStatsStore';
 import { loadTournaments, type TournamentRecord } from '@/services/tournaments/tournamentEngine';
+import { ChessPieceSvg } from '@/components/chess/ChessPieceSvg';
 import { playGameSfx } from '@/services/games/gameSfx';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
@@ -41,6 +43,7 @@ type CollectionTab = 'airhockey' | 'chess' | 'frames';
 export default function CollectionScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { mode: appThemeMode } = useAppThemeMode();
   const [tab, setTab] = useState<CollectionTab>('frames');
   const [collection, setCollection] = useState<CollectionState>(createDefaultCollectionState);
   const [stats, setStats] = useState<ArcadeStatsSnapshot>(createEmptyArcadeStats);
@@ -74,7 +77,10 @@ export default function CollectionScreen() {
   }, [collection]);
 
   return (
-    <LinearGradient colors={['#090412', '#17082B', '#06030C']} style={styles.root}>
+    <LinearGradient
+      colors={appThemeMode === 'light' ? ['#3B1D5E', '#2A1447', '#160B28'] : ['#090412', '#17082B', '#06030C']}
+      style={styles.root}
+    >
       <ScrollView
         contentContainerStyle={[
           styles.content,
@@ -244,9 +250,9 @@ export default function CollectionScreen() {
               const equipped = (collection.equippedChessPieceStyleId ?? CHESS_PIECE_STYLES[0].id) === ps.id;
               return (
                 <View key={ps.id} style={[styles.itemCard, equipped && styles.itemCardEquipped]}>
-                  <View style={{ width: 46, height: 46, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 2 }}>
-                    <Text style={{ fontSize: 22, color: ps.whiteColor }}>♔</Text>
-                    <Text style={{ fontSize: 22, color: ps.blackColor }}>♚</Text>
+                  <View style={{ width: 58, height: 48, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 0 }}>
+                    <ChessPieceSvg type="k" color="w" size={28} styleDef={ps} />
+                    <ChessPieceSvg type="q" color="b" size={28} styleDef={ps} />
                   </View>
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={styles.itemTitle}>{ps.name}</Text>
