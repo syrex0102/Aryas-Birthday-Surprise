@@ -312,7 +312,10 @@ export default function CarromScreen() {
   useEffect(() => {
     mountedRef.current = true;
     void loadGameSfxMuted().then(setSfxMuted);
-    void loadCarromEquipment().then(setEquipment);
+    void loadCarromEquipment().then((eq) => {
+      setEquipment(eq);
+      if (eq.equippedArenaId) setBoardTheme(eq.equippedArenaId);
+    });
     const sub = AppState.addEventListener('change', (s) => {
       appActiveRef.current = s === 'active';
     });
@@ -389,10 +392,12 @@ export default function CarromScreen() {
       seat: localSeat,
       strikerId: equipment.equippedStrikerId,
       puckId: equipment.equippedPuckId,
+      arenaId: boardTheme,
       rev: cosmeticRevRef.current,
     });
   }, [
     activeOnlineMatchId,
+    boardTheme,
     carrom,
     equipment.equippedPuckId,
     equipment.equippedStrikerId,
@@ -672,6 +677,15 @@ export default function CarromScreen() {
         if (ev.rev < opponentCosmeticRevRef.current) return;
         opponentCosmeticRevRef.current = ev.rev;
         setOpponentCosmetics({ strikerId: ev.strikerId, puckId: ev.puckId, rev: ev.rev });
+        if (
+          ev.seat === 0 &&
+          (ev.arenaId === 'classic' ||
+            ev.arenaId === 'royal' ||
+            ev.arenaId === 'walnut' ||
+            ev.arenaId === 'midnight')
+        ) {
+          setBoardTheme(ev.arenaId);
+        }
       },
       onRemoteBoardSync: (ev) => {
         const match = activeMatchRef.current;
@@ -1038,13 +1052,16 @@ export default function CarromScreen() {
                 </View>
               </View>
 
-              {/* Board wood finish selector */}
-              <Text style={styles.sectionLabel}>Board Finish</Text>
-              <View style={styles.themeRow}>
+              {/* Custom Carrom Arenas selector (synced across 2 devices, purely cosmetic) */}
+              <Text style={styles.sectionLabel}>Custom Carrom Arena</Text>
+              <View style={[styles.themeRow, { flexWrap: 'wrap' }]}>
                 {CARROM_BOARD_THEMES.map((t) => (
                   <TouchableOpacity
                     key={t.id}
-                    onPress={() => setBoardTheme(t.id)}
+                    onPress={() => {
+                      setBoardTheme(t.id);
+                      updateEquipment((prev) => ({ ...prev, equippedArenaId: t.id }));
+                    }}
                     style={[styles.themeChip, boardTheme === t.id && styles.themeChipActive]}
                   >
                     <View style={[styles.themeSwatch, { backgroundColor: t.tableBg[0] }]} />

@@ -26,6 +26,7 @@ import CakeAnimation from '@/components/CakeAnimation';
 import FloatingHearts from '@/components/FloatingHearts';
 import MusicPlayer from '@/components/MusicPlayer';
 import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
+import { DailyChallengeCard } from '@/components/games/DailyChallengeCard';
 import AppDisguiseModal, { DisguiseIconPreview } from '@/components/AppDisguiseModal';
 import {
   AppDisguise,
@@ -383,6 +384,44 @@ function HomeScreenContent() {
             </LinearGradient>
           </TouchableOpacity>
         </View>
+
+        {/* Private Two-Person Universe Grid */}
+        {unlocked && (
+          <View style={{ marginHorizontal: 20, marginTop: 14, gap: 10 }}>
+            <DailyChallengeCard compact />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+              {(
+                [
+                  { route: '/journey', title: 'Journey Timeline', sub: 'Shared chapters', icon: 'calendar' as const, color: '#F5D28A' },
+                  { route: '/surprises', title: 'Surprise Box', sub: 'Timed keepsakes', icon: 'gift' as const, color: '#FF9AD2' },
+                  { route: '/bucket-list', title: 'Bucket List', sub: 'Dreams together', icon: 'check-circle' as const, color: '#34D399' },
+                  { route: '/scrapbook', title: 'Scrapbook', sub: 'Memory pages', icon: 'book-open' as const, color: '#C084FC' },
+                  { route: '/achievements', title: 'Achievements', sub: 'Private badges', icon: 'star' as const, color: '#FACC15' },
+                  { route: '/player-profile', title: 'Player Profile', sub: 'Stats & frames', icon: 'users' as const, color: '#38BDF8' },
+                ] as const
+              ).map((tile) => (
+                <TouchableOpacity
+                  key={tile.route}
+                  activeOpacity={0.85}
+                  onPress={() => router.push(tile.route as never)}
+                  style={{
+                    width: '48.2%',
+                    padding: 13,
+                    borderRadius: 18,
+                    backgroundColor: 'rgba(44, 12, 62, 0.72)',
+                    borderWidth: 1,
+                    borderColor: `${tile.color}44`,
+                    gap: 4,
+                  }}
+                >
+                  <AppIcon name={tile.icon} size={17} color={tile.color} />
+                  <Text style={styles.quickTitle} numberOfLines={1}>{tile.title}</Text>
+                  <Text style={styles.quickSub} numberOfLines={1}>{tile.sub}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        )}
 
         {unlocked && (
           <TouchableOpacity

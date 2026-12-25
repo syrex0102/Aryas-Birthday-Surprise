@@ -45,6 +45,7 @@ import { DiaryThemeModal } from '@/components/diary/DiaryThemeModal';
 import { DataBackupModal } from '@/components/backup/DataBackupModal';
 import {
   createDefaultDiaryThemePrefs,
+  getAllDiaryThemes,
   loadDiaryThemePrefs,
   resolveDiaryTheme,
   saveDiaryThemePrefs,
@@ -148,7 +149,7 @@ function DiaryJournalContent() {
   const [themePrefs, setThemePrefs] = useState<DiaryThemePreferences>(createDefaultDiaryThemePrefs);
   const [habitsState, setHabitsState] = useState<DiaryHabitsState>(createDefaultDiaryHabitsState);
   const [reminder, setReminder] = useState<DiaryReminderSettings>(DEFAULT_DIARY_REMINDER);
-  const [showCalendar, setShowCalendar] = useState(false);
+  const [diaryViewMode, setDiaryViewMode] = useState<'entries' | 'calendar' | 'habits' | 'themes'>('entries');
   const [calMonthOffset, setCalMonthOffset] = useState(0);
 
   useEffect(() => {
@@ -470,76 +471,39 @@ function DiaryJournalContent() {
     }
   }, [syncNow]);
 
-  const renderHeader = () => (
-    <View style={styles.headerContainer}>
-      {/* Editorial Journal Cover */}
-      <LinearGradient
-        colors={['#2B0C3C', '#1A072C', '#130521']}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.coverCard}
-      >
-        <View style={styles.coverTopRow}>
-          <View style={styles.coverBadge}>
-            <Ionicons name="shield-checkmark" size={12} color="#5EEAD4" />
-            <Text style={styles.coverBadgeText}>
-              {connectionState === 'offline' ? 'OFFLINE QUEUE' : 'SHARED & ENCRYPTED'}
+  const renderHeader = () => {
+    const isLightTheme =
+      activeDiaryTheme.category === 'light' || activeDiaryTheme.category === 'pastel';
+    const inkPrimary = isLightTheme ? activeDiaryTheme.textColor : '#FFF7ED';
+    const inkMuted = isLightTheme ? 'rgba(46,31,17,0.72)' : '#D5B8D2';
+    const glassBg = isLightTheme ? 'rgba(92,64,34,0.09)' : 'rgba(255,255,255,0.06)';
+    const glassBorder = isLightTheme ? 'rgba(92,64,34,0.22)' : 'rgba(245,210,138,0.22)';
+    const allThemes = getAllDiaryThemes(themePrefs);
+
+    return (
+      <View style={styles.headerContainer}>
+        {/* Clean Aligned Editorial Diary Header */}
+        <View style={styles.newTopBar}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.coverOverline, { color: activeDiaryTheme.accentColor }]}>
+              ENCRYPTED JOURNAL · {diaryEntries.length} PAGES · {bookmarkedCount} SAVED
             </Text>
+            <Text style={[styles.coverTitle, { color: inkPrimary }]}>Our Diary</Text>
           </View>
-
-          <TouchableOpacity
-            onPress={() => setNameModalVisible(true)}
-            style={styles.penNameChip}
-            accessibilityLabel="View or register permanent author identity"
-          >
-            <AppIcon name="feather" size={12} color="#F5D28A" />
-            <Text style={styles.penNameText}>
-              {identity?.role === 'primary'
-                ? PRIMARY_PERMANENT_DISPLAY_NAME
-                : myDisplayName?.trim() || 'Register Name'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        <Text style={styles.coverOverline}>PRIVATE DIGITAL STATIONERY</Text>
-        <Text style={styles.coverTitle}>Our Shared Journal</Text>
-        <Text style={styles.coverSubtitle}>
-          Two voices, one private binding. Pages start Private by default and share with your partner whenever you choose, encrypted on-device with per-page keys.
-        </Text>
-
-        <View style={styles.coverFooter}>
-          <View style={styles.statsGroup}>
-            <Text style={styles.statNumber}>{diaryEntries.length}</Text>
-            <Text style={styles.statLabel}>Pages</Text>
-            <View style={styles.statDot} />
-            <Text style={styles.statNumber}>{bookmarkedCount}</Text>
-            <Text style={styles.statLabel}>Saved</Text>
-          </View>
-
-          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <View style={styles.newTopActions}>
             <TouchableOpacity
-              onPress={() => setThemeModalOpen(true)}
-              style={styles.penNameChip}
-              accessibilityLabel="Customize diary theme"
+              onPress={() => setStoryBookOpen(true)}
+              style={[styles.newIconBtn, { backgroundColor: glassBg, borderColor: glassBorder }]}
+              accessibilityLabel="Open Our Story Book view and encrypted archive"
             >
-              <Ionicons name="color-palette-outline" size={14} color="#F5D28A" />
-              <Text style={styles.penNameText}>Theme</Text>
+              <Ionicons name="book-outline" size={17} color={activeDiaryTheme.accentColor} />
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => setBackupModalOpen(true)}
-              style={styles.penNameChip}
+              style={[styles.newIconBtn, { backgroundColor: glassBg, borderColor: glassBorder }]}
               accessibilityLabel="Backup and restore diary themes and data"
             >
-              <Ionicons name="cloud-download-outline" size={14} color="#F5D28A" />
-              <Text style={styles.penNameText}>Backup</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setStoryBookOpen(true)}
-              style={styles.penNameChip}
-              accessibilityLabel="Open Our Story Book view and encrypted archive"
-            >
-              <Ionicons name="book-outline" size={14} color="#F5D28A" />
-              <Text style={styles.penNameText}>Story Book</Text>
+              <Ionicons name="cloud-download-outline" size={17} color={activeDiaryTheme.accentColor} />
             </TouchableOpacity>
             <TouchableOpacity
               onPress={openNewComposer}
@@ -551,266 +515,132 @@ function DiaryJournalContent() {
                 colors={['#F5D28A', '#D9A754']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
-                style={styles.writeCtaInner}
+                style={styles.newWriteInner}
               >
                 <Ionicons name="create-outline" size={16} color="#1E092C" />
-                <Text style={styles.writeCtaText}>Pen a Page</Text>
+                <Text style={styles.writeCtaText}>Write</Text>
               </LinearGradient>
             </TouchableOpacity>
           </View>
         </View>
-      </LinearGradient>
 
-      {/* Unsaved Draft Strip */}
-      {diaryDraft && !diaryDraft.id && (diaryDraft.title.trim() || diaryDraft.body.trim()) ? (
-        <TouchableOpacity onPress={openNewComposer} style={styles.draftBanner}>
-          <Ionicons name="document-text-outline" size={17} color="#F5D28A" />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.draftBannerTitle}>Resume Saved Draft</Text>
-            <Text numberOfLines={1} style={styles.draftBannerSub}>
-              {diaryDraft.title.trim() || diaryDraft.body.trim()}
+        {/* Author + Privacy Sync Status Row */}
+        <View style={styles.newStatusRow}>
+          <View style={[styles.coverBadge, { backgroundColor: glassBg }]}>
+            <Ionicons name="shield-checkmark" size={12} color="#5EEAD4" />
+            <Text style={[styles.coverBadgeText, { color: isLightTheme ? '#0F766E' : '#8AF0D8' }]}>
+              {connectionState === 'offline' ? 'OFFLINE QUEUE' : 'PRIVATE BY DEFAULT · E2EE'}
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={17} color="#F5D28A" />
-        </TouchableOpacity>
-      ) : null}
-
-      {/* Offline Queue / Sync Error Banner */}
-      {connectionState === 'offline' || pendingOrFailedCount > 0 ? (
-        <TouchableOpacity
-          onPress={() => void syncNow({ silent: false })}
-          style={[styles.draftBanner, { borderColor: 'rgba(253, 230, 138, 0.45)', backgroundColor: 'rgba(253, 230, 138, 0.08)' }]}
-        >
-          <Ionicons name="cloud-upload-outline" size={17} color="#FDE68A" />
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.draftBannerTitle, { color: '#FDE68A' }]}>
-              {pendingOrFailedCount > 0
-                ? `${pendingOrFailedCount} page${pendingOrFailedCount === 1 ? '' : 's'} waiting to sync · Tap to retry`
-                : 'Offline mode · Tap to reconnect & sync journal'}
-            </Text>
-            {firstDiarySyncError ? (
-              <Text numberOfLines={2} style={[styles.draftBannerSub, { color: '#FDE68A' }]}>
-                {firstDiarySyncError}
-              </Text>
-            ) : null}
-          </View>
-          <Ionicons name="refresh" size={16} color="#FDE68A" />
-        </TouchableOpacity>
-      ) : null}
-
-      {/* Recently Opened Shelf */}
-      {recentlyOpened.length > 0 && !search.trim() ? (
-        <View style={styles.shelfSection}>
-          <Text style={styles.sectionHeading}>Recently Opened</Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.shelfRow}
+          <TouchableOpacity
+            onPress={() => setNameModalVisible(true)}
+            style={[styles.penNameChip, { backgroundColor: glassBg, borderColor: glassBorder }]}
           >
-            {recentlyOpened.map((item) => {
-              const author = getAuthorInfo(item.authorDeviceId, item.authorRole);
-              return (
-                <TouchableOpacity
-                  key={item.id}
-                  onPress={() => handleOpenEntry(item)}
-                  style={styles.recentCard}
-                >
-                  <Text style={styles.recentDate}>{item.entryDate}</Text>
-                  <Text numberOfLines={1} style={styles.recentTitle}>
-                    {item.title || 'Untitled Page'}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.recentAuthor}>
-                    by {author.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+            <AppIcon name="feather" size={12} color={activeDiaryTheme.accentColor} />
+            <Text style={[styles.penNameText, { color: activeDiaryTheme.accentColor }]}>
+              {identity?.role === 'primary'
+                ? PRIMARY_PERMANENT_DISPLAY_NAME
+                : myDisplayName?.trim() || 'Register Name'}
+            </Text>
+          </TouchableOpacity>
         </View>
-      ) : null}
 
-      {/* Search Bar */}
-      <View style={styles.searchBar}>
-        <Ionicons name="search" size={16} color="#BA96B7" />
-        <TextInput
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search journal titles & pages locally…"
-          placeholderTextColor="#956F92"
-          style={styles.searchInput}
-        />
-        {search.length > 0 ? (
-          <TouchableOpacity onPress={() => setSearch('')}>
-            <Ionicons name="close-circle" size={17} color="#BA96B7" />
-          </TouchableOpacity>
-        ) : null}
-      </View>
-
-      {/* Filter Chips: Bookmarks + Months + Moods */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterRail}
-      >
-        <TouchableOpacity
-          onPress={() =>
-            setSelectedVisibility((v) => (v === 'all' ? 'private' : v === 'private' ? 'shared' : 'all'))
-          }
-          style={[styles.chip, selectedVisibility !== 'all' && styles.chipGoldActive]}
-        >
-          <Text style={[styles.chipText, selectedVisibility !== 'all' && styles.chipGoldTextActive]}>
-            {selectedVisibility === 'all'
-              ? 'All Visibility'
-              : selectedVisibility === 'private'
-                ? 'Private Only'
-                : 'Shared Only'}
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() => setShowCalendar((v) => !v)}
-          style={[styles.chip, showCalendar && styles.chipGoldActive]}
-        >
-          <Ionicons
-            name="calendar-outline"
-            size={13}
-            color={showCalendar ? '#1F092D' : '#F5D28A'}
-          />
-          <Text style={[styles.chipText, showCalendar && styles.chipGoldTextActive]}>
-            Calendar
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() => setBookmarkedOnly((v) => !v)}
-          style={[styles.chip, bookmarkedOnly && styles.chipGoldActive]}
-        >
-          <Ionicons
-            name={bookmarkedOnly ? 'bookmark' : 'bookmark-outline'}
-            size={13}
-            color={bookmarkedOnly ? '#1F092D' : '#F5D28A'}
-          />
-          <Text style={[styles.chipText, bookmarkedOnly && styles.chipGoldTextActive]}>
-            Bookmarked ({bookmarkedCount})
-          </Text>
-        </TouchableOpacity>
-
-        {distinctTags.map((tg) => (
-          <TouchableOpacity
-            key={`tag-${tg}`}
-            onPress={() => setSelectedTag((p) => (p === tg ? null : tg))}
-            style={[styles.chip, selectedTag === tg && styles.chipActive]}
-          >
-            <Text style={[styles.chipText, selectedTag === tg && styles.chipTextActive]}>
-              #{tg}
-            </Text>
-          </TouchableOpacity>
-        ))}
-
-        {distinctMonths.map((ym) => {
-          const active = selectedMonth === ym;
-          return (
-            <TouchableOpacity
-              key={ym}
-              onPress={() => setSelectedMonth((prev) => (prev === ym ? null : ym))}
-              style={[styles.chip, active && styles.chipActive]}
-            >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                {formatMonthLabel(ym)}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-
-        {DIARY_MOODS.map((m) => {
-          const active = selectedMood === m.id;
-          return (
-            <TouchableOpacity
-              key={m.id}
-              onPress={() => setSelectedMood((prev) => (prev === m.id ? null : m.id))}
-              style={[styles.chip, active && { borderColor: m.color, backgroundColor: `${m.color}22` }]}
-            >
-              <View style={[styles.chipDot, { backgroundColor: m.color }]} />
-              <Text style={[styles.chipText, active && { color: m.color }]}>{m.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
-
-      {/* Compact Daily Habits & Calendar Strip */}
-      <View style={{ paddingHorizontal: 2, gap: 8, marginTop: 4 }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, alignItems: 'center' }}>
-          <TouchableOpacity
-            onPress={() => void handleToggleReminder()}
-            style={[styles.chip, reminder.enabled && styles.chipGoldActive]}
-          >
-            <Ionicons
-              name={reminder.enabled ? 'notifications' : 'notifications-outline'}
-              size={13}
-              color={reminder.enabled ? '#1F092D' : '#F5D28A'}
-            />
-            <Text style={[styles.chipText, reminder.enabled && styles.chipGoldTextActive]}>
-              {reminder.enabled ? '9 PM Reminder ON' : 'Reminder'}
-            </Text>
-          </TouchableOpacity>
-          <View style={[styles.chip, { borderColor: 'rgba(245,210,138,0.35)' }]}>
-            <Text style={[styles.chipText, { color: '#F5D28A' }]}>
-              Habits {habitStreak > 0 ? `• ${habitStreak}d streak` : ''}
-            </Text>
-          </View>
-          {habitsState.habits.map((h) => {
-            const done = (habitsState.completedByDate[todayYmd] ?? []).includes(h.id);
+        {/* Equal-Width 4-Mode Diary View Switcher */}
+        <View style={[styles.newSegRail, { backgroundColor: glassBg, borderColor: glassBorder }]}>
+          {(
+            [
+              { id: 'entries', label: 'Entries' },
+              { id: 'calendar', label: 'Calendar' },
+              { id: 'habits', label: 'Habits' },
+              { id: 'themes', label: 'Themes' },
+            ] as const
+          ).map((tab) => {
+            const active = diaryViewMode === tab.id;
             return (
               <TouchableOpacity
-                key={h.id}
-                onPress={() => handleToggleHabit(h.id)}
-                style={[styles.chip, done && styles.chipGoldActive]}
+                key={tab.id}
+                onPress={() => setDiaryViewMode(tab.id)}
+                style={[
+                  styles.newSegTab,
+                  active && {
+                    backgroundColor: isLightTheme ? activeDiaryTheme.accentColor : 'rgba(245,210,138,0.22)',
+                    borderColor: activeDiaryTheme.accentColor,
+                    borderWidth: 1,
+                  },
+                ]}
               >
-                <Ionicons
-                  name={done ? 'checkmark-circle' : 'ellipse-outline'}
-                  size={13}
-                  color={done ? '#1F092D' : '#F5D28A'}
-                />
-                <Text style={[styles.chipText, done && styles.chipGoldTextActive]}>{h.label}</Text>
+                <Text
+                  style={[
+                    styles.newSegTxt,
+                    {
+                      color: active ? (isLightTheme ? '#FFFFFF' : '#FFF7ED') : inkMuted,
+                      fontWeight: active ? '800' : '700',
+                    },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
               </TouchableOpacity>
             );
           })}
-        </ScrollView>
+        </View>
 
-        <TextInput
-          value={habitsState.personalGoal}
-          onChangeText={(txt) => {
-            setHabitsState((prev) => {
-              const next = { ...prev, personalGoal: txt.slice(0, 140), updatedAt: new Date().toISOString() };
-              void saveDiaryHabits(next);
-              return next;
-            });
-          }}
-          placeholder="Set a personal journaling goal…"
-          placeholderTextColor="#956F92"
-          style={[styles.searchInput, { backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, fontSize: 11.5 }]}
-          accessibilityLabel="Personal diary goal"
-        />
+        {/* Unsaved Draft / Offline Banner */}
+        {diaryDraft && !diaryDraft.id && (diaryDraft.title.trim() || diaryDraft.body.trim()) ? (
+          <TouchableOpacity onPress={openNewComposer} style={styles.draftBanner}>
+            <Ionicons name="document-text-outline" size={17} color="#F5D28A" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.draftBannerTitle}>Resume Saved Draft</Text>
+              <Text numberOfLines={1} style={styles.draftBannerSub}>
+                {diaryDraft.title.trim() || diaryDraft.body.trim()}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={17} color="#F5D28A" />
+          </TouchableOpacity>
+        ) : null}
 
-        {showCalendar ? (
-          <View style={{ padding: 10, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(245,210,138,0.22)', gap: 8 }}>
+        {connectionState === 'offline' || pendingOrFailedCount > 0 ? (
+          <TouchableOpacity
+            onPress={() => void syncNow({ silent: false })}
+            style={[styles.draftBanner, { borderColor: 'rgba(253, 230, 138, 0.45)', backgroundColor: 'rgba(253, 230, 138, 0.08)' }]}
+          >
+            <Ionicons name="cloud-upload-outline" size={17} color="#FDE68A" />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.draftBannerTitle, { color: '#FDE68A' }]}>
+                {pendingOrFailedCount > 0
+                  ? `${pendingOrFailedCount} page${pendingOrFailedCount === 1 ? '' : 's'} waiting to sync · Tap to retry`
+                  : 'Offline mode · Tap to reconnect & sync'}
+              </Text>
+              {firstDiarySyncError ? (
+                <Text numberOfLines={2} style={[styles.draftBannerSub, { color: '#FDE68A' }]}>
+                  {firstDiarySyncError}
+                </Text>
+              ) : null}
+            </View>
+            <Ionicons name="refresh" size={16} color="#FDE68A" />
+          </TouchableOpacity>
+        ) : null}
+
+        {/* SUB-VIEW 1: CALENDAR */}
+        {diaryViewMode === 'calendar' && (
+          <View style={[styles.subPanel, { backgroundColor: glassBg, borderColor: glassBorder }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <TouchableOpacity onPress={() => setCalMonthOffset((o) => o - 1)}>
-                <Ionicons name="chevron-back" size={18} color="#F5D28A" />
+              <TouchableOpacity onPress={() => setCalMonthOffset((o) => o - 1)} style={styles.calArrowBtn}>
+                <Ionicons name="chevron-back" size={18} color={activeDiaryTheme.accentColor} />
               </TouchableOpacity>
-              <Text style={[styles.chipText, { color: '#F5D28A', fontWeight: '800' }]}>{calendarMeta.label}</Text>
-              <TouchableOpacity onPress={() => setCalMonthOffset((o) => o + 1)}>
-                <Ionicons name="chevron-forward" size={18} color="#F5D28A" />
+              <Text style={[styles.subPanelTitle, { color: inkPrimary }]}>{calendarMeta.label}</Text>
+              <TouchableOpacity onPress={() => setCalMonthOffset((o) => o + 1)} style={styles.calArrowBtn}>
+                <Ionicons name="chevron-forward" size={18} color={activeDiaryTheme.accentColor} />
               </TouchableOpacity>
             </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-              {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((wd, i) => (
-                <Text key={`wd-${i}`} style={{ width: '14.28%', textAlign: 'center', color: '#BFAFD0', fontSize: 10, fontWeight: '700', marginBottom: 4 }}>
+              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((wd, i) => (
+                <Text key={`wd-${i}`} style={{ width: '14.28%', textAlign: 'center', color: inkMuted, fontSize: 10, fontWeight: '700', marginBottom: 6 }}>
                   {wd}
                 </Text>
               ))}
               {Array.from({ length: calendarMeta.startWeekday }).map((_, i) => (
-                <View key={`sp-${i}`} style={{ width: '14.28%', height: 28 }} />
+                <View key={`sp-${i}`} style={{ width: '14.28%', height: 34 }} />
               ))}
               {Array.from({ length: calendarMeta.daysInMonth }).map((_, idx) => {
                 const dayNum = idx + 1;
@@ -819,22 +649,243 @@ function DiaryJournalContent() {
                 return (
                   <TouchableOpacity
                     key={dYmd}
-                    onPress={() => setSelectedMonth(calendarMeta.ym)}
-                    style={{ width: '14.28%', height: 30, alignItems: 'center', justifyContent: 'center' }}
+                    onPress={() => {
+                      setSelectedMonth(calendarMeta.ym);
+                      setDiaryViewMode('entries');
+                    }}
+                    style={{ width: '14.28%', height: 34, alignItems: 'center', justifyContent: 'center' }}
                   >
-                    <Text style={{ color: hasEntry ? '#F5D28A' : '#E2D4EE', fontSize: 11, fontWeight: hasEntry ? '900' : '500' }}>
-                      {dayNum}
-                    </Text>
-                    <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: hasEntry ? '#F5D28A' : 'transparent' }} />
+                    <View
+                      style={{
+                        width: 26,
+                        height: 26,
+                        borderRadius: 13,
+                        backgroundColor: hasEntry ? `${activeDiaryTheme.accentColor}33` : 'transparent',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Text style={{ color: hasEntry ? inkPrimary : inkMuted, fontSize: 12, fontWeight: hasEntry ? '900' : '500' }}>
+                        {dayNum}
+                      </Text>
+                    </View>
                   </TouchableOpacity>
                 );
               })}
             </View>
           </View>
+        )}
+
+        {/* SUB-VIEW 2: HABITS & PERSONAL GOALS */}
+        {diaryViewMode === 'habits' && (
+          <View style={[styles.subPanel, { backgroundColor: glassBg, borderColor: glassBorder }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View>
+                <Text style={[styles.subPanelTitle, { color: inkPrimary }]}>Daily Journaling Habits</Text>
+                <Text style={{ color: inkMuted, fontSize: 11.5 }}>
+                  {habitStreak > 0 ? `${habitStreak}-day active streak` : 'Check off gentle daily habits'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => void handleToggleReminder()}
+                style={[styles.chip, reminder.enabled && styles.chipGoldActive]}
+              >
+                <Ionicons
+                  name={reminder.enabled ? 'notifications' : 'notifications-outline'}
+                  size={13}
+                  color={reminder.enabled ? '#1F092D' : activeDiaryTheme.accentColor}
+                />
+                <Text style={[styles.chipText, reminder.enabled && styles.chipGoldTextActive]}>
+                  {reminder.enabled ? '9 PM On' : 'Reminder'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <View style={{ gap: 6 }}>
+              {habitsState.habits.map((h) => {
+                const done = (habitsState.completedByDate[todayYmd] ?? []).includes(h.id);
+                return (
+                  <TouchableOpacity
+                    key={h.id}
+                    onPress={() => handleToggleHabit(h.id)}
+                    style={[styles.habitRow, done && { borderColor: activeDiaryTheme.accentColor, backgroundColor: `${activeDiaryTheme.accentColor}22` }]}
+                  >
+                    <Ionicons
+                      name={done ? 'checkbox' : 'square-outline'}
+                      size={18}
+                      color={done ? activeDiaryTheme.accentColor : inkMuted}
+                    />
+                    <Text style={{ color: inkPrimary, fontSize: 13.5, fontWeight: '700', flex: 1 }}>{h.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <TextInput
+              value={habitsState.personalGoal}
+              onChangeText={(txt) => {
+                setHabitsState((prev) => {
+                  const next = { ...prev, personalGoal: txt.slice(0, 140), updatedAt: new Date().toISOString() };
+                  void saveDiaryHabits(next);
+                  return next;
+                });
+              }}
+              placeholder="Write your personal journaling goal…"
+              placeholderTextColor={inkMuted}
+              style={[styles.searchInput, { backgroundColor: glassBg, borderRadius: 12, paddingHorizontal: 12, height: 40, color: inkPrimary }]}
+            />
+          </View>
+        )}
+
+        {/* SUB-VIEW 3: FUNCTIONAL THEME GALLERY (1-TAP SWITCH + STUDIO EDITOR) */}
+        {diaryViewMode === 'themes' && (
+          <View style={[styles.subPanel, { backgroundColor: glassBg, borderColor: glassBorder }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={[styles.subPanelTitle, { color: inkPrimary }]}>Diary Paper & Ink Themes</Text>
+              <TouchableOpacity
+                onPress={() => setThemeModalOpen(true)}
+                style={[styles.chip, styles.chipGoldActive]}
+              >
+                <Ionicons name="color-palette-outline" size={13} color="#1F092D" />
+                <Text style={[styles.chipText, styles.chipGoldTextActive]}>Custom Studio</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+              {allThemes.map((t) => {
+                const applied = activeDiaryTheme.id === t.id;
+                return (
+                  <TouchableOpacity
+                    key={t.id}
+                    onPress={() => handleSaveThemePrefs({ ...themePrefs, globalThemeId: t.id })}
+                    style={[styles.themePreviewCard, applied && { borderColor: '#F5D28A', borderWidth: 2 }]}
+                  >
+                    <LinearGradient colors={t.backgroundColors} style={StyleSheet.absoluteFill} />
+                    <Text style={{ color: t.accentColor, fontSize: 9, fontWeight: '900' }}>
+                      {t.paperStyle.toUpperCase()} · {t.fontScale.toUpperCase()}
+                    </Text>
+                    <Text numberOfLines={1} style={{ color: t.textColor, fontSize: 13.5, fontWeight: '800', fontFamily: SERIF }}>
+                      {t.name}
+                    </Text>
+                    <Text style={{ color: applied ? '#F5D28A' : t.textColor, fontSize: 10.5, fontWeight: '800' }}>
+                      {applied ? '● Active' : 'Tap to apply'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Recently Opened Shelf */}
+        {diaryViewMode === 'entries' && recentlyOpened.length > 0 && !search.trim() ? (
+          <View style={styles.shelfSection}>
+            <Text style={[styles.sectionHeading, { color: activeDiaryTheme.accentColor }]}>Recently Opened</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
+              {recentlyOpened.map((item) => {
+                const author = getAuthorInfo(item.authorDeviceId, item.authorRole);
+                return (
+                  <TouchableOpacity key={item.id} onPress={() => handleOpenEntry(item)} style={styles.recentCard}>
+                    <Text style={styles.recentDate}>{item.entryDate}</Text>
+                    <Text numberOfLines={1} style={styles.recentTitle}>{item.title || 'Untitled Page'}</Text>
+                    <Text numberOfLines={1} style={styles.recentAuthor}>by {author.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
         ) : null}
+
+        {/* Search & Clean Aligned Filter Rail */}
+        {diaryViewMode === 'entries' && (
+          <>
+            <View style={[styles.searchBar, { backgroundColor: glassBg, borderColor: glassBorder }]}>
+              <Ionicons name="search" size={16} color={inkMuted} />
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search journal titles & pages locally…"
+                placeholderTextColor={inkMuted}
+                style={[styles.searchInput, { color: inkPrimary }]}
+              />
+              {search.length > 0 ? (
+                <TouchableOpacity onPress={() => setSearch('')}>
+                  <Ionicons name="close-circle" size={17} color={inkMuted} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRail}>
+              <TouchableOpacity
+                onPress={() =>
+                  setSelectedVisibility((v) => (v === 'all' ? 'private' : v === 'private' ? 'shared' : 'all'))
+                }
+                style={[styles.chip, selectedVisibility !== 'all' && styles.chipGoldActive]}
+              >
+                <Text style={[styles.chipText, selectedVisibility !== 'all' && styles.chipGoldTextActive]}>
+                  {selectedVisibility === 'all'
+                    ? 'All Visibility'
+                    : selectedVisibility === 'private'
+                      ? 'Private Only'
+                      : 'Shared Only'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setBookmarkedOnly((v) => !v)}
+                style={[styles.chip, bookmarkedOnly && styles.chipGoldActive]}
+              >
+                <Ionicons
+                  name={bookmarkedOnly ? 'bookmark' : 'bookmark-outline'}
+                  size={13}
+                  color={bookmarkedOnly ? '#1F092D' : activeDiaryTheme.accentColor}
+                />
+                <Text style={[styles.chipText, bookmarkedOnly && styles.chipGoldTextActive]}>
+                  Saved ({bookmarkedCount})
+                </Text>
+              </TouchableOpacity>
+
+              {distinctTags.map((tg) => (
+                <TouchableOpacity
+                  key={`tag-${tg}`}
+                  onPress={() => setSelectedTag((p) => (p === tg ? null : tg))}
+                  style={[styles.chip, selectedTag === tg && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, selectedTag === tg && styles.chipTextActive]}>#{tg}</Text>
+                </TouchableOpacity>
+              ))}
+
+              {distinctMonths.map((ym) => {
+                const active = selectedMonth === ym;
+                return (
+                  <TouchableOpacity
+                    key={ym}
+                    onPress={() => setSelectedMonth((prev) => (prev === ym ? null : ym))}
+                    style={[styles.chip, active && styles.chipActive]}
+                  >
+                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                      {formatMonthLabel(ym)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+
+              {DIARY_MOODS.map((m) => {
+                const active = selectedMood === m.id;
+                return (
+                  <TouchableOpacity
+                    key={m.id}
+                    onPress={() => setSelectedMood((prev) => (prev === m.id ? null : m.id))}
+                    style={[styles.chip, active && { borderColor: m.color, backgroundColor: `${m.color}22` }]}
+                  >
+                    <View style={[styles.chipDot, { backgroundColor: m.color }]} />
+                    <Text style={[styles.chipText, active && { color: m.color }]}>{m.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </>
+        )}
       </View>
-    </View>
-  );
+    );
+  };
 
   return (
     <LinearGradient colors={activeDiaryTheme.backgroundColors} style={styles.root}>
@@ -1486,6 +1537,94 @@ export default function DiaryScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  newTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  newTopActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  newIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  newWriteInner: {
+    height: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+  },
+  newStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  newSegRail: {
+    flexDirection: 'row',
+    gap: 6,
+    padding: 4,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  newSegTab: {
+    flex: 1,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  newSegTxt: {
+    fontSize: 12,
+  },
+  subPanel: {
+    padding: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    gap: 10,
+  },
+  subPanelTitle: {
+    fontFamily: SERIF,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  calArrowBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  habitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  themePreviewCard: {
+    width: 148,
+    height: 92,
+    borderRadius: 16,
+    overflow: 'hidden',
+    padding: 12,
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: 'rgba(245,210,138,0.28)',
   },
   headerContainer: {
     gap: 12,

@@ -69,7 +69,7 @@ import {
 } from '@/services/carrom/carromEquipment';
 import { PowerRingSvg, StrikerDiscSvg } from '@/components/carrom/CarromArtwork';
 
-export type CarromBoardThemeId = 'classic' | 'royal' | 'walnut';
+export type CarromBoardThemeId = 'classic' | 'royal' | 'walnut' | 'midnight';
 
 export const CARROM_BOARD_THEMES: ReadonlyArray<{
   id: CarromBoardThemeId;
@@ -106,6 +106,15 @@ export const CARROM_BOARD_THEMES: ReadonlyArray<{
     tableBg: ['#14532D', '#052E16'],
     ink: '#5C3315',
     orange: '#F59E0B',
+  },
+  {
+    id: 'midnight',
+    label: 'Midnight Plum',
+    surface: ['#F3E2CA', '#E4C7A1', '#CFA571'],
+    frame: ['#3B0764', '#22053D', '#10021E'],
+    tableBg: ['#2E1065', '#0D0018'],
+    ink: '#4A1D5E',
+    orange: '#EC4899',
   },
 ];
 

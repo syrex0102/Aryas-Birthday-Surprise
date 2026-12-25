@@ -36,6 +36,24 @@ import {
   type DiaryThemePreferences,
 } from '../diary/diaryThemes.ts';
 import {
+  createEmptyTwoPersonState,
+  loadTwoPersonState,
+  mergeByRev,
+  sanitizeTwoPersonState,
+  saveTwoPersonState,
+  type TwoPersonLocalState,
+} from '../features/twoPersonStore.ts';
+import {
+  loadChessHistory,
+  type ChessHistoryRecord,
+  CHESS_HISTORY_STORAGE_KEY,
+} from '../chess/chessHistoryStore.ts';
+import {
+  loadDailyChallengeState,
+  saveDailyChallengeState,
+  type DailyChallengeState,
+} from '../games/achievementsAndChallenges.ts';
+import {
   createEmptyArcadeStats,
   loadArcadeStats,
   type ArcadeStatsSnapshot,
@@ -75,6 +93,9 @@ export interface AryaBackupPayload {
     galleryOrg?: GalleryOrganizationState;
     musicStateJson?: string | null;
     diaryEntriesBackup?: DiaryEntryBackupItem[];
+    twoPersonState?: TwoPersonLocalState;
+    chessHistory?: ChessHistoryRecord[];
+    dailyChallengeState?: DailyChallengeState;
   };
   checksum: string;
 }
@@ -145,7 +166,7 @@ export function validateBackupJson(rawJson: string): BackupValidationResult {
 export async function createFullLocalBackup(
   diaryEntriesBackup?: DiaryEntryBackupItem[],
 ): Promise<string> {
-  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson] = await Promise.all([
+  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson, twoPersonState, chessHistory, dailyChallengeState] = await Promise.all([
     loadArcadeStats(),
     loadTournaments(),
     loadCollectionState(),
@@ -153,6 +174,9 @@ export async function createFullLocalBackup(
     loadDiaryHabits(),
     loadGalleryOrg(),
     AsyncStorage.getItem(MUSIC_STATE_STORAGE_KEY).catch(() => null),
+    loadTwoPersonState(),
+    loadChessHistory(),
+    loadDailyChallengeState(),
   ]);
   const payload = buildBackupPayload({
     arcadeStats,
@@ -162,6 +186,9 @@ export async function createFullLocalBackup(
     diaryHabits,
     galleryOrg,
     musicStateJson,
+    twoPersonState,
+    chessHistory,
+    dailyChallengeState,
     ...(diaryEntriesBackup ? { diaryEntriesBackup } : {}),
   });
   return JSON.stringify(payload, null, 2);
@@ -241,6 +268,25 @@ export function mergeBackupData(
     hiddenIds: Array.from(new Set([...curGal.hiddenIds, ...incGal.hiddenIds])),
   };
 
+  // 7. Merge Two-Person Journey Milestones, Bucket List, Scrapbooks, Gallery Memories & Surprises
+  const curTwo = sanitizeTwoPersonState(current.twoPersonState);
+  const incTwo = sanitizeTwoPersonState(incoming.twoPersonState);
+  const emptyDel = new Set<string>();
+  const mergedTwo: TwoPersonLocalState = {
+    milestones: mergeByRev(curTwo.milestones, incTwo.milestones, emptyDel),
+    bucketItems: mergeByRev(curTwo.bucketItems, incTwo.bucketItems, emptyDel),
+    scrapbooks: mergeByRev(curTwo.scrapbooks, incTwo.scrapbooks, emptyDel),
+    galleryMemories: { ...incTwo.galleryMemories, ...curTwo.galleryMemories },
+    surprises: mergeByRev(curTwo.surprises, incTwo.surprises, emptyDel),
+    openedSurpriseIds: Array.from(new Set([...curTwo.openedSurpriseIds, ...incTwo.openedSurpriseIds])),
+  };
+
+  // 8. Merge Chess history idempotently by matchId
+  const curChess = Array.isArray(current.chessHistory) ? current.chessHistory : [];
+  const incChess = Array.isArray(incoming.chessHistory) ? incoming.chessHistory : [];
+  const seenChess = new Set(curChess.map((c) => c.matchId));
+  const mergedChess = [...curChess, ...incChess.filter((c) => !seenChess.has(c.matchId))].slice(0, 40);
+
   return {
     merged: {
       arcadeStats: mergedStats,
@@ -248,6 +294,9 @@ export function mergeBackupData(
       collection: mergedCollection,
       diaryThemes: mergedThemes,
       galleryOrg: mergedGalleryOrg,
+      twoPersonState: mergedTwo,
+      chessHistory: mergedChess,
+      dailyChallengeState: current.dailyChallengeState ?? incoming.dailyChallengeState,
       musicStateJson: current.musicStateJson ?? incoming.musicStateJson ?? null,
       ...(mergedHabits ? { diaryHabits: mergedHabits } : incoming.diaryHabits ? { diaryHabits: sanitizeDiaryHabitsState(incoming.diaryHabits) } : {}),
     },
@@ -268,7 +317,7 @@ export async function restoreFromBackupJson(rawJson: string): Promise<BackupRest
   if (!check.valid || !check.payload) {
     throw new Error(check.error ?? 'Invalid backup file.');
   }
-  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson] = await Promise.all([
+  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson, twoPersonState, chessHistory, dailyChallengeState] = await Promise.all([
     loadArcadeStats(),
     loadTournaments(),
     loadCollectionState(),
@@ -276,15 +325,23 @@ export async function restoreFromBackupJson(rawJson: string): Promise<BackupRest
     loadDiaryHabits(),
     loadGalleryOrg(),
     AsyncStorage.getItem(MUSIC_STATE_STORAGE_KEY).catch(() => null),
+    loadTwoPersonState(),
+    loadChessHistory(),
+    loadDailyChallengeState(),
   ]);
   const { merged, report } = mergeBackupData(
-    { arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson },
+    { arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson, twoPersonState, chessHistory, dailyChallengeState },
     check.payload.data,
   );
   await Promise.all([
     saveTournaments(merged.tournaments),
     saveCollectionState(merged.collection),
     saveDiaryThemePrefs(merged.diaryThemes),
+    merged.twoPersonState ? saveTwoPersonState(merged.twoPersonState) : Promise.resolve(),
+    merged.chessHistory && merged.chessHistory.length > 0
+      ? AsyncStorage.setItem(CHESS_HISTORY_STORAGE_KEY, JSON.stringify(merged.chessHistory)).catch(() => undefined)
+      : Promise.resolve(),
+    merged.dailyChallengeState ? saveDailyChallengeState(merged.dailyChallengeState) : Promise.resolve(),
     merged.diaryHabits ? saveDiaryHabits(merged.diaryHabits) : Promise.resolve(),
     merged.galleryOrg ? saveGalleryOrg(merged.galleryOrg) : Promise.resolve(),
     !musicStateJson && merged.musicStateJson

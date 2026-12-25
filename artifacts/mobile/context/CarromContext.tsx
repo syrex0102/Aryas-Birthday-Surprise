@@ -138,6 +138,7 @@ export interface CarromCosmeticsEvent {
   seat: CarromSeat;
   strikerId: string;
   puckId: string;
+  arenaId?: string;
   rev: number;
 }
 
@@ -772,6 +773,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
           seat: raw.seat === 1 ? 1 : 0,
           strikerId: typeof raw.strikerId === 'string' ? raw.strikerId : 'spirit',
           puckId: typeof raw.puckId === 'string' ? raw.puckId : 'classic',
+          arenaId: typeof raw.arenaId === 'string' ? raw.arenaId : undefined,
           rev: typeof raw.rev === 'number' ? raw.rev : 0,
         };
         handlersRef.current.forEach((h) => h.onRemoteCosmetics?.(ev));

@@ -60,6 +60,12 @@ import {
   type SquareCoord,
 } from '@/services/chess/chessEngine';
 import { ChessPieceSvg } from '@/components/chess/ChessPieceSvg';
+import {
+  loadChessHistory,
+  replayChessHistoryAtPly,
+  saveChessHistoryRecord,
+  type ChessHistoryRecord,
+} from '@/services/chess/chessHistoryStore';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 const HERO_PIECES: ChessPieceType[] = ['k', 'q', 'r', 'b', 'n', 'p'];
@@ -94,6 +100,16 @@ export default function ChessScreen() {
   const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
   const [boardTheme, setBoardTheme] = useState<ChessThemeDef>(CHESS_THEMES[0]);
   const [pieceStyle, setPieceStyle] = useState<ChessPieceStyleDef>(CHESS_PIECE_STYLES[0]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyRecords, setHistoryRecords] = useState<ChessHistoryRecord[]>([]);
+  const [replayItem, setReplayItem] = useState<ChessHistoryRecord | null>(null);
+  const [replayPly, setReplayPly] = useState(0);
+  const matchStartedAtRef = useRef(Date.now());
+
+  const replayBoardState = useMemo(
+    () => (replayItem ? replayChessHistoryAtPly(replayItem.moveHistory, replayPly, replayItem.timeControl) : null),
+    [replayItem, replayPly],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -127,6 +143,7 @@ export default function ChessScreen() {
 
   useEffect(() => {
     void loadGameSfxMuted().then(setSfxMuted);
+    void loadChessHistory().then(setHistoryRecords);
   }, []);
 
   const legalMoves = useMemo<ChessMove[]>(() => {
@@ -260,11 +277,25 @@ export default function ChessScreen() {
     return () => clearTimeout(timer);
   }, [mode, state]);
 
-  // Record win stats
+  // Record win stats + Chess Rematch History
   useEffect(() => {
     if (!state || state.phase === 'playing' || recordedWinRef.current) return;
     recordedWinRef.current = true;
     playGameSfx('victory', 0.9, 40);
+    const durSec = Math.max(1, Math.round((Date.now() - matchStartedAtRef.current) / 1000));
+    const entry: ChessHistoryRecord = {
+      matchId: activeRoom?.id ?? `local-chess-${Date.now().toString(36)}`,
+      playedAt: new Date().toISOString(),
+      timeControl: state.timeControl,
+      whiteName: activeRoom ? activeRoom.host_name : 'You (White)',
+      blackName: activeRoom ? (activeRoom.guest_name ?? 'Partner') : mode === 'ai' ? 'Bot' : 'Local P2',
+      winner: state.winner === 'w' || state.winner === 'b' ? state.winner : 'draw',
+      endReason: state.endReason ?? state.phase,
+      durationSec: durSec,
+      moveHistory: [...state.history],
+      mode,
+    };
+    void saveChessHistoryRecord(entry).then(setHistoryRecords);
     if (isOnline && activeRoom) {
       if (state.winner === 'draw') void recordArcadeMatchWin('chess', 'draw');
       else {
@@ -272,7 +303,7 @@ export default function ChessScreen() {
         void recordArcadeMatchWin('chess', wName.includes('arya') ? 'arya' : 'anup');
       }
     }
-  }, [activeRoom, isOnline, state]);
+  }, [activeRoom, isOnline, mode, state]);
 
   const executeMove = useCallback(
     (from: SquareCoord, to: SquareCoord, promotion?: PromotionPiece) => {
@@ -321,6 +352,7 @@ export default function ChessScreen() {
 
   const startLocal = (m: 'ai' | 'local') => {
     recordedWinRef.current = false;
+    matchStartedAtRef.current = Date.now();
     setActiveRoom(null);
     roomRef.current = null;
     setMyColor('w');
@@ -338,6 +370,7 @@ export default function ChessScreen() {
     setMode('online');
     setSelected(null);
     recordedWinRef.current = false;
+    matchStartedAtRef.current = Date.now();
     const remote = room.state_json as unknown as ChessGameState;
     if (remote && Array.isArray(remote.board)) {
       setState(remote);
@@ -402,6 +435,16 @@ export default function ChessScreen() {
               <Text style={styles.eyebrow}>CLASSIC 1V1 STRATEGY</Text>
               <Text style={styles.title}>Chess</Text>
             </View>
+            <TouchableOpacity
+              onPress={() => {
+                setReplayItem(null);
+                setHistoryOpen(true);
+              }}
+              style={styles.iconBtn}
+              accessibilityLabel="Chess rematch history"
+            >
+              <Ionicons name="time-outline" size={19} color="#FDE68A" />
+            </TouchableOpacity>
             <TouchableOpacity onPress={toggleMute} style={styles.iconBtn}>
               <Ionicons name={sfxMuted ? 'volume-mute' : 'volume-high'} size={18} color="#FDE68A" />
             </TouchableOpacity>
@@ -479,6 +522,100 @@ export default function ChessScreen() {
           onClose={() => setRoomModalOpen(false)}
           onEnterMatch={handleEnterRoom}
         />
+
+        {/* Completed Chess Match History & Step-by-Step Replay Modal */}
+        <Modal visible={historyOpen} transparent animationType="fade" onRequestClose={() => setHistoryOpen(false)}>
+          <View style={styles.modalBackdrop}>
+            <LinearGradient colors={['#291B0F', '#140B1B']} style={[styles.modalCard, { maxWidth: 360, maxHeight: '85%' }]}>
+              <View style={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={[styles.modalTitle, { fontSize: 19 }]}>
+                  {replayItem ? 'Match Replay' : 'Match History'}
+                </Text>
+                <TouchableOpacity onPress={() => (replayItem ? setReplayItem(null) : setHistoryOpen(false))}>
+                  <Ionicons name="close" size={22} color="#FDE68A" />
+                </TouchableOpacity>
+              </View>
+
+              {replayItem && replayBoardState ? (
+                <View style={{ width: '100%', alignItems: 'center', gap: 10 }}>
+                  <Text style={styles.heroSub}>
+                    {replayItem.whiteName} vs {replayItem.blackName} · Ply {replayPly}/{replayItem.moveHistory.length}
+                  </Text>
+                  <View style={{ width: 224, height: 224, borderWidth: 2, borderColor: '#D97706', borderRadius: 6, overflow: 'hidden' }}>
+                    {replayBoardState.board.map((rowArr, rr) => (
+                      <View key={`rp-${rr}`} style={{ flexDirection: 'row', height: 28 }}>
+                        {rowArr.map((cellPiece, cc) => (
+                          <View
+                            key={`rp-${rr}-${cc}`}
+                            style={{
+                              width: 28,
+                              height: 28,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              backgroundColor: (rr + cc) % 2 === 0 ? boardTheme.lightSquare : boardTheme.darkSquare,
+                            }}
+                          >
+                            {cellPiece ? (
+                              <ChessPieceSvg type={cellPiece.type} color={cellPiece.color} size={24} styleDef={pieceStyle} />
+                            ) : null}
+                          </View>
+                        ))}
+                      </View>
+                    ))}
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: 8, width: '100%' }}>
+                    <TouchableOpacity onPress={() => setReplayPly(0)} style={[styles.modalBtnGhost, { flex: 1, paddingVertical: 8 }]}>
+                      <Text style={styles.modalBtnTxt}>|◀</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => setReplayPly((p) => Math.max(0, p - 1))} style={[styles.modalBtnGhost, { flex: 1, paddingVertical: 8 }]}>
+                      <Text style={styles.modalBtnTxt}>◀</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => setReplayPly((p) => Math.min(replayItem.moveHistory.length, p + 1))} style={[styles.modalBtnGhost, { flex: 1, paddingVertical: 8 }]}>
+                      <Text style={styles.modalBtnTxt}>▶</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => setReplayPly(replayItem.moveHistory.length)} style={[styles.modalBtnGhost, { flex: 1, paddingVertical: 8 }]}>
+                      <Text style={styles.modalBtnTxt}>▶|</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setHistoryOpen(false);
+                      void arcade.sendGameInvite('chess', replayItem.timeControl, 'Chess Rematch');
+                    }}
+                    style={styles.modalBtnPrimary}
+                  >
+                    <Text style={styles.modalBtnTxt}>Challenge Partner Rematch</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : historyRecords.length === 0 ? (
+                <Text style={styles.heroSub}>No finished chess matches saved yet. Play a game to save moves here.</Text>
+              ) : (
+                <ScrollView style={{ width: '100%', maxHeight: 320 }} contentContainerStyle={{ gap: 8 }}>
+                  {historyRecords.map((rec) => (
+                    <TouchableOpacity
+                      key={rec.matchId}
+                      onPress={() => {
+                        setReplayItem(rec);
+                        setReplayPly(rec.moveHistory.length);
+                      }}
+                      style={{ padding: 11, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)', gap: 3 }}
+                    >
+                      <Text style={{ color: '#FFFBEB', fontSize: 13.5, fontWeight: '800' }}>
+                        {rec.whiteName} vs {rec.blackName}
+                      </Text>
+                      <Text style={{ color: '#FDE68A', fontSize: 11.5 }}>
+                        {rec.winner === 'draw' ? 'Draw' : `${rec.winner === 'w' ? 'White' : 'Black'} won`} · {rec.endReason} · {rec.moveHistory.length} moves · {rec.durationSec}s
+                      </Text>
+                      <Text style={{ color: '#BFA0B4', fontSize: 10.5 }}>
+                        {new Date(rec.playedAt).toLocaleDateString()} · Tap to replay moves
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+            </LinearGradient>
+          </View>
+        </Modal>
       </View>
     );
   }

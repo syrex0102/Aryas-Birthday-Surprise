@@ -24,24 +24,31 @@ import { MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import VolumeControlBar from '@/components/audio/VolumeControlBar';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
 import {
   buildMissingAudioGuidance,
   describeBackgroundPlaybackMode,
 } from '@/services/audio/AudioValidation';
+import {
+  type CrossfadeDurationSec,
+  type PlaybackSpeedOption,
+} from '@/services/audio/AudioPlaybackFeatures';
 import { formatAudioTime, getTrackById, type TrackId } from '@/services/audio/soundtrackCatalog';
 
 const SERIF_FONT = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
+type PlayerTab = 'now' | 'queue' | 'room' | 'tuning';
 
 /**
- * Full-screen romantic listening chamber synced directly to the centralized MusicPlayerContext.
- * Morphs into a rich deep burgundy & champagne-rose visual sanctuary when playing Aakhri Saans Ho.
+ * Redesigned Dedicated Full-Screen Music Player & Together Listening Room.
+ * Uses strictly the single MusicPlayerContext + SharedMusicSyncCoordinator session.
  */
 export default function FullScreenPlayerModal() {
   const insets = useSafeAreaInsets();
   const { height: viewportHeight, width: viewportWidth } = useWindowDimensions();
   const { appForeground, tier } = useAdaptivePerformance();
+  const reduceMotion = useReducedMotion();
   const {
     tracks,
     currentTrack,
@@ -57,7 +64,6 @@ export default function FullScreenPlayerModal() {
     errorMessage,
     interruptionNotice,
     trackSources,
-    favoriteTrackIds,
     crossfadeDurationSec,
     upNextQueue,
     allowQueueDuplicates,
@@ -70,19 +76,20 @@ export default function FullScreenPlayerModal() {
     waveformLoading,
     isFavoriteTrack,
     toggleFavoriteTrack,
-    cycleCrossfadeDuration,
+    setCrossfadeDuration,
     enqueueTrack,
     playNextTrack,
     removeQueuedTrack,
     reorderQueuedTrack,
     clearQueue,
     toggleAllowQueueDuplicates,
-    cyclePlaybackRate,
+    setPlaybackRate,
     toggleNormalization,
     setSoundProfile,
     isFullPlayerOpen,
     fullPlayerShowQueue,
     playTrack,
+    selectTrack,
     togglePlayPause,
     next,
     previous,
@@ -93,22 +100,24 @@ export default function FullScreenPlayerModal() {
     toggleShuffle,
     setBackgroundPlaybackEnabled,
     closeFullPlayer,
+    listeningTogetherOn,
+    syncingTogether,
+    listenTogetherPartner,
+    toggleListeningTogether,
   } = useMusicPlayer();
 
-  const [showQueue, setShowQueue] = useState(false);
-  const [showVolume, setShowVolume] = useState(false);
-  const [showSoundDrawer, setShowSoundDrawer] = useState(false);
+  const [activeTab, setActiveTab] = useState<PlayerTab>('now');
   const isCurrentFavorite = isFavoriteTrack(currentTrackId);
   const haloAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (isFullPlayerOpen) {
-      setShowQueue(fullPlayerShowQueue);
+      setActiveTab(fullPlayerShowQueue ? 'queue' : 'now');
     }
   }, [fullPlayerShowQueue, isFullPlayerOpen]);
 
   useEffect(() => {
-    if (!isFullPlayerOpen || !isPlaying || !appForeground || tier === 'low') {
+    if (!isFullPlayerOpen || !isPlaying || !appForeground || tier === 'low' || reduceMotion) {
       haloAnim.setValue(0.35);
       return;
     }
@@ -130,7 +139,7 @@ export default function FullScreenPlayerModal() {
     );
     loop.start();
     return () => loop.stop();
-  }, [appForeground, haloAnim, isFullPlayerOpen, isPlaying, tier]);
+  }, [appForeground, haloAnim, isFullPlayerOpen, isPlaying, reduceMotion, tier]);
 
   const handleSelectQueueTrack = useCallback(
     (trackId: TrackId) => {
@@ -158,18 +167,16 @@ export default function FullScreenPlayerModal() {
   );
   const repeatLabel = repeatMode === 'one' ? '1' : repeatMode === 'all' ? 'All' : 'Off';
 
-  const artworkSize = Math.min(256, Math.max(178, Math.min(viewportWidth - 96, viewportHeight * 0.3)));
+  const artworkSize = Math.min(252, Math.max(176, Math.min(viewportWidth - 96, viewportHeight * 0.29)));
   const haloScale = haloAnim.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1.05] });
-  const haloOpacity = haloAnim.interpolate({ inputRange: [0, 1], outputRange: [0.28, 0.72] });
+  const haloOpacity = haloAnim.interpolate({ inputRange: [0, 1], outputRange: [0.25, 0.7] });
 
-  if (!isFullPlayerOpen) {
-    return null;
-  }
+  if (!isFullPlayerOpen) return null;
 
   return (
     <Modal
       visible
-      animationType="slide"
+      animationType={reduceMotion ? 'none' : 'slide'}
       transparent={false}
       statusBarTranslucent
       onRequestClose={closeFullPlayer}
@@ -178,12 +185,10 @@ export default function FullScreenPlayerModal() {
         <LinearGradient
           colors={
             isAakhriSaans
-              ? ['#3B0620', '#1E0314', '#0E0109', '#060004']
-              : ['#2A063E', '#140222', '#0B0015', '#06000A']
+              ? ['#3B0620', '#1B0212', '#0B0109', '#050004']
+              : ['#230538', '#120220', '#090013', '#050009']
           }
-          locations={[0, 0.35, 0.72, 1]}
-          start={{ x: 0.12, y: 0 }}
-          end={{ x: 0.88, y: 1 }}
+          locations={[0, 0.36, 0.74, 1]}
           style={StyleSheet.absoluteFill}
         />
 
@@ -191,12 +196,12 @@ export default function FullScreenPlayerModal() {
           style={[
             styles.content,
             {
-              paddingTop: insets.top + 10,
-              paddingBottom: Math.max(insets.bottom, 16) + 8,
+              paddingTop: Math.max(insets.top, 12) + 6,
+              paddingBottom: Math.max(insets.bottom, 14) + 8,
             },
           ]}
         >
-          {/* Top Bar */}
+          {/* Aligned Top Header Row (40x40 symmetric touch targets) */}
           <View style={styles.topBar}>
             <TouchableOpacity
               onPress={closeFullPlayer}
@@ -205,202 +210,79 @@ export default function FullScreenPlayerModal() {
               accessibilityRole="button"
               accessibilityLabel="Minimize player"
             >
-              <AppIcon name="chevron-down" size={22} color="#F7D8EC" />
+              <AppIcon name="chevron-down" size={20} color="#F7D8EC" />
             </TouchableOpacity>
 
             <View style={styles.topCenter}>
-              <Text style={styles.topEyebrow}>
-                {isAakhriSaans ? 'DEDICATED SPECIAL SONG' : "AARU'S MELODY"}
+              <Text style={styles.topEyebrow} numberOfLines={1}>
+                {listeningTogetherOn ? 'PAIRED SYNC ACTIVE' : isAakhriSaans ? 'SPECIAL SONG' : 'MUSIC PLAYER'}
               </Text>
               <Text numberOfLines={1} style={styles.topSectionLabel}>
-                {currentTrack.sectionLabel}
+                {currentTrack.sectionLabel} · Track {currentTrack.order}/{tracks.length}
               </Text>
             </View>
 
-            <View style={styles.topHeaderActions}>
-              <TouchableOpacity
-                onPress={() => toggleFavoriteTrack(currentTrackId)}
-                style={[styles.topBtn, isCurrentFavorite && styles.topBtnFav]}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityState={{ selected: isCurrentFavorite }}
-                accessibilityLabel={isCurrentFavorite ? 'Remove song from favorites' : 'Favorite song'}
-              >
-                <AppIcon
-                  name={isCurrentFavorite ? 'heart-filled' : 'heart'}
-                  size={17}
-                  color={isCurrentFavorite ? '#FF5FA5' : '#F7D8EC'}
-                />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setShowQueue((prev) => !prev)}
-                style={[styles.topBtn, showQueue && styles.topBtnActive]}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel={showQueue ? 'Show player artwork' : 'Open song queue'}
-              >
-                <AppIcon name="list" size={18} color={showQueue ? '#F5D28A' : '#F7D8EC'} />
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              onPress={() => toggleFavoriteTrack(currentTrackId)}
+              style={[styles.topBtn, isCurrentFavorite && styles.topBtnFav]}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isCurrentFavorite }}
+              accessibilityLabel={isCurrentFavorite ? 'Remove song from favorites' : 'Favorite song'}
+            >
+              <AppIcon
+                name={isCurrentFavorite ? 'heart-filled' : 'heart'}
+                size={18}
+                color={isCurrentFavorite ? '#FF5FA5' : '#F7D8EC'}
+              />
+            </TouchableOpacity>
           </View>
 
-          {showQueue ? (
-            <ScrollView
-              style={styles.queueScroll}
-              contentContainerStyle={styles.queueScrollContent}
-              showsVerticalScrollIndicator={false}
-            >
-              <View style={styles.queueSectionHeader}>
-                <View style={styles.queueBannerRow}>
-                  <Text style={styles.queueHeading}>Up Next ({upNextQueue.length})</Text>
-                  <View style={styles.queueActionRow}>
-                    <TouchableOpacity
-                      onPress={toggleAllowQueueDuplicates}
-                      style={[styles.queueSmallChip, !allowQueueDuplicates && styles.queueSmallChipActive]}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.queueSmallChipText}>
-                        {allowQueueDuplicates ? 'Dupes: On' : 'Unique'}
-                      </Text>
-                    </TouchableOpacity>
-                    {upNextQueue.length > 0 && (
-                      <TouchableOpacity
-                        onPress={clearQueue}
-                        style={styles.queueSmallChip}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={styles.queueSmallChipText}>Clear</Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                </View>
-                {upNextQueue.length === 0 ? (
-                  <Text style={styles.queueSub}>
-                    Add songs with &quot;Next&quot; or &quot;+Q&quot; below to shape your listening flow.
-                  </Text>
-                ) : (
-                  <View style={styles.upNextList}>
-                    {upNextQueue.map((queuedId, qIndex) => {
-                      const qTrack = getTrackById(queuedId);
-                      return (
-                        <View key={`upnext-${queuedId}-${qIndex}`} style={styles.upNextRow}>
-                          <Text style={styles.upNextIdx}>{qIndex + 1}.</Text>
-                          <Text numberOfLines={1} style={styles.upNextTitle}>
-                            {qTrack.title}
-                          </Text>
-                          <View style={styles.upNextControls}>
-                            {qIndex > 0 && (
-                              <TouchableOpacity
-                                onPress={() => reorderQueuedTrack(qIndex, qIndex - 1)}
-                                style={styles.queueMiniBtn}
-                                accessibilityLabel={`Move ${qTrack.title} up`}
-                              >
-                                <Text style={styles.queueMiniBtnText}>↑</Text>
-                              </TouchableOpacity>
-                            )}
-                            {qIndex < upNextQueue.length - 1 && (
-                              <TouchableOpacity
-                                onPress={() => reorderQueuedTrack(qIndex, qIndex + 1)}
-                                style={styles.queueMiniBtn}
-                                accessibilityLabel={`Move ${qTrack.title} down`}
-                              >
-                                <Text style={styles.queueMiniBtnText}>↓</Text>
-                              </TouchableOpacity>
-                            )}
-                            <TouchableOpacity
-                              onPress={() => removeQueuedTrack(qIndex)}
-                              style={styles.queueMiniBtn}
-                              accessibilityLabel={`Remove ${qTrack.title} from queue`}
-                            >
-                              <AppIcon name="x" size={11} color="#FFB8D6" />
-                            </TouchableOpacity>
-                          </View>
-                        </View>
-                      );
-                    })}
-                  </View>
-                )}
-              </View>
-
-              <View style={styles.queueBannerRow}>
-                <Text style={styles.queueHeading}>All Soundtracks ({tracks.length})</Text>
-                <Text style={styles.queueSub}>Tap song to play · Next / +Q to queue</Text>
-              </View>
-              {tracks.map((track) => {
-                const src = trackSources[track.id];
-                const unavailable = src ? !src.uri : false;
-                const isCurrent = track.id === currentTrackId;
-                const art = BUNDLED_SOUNDTRACK_ASSETS[track.id].artworkAsset;
-                return (
-                  <TouchableOpacity
-                    key={track.id}
-                    onPress={() => handleSelectQueueTrack(track.id)}
-                    activeOpacity={0.82}
-                    style={[styles.queueRow, isCurrent && styles.queueRowActive]}
+          {/* Clean Equal-Width 4-Mode Switcher */}
+          <View style={styles.modeRail}>
+            {(
+              [
+                { id: 'now', label: 'Player' },
+                { id: 'queue', label: upNextQueue.length > 0 ? `Queue (${upNextQueue.length})` : 'Queue' },
+                { id: 'room', label: listeningTogetherOn ? 'Room ●' : 'Together' },
+                { id: 'tuning', label: 'Tuning' },
+              ] as const
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <TouchableOpacity
+                  key={tab.id}
+                  onPress={() => setActiveTab(tab.id)}
+                  activeOpacity={0.82}
+                  style={[styles.modeTab, active && styles.modeTabActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.modeTabText, active && styles.modeTabTextActive]}
                   >
-                    <Image source={art} style={styles.queueThumb} />
-                    <View style={styles.queueInfo}>
-                      <View style={styles.queueTitleRow}>
-                        <Text
-                          numberOfLines={1}
-                          style={[styles.queueTitle, isCurrent && styles.queueTitleActive]}
-                        >
-                          {track.title}
-                        </Text>
-                        {track.collection === 'special' && (
-                          <View style={styles.specialTag}>
-                            <Text style={styles.specialTagText}>SPECIAL</Text>
-                          </View>
-                        )}
-                      </View>
-                      <Text numberOfLines={1} style={styles.queueArtist}>
-                        {track.artist} · {unavailable ? 'Pending' : formatAudioTime(track.expectedDurationSec)}
-                      </Text>
-                    </View>
-                    <View style={styles.queueRowBtns}>
-                      <TouchableOpacity
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          playNextTrack(track.id);
-                        }}
-                        style={styles.queueRowChip}
-                        accessibilityLabel={`Play ${track.title} next`}
-                      >
-                        <Text style={styles.queueRowChipText}>Next</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          enqueueTrack(track.id);
-                        }}
-                        style={styles.queueRowChip}
-                        accessibilityLabel={`Add ${track.title} to queue`}
-                      >
-                        <Text style={styles.queueRowChipText}>+Q</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          ) : (
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* TAB 1: NOW PLAYING */}
+          {activeTab === 'now' && (
             <View style={styles.playerBody}>
-              {/* Artwork Showcase Stage */}
               <View style={styles.artworkArea}>
                 <Animated.View
                   pointerEvents="none"
                   style={[
                     styles.artworkAura,
                     {
-                      width: artworkSize + 36,
-                      height: artworkSize + 36,
-                      borderRadius: (artworkSize + 36) / 2,
+                      width: artworkSize + 30,
+                      height: artworkSize + 30,
+                      borderRadius: (artworkSize + 30) / 2,
                       borderColor: isAakhriSaans
-                        ? 'rgba(245, 210, 138, 0.52)'
+                        ? 'rgba(245, 210, 138, 0.48)'
                         : `${currentTrack.accentColor}66`,
-                      backgroundColor: isAakhriSaans
-                        ? 'rgba(232, 74, 127, 0.14)'
-                        : `${currentTrack.accentColor}16`,
+                      backgroundColor: `${currentTrack.accentColor}14`,
                       opacity: haloOpacity,
                       transform: [{ scale: haloScale }],
                     },
@@ -415,14 +297,11 @@ export default function FullScreenPlayerModal() {
                       height: artworkSize,
                       borderColor: isAakhriSaans
                         ? 'rgba(245, 210, 138, 0.65)'
-                        : 'rgba(255, 198, 232, 0.42)',
+                        : 'rgba(255, 198, 232, 0.36)',
                     },
                   ]}
                 >
-                  <Image
-                    source={currentArtwork}
-                    style={{ width: '100%', height: '100%' }}
-                  />
+                  <Image source={currentArtwork} style={{ width: '100%', height: '100%' }} />
                   {isPlaying && (
                     <View style={styles.eqCornerBadge}>
                       <MusicEqualizer active={appForeground} size="sm" color="#F5D28A" />
@@ -431,50 +310,37 @@ export default function FullScreenPlayerModal() {
                 </View>
               </View>
 
-              {/* Title, Artist & Poetic Note */}
               <View style={styles.metaBlock}>
-                <View style={styles.albumChipRow}>
-                  <View
-                    style={[
-                      styles.albumPill,
-                      isAakhriSaans && styles.albumPillBurgundy,
-                    ]}
-                  >
-                    <Text style={styles.albumPillText}>
-                      {isAakhriSaans ? 'AAKHRI SAANS · SPECIAL MELODY' : currentTrack.album.toUpperCase()}
-                    </Text>
-                  </View>
-                </View>
-
-                <Text style={styles.songTitle} numberOfLines={2}>
+                <Text style={styles.songTitle} numberOfLines={1}>
                   {currentTrack.title}
                 </Text>
-                <Text style={styles.songArtist} numberOfLines={2}>
+                <Text style={styles.songArtist} numberOfLines={1}>
                   {currentTrack.artist}
                 </Text>
                 <Text style={styles.songQuote} numberOfLines={2}>
-                  {currentTrack.subtitleQuote ?? currentTrack.dedicatedNote}
+                  {songMemories[currentTrackId]?.memoryNote ||
+                    currentTrack.subtitleQuote ||
+                    currentTrack.dedicatedNote}
                 </Text>
               </View>
 
-              {interruptionNotice && (
+              {interruptionNotice ? (
                 <View style={styles.noticePill}>
                   <AppIcon name="alert-circle" size={13} color="#F5D28A" />
                   <Text style={styles.noticeText} numberOfLines={2}>
                     {interruptionNotice}
                   </Text>
                 </View>
-              )}
+              ) : null}
 
-              {isUnavailable && (
+              {isUnavailable ? (
                 <GlassView radius={14} tintColor="rgba(120, 22, 56, 0.4)" style={styles.unavailableBox}>
                   <Text style={styles.unavailableText}>
                     {errorMessage ?? buildMissingAudioGuidance(currentTrack)}
                   </Text>
                 </GlassView>
-              )}
+              ) : null}
 
-              {/* Real PCM Audio Waveform + Seek Bar */}
               <View style={styles.waveformWrap}>
                 <LiveAudioWaveform
                   bins={currentTrackWaveform}
@@ -482,7 +348,7 @@ export default function FullScreenPlayerModal() {
                   isPlaying={isPlaying}
                   appForeground={appForeground}
                   accentColor={isAakhriSaans ? '#F5D28A' : currentTrack.accentColor}
-                  height={32}
+                  height={28}
                   barCount={44}
                 />
               </View>
@@ -496,7 +362,7 @@ export default function FullScreenPlayerModal() {
                 />
               </View>
 
-              {/* Main Transport Controls */}
+              {/* Strictly Symmetric 5-Button Transport Deck */}
               <View style={styles.transportRow}>
                 <TouchableOpacity
                   onPress={toggleShuffle}
@@ -506,11 +372,7 @@ export default function FullScreenPlayerModal() {
                   accessibilityState={{ selected: shuffle }}
                   accessibilityLabel={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
                 >
-                  <AppIcon
-                    name="shuffle"
-                    size={18}
-                    color={shuffle ? '#F5D28A' : '#DAB8CF'}
-                  />
+                  <AppIcon name="shuffle" size={17} color={shuffle ? '#F5D28A' : '#DAB8CF'} />
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -520,7 +382,7 @@ export default function FullScreenPlayerModal() {
                   accessibilityRole="button"
                   accessibilityLabel="Previous song"
                 >
-                  <AppIcon name="skip-back" size={23} color="#FFF3FA" />
+                  <AppIcon name="skip-back" size={22} color="#FFF3FA" />
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -545,7 +407,7 @@ export default function FullScreenPlayerModal() {
                     {isLoading ? (
                       <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
-                      <AppIcon name={isPlaying ? 'pause' : 'play'} size={28} color="#FFFFFF" />
+                      <AppIcon name={isPlaying ? 'pause' : 'play'} size={26} color="#FFFFFF" />
                     )}
                   </LinearGradient>
                 </TouchableOpacity>
@@ -557,7 +419,7 @@ export default function FullScreenPlayerModal() {
                   accessibilityRole="button"
                   accessibilityLabel="Next song"
                 >
-                  <AppIcon name="skip-forward" size={23} color="#FFF3FA" />
+                  <AppIcon name="skip-forward" size={22} color="#FFF3FA" />
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -569,170 +431,341 @@ export default function FullScreenPlayerModal() {
                 >
                   <AppIcon
                     name="repeat"
-                    size={18}
+                    size={16}
                     color={repeatMode !== 'off' ? '#F5D28A' : '#DAB8CF'}
                   />
-                  <Text style={styles.repeatTag}>{repeatLabel}</Text>
+                  {repeatMode === 'one' && <Text style={styles.repeatTag}>1</Text>}
                 </TouchableOpacity>
               </View>
 
-              {/* Utility Strip + Sound Profile & Volume Controls (Zero Sleep Mode) */}
-              <View style={styles.bottomActions}>
-                <TouchableOpacity
-                  onPress={() => {
-                    setShowVolume((prev) => !prev);
-                    setShowSoundDrawer(false);
-                  }}
-                  style={[styles.utilChip, showVolume && styles.utilChipActive]}
-                  activeOpacity={0.8}
-                >
-                  <AppIcon
-                    name={muted || volume === 0 ? 'volume-x' : 'volume-2'}
-                    size={13}
-                    color="#F5D28A"
-                  />
-                  <Text style={styles.utilChipText}>
-                    {muted ? 'Muted' : `${Math.round(volume * 100)}%`}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={cycleCrossfadeDuration}
-                  style={[
-                    styles.utilChip,
-                    crossfadeDurationSec > 0 && styles.utilChipActive,
-                  ]}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Crossfade ${crossfadeDurationSec === 0 ? 'Off' : `${crossfadeDurationSec} seconds`}`}
-                >
-                  <AppIcon
-                    name="sliders"
-                    size={13}
-                    color={crossfadeDurationSec > 0 ? '#F5D28A' : '#DAB8CF'}
-                  />
-                  <Text style={styles.utilChipText}>
-                    Fade: {crossfadeDurationSec === 0 ? 'Off' : `${crossfadeDurationSec}s`}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={cyclePlaybackRate}
-                  style={[styles.utilChip, playbackRate !== 1 && styles.utilChipActive]}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Playback speed ${playbackRate}x`}
-                >
-                  <Text style={styles.utilChipText}>{playbackRate}x</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    setShowSoundDrawer((prev) => !prev);
-                    setShowVolume(false);
-                  }}
-                  style={[
-                    styles.utilChip,
-                    (showSoundDrawer || normalizationEnabled || soundProfileId !== 'natural') &&
-                      styles.utilChipActive,
-                  ]}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Sound normalization and audio profile"
-                >
-                  <AppIcon name="music" size={13} color={normalizationEnabled ? '#F5D28A' : '#DAB8CF'} />
-                  <Text style={styles.utilChipText}>
-                    {normalizationEnabled ? 'Norm: On' : 'Audio'}
-                  </Text>
-                </TouchableOpacity>
-
+              {/* Uniform Equal-Width 3-Pill Status Strip */}
+              <View style={styles.statusFooterStrip}>
                 <TouchableOpacity
                   onPress={() => setBackgroundPlaybackEnabled(!backgroundPlaybackEnabled)}
-                  style={[styles.utilChip, backgroundPlaybackEnabled && styles.utilChipActive]}
+                  style={[styles.footerPill, backgroundPlaybackEnabled && styles.footerPillActive]}
                   activeOpacity={0.8}
                 >
-                  <AppIcon
-                    name="disc"
-                    size={13}
-                    color={backgroundPlaybackEnabled ? '#5EEAD4' : '#DAB8CF'}
-                  />
-                  <Text style={styles.utilChipText}>{bgInfo.pillLabel}</Text>
+                  <AppIcon name="disc" size={13} color={backgroundPlaybackEnabled ? '#5EEAD4' : '#DAB8CF'} />
+                  <Text numberOfLines={1} style={styles.footerPillTxt}>{bgInfo.pillLabel}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  onPress={() => setShowQueue(true)}
-                  style={styles.utilChip}
+                  onPress={() => setActiveTab('room')}
+                  style={[styles.footerPill, listeningTogetherOn && styles.footerPillSync]}
                   activeOpacity={0.8}
                 >
-                  <AppIcon name="list" size={13} color="#F7D8EC" />
-                  <Text style={styles.utilChipText}>
-                    {upNextQueue.length > 0 ? `Q (${upNextQueue.length})` : `${currentTrack.order}/${tracks.length}`}
+                  <AppIcon name="users" size={13} color={listeningTogetherOn ? '#5EEAD4' : '#F5D28A'} />
+                  <Text numberOfLines={1} style={styles.footerPillTxt}>
+                    {listeningTogetherOn ? 'Pair Sync: On' : 'Together Room'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => setActiveTab('tuning')}
+                  style={styles.footerPill}
+                  activeOpacity={0.8}
+                >
+                  <AppIcon name="sliders" size={13} color="#F5D28A" />
+                  <Text numberOfLines={1} style={styles.footerPillTxt}>
+                    {muted ? 'Muted' : `${Math.round(volume * 100)}% · ${playbackRate}x`}
                   </Text>
                 </TouchableOpacity>
               </View>
+            </View>
+          )}
 
-              {songMemories[currentTrackId]?.memoryNote && (
-                <View style={styles.songMemoryStrip}>
-                  <AppIcon name="heart-filled" size={11} color="#FF79B8" />
-                  <Text numberOfLines={2} style={styles.songMemoryText}>
-                    {songMemories[currentTrackId]?.dedicatedBy
-                      ? `${songMemories[currentTrackId]?.dedicatedBy}: `
-                      : ''}
-                    &quot;{songMemories[currentTrackId]?.memoryNote}&quot;
+          {/* TAB 2: QUEUE & LIBRARY */}
+          {activeTab === 'queue' && (
+            <ScrollView
+              style={styles.flexScroll}
+              contentContainerStyle={styles.scrollPad}
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionTitle}>Up Next ({upNextQueue.length})</Text>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <TouchableOpacity
+                    onPress={toggleAllowQueueDuplicates}
+                    style={[styles.smallBtn, !allowQueueDuplicates && styles.smallBtnActive]}
+                  >
+                    <Text style={styles.smallBtnTxt}>
+                      {allowQueueDuplicates ? 'Dupes: On' : 'Unique'}
+                    </Text>
+                  </TouchableOpacity>
+                  {upNextQueue.length > 0 && (
+                    <TouchableOpacity onPress={clearQueue} style={styles.smallBtn}>
+                      <Text style={styles.smallBtnTxt}>Clear</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+
+              {upNextQueue.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyTxt}>
+                    Queue is empty. Tap Next or +Q on any song below.
                   </Text>
                 </View>
-              )}
-
-              {showSoundDrawer && (
-                <View style={styles.soundDrawerCard}>
-                  <View style={styles.soundDrawerTop}>
-                    <Text style={styles.soundDrawerTitle}>Audio Normalization & Profiles</Text>
-                    <TouchableOpacity
-                      onPress={toggleNormalization}
-                      style={[
-                        styles.queueSmallChip,
-                        normalizationEnabled && styles.queueSmallChipActive,
-                      ]}
-                    >
-                      <Text style={styles.queueSmallChipText}>
-                        Loudness Norm: {normalizationEnabled ? 'ON' : 'OFF'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                  <View style={styles.soundProfileRow}>
-                    {(['natural', 'warm-night', 'clarity'] as const).map((pid) => (
-                      <TouchableOpacity
-                        key={pid}
-                        onPress={() => setSoundProfile(pid)}
-                        style={[
-                          styles.queueSmallChip,
-                          soundProfileId === pid && styles.queueSmallChipActive,
-                        ]}
-                      >
-                        <Text style={styles.queueSmallChipText}>
-                          {pid === 'natural'
-                            ? 'Natural'
-                            : pid === 'warm-night'
-                              ? 'Warm Night (-8%)'
-                              : 'Clarity Max'}
+              ) : (
+                <View style={{ gap: 6, marginBottom: 14 }}>
+                  {upNextQueue.map((queuedId, qIndex) => {
+                    const qTrack = getTrackById(queuedId);
+                    return (
+                      <View key={`upnext-${queuedId}-${qIndex}`} style={styles.upNextRow}>
+                        <Text style={styles.upNextIdx}>{qIndex + 1}.</Text>
+                        <Text numberOfLines={1} style={styles.upNextTitle}>
+                          {qTrack.title}
                         </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                  <Text style={styles.soundHardwareNote}>{equalizerCapabilities.note}</Text>
+                        <View style={styles.upNextBtns}>
+                          {qIndex > 0 && (
+                            <TouchableOpacity
+                              onPress={() => reorderQueuedTrack(qIndex, qIndex - 1)}
+                              style={styles.miniSqBtn}
+                            >
+                              <Text style={styles.miniSqTxt}>↑</Text>
+                            </TouchableOpacity>
+                          )}
+                          {qIndex < upNextQueue.length - 1 && (
+                            <TouchableOpacity
+                              onPress={() => reorderQueuedTrack(qIndex, qIndex + 1)}
+                              style={styles.miniSqBtn}
+                            >
+                              <Text style={styles.miniSqTxt}>↓</Text>
+                            </TouchableOpacity>
+                          )}
+                          <TouchableOpacity
+                            onPress={() => removeQueuedTrack(qIndex)}
+                            style={styles.miniSqBtn}
+                          >
+                            <AppIcon name="x" size={11} color="#FCA5A5" />
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    );
+                  })}
                 </View>
               )}
 
-              {showVolume && (
-                <VolumeControlBar
-                  volume={volume}
-                  muted={muted}
-                  accentColor={isAakhriSaans ? '#E84A7F' : currentTrack.accentColor}
-                  onSetVolume={setVolume}
-                  onToggleMute={toggleMute}
-                />
-              )}
-            </View>
+              <Text style={[styles.sectionTitle, { marginBottom: 8 }]}>
+                All Bundled Soundtracks ({tracks.length})
+              </Text>
+              {tracks.map((track) => {
+                const src = trackSources[track.id];
+                const unavailable = src ? !src.uri : false;
+                const isCurrent = track.id === currentTrackId;
+                const art = BUNDLED_SOUNDTRACK_ASSETS[track.id].artworkAsset;
+                return (
+                  <TouchableOpacity
+                    key={track.id}
+                    onPress={() => handleSelectQueueTrack(track.id)}
+                    activeOpacity={0.82}
+                    style={[styles.queueRow, isCurrent && styles.queueRowActive]}
+                  >
+                    <Image source={art} style={styles.queueThumb} />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.queueTitle, isCurrent && styles.queueTitleActive]}
+                      >
+                        {track.title}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.queueArtist}>
+                        {track.artist} · {unavailable ? 'Pending' : formatAudioTime(track.expectedDurationSec)}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        playNextTrack(track.id);
+                      }}
+                      style={styles.smallBtn}
+                    >
+                      <Text style={styles.smallBtnTxt}>Next</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        enqueueTrack(track.id);
+                      }}
+                      style={styles.smallBtn}
+                    >
+                      <Text style={styles.smallBtnTxt}>+Q</Text>
+                    </TouchableOpacity>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          )}
+
+          {/* TAB 3: TOGETHER LISTENING ROOM (Single Shared Session, Zero Duplicate Engines) */}
+          {activeTab === 'room' && (
+            <ScrollView
+              style={styles.flexScroll}
+              contentContainerStyle={styles.scrollPad}
+              showsVerticalScrollIndicator={false}
+            >
+              <GlassView radius={22} tintColor="rgba(26, 8, 42, 0.72)" style={styles.roomCard}>
+                <View style={styles.sectionHeaderRow}>
+                  <View>
+                    <Text style={styles.topEyebrow}>PRIVATE TWO-PERSON ROOM</Text>
+                    <Text style={styles.roomTitle}>Together Listening Room</Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.roomStatusBadge,
+                      listeningTogetherOn && { borderColor: '#5EEAD4', backgroundColor: 'rgba(94,234,212,0.16)' },
+                    ]}
+                  >
+                    <Text style={[styles.roomStatusTxt, listeningTogetherOn && { color: '#5EEAD4' }]}>
+                      {syncingTogether
+                        ? 'SYNCING…'
+                        : listeningTogetherOn
+                          ? 'SYNCHRONIZED'
+                          : 'INDEPENDENT'}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={styles.roomDesc}>
+                  Uses one shared session with monotonic Lamport epochs so play, pause, seek, and song switches stay locked across both linked phones.
+                </Text>
+
+                <View style={styles.participantCard}>
+                  <Text style={styles.participantRole}>THIS PHONE</Text>
+                  <Text style={styles.participantTrack} numberOfLines={1}>
+                    {currentTrack.title} · {isPlaying ? 'Playing' : playbackStatus === 'loading' ? 'Preparing…' : 'Paused'}
+                  </Text>
+                  <Text style={styles.participantSub}>
+                    {upNextQueue.length > 0 ? `${upNextQueue.length} queued next` : 'All 14 offline tracks available locally'}
+                  </Text>
+                </View>
+
+                <View style={styles.participantCard}>
+                  <Text style={styles.participantRole}>
+                    {listenTogetherPartner ? `${listenTogetherPartner.senderName.toUpperCase()} (PARTNER)` : 'PARTNER STATUS'}
+                  </Text>
+                  {listenTogetherPartner ? (
+                    <>
+                      <Text style={styles.participantTrack} numberOfLines={1}>
+                        {listenTogetherPartner.trackTitle} · {listenTogetherPartner.isPlaying ? 'Playing' : 'Paused'} · {formatAudioTime(listenTogetherPartner.estimatedPos)}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => {
+                          void selectTrack(listenTogetherPartner.trackId, {
+                            autoplay: listenTogetherPartner.isPlaying,
+                            startPositionSec:
+                              listenTogetherPartner.estimatedPos >= 2
+                                ? listenTogetherPartner.estimatedPos
+                                : 0,
+                            explicitUserChoice: true,
+                            skipCrossfade: true,
+                          });
+                        }}
+                        style={styles.roomSecondaryBtn}
+                      >
+                        <Text style={styles.roomSecondaryTxt}>Jump to Partner&apos;s Exact Position</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <Text style={styles.participantSub}>
+                      No live partner session active right now. Turn on Pair Sync below to share your room.
+                    </Text>
+                  )}
+                </View>
+
+                <TouchableOpacity
+                  onPress={() => void toggleListeningTogether()}
+                  disabled={syncingTogether}
+                  style={styles.roomPrimaryBtn}
+                  activeOpacity={0.85}
+                >
+                  <LinearGradient
+                    colors={listeningTogetherOn ? ['#0F766E', '#115E59'] : ['#FF2D95', '#9333EA']}
+                    style={styles.roomPrimaryInner}
+                  >
+                    <AppIcon name="users" size={16} color="#FFFFFF" />
+                    <Text style={styles.roomPrimaryTxt}>
+                      {syncingTogether
+                        ? 'Connecting…'
+                        : listeningTogetherOn
+                          ? 'Leave Shared Listening Room'
+                          : 'Enter Shared Listening Room'}
+                    </Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              </GlassView>
+            </ScrollView>
+          )}
+
+          {/* TAB 4: AUDIO TUNING */}
+          {activeTab === 'tuning' && (
+            <ScrollView
+              style={styles.flexScroll}
+              contentContainerStyle={styles.scrollPad}
+              showsVerticalScrollIndicator={false}
+            >
+              <VolumeControlBar
+                volume={volume}
+                muted={muted}
+                accentColor={isAakhriSaans ? '#E84A7F' : currentTrack.accentColor}
+                onSetVolume={setVolume}
+                onToggleMute={toggleMute}
+              />
+
+              <View style={styles.tuningCard}>
+                <Text style={styles.tuningLabel}>Playback Speed</Text>
+                <View style={styles.tuningRow}>
+                  {([0.75, 1, 1.25, 1.5, 2] as PlaybackSpeedOption[]).map((r) => (
+                    <TouchableOpacity
+                      key={r}
+                      onPress={() => setPlaybackRate(r)}
+                      style={[styles.tuningChip, playbackRate === r && styles.tuningChipActive]}
+                    >
+                      <Text style={styles.tuningChipTxt}>{r}x</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <Text style={[styles.tuningLabel, { marginTop: 14 }]}>Crossfade Duration</Text>
+                <View style={styles.tuningRow}>
+                  {([0, 3, 5, 8] as CrossfadeDurationSec[]).map((sec) => (
+                    <TouchableOpacity
+                      key={sec}
+                      onPress={() => setCrossfadeDuration(sec)}
+                      style={[styles.tuningChip, crossfadeDurationSec === sec && styles.tuningChipActive]}
+                    >
+                      <Text style={styles.tuningChipTxt}>{sec === 0 ? 'Off' : `${sec}s`}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <View style={[styles.sectionHeaderRow, { marginTop: 16 }]}>
+                  <Text style={styles.tuningLabel}>Loudness Normalization</Text>
+                  <TouchableOpacity
+                    onPress={toggleNormalization}
+                    style={[styles.smallBtn, normalizationEnabled && styles.smallBtnActive]}
+                  >
+                    <Text style={styles.smallBtnTxt}>{normalizationEnabled ? 'ON' : 'OFF'}</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={[styles.tuningLabel, { marginTop: 12 }]}>Sound Profile</Text>
+                <View style={styles.tuningRow}>
+                  {(['natural', 'warm-night', 'clarity'] as const).map((pid) => (
+                    <TouchableOpacity
+                      key={pid}
+                      onPress={() => setSoundProfile(pid)}
+                      style={[styles.tuningChip, soundProfileId === pid && styles.tuningChipActive]}
+                    >
+                      <Text style={styles.tuningChipTxt}>
+                        {pid === 'natural' ? 'Natural' : pid === 'warm-night' ? 'Warm (-8%)' : 'Clarity'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={styles.hardwareNote}>{equalizerCapabilities.note}</Text>
+              </View>
+            </ScrollView>
           )}
         </View>
       </GestureHandlerRootView>
@@ -741,19 +774,14 @@ export default function FullScreenPlayerModal() {
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#0A000E',
-  },
-  content: {
-    flex: 1,
-    paddingHorizontal: 20,
-  },
+  root: { flex: 1, backgroundColor: '#0A000E' },
+  content: { flex: 1, paddingHorizontal: 18 },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    height: 44,
+    marginBottom: 8,
   },
   topBtn: {
     width: 40,
@@ -765,446 +793,280 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topBtnActive: {
-    backgroundColor: 'rgba(245, 210, 138, 0.16)',
-    borderColor: 'rgba(245, 210, 138, 0.65)',
-  },
   topBtnFav: {
     backgroundColor: 'rgba(255, 95, 165, 0.16)',
     borderColor: 'rgba(255, 95, 165, 0.55)',
   },
-  topHeaderActions: {
+  topCenter: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
+  topEyebrow: { color: '#F5D28A', fontSize: 10, fontWeight: '800', letterSpacing: 1.5 },
+  topSectionLabel: { color: '#F8DFEE', fontSize: 12, fontWeight: '600', marginTop: 2 },
+  modeRail: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    padding: 4,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,210,138,0.18)',
+    marginBottom: 10,
   },
-  waveformWrap: {
-    width: '100%',
-    paddingHorizontal: 6,
-    marginBottom: 4,
-  },
-  topCenter: {
+  modeTab: {
     flex: 1,
-    alignItems: 'center',
-    paddingHorizontal: 10,
-  },
-  topEyebrow: {
-    color: '#F5D28A',
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 1.8,
-  },
-  topSectionLabel: {
-    color: '#F8DFEE',
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  playerBody: {
-    flex: 1,
-    justifyContent: 'space-evenly',
-  },
-  artworkArea: {
+    height: 32,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: 4,
+    paddingHorizontal: 4,
   },
-  artworkAura: {
-    position: 'absolute',
+  modeTabActive: {
+    backgroundColor: 'rgba(245,210,138,0.22)',
     borderWidth: 1,
+    borderColor: 'rgba(245,210,138,0.45)',
   },
+  modeTabText: { color: '#C4A6BA', fontSize: 11.5, fontWeight: '700' },
+  modeTabTextActive: { color: '#FFF7ED', fontWeight: '800' },
+  playerBody: { flex: 1, justifyContent: 'space-between', alignItems: 'center', paddingBottom: 4 },
+  artworkArea: { alignItems: 'center', justifyContent: 'center', marginVertical: 4 },
+  artworkAura: { position: 'absolute', borderWidth: 1 },
   artworkPedestal: {
-    borderRadius: 28,
+    borderRadius: 24,
     overflow: 'hidden',
     borderWidth: 1.5,
-    backgroundColor: '#12020D',
-    elevation: 8,
+    backgroundColor: '#190524',
   },
   eqCornerBadge: {
     position: 'absolute',
-    right: 12,
-    bottom: 12,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 12,
-    backgroundColor: 'rgba(12, 2, 16, 0.78)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.45)',
-  },
-  metaBlock: {
-    alignItems: 'center',
+    right: 10,
+    bottom: 10,
     paddingHorizontal: 8,
-  },
-  albumChipRow: {
-    marginBottom: 8,
-  },
-  albumPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 198, 232, 0.35)',
+    backgroundColor: 'rgba(13, 0, 24, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,210,138,0.4)',
   },
-  albumPillBurgundy: {
-    backgroundColor: 'rgba(232, 74, 127, 0.18)',
-    borderColor: 'rgba(245, 210, 138, 0.56)',
-  },
-  albumPillText: {
-    color: '#F5D28A',
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 1.4,
-  },
+  metaBlock: { width: '100%', alignItems: 'center', gap: 3, paddingHorizontal: 8 },
   songTitle: {
-    color: '#FFF6FA',
-    fontSize: 25,
+    color: '#FFF7FB',
+    fontSize: 22,
     fontWeight: '800',
     fontFamily: SERIF_FONT,
     textAlign: 'center',
-    letterSpacing: 0.3,
   },
-  songArtist: {
-    color: '#EEBFE0',
-    fontSize: 13.5,
-    fontWeight: '600',
-    textAlign: 'center',
-    marginTop: 4,
-  },
-  songQuote: {
-    color: '#DFB6CE',
-    fontSize: 12.5,
-    fontStyle: 'italic',
-    fontFamily: SERIF_FONT,
-    textAlign: 'center',
-    marginTop: 6,
-    lineHeight: 18,
-  },
+  songArtist: { color: '#DFB6D0', fontSize: 13.5, fontWeight: '600', textAlign: 'center' },
+  songQuote: { color: '#C49AB6', fontSize: 12, fontStyle: 'italic', textAlign: 'center', marginTop: 2 },
   noticePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    alignSelf: 'center',
+    gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 12,
-    backgroundColor: 'rgba(245, 210, 138, 0.12)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.42)',
+    backgroundColor: 'rgba(245, 210, 138, 0.14)',
   },
-  noticeText: {
-    color: '#FDE8BA',
-    fontSize: 11.5,
-    flexShrink: 1,
-  },
-  unavailableBox: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 130, 175, 0.4)',
-  },
-  unavailableText: {
-    color: '#FFD4E6',
-    fontSize: 12,
-    textAlign: 'center',
-    lineHeight: 17,
-  },
-  seekWrap: {
-    width: '100%',
-  },
+  noticeText: { color: '#FDE68A', fontSize: 11.5 },
+  unavailableBox: { width: '100%', padding: 10 },
+  unavailableText: { color: '#FECDD3', fontSize: 12, textAlign: 'center' },
+  waveformWrap: { width: '100%', paddingHorizontal: 4 },
+  seekWrap: { width: '100%' },
   transportRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 6,
+    paddingHorizontal: 10,
   },
   secondaryBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 200, 232, 0.22)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
   },
   secondaryBtnActive: {
-    backgroundColor: 'rgba(245, 210, 138, 0.16)',
-    borderColor: 'rgba(245, 210, 138, 0.56)',
+    backgroundColor: 'rgba(245,210,138,0.18)',
+    borderColor: 'rgba(245,210,138,0.5)',
+  },
+  stepBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  playOrb: {
+    width: 66,
+    height: 66,
+    borderRadius: 33,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   repeatTag: {
     position: 'absolute',
-    bottom: 4,
-    right: 6,
+    bottom: 2,
+    right: 4,
     color: '#F5D28A',
-    fontSize: 8.5,
-    fontWeight: '800',
+    fontSize: 9,
+    fontWeight: '900',
   },
-  stepBtn: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  statusFooterStrip: {
+    width: '100%',
+    flexDirection: 'row',
+    gap: 8,
+  },
+  footerPill: {
+    flex: 1,
+    height: 36,
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    backgroundColor: 'rgba(255,255,255,0.07)',
     borderWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.28)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playOrb: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.4,
-    borderColor: 'rgba(255, 230, 210, 0.58)',
-  },
-  bottomActions: {
+    borderColor: 'rgba(255,255,255,0.12)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
+    gap: 5,
   },
-  utilChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.07)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.28)',
+  footerPillActive: {
+    borderColor: 'rgba(94,234,212,0.45)',
+    backgroundColor: 'rgba(94,234,212,0.12)',
   },
-  utilChipActive: {
-    backgroundColor: 'rgba(245, 210, 138, 0.14)',
-    borderColor: 'rgba(245, 210, 138, 0.55)',
+  footerPillSync: {
+    borderColor: '#5EEAD4',
+    backgroundColor: 'rgba(20, 184, 166, 0.2)',
   },
-  utilChipText: {
-    color: '#FCE8F3',
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
-  queueScroll: {
-    flex: 1,
-  },
-  queueScrollContent: {
-    paddingVertical: 8,
-    paddingBottom: 24,
-    gap: 8,
-  },
-  queueBannerRow: {
-    marginBottom: 4,
-  },
-  queueHeading: {
-    color: '#F5D28A',
-    fontSize: 17,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
-  },
-  queueSub: {
-    color: '#D5ABC4',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  queueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    padding: 10,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.2)',
-  },
-  queueRowActive: {
-    backgroundColor: 'rgba(232, 74, 127, 0.22)',
-    borderColor: 'rgba(245, 210, 138, 0.62)',
-  },
-  queueThumb: {
-    width: 44,
-    height: 44,
-    borderRadius: 11,
-  },
-  queueInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  queueTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  queueTitle: {
-    color: '#FFF4F9',
-    fontSize: 14,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  queueTitleActive: {
-    color: '#F5D28A',
-  },
-  specialTag: {
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    borderRadius: 5,
-    backgroundColor: 'rgba(245, 210, 138, 0.16)',
-  },
-  specialTagText: {
-    color: '#F5D28A',
-    fontSize: 8,
-    fontWeight: '800',
-  },
-  queueArtist: {
-    color: '#CE9EB9',
-    fontSize: 11.5,
-    marginTop: 2,
-  },
-  queueDur: {
-    color: '#E6BFD5',
-    fontSize: 11,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  queueSectionHeader: {
-    marginBottom: 14,
-    padding: 12,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.25)',
-    gap: 8,
-  },
-  queueActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  queueSmallChip: {
+  footerPillTxt: { color: '#F5D8EA', fontSize: 11, fontWeight: '700' },
+  flexScroll: { flex: 1 },
+  scrollPad: { paddingBottom: 24, gap: 10 },
+  sectionHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sectionTitle: { color: '#FFF4FA', fontSize: 15, fontWeight: '800', fontFamily: SERIF_FONT },
+  smallBtn: {
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.3)',
+    height: 30,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  queueSmallChipActive: {
-    backgroundColor: 'rgba(245, 210, 138, 0.22)',
-    borderColor: '#F5D28A',
+  smallBtnActive: { backgroundColor: 'rgba(245,210,138,0.24)', borderColor: '#F5D28A' },
+  smallBtnTxt: { color: '#FFF3FA', fontSize: 11, fontWeight: '700' },
+  emptyBox: {
+    padding: 16,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    alignItems: 'center',
   },
-  queueSmallChipText: {
-    color: '#FFEBF4',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  upNextList: {
-    gap: 6,
-  },
+  emptyTxt: { color: '#C4A6BA', fontSize: 12.5, textAlign: 'center' },
   upNextRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    borderRadius: 10,
-    backgroundColor: 'rgba(232, 74, 127, 0.14)',
-  },
-  upNextIdx: {
-    color: '#F5D28A',
-    fontSize: 11,
-    fontWeight: '800',
-    width: 18,
-  },
-  upNextTitle: {
-    flex: 1,
-    color: '#FFF4F9',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  upNextControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  queueMiniBtn: {
-    width: 24,
-    height: 24,
+    paddingHorizontal: 12,
+    height: 44,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: 'rgba(255,255,255,0.07)',
+  },
+  upNextIdx: { color: '#F5D28A', fontSize: 12, fontWeight: '800', width: 22 },
+  upNextTitle: { flex: 1, color: '#FFF5FB', fontSize: 13, fontWeight: '700' },
+  upNextBtns: { flexDirection: 'row', gap: 5 },
+  miniSqBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 7,
+    backgroundColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  queueMiniBtnText: {
-    color: '#FFEBF4',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  queueRowBtns: {
+  miniSqTxt: { color: '#FFF', fontSize: 11, fontWeight: '800' },
+  queueRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 10,
+    padding: 9,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
-  queueRowChip: {
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 10,
-    backgroundColor: 'rgba(245, 210, 138, 0.16)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.36)',
+  queueRowActive: {
+    backgroundColor: 'rgba(232,74,127,0.18)',
+    borderColor: 'rgba(245,210,138,0.45)',
   },
-  queueRowChipText: {
-    color: '#F5D28A',
-    fontSize: 10.5,
-    fontWeight: '800',
-  },
-  songMemoryStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 8,
+  queueThumb: { width: 42, height: 42, borderRadius: 10 },
+  queueTitle: { color: '#FFF5FA', fontSize: 13.5, fontWeight: '700' },
+  queueTitleActive: { color: '#FDE68A' },
+  queueArtist: { color: '#C9A4BC', fontSize: 11.5 },
+  roomCard: { padding: 16, gap: 12, borderWidth: 1, borderColor: 'rgba(245,210,138,0.28)' },
+  roomTitle: { color: '#FFF7ED', fontSize: 20, fontWeight: '900', fontFamily: SERIF_FONT },
+  roomStatusBadge: {
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 95, 165, 0.12)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 188, 224, 0.22)',
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
   },
-  songMemoryText: {
-    flex: 1,
-    color: '#FAD2E6',
-    fontSize: 11.5,
-    fontStyle: 'italic',
-  },
-  soundDrawerCard: {
-    marginTop: 10,
+  roomStatusTxt: { color: '#E2E8F0', fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+  roomDesc: { color: '#D8B4FE', fontSize: 12.5, lineHeight: 18 },
+  participantCard: {
     padding: 12,
-    borderRadius: 16,
-    backgroundColor: 'rgba(20, 4, 28, 0.85)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(245, 210, 138, 0.3)',
-    gap: 8,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    gap: 4,
   },
-  soundDrawerTop: {
+  participantRole: { color: '#F5D28A', fontSize: 10, fontWeight: '900', letterSpacing: 1 },
+  participantTrack: { color: '#FFF7FB', fontSize: 14, fontWeight: '800' },
+  participantSub: { color: '#C4A6BA', fontSize: 12, lineHeight: 17 },
+  roomSecondaryBtn: {
+    marginTop: 6,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(94,234,212,0.16)',
+    borderWidth: 1,
+    borderColor: '#5EEAD4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  roomSecondaryTxt: { color: '#5EEAD4', fontSize: 12, fontWeight: '800' },
+  roomPrimaryBtn: { borderRadius: 14, overflow: 'hidden', marginTop: 4 },
+  roomPrimaryInner: {
+    height: 46,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     gap: 8,
-    flexWrap: 'wrap',
   },
-  soundDrawerTitle: {
-    color: '#F5D28A',
-    fontSize: 12,
-    fontWeight: '800',
+  roomPrimaryTxt: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
+  tuningCard: {
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,210,138,0.2)',
+    gap: 8,
   },
-  soundProfileRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
+  tuningLabel: { color: '#FDE68A', fontSize: 12, fontWeight: '800', letterSpacing: 0.5 },
+  tuningRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tuningChip: {
+    flex: 1,
+    minWidth: 64,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  soundHardwareNote: {
-    color: '#C79DB8',
-    fontSize: 10.5,
-    lineHeight: 14,
-  },
+  tuningChipActive: { backgroundColor: 'rgba(245,210,138,0.24)', borderColor: '#F5D28A' },
+  tuningChipTxt: { color: '#FFF5FA', fontSize: 12, fontWeight: '700' },
+  hardwareNote: { color: '#BFA0B4', fontSize: 11, lineHeight: 16, marginTop: 6 },
 });

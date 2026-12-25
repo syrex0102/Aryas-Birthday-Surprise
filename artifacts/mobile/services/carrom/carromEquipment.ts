@@ -6,7 +6,51 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type EquipmentRarity = 'standard' | 'rare' | 'epic' | 'legendary';
-export type EquipmentTab = 'strikers' | 'powers' | 'pucks' | 'trails' | 'pockets';
+export type EquipmentTab = 'strikers' | 'powers' | 'pucks' | 'trails' | 'pockets' | 'arenas';
+
+export interface ArenaDef {
+  id: 'classic' | 'royal' | 'walnut' | 'midnight';
+  name: string;
+  subtitle: string;
+  rarity: EquipmentRarity;
+  colors: [string, string];
+  border: string;
+}
+
+export const CARROM_ARENAS: ReadonlyArray<ArenaDef> = [
+  {
+    id: 'classic',
+    name: 'Wood Classic',
+    subtitle: 'Traditional tournament teak',
+    rarity: 'standard',
+    colors: ['#731D11', '#380A05'],
+    border: '#D97706',
+  },
+  {
+    id: 'royal',
+    name: 'Royal Walnut',
+    subtitle: 'Deep sapphire & brass trim',
+    rarity: 'rare',
+    colors: ['#1E3A5F', '#0B1629'],
+    border: '#60A5FA',
+  },
+  {
+    id: 'walnut',
+    name: 'Golden Maple',
+    subtitle: 'Emerald club baize frame',
+    rarity: 'epic',
+    colors: ['#14532D', '#052E16'],
+    border: '#34D399',
+  },
+  {
+    id: 'midnight',
+    name: 'Midnight Plum',
+    subtitle: 'Project Arya rosewood edition',
+    rarity: 'legendary',
+    colors: ['#3B0764', '#10021E'],
+    border: '#F472B6',
+  },
+];
 
 export interface StrikerDef {
   id: string;
@@ -449,6 +493,7 @@ export interface CarromEquipmentState {
   equippedPuckId: string;
   equippedTrailId: string;
   equippedPocketId: string;
+  equippedArenaId?: 'classic' | 'royal' | 'walnut' | 'midnight';
   /** Striker ID -> current level (1..maxLevel) — ALWAYS free to upgrade! */
   strikerLevels: Record<string, number>;
   /** Total accumulated Collection Power from free upgrades */
@@ -470,6 +515,7 @@ export function createDefaultEquipmentState(): CarromEquipmentState {
     equippedPuckId: 'white',
     equippedTrailId: 'none',
     equippedPocketId: 'none',
+    equippedArenaId: 'classic',
     strikerLevels: levels,
     collectionPower: 10,
     unlockedPowerIds: ['amethyst', 'spirit_pwr', 'solaris'],

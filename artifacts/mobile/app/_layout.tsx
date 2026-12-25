@@ -26,6 +26,7 @@ import { SharedMusicSyncCoordinator } from '@/components/audio/SharedMusicSyncCo
 import { ProfileAvatarSyncCoordinator } from '@/services/profile/profileAvatarSync';
 import { CarromProvider } from '@/context/CarromContext';
 import { CarromInviteBanner } from '@/components/carrom/CarromInviteBanner';
+import CelebrationOverlay from '@/components/common/CelebrationOverlay';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { enableFreeze } from 'react-native-screens';
 
@@ -111,6 +112,26 @@ function RootLayoutNav() {
           name="player-profile"
           options={{ headerShown: false, animation: 'slide_from_right' }}
         />
+        <Stack.Screen
+          name="journey"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="surprises"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="scrapbook"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="bucket-list"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="achievements"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
       </Stack>
     </>
   );
@@ -191,6 +212,7 @@ export default function RootLayout() {
                                   <ProfileAvatarSyncCoordinator />
                                   <CarromInviteBanner />
                                   <CallOverlay />
+                                  <CelebrationOverlay />
                                   <AppDialogHost />
                                 </GalleryViewProvider>
                               </KeyboardProvider>

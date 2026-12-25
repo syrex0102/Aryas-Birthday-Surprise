@@ -7,6 +7,7 @@ import { useAppThemeMode } from '@/context/ThemePreferenceContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
+import { DailyChallengeCard } from '@/components/games/DailyChallengeCard';
 import {
   createEmptyArcadeStats,
   getOverallTotals,
@@ -414,17 +415,19 @@ export default function GamesHubScreen() {
           </View>
         </View>
 
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <DailyChallengeCard compact />
+
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <TouchableOpacity
             onPress={() => router.push('/tournaments' as never)}
             style={{
-              flex: 1,
+              width: '48.6%',
+              height: 40,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 6,
-              paddingVertical: 10,
-              borderRadius: 14,
+              borderRadius: 12,
               backgroundColor: 'rgba(244,201,122,0.12)',
               borderWidth: 1,
               borderColor: 'rgba(244,201,122,0.34)',
@@ -436,13 +439,13 @@ export default function GamesHubScreen() {
           <TouchableOpacity
             onPress={() => router.push('/collection' as never)}
             style={{
-              flex: 1,
+              width: '48.6%',
+              height: 40,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 6,
-              paddingVertical: 10,
-              borderRadius: 14,
+              borderRadius: 12,
               backgroundColor: 'rgba(255,140,203,0.12)',
               borderWidth: 1,
               borderColor: 'rgba(255,140,203,0.34)',
@@ -454,13 +457,13 @@ export default function GamesHubScreen() {
           <TouchableOpacity
             onPress={() => router.push('/player-profile' as never)}
             style={{
-              flex: 1,
+              width: '48.6%',
+              height: 40,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 6,
-              paddingVertical: 10,
-              borderRadius: 14,
+              borderRadius: 12,
               backgroundColor: 'rgba(56,189,248,0.12)',
               borderWidth: 1,
               borderColor: 'rgba(56,189,248,0.34)',
@@ -468,6 +471,24 @@ export default function GamesHubScreen() {
           >
             <Ionicons name="person-circle" size={16} color="#38BDF8" />
             <Text style={{ color: '#BAE6FD', fontSize: 12, fontWeight: '800' }}>Profile</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push('/achievements' as never)}
+            style={{
+              width: '48.6%',
+              height: 40,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              borderRadius: 12,
+              backgroundColor: 'rgba(192,132,252,0.14)',
+              borderWidth: 1,
+              borderColor: 'rgba(192,132,252,0.36)',
+            }}
+          >
+            <Ionicons name="ribbon" size={15} color="#C084FC" />
+            <Text style={{ color: '#E9D5FF', fontSize: 12, fontWeight: '800' }}>Achievements</Text>
           </TouchableOpacity>
         </View>
 

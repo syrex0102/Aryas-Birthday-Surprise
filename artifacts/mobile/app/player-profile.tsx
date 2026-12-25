@@ -36,6 +36,7 @@ import {
   type CollectionState,
 } from '@/services/collection/collectionCatalog';
 import { DataBackupModal } from '@/components/backup/DataBackupModal';
+import { DailyChallengeCard } from '@/components/games/DailyChallengeCard';
 import { useAppThemeMode } from '@/context/ThemePreferenceContext';
 import { getUtcDailyKey } from '@/services/tournaments/tournamentEngine';
 
@@ -237,19 +238,22 @@ export default function PlayerProfileScreen() {
           </View>
         </View>
 
-        {/* Daily Challenge & Achievement Comparison */}
-        <View style={styles.listeningCard}>
-          <Ionicons name="flash" size={18} color="#F4C97A" />
+        {/* Interactive Daily Two-Player Challenge */}
+        <DailyChallengeCard />
+
+        <TouchableOpacity
+          onPress={() => router.push('/achievements' as never)}
+          style={styles.listeningCard}
+        >
+          <Ionicons name="ribbon" size={18} color="#C084FC" />
           <View style={{ flex: 1 }}>
-            <Text style={styles.listenTitle}>Daily Challenge ({getUtcDailyKey()} UTC)</Text>
+            <Text style={styles.listenTitle}>Achievement Collection</Text>
             <Text style={styles.listenSub}>
-              Play a Best-of-3 {dailyChallengeGame} series today
+              View unlocked milestones across games, tournaments, memories &amp; music
             </Text>
           </View>
-          <TouchableOpacity onPress={() => router.push('/tournaments' as never)} style={styles.smallLink}>
-            <Text style={styles.smallLinkTxt}>Go</Text>
-          </TouchableOpacity>
-        </View>
+          <Ionicons name="chevron-forward" size={18} color="#F4C97A" />
+        </TouchableOpacity>
 
         {recentCompletedTournaments.length > 0 ? (
           <>
