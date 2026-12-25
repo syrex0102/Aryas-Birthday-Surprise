@@ -74,6 +74,7 @@ export default function TournamentsScreen() {
   const [selectedGame, setSelectedGame] = useState<TournamentGameType>('carrom');
   const [selectedFormat, setSelectedFormat] = useState<TournamentFormat>('bo3');
   const [selectedCadence, setSelectedCadence] = useState<TournamentCadence>('daily');
+  const [recordReason, setRecordReason] = useState<'normal' | 'resign' | 'timeout' | 'abandoned'>('normal');
 
   const vaultId = privateSpace?.identity?.vaultId ?? null;
   const deviceId = privateSpace?.identity?.deviceId ?? null;
@@ -185,6 +186,7 @@ export default function TournamentsScreen() {
             tournamentId: tournament.id,
             matchId,
             outcome,
+            reason: recordReason,
           });
           setCloudSynced(true);
           if (serverRes.duplicate) return;
@@ -197,6 +199,7 @@ export default function TournamentsScreen() {
         const res = recordTournamentMatch(tournament, {
           matchId,
           outcome,
+          reason: recordReason,
           recordedBy: myRole,
         });
         if (res.rejectedReason || res.duplicate) return;
@@ -210,7 +213,7 @@ export default function TournamentsScreen() {
         Alert.alert('Tournament Complete!', `${winnerName} wins ${updatedTournament.title}!`);
       }
     },
-    [deviceId, myRole, persist, tournaments, vaultId],
+    [deviceId, myRole, persist, recordReason, tournaments, vaultId],
   );
 
   const handleCancel = useCallback(
@@ -370,6 +373,37 @@ export default function TournamentsScreen() {
                 </View>
                 {t.draws > 0 ? <Text style={styles.drawsText}>{t.draws} draw(s)</Text> : null}
 
+                {t.matches.length > 0 ? (
+                  <View style={styles.chipRow}>
+                    {t.matches.map((m) => (
+                      <View key={m.matchId} style={[styles.chip, { paddingVertical: 3, paddingHorizontal: 8 }]}>
+                        <Text style={[styles.chipText, { fontSize: 10 }]}>
+                          G{m.gameNumber}: {m.outcome === 'draw' ? 'Draw' : m.outcome === 'anup' ? 'Anup' : 'Arya'}
+                          {m.reason && m.reason !== 'normal' ? ` (${m.reason})` : ''}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                <View style={styles.chipRow}>
+                  {(['normal', 'resign', 'timeout', 'abandoned'] as const).map((r) => (
+                    <TouchableOpacity
+                      key={r}
+                      onPress={() => setRecordReason(r)}
+                      style={[
+                        styles.chip,
+                        { paddingVertical: 4, paddingHorizontal: 8 },
+                        recordReason === r && styles.chipActiveGold,
+                      ]}
+                    >
+                      <Text style={[styles.chipText, { fontSize: 10 }, recordReason === r && styles.chipTextGold]}>
+                        {r}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
                 <View style={styles.actionRow}>
                   <TouchableOpacity
                     onPress={() => router.push(meta.route as never)}
@@ -424,6 +458,23 @@ export default function TournamentsScreen() {
                 <Text style={styles.historyScore}>
                   {t.anupWins}–{t.aryaWins}
                 </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedGame(t.gameType);
+                    setSelectedFormat(t.format);
+                    setSelectedCadence('custom');
+                    const rem = createTournament({
+                      gameType: t.gameType,
+                      format: t.format,
+                      cadence: 'custom',
+                      title: `${t.title} (Rematch)`,
+                    });
+                    void persist([rem, ...tournaments]);
+                  }}
+                  style={[styles.launchBtn, { marginLeft: 8, borderColor: '#F4C97A', paddingVertical: 4, paddingHorizontal: 8 }]}
+                >
+                  <Text style={[styles.launchBtnTxt, { color: '#FDE68A', fontSize: 10.5 }]}>Rematch</Text>
+                </TouchableOpacity>
               </View>
             ))}
           </>

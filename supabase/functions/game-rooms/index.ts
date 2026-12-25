@@ -1037,7 +1037,17 @@ async function handleAction(
         if (!payload.nextState || typeof payload.nextState !== 'object') {
           throw new RequestError('Move payload is missing nextState.', 400);
         }
-        nextState = { ...(payload.nextState as Record<string, unknown>), lastActionSeq: nextSeq, lastActorSeat: actorSeat };
+        const candMove = payload.nextState as Record<string, unknown>;
+        if (room.game_type === 'chess') {
+          const board = candMove.board;
+          if (!Array.isArray(board) || board.length !== 8 || board.some((row) => !Array.isArray(row) || row.length !== 8)) {
+            throw new RequestError('Invalid Chess board dimensions.', 400);
+          }
+          if (candMove.turn !== 'w' && candMove.turn !== 'b') {
+            throw new RequestError('Invalid Chess turn indicator.', 400);
+          }
+        }
+        nextState = { ...candMove, lastActionSeq: nextSeq, lastActorSeat: actorSeat };
         if (typeof payload.nextTurnSeat === 'number' && (payload.nextTurnSeat === 0 || payload.nextTurnSeat === 1)) {
           nextTurnSeat = payload.nextTurnSeat;
         }
@@ -1108,6 +1118,13 @@ async function handleAction(
         const scores = cand.scores;
         if (!Array.isArray(scores) || scores.length !== 2 || scores.some((s) => typeof s !== 'number' || !Number.isFinite(s) || s < 0 || s > 20)) {
           throw new RequestError('Invalid Air Hockey score values.', 400);
+        }
+        const prevScores = Array.isArray((room.state_json as Record<string, unknown>)?.scores)
+          ? ((room.state_json as Record<string, unknown>).scores as number[])
+          : [0, 0];
+        if (scores[0] < (prevScores[0] ?? 0) || scores[1] < (prevScores[1] ?? 0) ||
+            (scores[0] - (prevScores[0] ?? 0)) + (scores[1] - (prevScores[1] ?? 0)) > 2) {
+          throw new RequestError('Invalid Air Hockey score progression.', 400);
         }
         nextState = { ...cand, lastActionSeq: nextSeq, lastActorSeat: actorSeat };
         if (payload.finished === true) {
@@ -1425,7 +1442,7 @@ async function handleAction(
       const deviceId = requireUuid(body.deviceId, 'Device ID');
       const tournamentId = requireUuid(body.tournamentId, 'Tournament ID');
       const matchId = requireString(body.matchId, 'Match ID', 120);
-      const outcome = requireString(body.outcome, 'Outcome', 16);
+      let outcome = requireString(body.outcome, 'Outcome', 16);
       if (outcome !== 'anup' && outcome !== 'arya' && outcome !== 'draw') {
         throw new RequestError('Outcome must be anup, arya, or draw.', 400);
       }
@@ -1440,6 +1457,38 @@ async function handleAction(
         .maybeSingle();
       if (error) throwDatabaseError(error, 'Tournament lookup failed.');
       if (!row) throw new RequestError('Tournament not found.', 404);
+
+      // Optional server verification: when linked to a real game_rooms match, derive outcome from winner_seat
+      let verifiedRoomId: string | null = null;
+      if (typeof body.roomId === 'string' && /^[0-9a-f-]{36}$/i.test(body.roomId)) {
+        const { data: roomRow } = await admin
+          .from('game_rooms')
+          .select('id,game_type,status,winner_seat,host_device_id')
+          .eq('vault_id', vaultId)
+          .eq('id', body.roomId)
+          .maybeSingle();
+        if (!roomRow) throw new RequestError('Linked match room not found.', 404);
+        if (roomRow.game_type !== row.game_type) {
+          throw new RequestError('Linked match game type does not match tournament.', 400);
+        }
+        if (roomRow.status !== 'finished') {
+          throw new RequestError('Linked match is not finished yet.', 409);
+        }
+        verifiedRoomId = String(roomRow.id);
+        if (roomRow.winner_seat === 0 || roomRow.winner_seat === 1) {
+          const { data: hostDev } = await admin
+            .from('private_vault_devices')
+            .select('role')
+            .eq('device_id', roomRow.host_device_id)
+            .maybeSingle();
+          const hostIsArya = hostDev?.role === 'paired';
+          outcome = roomRow.winner_seat === 0
+            ? (hostIsArya ? 'arya' : 'anup')
+            : (hostIsArya ? 'anup' : 'arya');
+        } else {
+          outcome = 'draw';
+        }
+      }
 
       const matches = Array.isArray(row.matches_json) ? row.matches_json : [];
       if (matches.some((m: { matchId?: string }) => m?.matchId === matchId)) {
@@ -1457,6 +1506,7 @@ async function handleAction(
           gameNumber: matches.length + 1,
           outcome,
           reason: typeof body.reason === 'string' ? body.reason.slice(0, 32) : 'normal',
+          roomId: verifiedRoomId,
           recordedAt: nowIso,
           recordedBy,
         },

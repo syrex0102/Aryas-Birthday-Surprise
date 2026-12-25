@@ -59,6 +59,12 @@ import {
   type DiaryHabitsState,
 } from '@/services/diary/diaryHabits';
 import {
+  DEFAULT_DIARY_REMINDER,
+  loadDiaryReminder,
+  toggleDailyDiaryReminder,
+  type DiaryReminderSettings,
+} from '@/services/diary/diaryReminder';
+import {
   DIARY_MOODS,
   estimateReadingMinutes,
   filterAndGroupDiaryEntries,
@@ -141,12 +147,36 @@ function DiaryJournalContent() {
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [themePrefs, setThemePrefs] = useState<DiaryThemePreferences>(createDefaultDiaryThemePrefs);
   const [habitsState, setHabitsState] = useState<DiaryHabitsState>(createDefaultDiaryHabitsState);
+  const [reminder, setReminder] = useState<DiaryReminderSettings>(DEFAULT_DIARY_REMINDER);
   const [showCalendar, setShowCalendar] = useState(false);
+  const [calMonthOffset, setCalMonthOffset] = useState(0);
 
   useEffect(() => {
     void loadDiaryThemePrefs().then(setThemePrefs);
     void loadDiaryHabits().then(setHabitsState);
+    void loadDiaryReminder().then(setReminder);
   }, []);
+
+  const handleToggleReminder = useCallback(async () => {
+    try {
+      const next = await toggleDailyDiaryReminder(!reminder.enabled, 21, 0);
+      setReminder(next);
+    } catch (err) {
+      Alert.alert('Reminder', err instanceof Error ? err.message : 'Could not update reminder.');
+    }
+  }, [reminder.enabled]);
+
+  const calendarMeta = useMemo(() => {
+    const base = new Date();
+    const viewDate = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + calMonthOffset, 1));
+    const y = viewDate.getUTCFullYear();
+    const m = viewDate.getUTCMonth();
+    const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    const startWeekday = (viewDate.getUTCDay() + 6) % 7; // Mon=0..Sun=6
+    const ym = `${y}-${String(m + 1).padStart(2, '0')}`;
+    const label = viewDate.toLocaleDateString([], { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    return { ym, label, daysInMonth, startWeekday };
+  }, [calMonthOffset]);
 
   const todayYmd = formatIsoDateYmd();
   const habitStreak = useMemo(
@@ -710,6 +740,19 @@ function DiaryJournalContent() {
       {/* Compact Daily Habits & Calendar Strip */}
       <View style={{ paddingHorizontal: 2, gap: 8, marginTop: 4 }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, alignItems: 'center' }}>
+          <TouchableOpacity
+            onPress={() => void handleToggleReminder()}
+            style={[styles.chip, reminder.enabled && styles.chipGoldActive]}
+          >
+            <Ionicons
+              name={reminder.enabled ? 'notifications' : 'notifications-outline'}
+              size={13}
+              color={reminder.enabled ? '#1F092D' : '#F5D28A'}
+            />
+            <Text style={[styles.chipText, reminder.enabled && styles.chipGoldTextActive]}>
+              {reminder.enabled ? '9 PM Reminder ON' : 'Reminder'}
+            </Text>
+          </TouchableOpacity>
           <View style={[styles.chip, { borderColor: 'rgba(245,210,138,0.35)' }]}>
             <Text style={[styles.chipText, { color: '#F5D28A' }]}>
               Habits {habitStreak > 0 ? `• ${habitStreak}d streak` : ''}
@@ -734,34 +777,60 @@ function DiaryJournalContent() {
           })}
         </ScrollView>
 
+        <TextInput
+          value={habitsState.personalGoal}
+          onChangeText={(txt) => {
+            setHabitsState((prev) => {
+              const next = { ...prev, personalGoal: txt.slice(0, 140), updatedAt: new Date().toISOString() };
+              void saveDiaryHabits(next);
+              return next;
+            });
+          }}
+          placeholder="Set a personal journaling goal…"
+          placeholderTextColor="#956F92"
+          style={[styles.searchInput, { backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, fontSize: 11.5 }]}
+          accessibilityLabel="Personal diary goal"
+        />
+
         {showCalendar ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-            {Array.from({ length: 14 }).map((_, i) => {
-              const dYmd = shiftIsoDate(todayYmd, -(13 - i));
-              const hasEntry = entryDatesSet.has(dYmd);
-              return (
-                <TouchableOpacity
-                  key={dYmd}
-                  onPress={() => setSelectedMonth(dYmd.slice(0, 7))}
-                  style={[
-                    styles.chip,
-                    { flexDirection: 'column', paddingVertical: 6, minWidth: 48, alignItems: 'center', gap: 2 },
-                    hasEntry && { borderColor: '#F5D28A', backgroundColor: 'rgba(245,210,138,0.14)' },
-                  ]}
-                >
-                  <Text style={[styles.chipText, { fontSize: 10 }]}>{dYmd.slice(5, 7)}/{dYmd.slice(8, 10)}</Text>
-                  <View
-                    style={{
-                      width: 5,
-                      height: 5,
-                      borderRadius: 3,
-                      backgroundColor: hasEntry ? '#F5D28A' : 'transparent',
-                    }}
-                  />
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+          <View style={{ padding: 10, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(245,210,138,0.22)', gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <TouchableOpacity onPress={() => setCalMonthOffset((o) => o - 1)}>
+                <Ionicons name="chevron-back" size={18} color="#F5D28A" />
+              </TouchableOpacity>
+              <Text style={[styles.chipText, { color: '#F5D28A', fontWeight: '800' }]}>{calendarMeta.label}</Text>
+              <TouchableOpacity onPress={() => setCalMonthOffset((o) => o + 1)}>
+                <Ionicons name="chevron-forward" size={18} color="#F5D28A" />
+              </TouchableOpacity>
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+              {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((wd, i) => (
+                <Text key={`wd-${i}`} style={{ width: '14.28%', textAlign: 'center', color: '#BFAFD0', fontSize: 10, fontWeight: '700', marginBottom: 4 }}>
+                  {wd}
+                </Text>
+              ))}
+              {Array.from({ length: calendarMeta.startWeekday }).map((_, i) => (
+                <View key={`sp-${i}`} style={{ width: '14.28%', height: 28 }} />
+              ))}
+              {Array.from({ length: calendarMeta.daysInMonth }).map((_, idx) => {
+                const dayNum = idx + 1;
+                const dYmd = `${calendarMeta.ym}-${String(dayNum).padStart(2, '0')}`;
+                const hasEntry = entryDatesSet.has(dYmd);
+                return (
+                  <TouchableOpacity
+                    key={dYmd}
+                    onPress={() => setSelectedMonth(calendarMeta.ym)}
+                    style={{ width: '14.28%', height: 30, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Text style={{ color: hasEntry ? '#F5D28A' : '#E2D4EE', fontSize: 11, fontWeight: hasEntry ? '900' : '500' }}>
+                      {dayNum}
+                    </Text>
+                    <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: hasEntry ? '#F5D28A' : 'transparent' }} />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
         ) : null}
       </View>
     </View>
@@ -852,6 +921,7 @@ function DiaryJournalContent() {
         onAddComment={addDiaryComment}
         onRestoreVersion={restoreDiaryVersion}
         onDownloadDiaryAttachment={downloadDiaryMediaAttachment}
+        activeTheme={activeDiaryTheme}
       />
 
       <DiaryStoryBookModal

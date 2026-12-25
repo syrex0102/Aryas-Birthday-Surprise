@@ -13,6 +13,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AIR_HOCKEY_THEMES,
+  CHESS_PIECE_STYLES,
   CHESS_THEMES,
   PROFILE_FRAMES,
   computePlayerProgress,
@@ -204,38 +205,73 @@ export default function CollectionScreen() {
             );
           })}
 
-        {tab === 'chess' &&
-          CHESS_THEMES.map((theme) => {
-            const unlocked = isChessThemeUnlocked(theme, totals.totalMatches);
-            const equipped = collection.equippedChessThemeId === theme.id;
-            return (
-              <View key={theme.id} style={[styles.itemCard, equipped && styles.itemCardEquipped]}>
-                <View style={styles.chessPreview}>
-                  <View style={[styles.sq, { backgroundColor: theme.lightSquare }]} />
-                  <View style={[styles.sq, { backgroundColor: theme.darkSquare }]} />
-                  <View style={[styles.sq, { backgroundColor: theme.darkSquare }]} />
-                  <View style={[styles.sq, { backgroundColor: theme.lightSquare }]} />
+        {tab === 'chess' && (
+          <>
+            {CHESS_THEMES.map((theme) => {
+              const unlocked = isChessThemeUnlocked(theme, totals.totalMatches);
+              const equipped = collection.equippedChessThemeId === theme.id;
+              return (
+                <View key={theme.id} style={[styles.itemCard, equipped && styles.itemCardEquipped]}>
+                  <View style={styles.chessPreview}>
+                    <View style={[styles.sq, { backgroundColor: theme.lightSquare }]} />
+                    <View style={[styles.sq, { backgroundColor: theme.darkSquare }]} />
+                    <View style={[styles.sq, { backgroundColor: theme.darkSquare }]} />
+                    <View style={[styles.sq, { backgroundColor: theme.lightSquare }]} />
+                  </View>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.itemTitle}>{theme.name}</Text>
+                    <Text style={styles.itemSub}>{theme.unlockRequirement}</Text>
+                  </View>
+                  <TouchableOpacity
+                    disabled={!unlocked || equipped}
+                    onPress={() => void updateCollection({ equippedChessThemeId: theme.id })}
+                    style={[
+                      styles.equipBtn,
+                      equipped && styles.equippedBtn,
+                      !unlocked && styles.lockedBtn,
+                    ]}
+                  >
+                    <Text style={styles.equipTxt}>
+                      {equipped ? 'Equipped' : unlocked ? 'Equip' : 'Locked'}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={styles.itemTitle}>{theme.name}</Text>
-                  <Text style={styles.itemSub}>{theme.unlockRequirement}</Text>
+              );
+            })}
+            <Text style={[styles.progressText, { marginTop: 6 }]}>Chess Piece Styles</Text>
+            {CHESS_PIECE_STYLES.map((ps) => {
+              const unlocked = totals.totalMatches >= ps.minMatches;
+              const equipped = (collection.equippedChessPieceStyleId ?? CHESS_PIECE_STYLES[0].id) === ps.id;
+              return (
+                <View key={ps.id} style={[styles.itemCard, equipped && styles.itemCardEquipped]}>
+                  <View style={{ width: 46, height: 46, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 2 }}>
+                    <Text style={{ fontSize: 22, color: ps.whiteColor }}>♔</Text>
+                    <Text style={{ fontSize: 22, color: ps.blackColor }}>♚</Text>
+                  </View>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.itemTitle}>{ps.name}</Text>
+                    <Text style={styles.itemSub}>{ps.unlockRequirement}</Text>
+                  </View>
+                  <TouchableOpacity
+                    disabled={!unlocked || equipped}
+                    onPress={() => void updateCollection({ equippedChessPieceStyleId: ps.id })}
+                    style={[styles.equipBtn, equipped && styles.equippedBtn, !unlocked && styles.lockedBtn]}
+                  >
+                    <Text style={styles.equipTxt}>{equipped ? 'Equipped' : unlocked ? 'Equip' : 'Locked'}</Text>
+                  </TouchableOpacity>
                 </View>
-                <TouchableOpacity
-                  disabled={!unlocked || equipped}
-                  onPress={() => void updateCollection({ equippedChessThemeId: theme.id })}
-                  style={[
-                    styles.equipBtn,
-                    equipped && styles.equippedBtn,
-                    !unlocked && styles.lockedBtn,
-                  ]}
-                >
-                  <Text style={styles.equipTxt}>
-                    {equipped ? 'Equipped' : unlocked ? 'Equip' : 'Locked'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            );
-          })}
+              );
+            })}
+          </>
+        )}
+
+        <TouchableOpacity
+          onPress={() => void updateCollection(createDefaultCollectionState())}
+          style={[styles.carromLinkCard, { backgroundColor: 'rgba(255,255,255,0.04)', borderColor: 'rgba(255,255,255,0.14)', justifyContent: 'center' }]}
+        >
+          <Ionicons name="refresh" size={16} color="#D8CAE6" />
+          <Text style={{ color: '#D8CAE6', fontSize: 12.5, fontWeight: '700' }}>Reset Equipped Cosmetics to Default</Text>
+        </TouchableOpacity>
       </ScrollView>
     </LinearGradient>
   );

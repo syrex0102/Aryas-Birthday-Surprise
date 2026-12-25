@@ -128,6 +128,20 @@ export function DiaryThemeModal({
                   >
                     <View style={[styles.swatchDot, { backgroundColor: t.backgroundColors[0] }]} />
                     <Text style={[styles.chipTxt, active && { color: '#FDE68A' }]}>{t.name}</Text>
+                    {t.category === 'custom' ? (
+                      <TouchableOpacity
+                        onPress={() => {
+                          const remaining = prefs.customThemes.filter((c) => c.id !== t.id);
+                          const nextGlobal =
+                            prefs.globalThemeId === t.id ? BUILT_IN_DIARY_THEMES[0].id : prefs.globalThemeId;
+                          if (selectedId === t.id) setSelectedId(BUILT_IN_DIARY_THEMES[0].id);
+                          onSavePrefs({ ...prefs, globalThemeId: nextGlobal, customThemes: remaining });
+                        }}
+                        accessibilityLabel={`Delete custom theme ${t.name}`}
+                      >
+                        <Ionicons name="trash-outline" size={13} color="#FCA5A5" />
+                      </TouchableOpacity>
+                    ) : null}
                   </TouchableOpacity>
                 );
               })}

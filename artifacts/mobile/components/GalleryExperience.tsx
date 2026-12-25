@@ -19,6 +19,18 @@ import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon, { type AppIconName } from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
+import {
+  addPhotosToAlbum,
+  createAlbum,
+  createEmptyGalleryOrg,
+  deleteAlbum,
+  hidePhotos,
+  loadGalleryOrg,
+  restoreHiddenPhotos,
+  saveGalleryOrg,
+  type GalleryOrganizationState,
+} from '@/services/gallery/galleryAlbums';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useLikes } from '@/context/LikesContext';
 import type { GalleryItem } from '@/modules/private-vault/types';
 import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
@@ -98,8 +110,22 @@ export default function GalleryExperience() {
   const [filter, setFilter] = useState<GalleryFilter>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<'default' | 'title' | 'reverse'>('default');
+  const reduceMotion = useReducedMotion();
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [galleryOrg, setGalleryOrg] = useState<GalleryOrganizationState>(createEmptyGalleryOrg);
+  const [activeAlbumId, setActiveAlbumId] = useState<string | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
+  const [newAlbumName, setNewAlbumName] = useState('');
+
+  useEffect(() => {
+    void loadGalleryOrg().then(setGalleryOrg);
+  }, []);
+
+  const persistGalleryOrg = useCallback((next: GalleryOrganizationState) => {
+    setGalleryOrg(next);
+    void saveGalleryOrg(next);
+  }, []);
 
   useEffect(() => {
     if (isFocused) {
@@ -124,10 +150,10 @@ export default function GalleryExperience() {
 
   useEffect(() => {
     pillTranslateX.value = withTiming(activeModeIndex * segmentWidth, {
-      duration: MODE_SETTLE_MS,
+      duration: reduceMotion ? 0 : MODE_SETTLE_MS,
       easing: MODE_SETTLE_EASING,
     });
-  }, [activeModeIndex, pillTranslateX, segmentWidth]);
+  }, [activeModeIndex, pillTranslateX, reduceMotion, segmentWidth]);
 
   const activePillStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: pillTranslateX.value }],
@@ -140,6 +166,20 @@ export default function GalleryExperience() {
         : filter === 'Loved'
           ? galleryItems.filter((item) => likedIds.photo.includes(item.id))
           : galleryItems.filter((item) => item.category === filter);
+    if (activeAlbumId) {
+      const alb = galleryOrg.albums.find((a) => a.id === activeAlbumId);
+      if (alb) {
+        const set = new Set(alb.photoIds);
+        list = list.filter((item) => set.has(item.id));
+      }
+    }
+    if (showHidden) {
+      const hid = new Set(galleryOrg.hiddenIds);
+      list = list.filter((item) => hid.has(item.id));
+    } else if (galleryOrg.hiddenIds.length > 0) {
+      const hid = new Set(galleryOrg.hiddenIds);
+      list = list.filter((item) => !hid.has(item.id));
+    }
     const q = searchQuery.trim().toLowerCase();
     if (q) {
       list = list.filter(
@@ -156,7 +196,7 @@ export default function GalleryExperience() {
       return [...list].reverse();
     }
     return list;
-  }, [filter, galleryItems, likedIds.photo, searchQuery, sortOrder]);
+  }, [activeAlbumId, filter, galleryItems, galleryOrg.albums, galleryOrg.hiddenIds, likedIds.photo, searchQuery, showHidden, sortOrder]);
 
   // Warm the slideshow photos so the reel opens on a ready frame.
   useEffect(() => {
@@ -377,23 +417,112 @@ export default function GalleryExperience() {
                 })}
               </ScrollView>
               {selectedIds.length > 0 ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  <Pressable
+                    onPress={() => {
+                      selectionFeedback();
+                      selectedIds.forEach((id) => {
+                        if (!isLiked('photo', id)) toggleLike('photo', id);
+                      });
+                      setSelectedIds([]);
+                      setSelectMode(false);
+                    }}
+                    style={[styles.sortPill, { backgroundColor: '#EC4899' }]}
+                  >
+                    <Text style={[styles.sortPillText, { color: '#FFFFFF' }]}>
+                      Love {selectedIds.length} selected
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      selectionFeedback();
+                      persistGalleryOrg(
+                        showHidden
+                          ? restoreHiddenPhotos(galleryOrg, selectedIds)
+                          : hidePhotos(galleryOrg, selectedIds),
+                      );
+                      setSelectedIds([]);
+                      setSelectMode(false);
+                    }}
+                    style={styles.sortPill}
+                  >
+                    <Text style={styles.sortPillText}>
+                      {showHidden ? `Restore ${selectedIds.length}` : `Hide ${selectedIds.length}`}
+                    </Text>
+                  </Pressable>
+                  {galleryOrg.albums.map((alb) => (
+                    <Pressable
+                      key={`add-${alb.id}`}
+                      onPress={() => {
+                        selectionFeedback();
+                        persistGalleryOrg(addPhotosToAlbum(galleryOrg, alb.id, selectedIds));
+                        setSelectedIds([]);
+                      }}
+                      style={styles.sortPill}
+                    >
+                      <Text style={styles.sortPillText}>+ {alb.name}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                <TextInput
+                  value={newAlbumName}
+                  onChangeText={setNewAlbumName}
+                  placeholder="New album name…"
+                  placeholderTextColor="rgba(243,203,223,0.52)"
+                  style={[styles.searchBox, { paddingVertical: 5, color: '#FFFFFF', fontSize: 12 }]}
+                />
                 <Pressable
                   onPress={() => {
-                    selectionFeedback();
-                    selectedIds.forEach((id) => {
-                      if (!isLiked('photo', id)) toggleLike('photo', id);
-                    });
-                    setSelectedIds([]);
-                    setSelectMode(false);
+                    if (!newAlbumName.trim()) return;
+                    persistGalleryOrg(createAlbum(galleryOrg, newAlbumName, selectedIds));
+                    setNewAlbumName('');
                   }}
-                  style={[styles.sortPill, { alignSelf: 'flex-start', backgroundColor: '#EC4899' }]}
+                  style={styles.sortPill}
                 >
-                  <Text style={[styles.sortPillText, { color: '#FFFFFF' }]}>
-                    Love {selectedIds.length} selected
+                  <Text style={styles.sortPillText}>+ Album</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
+          {galleryOrg.albums.length > 0 || galleryOrg.hiddenIds.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginTop: 4 }}>
+              {galleryOrg.albums.map((alb) => {
+                const active = activeAlbumId === alb.id;
+                return (
+                  <View key={alb.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <Pressable
+                      onPress={() => setActiveAlbumId(active ? null : alb.id)}
+                      style={[styles.sortPill, active && { backgroundColor: '#F472B6' }]}
+                    >
+                      <Text style={[styles.sortPillText, active && { color: '#1A0420' }]}>
+                        {alb.name} ({alb.photoIds.length})
+                      </Text>
+                    </Pressable>
+                    {selectMode ? (
+                      <Pressable onPress={() => {
+                        persistGalleryOrg(deleteAlbum(galleryOrg, alb.id));
+                        if (active) setActiveAlbumId(null);
+                      }}>
+                        <AppIcon name="x" size={14} color="#FCA5A5" />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                );
+              })}
+              {galleryOrg.hiddenIds.length > 0 ? (
+                <Pressable
+                  onPress={() => setShowHidden((v) => !v)}
+                  style={[styles.sortPill, showHidden && { backgroundColor: '#F59E0B' }]}
+                >
+                  <Text style={[styles.sortPillText, showHidden && { color: '#1A0420' }]}>
+                    {showHidden ? 'Showing Hidden' : `Hidden (${galleryOrg.hiddenIds.length})`}
                   </Text>
                 </Pressable>
               ) : null}
-            </View>
+            </ScrollView>
           ) : null}
 
           {mode !== 'slideshow' && <SectionSoundtrackBar section="gallery" />}

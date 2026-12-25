@@ -127,6 +127,8 @@ export interface CarromShotEvent {
   strikerX: number;
   vx: number;
   vy: number;
+  strikerId?: string;
+  puckId?: string;
 }
 
 export interface CarromBoardSyncEvent {
@@ -743,6 +745,8 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
           strikerX: typeof raw.strikerX === 'number' ? raw.strikerX : 500,
           vx: typeof raw.vx === 'number' ? raw.vx : 0,
           vy: typeof raw.vy === 'number' ? raw.vy : 0,
+          strikerId: typeof raw.strikerId === 'string' ? raw.strikerId : undefined,
+          puckId: typeof raw.puckId === 'string' ? raw.puckId : undefined,
         };
         handlersRef.current.forEach((h) => h.onRemoteShot?.(ev));
         return;

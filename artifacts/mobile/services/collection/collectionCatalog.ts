@@ -30,6 +30,15 @@ export interface ChessThemeDef {
   minMatches: number;
 }
 
+export interface ChessPieceStyleDef {
+  id: string;
+  name: string;
+  whiteColor: string;
+  blackColor: string;
+  unlockRequirement: string;
+  minMatches: number;
+}
+
 export interface ProfileFrameDef {
   id: string;
   name: string;
@@ -41,6 +50,7 @@ export interface ProfileFrameDef {
 export interface CollectionState {
   equippedAirHockeyThemeId: string;
   equippedChessThemeId: string;
+  equippedChessPieceStyleId?: string;
   equippedFrameId: string;
   updatedAt: string;
 }
@@ -119,6 +129,33 @@ export const CHESS_THEMES: ChessThemeDef[] = [
   },
 ];
 
+export const CHESS_PIECE_STYLES: ChessPieceStyleDef[] = [
+  {
+    id: 'classic_pieces',
+    name: 'Classic Ivory',
+    whiteColor: '#FFFFFF',
+    blackColor: '#1A120B',
+    unlockRequirement: 'Unlocked by default',
+    minMatches: 0,
+  },
+  {
+    id: 'royal_gold_pieces',
+    name: 'Royal Gold & Onyx',
+    whiteColor: '#FDE68A',
+    blackColor: '#0F172A',
+    unlockRequirement: 'Play 3 matches together',
+    minMatches: 3,
+  },
+  {
+    id: 'ivory_rose_pieces',
+    name: 'Rose & Plum',
+    whiteColor: '#FCE7F3',
+    blackColor: '#4A044E',
+    unlockRequirement: 'Play 10 matches together',
+    minMatches: 10,
+  },
+];
+
 export const PROFILE_FRAMES: ProfileFrameDef[] = [
   {
     id: 'classic_rose',
@@ -161,6 +198,7 @@ export function createDefaultCollectionState(): CollectionState {
   return {
     equippedAirHockeyThemeId: AIR_HOCKEY_THEMES[0].id,
     equippedChessThemeId: CHESS_THEMES[0].id,
+    equippedChessPieceStyleId: CHESS_PIECE_STYLES[0].id,
     equippedFrameId: PROFILE_FRAMES[0].id,
     updatedAt: new Date().toISOString(),
   };
@@ -229,6 +267,9 @@ export function sanitizeCollectionState(raw: unknown): CollectionState {
     equippedChessThemeId: CHESS_THEMES.some((t) => t.id === r.equippedChessThemeId)
       ? (r.equippedChessThemeId as string)
       : def.equippedChessThemeId,
+    equippedChessPieceStyleId: CHESS_PIECE_STYLES.some((p) => p.id === r.equippedChessPieceStyleId)
+      ? (r.equippedChessPieceStyleId as string)
+      : def.equippedChessPieceStyleId,
     equippedFrameId: PROFILE_FRAMES.some((f) => f.id === r.equippedFrameId)
       ? (r.equippedFrameId as string)
       : def.equippedFrameId,

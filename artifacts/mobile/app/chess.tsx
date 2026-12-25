@@ -12,8 +12,10 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
+  CHESS_PIECE_STYLES,
   CHESS_THEMES,
   loadCollectionState,
+  type ChessPieceStyleDef,
   type ChessThemeDef,
 } from '@/services/collection/collectionCatalog';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -92,6 +94,7 @@ export default function ChessScreen() {
   const [reconnecting, setReconnecting] = useState(false);
   const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
   const [boardTheme, setBoardTheme] = useState<ChessThemeDef>(CHESS_THEMES[0]);
+  const [pieceStyle, setPieceStyle] = useState<ChessPieceStyleDef>(CHESS_PIECE_STYLES[0]);
 
   useFocusEffect(
     useCallback(() => {
@@ -100,7 +103,11 @@ export default function ChessScreen() {
         if (!active) return;
         const found =
           CHESS_THEMES.find((t) => t.id === col.equippedChessThemeId) ?? CHESS_THEMES[0];
+        const foundPieces =
+          CHESS_PIECE_STYLES.find((p) => p.id === col.equippedChessPieceStyleId) ??
+          CHESS_PIECE_STYLES[0];
         setBoardTheme(found);
+        setPieceStyle(foundPieces);
       });
       return () => {
         active = false;
@@ -558,7 +565,7 @@ export default function ChessScreen() {
                             styles.pieceText,
                             {
                               fontSize: sqSize * 0.72,
-                              color: piece.color === 'w' ? '#FFFFFF' : '#1A120B',
+                              color: piece.color === 'w' ? pieceStyle.whiteColor : pieceStyle.blackColor,
                               textShadowColor: piece.color === 'w' ? 'rgba(0,0,0,0.65)' : 'rgba(255,255,255,0.2)',
                             },
                           ]}

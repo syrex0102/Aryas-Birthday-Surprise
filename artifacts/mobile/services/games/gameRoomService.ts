@@ -309,6 +309,7 @@ export async function recordServerTournamentMatch(params: {
   matchId: string;
   outcome: 'anup' | 'arya' | 'draw';
   reason?: string;
+  roomId?: string;
 }): Promise<{ duplicate: boolean; tournament: ServerTournamentRow }> {
   return callRoomAction('tournament-record', params);
 }

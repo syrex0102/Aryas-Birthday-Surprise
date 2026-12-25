@@ -10,6 +10,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { usePlaybackProgress } from '@/context/PlaybackProgressStore';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
 
 interface MusicEqualizerProps {
   active: boolean;
@@ -84,6 +85,8 @@ export const MusicEqualizer = React.memo(function MusicEqualizer({
   size = 'sm',
   style,
 }: MusicEqualizerProps) {
+  const reduceMotion = useReducedMotion();
+  const isAnimating = active && !reduceMotion;
   const barHeight = size === 'md' ? 16 : 12;
   const barWidth = size === 'md' ? 3 : 2.5;
   const gap = size === 'md' ? 3 : 2;
@@ -94,7 +97,7 @@ export const MusicEqualizer = React.memo(function MusicEqualizer({
       style={[styles.eqRow, { height: barHeight, gap }, style]}
     >
       <EqualizerBar
-        active={active}
+        active={isAnimating}
         delayMs={0}
         minScale={0.32}
         maxScale={0.92}
@@ -103,7 +106,7 @@ export const MusicEqualizer = React.memo(function MusicEqualizer({
         color={color}
       />
       <EqualizerBar
-        active={active}
+        active={isAnimating}
         delayMs={130}
         minScale={0.36}
         maxScale={1.0}
@@ -112,7 +115,7 @@ export const MusicEqualizer = React.memo(function MusicEqualizer({
         color={color}
       />
       <EqualizerBar
-        active={active}
+        active={isAnimating}
         delayMs={240}
         minScale={0.28}
         maxScale={0.85}

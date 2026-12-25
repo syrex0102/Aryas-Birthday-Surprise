@@ -275,6 +275,7 @@ export default function CarromScreen() {
 
   // Persisted online room state
   const [activeRoom, setActiveRoom] = useState<GameRoomRow | null>(null);
+  const [opponentCosmetics, setOpponentCosmetics] = useState<{ strikerId?: string; puckId?: string }>({});
   const [roomSeat, setRoomSeat] = useState<CarromSeat>(0);
   const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
@@ -631,6 +632,9 @@ export default function CarromScreen() {
         if (seenShotSeqRef.current.has(shotKey)) return;
         seenShotSeqRef.current.add(shotKey);
         if (ev.seat !== cur.turn || cur.phase !== 'aiming') return;
+        if (ev.strikerId || ev.puckId) {
+          setOpponentCosmetics({ strikerId: ev.strikerId, puckId: ev.puckId });
+        }
         runShotSimulation(cur, ev.strikerX, ev.vx, ev.vy, false);
       },
       onRemoteBoardSync: (ev) => {
@@ -772,13 +776,15 @@ export default function CarromScreen() {
             strikerX: sx,
             vx,
             vy,
+            strikerId: equippedStriker.id,
+            puckId: equipment.equippedPuckId,
           });
         }
       }
 
       runShotSimulation(cur, sx, vx, vy, true);
     },
-    [activeRoom, carrom, localSeat, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, runShotSimulation, showToast],
+    [activeRoom, carrom, equipment.equippedPuckId, equippedStriker.id, localSeat, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, runShotSimulation, showToast],
   );
 
   const toggleMute = () => {
@@ -1295,7 +1301,11 @@ export default function CarromScreen() {
             flipBoard={flipBoard}
             canShoot={canShootBoard}
             strikerX={gameState.strikerX}
-            strikerId={equippedStriker.id}
+            strikerId={
+              playType === 'online' && gameState.turn !== localSeat && opponentCosmetics.strikerId
+                ? opponentCosmetics.strikerId
+                : equippedStriker.id
+            }
             powerId={equipment.equippedPowerId}
             puckId={equipment.equippedPuckId}
             trailId={equipment.equippedTrailId}

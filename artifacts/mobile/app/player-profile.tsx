@@ -36,6 +36,8 @@ import {
   type CollectionState,
 } from '@/services/collection/collectionCatalog';
 import { DataBackupModal } from '@/components/backup/DataBackupModal';
+import { useAppThemeMode } from '@/context/ThemePreferenceContext';
+import { getUtcDailyKey } from '@/services/tournaments/tournamentEngine';
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
@@ -58,6 +60,7 @@ export default function PlayerProfileScreen() {
   const privateSpace = useOptionalPrivateSpace();
   const music = useMusicPlayer();
   const photo = useProfilePhoto();
+  const { mode: appThemeMode, toggleMode: toggleAppTheme } = useAppThemeMode();
 
   const [stats, setStats] = useState<ArcadeStatsSnapshot>(createEmptyArcadeStats);
   const [tournaments, setTournaments] = useState<TournamentRecord[]>([]);
@@ -98,15 +101,27 @@ export default function PlayerProfileScreen() {
   }, [stats]);
 
   const myName = privateSpace?.myDisplayName?.trim() || (privateSpace?.identity?.role === 'paired' ? 'Arya' : 'Anup');
-  const partnerOnline =
-    privateSpace?.connectionState === 'synced'
-      ? 'Paired & Synced'
-      : privateSpace?.connectionState === 'syncing'
-        ? 'Syncing…'
-        : 'Offline / Local';
+  const myDevId = privateSpace?.identity?.deviceId;
+  const partnerAuthor =
+    Object.values(privateSpace?.authorsByDeviceId ?? {}).find((a) => a.deviceId !== myDevId) ?? null;
+  const partnerLastSeen = partnerAuthor?.liveLastSeenAt ?? partnerAuthor?.signalLastSeenAt ?? null;
+  const partnerOnline = partnerAuthor?.isOnline
+    ? `${partnerAuthor.displayName || 'Partner'} • Online now`
+    : partnerLastSeen
+      ? `${privateSpace?.connectionLabel || 'Paired'} • Last seen ${new Date(partnerLastSeen).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      : privateSpace?.connectionLabel || (privateSpace?.connectionState === 'synced' ? 'Paired & Synced' : 'Offline / Local');
+
+  const dailyChallengeGame = ['Carrom', 'Air Hockey', 'Chess'][new Date().getUTCDate() % 3];
+  const recentCompletedTournaments = useMemo(
+    () => tournaments.filter((t) => t.status === 'completed').slice(0, 5),
+    [tournaments],
+  );
 
   return (
-    <LinearGradient colors={['#090412', '#17082B', '#06030C']} style={styles.root}>
+    <LinearGradient
+      colors={appThemeMode === 'light' ? ['#3B1D5E', '#4C1D95', '#1E1B4B'] : ['#090412', '#17082B', '#06030C']}
+      style={styles.root}
+    >
       <ScrollView
         contentContainerStyle={[
           styles.content,
@@ -126,6 +141,13 @@ export default function PlayerProfileScreen() {
             <Text style={styles.eyebrow}>PRIVATE 2-PLAYER PROFILE</Text>
             <Text style={styles.title}>Player Profile</Text>
           </View>
+          <TouchableOpacity
+            onPress={toggleAppTheme}
+            style={styles.iconBtn}
+            accessibilityLabel={`Switch theme, currently ${appThemeMode}`}
+          >
+            <Ionicons name={appThemeMode === 'dark' ? 'moon-outline' : 'sunny-outline'} size={18} color="#F4C97A" />
+          </TouchableOpacity>
           <TouchableOpacity
             onPress={() => setBackupOpen(true)}
             style={styles.iconBtn}
@@ -214,6 +236,35 @@ export default function PlayerProfileScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Daily Challenge & Achievement Comparison */}
+        <View style={styles.listeningCard}>
+          <Ionicons name="flash" size={18} color="#F4C97A" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.listenTitle}>Daily Challenge ({getUtcDailyKey()} UTC)</Text>
+            <Text style={styles.listenSub}>
+              Play a Best-of-3 {dailyChallengeGame} series today
+            </Text>
+          </View>
+          <TouchableOpacity onPress={() => router.push('/tournaments' as never)} style={styles.smallLink}>
+            <Text style={styles.smallLinkTxt}>Go</Text>
+          </TouchableOpacity>
+        </View>
+
+        {recentCompletedTournaments.length > 0 ? (
+          <>
+            <Text style={styles.sectionHeader}>Recent Tournaments</Text>
+            <View style={styles.statsList}>
+              {recentCompletedTournaments.map((t) => (
+                <View key={t.id} style={styles.statRow}>
+                  <Text style={styles.statName}>{t.title}</Text>
+                  <Text style={styles.statScore}>{t.anupWins}–{t.aryaWins}</Text>
+                  <Text style={styles.statMeta}>{t.winner === 'anup' ? 'Anup' : 'Arya'}</Text>
+                </View>
+              ))}
+            </View>
+          </>
+        ) : null}
 
         {/* Trophies Strip */}
         <Text style={styles.sectionHeader}>

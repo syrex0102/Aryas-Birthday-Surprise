@@ -14,7 +14,8 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
+import type { DiaryThemeDef } from '@/services/diary/diaryThemes';
 import { createAudioPlayer } from 'expo-audio';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
@@ -42,6 +43,7 @@ interface DiaryReaderModalProps {
   onResolveConflictKeepBoth: (entryId: string) => void;
   onUpdateProgress: (entryId: string, progress: number) => void;
   onUpdateVisibility?: (entryId: string, visibility: DiaryVisibility) => Promise<void>;
+  activeTheme?: DiaryThemeDef;
   onAddPartnerSide?: (entryId: string, text: string) => Promise<void>;
   onAddComment?: (entryId: string, text: string) => Promise<void>;
   onRestoreVersion?: (entryId: string, versionNumber: number) => Promise<void>;
@@ -75,21 +77,39 @@ function formatUpdatedTimestamp(iso: string): string {
 }
 
 function SketchPreviewCard({ uri }: { uri: string }) {
-  const [strokes, setStrokes] = useState<Array<{ d: string; color: string }>>([]);
+  const [strokes, setStrokes] = useState<Array<{ d: string; color: string; width?: number }>>([]);
+  const [stickers, setStickers] = useState<Array<{ id: string; glyph: string; x: number; y: number }>>([]);
   useEffect(() => {
     void FileSystem.readAsStringAsync(uri)
       .then((raw) => {
-        const parsed = JSON.parse(raw) as { strokes?: Array<{ d: string; color: string }> };
+        const parsed = JSON.parse(raw) as {
+          strokes?: Array<{ d: string; color: string; width?: number }>;
+          stickers?: Array<{ id: string; glyph: string; x: number; y: number }>;
+        };
         if (Array.isArray(parsed.strokes)) setStrokes(parsed.strokes);
+        if (Array.isArray(parsed.stickers)) setStickers(parsed.stickers);
       })
       .catch(() => undefined);
   }, [uri]);
-  if (strokes.length === 0) return null;
+  if (strokes.length === 0 && stickers.length === 0) return null;
   return (
-    <View style={{ height: 180, borderRadius: 14, backgroundColor: '#10031C', overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(245, 210, 138, 0.25)' }}>
+    <View style={{ height: 210, borderRadius: 14, backgroundColor: '#120521', overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(245, 210, 138, 0.25)' }}>
       <Svg style={StyleSheet.absoluteFill}>
         {strokes.map((s, idx) => (
-          <Path key={idx} d={s.d} stroke={s.color} strokeWidth={3} strokeLinecap="round" fill="none" />
+          <Path
+            key={idx}
+            d={s.d}
+            stroke={s.color}
+            strokeWidth={typeof s.width === 'number' && Number.isFinite(s.width) ? s.width : 3}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+          />
+        ))}
+        {stickers.map((stk) => (
+          <SvgText key={stk.id} x={stk.x} y={stk.y} fill="#F5D28A" fontSize={28} fontWeight="700">
+            {stk.glyph}
+          </SvgText>
         ))}
       </Svg>
     </View>
@@ -279,9 +299,18 @@ export function DiaryReaderModal({
   onAddComment,
   onRestoreVersion,
   onDownloadDiaryAttachment,
+  activeTheme,
 }: DiaryReaderModalProps) {
   const [paperMode, setPaperMode] = useState<'midnight' | 'ivory'>('midnight');
-  const [fontScale, setFontScale] = useState(17.5);
+  const [fontScale, setFontScale] = useState(
+    activeTheme?.fontScale === 'large' ? 20.5 : activeTheme?.fontScale === 'compact' ? 15.5 : 17.5,
+  );
+  useEffect(() => {
+    if (!activeTheme) return;
+    setFontScale(
+      activeTheme.fontScale === 'large' ? 20.5 : activeTheme.fontScale === 'compact' ? 15.5 : 17.5,
+    );
+  }, [activeTheme]);
   const [calmMode, setCalmMode] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [partnerSideDraft, setPartnerSideDraft] = useState('');
@@ -294,7 +323,13 @@ export function DiaryReaderModal({
 
   if (!entry) return null;
 
-  const isIvory = paperMode === 'ivory';
+  const isIvory = paperMode === 'ivory' || activeTheme?.category === 'light' || activeTheme?.category === 'pastel';
+  const paperBgColor =
+    paperMode === 'ivory'
+      ? '#FAF2E3'
+      : activeTheme?.backgroundColors[0] ?? '#120520';
+  const paperStyle = activeTheme?.paperStyle ?? 'plain';
+  const bodyInkColor = activeTheme?.textColor ?? (isIvory ? '#2E1A2B' : '#F6EBF4');
   const moodMeta = DIARY_MOODS.find((m) => m.id === entry.mood) ?? null;
   const mins = estimateReadingMinutes(entry.body);
   const isShared = entry.visibility === 'shared';
@@ -331,9 +366,65 @@ export function DiaryReaderModal({
       <View
         style={[
           styles.root,
-          { backgroundColor: isIvory ? '#FAF2E3' : '#120520', paddingTop: Math.max(topInset, 12) },
+          { backgroundColor: paperBgColor, paddingTop: Math.max(topInset, 12) },
         ]}
       >
+        {paperStyle !== 'plain' ? (
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Svg width="100%" height="100%">
+              {paperStyle === 'lined' &&
+                Array.from({ length: 34 }).map((_, i) => (
+                  <Line
+                    key={`ln-${i}`}
+                    x1="0%"
+                    y1={i * 28 + 64}
+                    x2="100%"
+                    y2={i * 28 + 64}
+                    stroke={isIvory ? 'rgba(92,64,34,0.14)' : 'rgba(245,210,138,0.10)'}
+                    strokeWidth={1}
+                  />
+                ))}
+              {paperStyle === 'grid' && (
+                <>
+                  {Array.from({ length: 34 }).map((_, i) => (
+                    <Line
+                      key={`grh-${i}`}
+                      x1="0%"
+                      y1={i * 26 + 52}
+                      x2="100%"
+                      y2={i * 26 + 52}
+                      stroke={isIvory ? 'rgba(30,41,59,0.12)' : 'rgba(148,163,184,0.11)'}
+                      strokeWidth={1}
+                    />
+                  ))}
+                  {Array.from({ length: 18 }).map((_, j) => (
+                    <Line
+                      key={`grv-${j}`}
+                      x1={j * 26}
+                      y1={0}
+                      x2={j * 26}
+                      y2="100%"
+                      stroke={isIvory ? 'rgba(30,41,59,0.12)' : 'rgba(148,163,184,0.11)'}
+                      strokeWidth={1}
+                    />
+                  ))}
+                </>
+              )}
+              {paperStyle === 'dotted' &&
+                Array.from({ length: 24 }).map((_, r) =>
+                  Array.from({ length: 14 }).map((__, c) => (
+                    <Circle
+                      key={`dt-${r}-${c}`}
+                      cx={c * 30 + 18}
+                      cy={r * 30 + 68}
+                      r={1.3}
+                      fill={isIvory ? 'rgba(131,24,67,0.22)' : 'rgba(245,210,138,0.18)'}
+                    />
+                  )),
+                )}
+            </Svg>
+          </View>
+        ) : null}
         {/* Stationery Top Toolbar */}
         <View
           style={[
@@ -549,7 +640,7 @@ export function DiaryReaderModal({
               {
                 fontSize: fontScale,
                 lineHeight: Math.round(fontScale * 1.62),
-                color: isIvory ? '#2E1A2B' : '#F6EBF4',
+                color: bodyInkColor,
               },
             ]}
           >

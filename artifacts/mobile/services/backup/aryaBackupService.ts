@@ -15,6 +15,13 @@ import {
   type CollectionState,
 } from '../collection/collectionCatalog.ts';
 import {
+  createEmptyGalleryOrg,
+  loadGalleryOrg,
+  sanitizeGalleryOrg,
+  saveGalleryOrg,
+  type GalleryOrganizationState,
+} from '../gallery/galleryAlbums.ts';
+import {
   DIARY_HABITS_STORAGE_KEY,
   loadDiaryHabits,
   sanitizeDiaryHabitsState,
@@ -42,6 +49,7 @@ import {
 
 export const ARYA_BACKUP_APP_ID = 'project-arya-private-backup';
 export const ARYA_BACKUP_SCHEMA_VERSION = 1;
+const MUSIC_STATE_STORAGE_KEY = '@arya_aaru_melody_state_v1';
 
 export interface AryaBackupPayload {
   appId: typeof ARYA_BACKUP_APP_ID;
@@ -53,6 +61,8 @@ export interface AryaBackupPayload {
     collection: CollectionState;
     diaryThemes: DiaryThemePreferences;
     diaryHabits?: DiaryHabitsState;
+    galleryOrg?: GalleryOrganizationState;
+    musicStateJson?: string | null;
   };
   checksum: string;
 }
@@ -121,14 +131,24 @@ export function validateBackupJson(rawJson: string): BackupValidationResult {
 }
 
 export async function createFullLocalBackup(): Promise<string> {
-  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits] = await Promise.all([
+  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson] = await Promise.all([
     loadArcadeStats(),
     loadTournaments(),
     loadCollectionState(),
     loadDiaryThemePrefs(),
     loadDiaryHabits(),
+    loadGalleryOrg(),
+    AsyncStorage.getItem(MUSIC_STATE_STORAGE_KEY).catch(() => null),
   ]);
-  const payload = buildBackupPayload({ arcadeStats, tournaments, collection, diaryThemes, diaryHabits });
+  const payload = buildBackupPayload({
+    arcadeStats,
+    tournaments,
+    collection,
+    diaryThemes,
+    diaryHabits,
+    galleryOrg,
+    musicStateJson,
+  });
   return JSON.stringify(payload, null, 2);
 }
 
@@ -197,12 +217,23 @@ export function mergeBackupData(
     }
   }
 
+  // 6. Merge Gallery custom albums & soft-hide IDs non-destructively
+  const curGal = sanitizeGalleryOrg(current.galleryOrg);
+  const incGal = sanitizeGalleryOrg(incoming.galleryOrg);
+  const galAlbumIds = new Set(curGal.albums.map((a) => a.id));
+  const mergedGalleryOrg: GalleryOrganizationState = {
+    albums: [...curGal.albums, ...incGal.albums.filter((a) => !galAlbumIds.has(a.id))],
+    hiddenIds: Array.from(new Set([...curGal.hiddenIds, ...incGal.hiddenIds])),
+  };
+
   return {
     merged: {
       arcadeStats: mergedStats,
       tournaments: mergedTournaments,
       collection: mergedCollection,
       diaryThemes: mergedThemes,
+      galleryOrg: mergedGalleryOrg,
+      musicStateJson: current.musicStateJson ?? incoming.musicStateJson ?? null,
       ...(mergedHabits ? { diaryHabits: mergedHabits } : incoming.diaryHabits ? { diaryHabits: sanitizeDiaryHabitsState(incoming.diaryHabits) } : {}),
     },
     report: {
@@ -222,15 +253,17 @@ export async function restoreFromBackupJson(rawJson: string): Promise<BackupRest
   if (!check.valid || !check.payload) {
     throw new Error(check.error ?? 'Invalid backup file.');
   }
-  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits] = await Promise.all([
+  const [arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson] = await Promise.all([
     loadArcadeStats(),
     loadTournaments(),
     loadCollectionState(),
     loadDiaryThemePrefs(),
     loadDiaryHabits(),
+    loadGalleryOrg(),
+    AsyncStorage.getItem(MUSIC_STATE_STORAGE_KEY).catch(() => null),
   ]);
   const { merged, report } = mergeBackupData(
-    { arcadeStats, tournaments, collection, diaryThemes, diaryHabits },
+    { arcadeStats, tournaments, collection, diaryThemes, diaryHabits, galleryOrg, musicStateJson },
     check.payload.data,
   );
   await Promise.all([
@@ -238,10 +271,15 @@ export async function restoreFromBackupJson(rawJson: string): Promise<BackupRest
     saveCollectionState(merged.collection),
     saveDiaryThemePrefs(merged.diaryThemes),
     merged.diaryHabits ? saveDiaryHabits(merged.diaryHabits) : Promise.resolve(),
+    merged.galleryOrg ? saveGalleryOrg(merged.galleryOrg) : Promise.resolve(),
+    !musicStateJson && merged.musicStateJson
+      ? AsyncStorage.setItem(MUSIC_STATE_STORAGE_KEY, merged.musicStateJson).catch(() => undefined)
+      : Promise.resolve(),
     report.arcadeStatsUpdated
       ? AsyncStorage.setItem('arya_arcade_stats_v2', JSON.stringify(merged.arcadeStats))
       : Promise.resolve(),
   ]);
+  void createEmptyGalleryOrg;
   void COLLECTION_STORAGE_KEY;
   void DIARY_THEMES_STORAGE_KEY;
   void DIARY_HABITS_STORAGE_KEY;

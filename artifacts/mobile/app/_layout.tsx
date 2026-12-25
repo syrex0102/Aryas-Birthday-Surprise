@@ -3,6 +3,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { ThemePreferenceProvider } from '@/context/ThemePreferenceContext';
 import { LikesProvider } from '@/context/LikesContext';
 import { BookmarksProvider } from '@/context/BookmarksContext';
 import { LettersExperienceProvider } from '@/context/LettersExperienceContext';
@@ -171,6 +172,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ErrorBoundary>
+        <ThemePreferenceProvider>
         <AdaptivePerformanceProvider>
           <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0D0018' }}>
             <PrivateAccessProvider>
@@ -203,6 +205,7 @@ export default function RootLayout() {
             </PrivateAccessProvider>
           </GestureHandlerRootView>
         </AdaptivePerformanceProvider>
+        </ThemePreferenceProvider>
       </ErrorBoundary>
     </SafeAreaProvider>
   );
