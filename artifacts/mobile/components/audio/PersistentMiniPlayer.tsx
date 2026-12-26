@@ -13,6 +13,7 @@ import { GlassView } from '@/components/Glass';
 import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import { shouldShowMiniPlayer } from '@/services/audio/AudioPlaybackFeatures';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
 import {
@@ -33,6 +34,7 @@ export default React.memo(function PersistentMiniPlayer({
   activeRouteName,
 }: PersistentMiniPlayerProps) {
   const { appForeground } = useAdaptivePerformance();
+  const theme = useSanctuaryTheme();
   const metadataOverrides = useTrackMetadataOverrides();
   const {
     currentTrack: rawCurrentTrack,
@@ -85,24 +87,19 @@ export default React.memo(function PersistentMiniPlayer({
       <GlassView
         radius={20}
         floating
-        tintColor={isAakhriSaans ? 'rgba(58, 8, 28, 0.94)' : 'rgba(34, 8, 48, 0.94)'}
+        tintColor={theme.miniPlayerTint}
         style={[
           styles.card,
-          isAakhriSaans && styles.cardAakhri,
-          isPlaying && styles.cardPlaying,
+          { borderColor: isPlaying ? theme.borderStrong : theme.borderSubtle },
         ]}
       >
         <LinearGradient
-          colors={
-            isAakhriSaans
-              ? ['rgba(86, 12, 42, 0.92)', 'rgba(34, 4, 20, 0.97)']
-              : ['rgba(68, 16, 74, 0.90)', 'rgba(22, 4, 34, 0.96)']
-          }
+          colors={theme.miniPlayerGradient}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
         />
-        <View pointerEvents="none" style={styles.topSheen} />
+        <View pointerEvents="none" style={[styles.topSheen, { backgroundColor: theme.isLight ? 'rgba(255,255,255,0.85)' : 'rgba(255, 232, 245, 0.42)' }]} />
 
         <View style={styles.row}>
           <TouchableOpacity
@@ -115,7 +112,7 @@ export default React.memo(function PersistentMiniPlayer({
             <View
               style={[
                 styles.artRing,
-                { borderColor: isAakhriSaans ? 'rgba(245, 210, 138, 0.72)' : `${currentTrack.accentColor}88` },
+                { borderColor: isAakhriSaans ? theme.goldAccent : theme.accentBorder },
               ]}
             >
               <Image source={artwork} style={styles.art} />
@@ -123,25 +120,25 @@ export default React.memo(function PersistentMiniPlayer({
 
             <View style={styles.metaCol}>
               <View style={styles.titleRow}>
-                {isPlaying && <MusicEqualizer active={appForeground} size="sm" color="#F5D28A" />}
-                <Text numberOfLines={1} style={styles.title}>
+                {isPlaying && <MusicEqualizer active={appForeground} size="sm" color={theme.accentPrimary} />}
+                <Text numberOfLines={1} style={[styles.title, { color: theme.textPrimary }]}>
                   {currentTrack.title}
                 </Text>
                 {listeningTogetherOn ? (
                   <TouchableOpacity
                     onPress={() => void toggleListeningTogether()}
-                    style={[styles.specialChip, { backgroundColor: 'rgba(94, 234, 212, 0.2)', borderColor: '#5EEAD4', borderWidth: 1 }]}
+                    style={[styles.specialChip, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder, borderWidth: 1 }]}
                     accessibilityLabel="Synced music active, tap to stop sharing"
                   >
-                    <Text style={[styles.specialChipText, { color: '#5EEAD4' }]}>2 PHONES</Text>
+                    <Text style={[styles.specialChipText, { color: theme.accentChipText }]}>2 PHONES</Text>
                   </TouchableOpacity>
                 ) : isAakhriSaans ? (
-                  <View style={styles.specialChip}>
-                    <Text style={styles.specialChipText}>SPECIAL</Text>
+                  <View style={[styles.specialChip, { backgroundColor: theme.badgeBg, borderColor: theme.badgeBorder }]}>
+                    <Text style={[styles.specialChipText, { color: theme.badgeText }]}>SPECIAL</Text>
                   </View>
                 ) : null}
               </View>
-              <Text numberOfLines={1} style={styles.subtitle}>
+              <Text numberOfLines={1} style={[styles.subtitle, { color: theme.textSecondary }]}>
                 {isUnavailable
                   ? 'Offline audio pending'
                   : currentTrack.artist}
@@ -161,40 +158,38 @@ export default React.memo(function PersistentMiniPlayer({
                 colors={
                   isUnavailable
                     ? ['#4B324A', '#362138']
-                    : isAakhriSaans
-                      ? ['#D82E6E', '#9B1646']
-                      : ['#FF2D95', '#B920C8']
+                    : theme.accentGradient
                 }
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.playBtn}
               >
                 {isLoading ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <ActivityIndicator size="small" color={theme.textOnAccent} />
                 ) : (
-                  <AppIcon name={isPlaying ? 'pause' : 'play'} size={15} color="#FFFFFF" />
+                  <AppIcon name={isPlaying ? 'pause' : 'play'} size={15} color={theme.textOnAccent} />
                 )}
               </LinearGradient>
             </TouchableOpacity>
 
             <TouchableOpacity
               onPress={() => void next()}
-              style={styles.nextBtn}
+              style={[styles.nextBtn, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}
               activeOpacity={0.8}
               accessibilityRole="button"
               accessibilityLabel="Next song"
             >
-              <AppIcon name="skip-forward" size={14} color="#FCE4F2" />
+              <AppIcon name="skip-forward" size={14} color={theme.textPrimary} />
             </TouchableOpacity>
 
             <TouchableOpacity
               onPress={handleExpand}
-              style={styles.nextBtn}
+              style={[styles.nextBtn, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}
               activeOpacity={0.8}
               accessibilityRole="button"
               accessibilityLabel="Open full screen player"
             >
-              <AppIcon name="maximize" size={13} color="#F5D28A" />
+              <AppIcon name="maximize" size={13} color={theme.accentPrimary} />
             </TouchableOpacity>
           </View>
         </View>
@@ -203,7 +198,7 @@ export default React.memo(function PersistentMiniPlayer({
           <MiniProgressHairline
             durationFallbackSec={currentSource?.durationSec ?? currentTrack.expectedDurationSec}
             visible={!isUnavailable}
-            accentColor={isAakhriSaans ? '#F5D28A' : currentTrack.accentColor}
+            accentColor={theme.accentPrimary}
           />
         </View>
       </GlassView>

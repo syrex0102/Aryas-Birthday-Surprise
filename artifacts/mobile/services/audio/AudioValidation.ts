@@ -379,6 +379,7 @@ export function serializePlaybackPersistenceState(state: PersistedPlaybackState)
 
 export interface BackgroundPlaybackDescription {
   pillLabel: string;
+  compactLabel: string;
   title: string;
   summary: string;
   toggleFeedback: string;
@@ -389,6 +390,7 @@ export function describeBackgroundPlaybackMode(enabled: boolean): BackgroundPlay
   if (enabled) {
     return {
       pillLabel: 'Background: On',
+      compactLabel: 'Bg: On',
       title: 'Keep Playing in Background',
       summary: 'Keeps playing when minimized or screen locked, with notification controls.',
       toggleFeedback:
@@ -397,6 +399,7 @@ export function describeBackgroundPlaybackMode(enabled: boolean): BackgroundPlay
   }
   return {
     pillLabel: 'Background: Off',
+    compactLabel: 'Bg: Off',
     title: 'Auto Pause on Leave',
     summary: 'Pauses automatically whenever you leave the app or turn off the screen.',
     toggleFeedback:

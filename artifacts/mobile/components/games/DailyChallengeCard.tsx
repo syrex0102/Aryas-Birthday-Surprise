@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { triggerCelebration } from '@/services/features/celebrationBus';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import {
   createDefaultDailyChallengeState,
   getDailyChallengeForDate,
@@ -15,6 +16,7 @@ import {
 export function DailyChallengeCard({ compact = false }: { compact?: boolean }) {
   const router = useRouter();
   const privateSpace = useOptionalPrivateSpace();
+  const theme = useSanctuaryTheme();
   const myRole = privateSpace?.identity?.role === 'paired' ? 'arya' : 'anup';
   const def = getDailyChallengeForDate();
   const [state, setState] = useState<DailyChallengeState>(createDefaultDailyChallengeState);
@@ -53,14 +55,14 @@ export function DailyChallengeCard({ compact = false }: { compact?: boolean }) {
 
   if (state.disabled) {
     return (
-      <View style={styles.card}>
+      <View style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
         <View style={styles.rowBetween}>
-          <Text style={styles.mutedTxt}>Daily Two-Player Challenges are paused</Text>
+          <Text style={[styles.mutedTxt, { color: theme.textMuted }]}>Daily Two-Player Challenges are paused</Text>
           <TouchableOpacity
             onPress={() => persist({ ...state, disabled: false })}
-            style={styles.smallBtn}
+            style={[styles.smallBtn, { backgroundColor: theme.accentSoftBg }]}
           >
-            <Text style={styles.smallBtnTxt}>Enable</Text>
+            <Text style={[styles.smallBtnTxt, { color: theme.accentChipText }]}>Enable</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -68,11 +70,11 @@ export function DailyChallengeCard({ compact = false }: { compact?: boolean }) {
   }
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
       <View style={styles.rowBetween}>
         <View style={styles.badge}>
-          <Ionicons name="sparkles" size={11} color="#FDE68A" />
-          <Text style={styles.badgeTxt}>DAILY CHALLENGE · {def.dayKey}</Text>
+          <Ionicons name="sparkles" size={11} color={theme.goldAccent} />
+          <Text style={[styles.badgeTxt, { color: theme.goldAccent }]}>DAILY CHALLENGE · {def.dayKey}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: 6 }}>
           <TouchableOpacity
@@ -84,47 +86,68 @@ export function DailyChallengeCard({ compact = false }: { compact?: boolean }) {
                   : [...state.skippedDayKeys, def.dayKey],
               })
             }
-            style={styles.ghostChip}
+            style={[styles.ghostChip, { backgroundColor: theme.surfaceInput }]}
           >
-            <Text style={styles.ghostChipTxt}>{isSkippedToday ? 'Unskip' : 'Skip'}</Text>
+            <Text style={[styles.ghostChipTxt, { color: theme.textSecondary }]}>{isSkippedToday ? 'Unskip' : 'Skip'}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => persist({ ...state, disabled: true })}
-            style={styles.ghostChip}
+            style={[styles.ghostChip, { backgroundColor: theme.surfaceInput }]}
           >
-            <Text style={styles.ghostChipTxt}>Pause</Text>
+            <Text style={[styles.ghostChipTxt, { color: theme.textSecondary }]}>Pause</Text>
           </TouchableOpacity>
         </View>
       </View>
 
       {isSkippedToday ? (
-        <Text style={styles.mutedTxt}>
+        <Text style={[styles.mutedTxt, { color: theme.textMuted }]}>
           Today&apos;s optional challenge ({def.title}) is skipped — zero streak penalty!
         </Text>
       ) : (
         <>
-          <Text style={styles.title}>{def.title}</Text>
-          {!compact && <Text style={styles.desc}>{def.description}</Text>}
+          <Text style={[styles.title, { color: theme.textPrimary }]}>{def.title}</Text>
+          {!compact && <Text style={[styles.desc, { color: theme.textSecondary }]}>{def.description}</Text>}
           <View style={styles.statusRow}>
-            <View style={[styles.playerPill, anupDone && styles.playerPillDone]}>
-              <Text style={styles.playerPillTxt}>Anup: {anupDone ? 'Done ✓' : 'Open'}</Text>
+            <View
+              style={[
+                styles.playerPill,
+                { backgroundColor: theme.surfaceInput },
+                anupDone && { backgroundColor: theme.successTint, borderWidth: 1, borderColor: theme.successText },
+              ]}
+            >
+              <Text style={[styles.playerPillTxt, { color: anupDone ? theme.successText : theme.textSecondary }]}>
+                Anup: {anupDone ? 'Done ✓' : 'Open'}
+              </Text>
             </View>
-            <View style={[styles.playerPill, aryaDone && styles.playerPillDone]}>
-              <Text style={styles.playerPillTxt}>Arya: {aryaDone ? 'Done ✓' : 'Open'}</Text>
+            <View
+              style={[
+                styles.playerPill,
+                { backgroundColor: theme.surfaceInput },
+                aryaDone && { backgroundColor: theme.successTint, borderWidth: 1, borderColor: theme.successText },
+              ]}
+            >
+              <Text style={[styles.playerPillTxt, { color: aryaDone ? theme.successText : theme.textSecondary }]}>
+                Arya: {aryaDone ? 'Done ✓' : 'Open'}
+              </Text>
             </View>
           </View>
           <View style={styles.btnRow}>
             <TouchableOpacity
               onPress={() => router.push(def.routePath as never)}
-              style={styles.primaryBtn}
+              style={[styles.primaryBtn, { backgroundColor: theme.accentGradient[0] }]}
             >
-              <Text style={styles.primaryBtnTxt}>{def.ctaLabel}</Text>
+              <Text style={[styles.primaryBtnTxt, { color: theme.textOnAccent }]}>{def.ctaLabel}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={handleToggleDone}
-              style={[styles.secondaryBtn, myDone && styles.secondaryBtnDone]}
+              style={[
+                styles.secondaryBtn,
+                { backgroundColor: myDone ? '#059669' : theme.accentSoftBg },
+              ]}
             >
-              <Text style={styles.secondaryBtnTxt}>{myDone ? 'Completed ✓' : 'Mark Done'}</Text>
+              <Text style={[styles.secondaryBtnTxt, { color: myDone ? '#FFFFFF' : theme.accentChipText }]}>
+                {myDone ? 'Completed ✓' : 'Mark Done'}
+              </Text>
             </TouchableOpacity>
           </View>
         </>

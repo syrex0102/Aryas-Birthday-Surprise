@@ -28,6 +28,7 @@ import AudioSeekBar from '@/components/audio/AudioSeekBar';
 import { MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
 import { getHomeRecommendationTracks } from '@/services/audio/soundtrackCatalog';
 
@@ -37,6 +38,7 @@ const { existing: HOME_SONG, additional: HOME_EXTRA_SONG } = getHomeRecommendati
 export default function MusicPlayer({ active = true }: { active?: boolean }) {
   const router = useRouter();
   const { appForeground, tier } = useAdaptivePerformance();
+  const theme = useSanctuaryTheme();
   const {
     currentTrack,
     currentTrackId,
@@ -49,6 +51,7 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
     next,
     previous,
     togglePlayPause,
+    openFullPlayer,
     seekTo,
   } = useMusicPlayer();
 
@@ -174,45 +177,71 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
   const activeHomeUnavailable = activeHomeTrack.id === HOME_SONG.id ? sabTereMissingOrError : extraUnavailable;
 
   return (
-    <View style={[styles.playerShell, isPlaying && styles.playerShellActive]}>
+    <View
+      style={[
+        styles.playerShell,
+        { borderColor: isPlaying ? theme.borderStrong : theme.borderSubtle },
+        isPlaying && styles.playerShellActive,
+      ]}
+    >
       <GlassView
         radius={26}
         floating
-        tintColor="rgba(255, 20, 147, 0.14)"
+        tintColor={theme.isLight ? 'rgba(255, 248, 252, 0.96)' : 'rgba(255, 20, 147, 0.14)'}
         style={styles.sanctuaryCard}
       >
         <LinearGradient
-          colors={['rgba(116, 24, 96, 0.72)', 'rgba(48, 10, 62, 0.88)', 'rgba(20, 4, 32, 0.95)']}
+          colors={theme.musicCardGradient}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
         />
-        <View pointerEvents="none" style={styles.topCrystalHighlight} />
+        <View pointerEvents="none" style={[styles.topCrystalHighlight, { backgroundColor: theme.isLight ? 'rgba(255,255,255,0.9)' : 'rgba(255, 232, 246, 0.45)' }]} />
 
         {/* Card Header Bar */}
         <View style={styles.headerBar}>
           <View style={styles.eyebrowGroup}>
-            <MusicEqualizer active={active && appForeground && isPlaying} size="sm" color="#FFB6DE" />
-            <Text style={styles.headerEyebrow}>HOME SOUNDTRACK</Text>
+            <MusicEqualizer active={active && appForeground && isPlaying} size="sm" color={theme.accentPrimary} />
+            <Text style={[styles.headerEyebrow, { color: theme.accentPrimary }]}>HOME SOUNDTRACK</Text>
           </View>
 
-          <TouchableOpacity
-            onPress={() => router.push('/(tabs)/melody')}
-            activeOpacity={0.82}
-            style={styles.melodyChip}
-            accessibilityRole="button"
-            accessibilityLabel="Open Aaru's Melody full music player"
-          >
-            <AppIcon name="music" size={12} color="#FFE58F" />
-            <Text style={styles.melodyChipText}>Aaru&apos;s Melody</Text>
-            <AppIcon name="chevron-right" size={13} color="#FFD0E9" />
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <TouchableOpacity
+              onPress={() => openFullPlayer({ showQueue: false })}
+              activeOpacity={0.82}
+              style={[styles.melodyChip, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
+              accessibilityRole="button"
+              accessibilityLabel="Open Full Screen Music Player"
+            >
+              <AppIcon name="maximize" size={12} color={theme.accentPrimary} />
+              <Text style={[styles.melodyChipText, { color: theme.textPrimary }]}>Full Player</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => router.push('/(tabs)/melody')}
+              activeOpacity={0.82}
+              style={[styles.melodyChip, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
+              accessibilityRole="button"
+              accessibilityLabel="Open Aaru's Melody full music player"
+            >
+              <AppIcon name="music" size={12} color={theme.goldAccent} />
+              <Text style={[styles.melodyChipText, { color: theme.textPrimary }]}>Melody</Text>
+              <AppIcon name="chevron-right" size={13} color={theme.accentPrimary} />
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Preserved Original Home Song — Sab Tere ❤️ */}
         <View style={styles.featuredRow}>
-          <View style={[styles.discOuterAura, isSabTerePlaying && styles.discOuterAuraActive]}>
-            <View style={[styles.discHalo, isSabTerePlaying && styles.discHaloActive]}>
+          <View style={[styles.discOuterAura, { backgroundColor: theme.accentSoftBg }]}>
+            <View
+              style={[
+                styles.discHalo,
+                {
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: isSabTerePlaying ? theme.accentPrimary : theme.borderStrong,
+                },
+              ]}
+            >
               <Animated.View style={[styles.disc, { transform: [{ rotate }] }]}>
                 <Image
                   source={BUNDLED_SOUNDTRACK_ASSETS[HOME_SONG.id].artworkAsset}
@@ -225,15 +254,15 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
 
           <View style={styles.info}>
             <View style={styles.titleLine}>
-              <Text style={styles.title} numberOfLines={1}>
+              <Text style={[styles.title, { color: theme.textPrimary }]} numberOfLines={1}>
                 {HOME_SONG.title}
               </Text>
-              <View style={styles.homeTag}>
-                <Text style={styles.homeTagText}>HOME SONG</Text>
+              <View style={[styles.homeTag, { backgroundColor: theme.badgeBg, borderColor: theme.badgeBorder }]}>
+                <Text style={[styles.homeTagText, { color: theme.badgeText }]}>HOME SONG</Text>
               </View>
             </View>
 
-            <Text style={styles.artistLine} numberOfLines={2}>
+            <Text style={[styles.artistLine, { color: theme.textSecondary }]} numberOfLines={2}>
               {HOME_SONG.artist}
             </Text>
 
@@ -241,8 +270,9 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
               numberOfLines={sabTereMissingOrError ? 2 : 1}
               style={[
                 styles.statusLine,
-                isSabTerePlaying && styles.statusLineActive,
-                sabTereMissingOrError && styles.errorText,
+                { color: theme.textMuted },
+                isSabTerePlaying && { color: theme.accentPrimary, fontWeight: '700' },
+                sabTereMissingOrError && { color: theme.dangerText },
               ]}
             >
               {sabTereStatusText}
@@ -267,19 +297,19 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
               colors={
                 sabTereMissingOrError
                   ? ['rgba(120, 48, 86, 0.72)', 'rgba(84, 30, 62, 0.72)']
-                  : ['#FF2D95', '#C026D3']
+                  : theme.accentGradient
               }
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.playBtn}
             >
               {isSabTereLoading ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={theme.textOnAccent} />
               ) : (
                 <AppIcon
                   name={sabTereMissingOrError ? 'alert-circle' : isSabTerePlaying ? 'pause' : 'play'}
                   size={20}
-                  color="#FFFFFF"
+                  color={theme.textOnAccent}
                 />
               )}
             </LinearGradient>
@@ -293,14 +323,14 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
               compact
               durationFallbackSec={activeHomeSource?.durationSec ?? activeHomeTrack.expectedDurationSec}
               onSeek={seekTo}
-              accentColor={activeHomeTrack.accentColor}
+              accentColor={theme.accentPrimary}
             />
           </View>
         )}
 
         {/* Quick Global Deck if user is currently listening to another section's song */}
         {isOtherTrackActive && (isPlaying || playbackStatus === 'paused') && (
-          <View style={styles.nowPlayingStrip}>
+          <View style={[styles.nowPlayingStrip, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
             <Image
               source={
                 BUNDLED_SOUNDTRACK_ASSETS[currentTrackId]?.artworkAsset ??
@@ -308,55 +338,63 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
               }
               style={styles.nowPlayingThumb}
             />
-            <View style={styles.nowPlayingInfo}>
-              <Text style={styles.nowPlayingLabel}>CURRENTLY PLAYING</Text>
-              <Text numberOfLines={1} style={styles.nowPlayingTitle}>
+            <TouchableOpacity
+              onPress={() => openFullPlayer({ showQueue: false })}
+              style={styles.nowPlayingInfo}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.nowPlayingLabel, { color: theme.accentPrimary }]}>CURRENTLY PLAYING</Text>
+              <Text numberOfLines={1} style={[styles.nowPlayingTitle, { color: theme.textPrimary }]}>
                 {currentTrack.title} · {currentTrack.sectionLabel}
               </Text>
-            </View>
+            </TouchableOpacity>
             <View style={styles.miniTransport}>
               <TouchableOpacity
                 onPress={() => void previous()}
-                style={styles.miniDeckBtn}
+                style={[styles.miniDeckBtn, { backgroundColor: theme.surfaceCard }]}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel="Previous song"
               >
-                <AppIcon name="skip-back" size={13} color="#FFE5F1" />
+                <AppIcon name="skip-back" size={13} color={theme.textPrimary} />
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => void togglePlayPause()}
-                style={[styles.miniDeckBtn, styles.miniDeckPlay]}
+                style={[styles.miniDeckBtn, { backgroundColor: theme.accentGradient[0] }]}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel={isPlaying ? 'Pause current song' : 'Play current song'}
               >
-                <AppIcon name={isPlaying ? 'pause' : 'play'} size={13} color="#FFFFFF" />
+                <AppIcon name={isPlaying ? 'pause' : 'play'} size={13} color={theme.textOnAccent} />
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => void next()}
-                style={styles.miniDeckBtn}
+                style={[styles.miniDeckBtn, { backgroundColor: theme.surfaceCard }]}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel="Next song"
               >
-                <AppIcon name="skip-forward" size={13} color="#FFE5F1" />
+                <AppIcon name="skip-forward" size={13} color={theme.textPrimary} />
               </TouchableOpacity>
             </View>
           </View>
         )}
 
-        <View style={styles.divider} />
+        <View style={[styles.divider, { backgroundColor: theme.divider }]} />
 
         {/* Integrated Additional Home Song - Tum Se Hi */}
         <TouchableOpacity
           onPress={() => void handleExtraPress()}
           activeOpacity={0.82}
-          style={[styles.extraRow, isExtraSelected && styles.extraRowActive]}
+          style={[
+            styles.extraRow,
+            { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle },
+            isExtraSelected && { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder },
+          ]}
           accessibilityRole="button"
           accessibilityLabel={`Home song ${HOME_EXTRA_SONG.title}`}
         >
-          <View style={styles.extraArtworkWrap}>
+          <View style={[styles.extraArtworkWrap, { borderColor: theme.borderStrong }]}>
             <Image
               source={BUNDLED_SOUNDTRACK_ASSETS[HOME_EXTRA_SONG.id].artworkAsset}
               style={styles.extraArtwork}
@@ -370,13 +408,13 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
 
           <View style={styles.extraInfo}>
             <View style={styles.extraTopLine}>
-              <Text style={styles.extraEyebrow}>BIRTHDAY HOME</Text>
-              {isExtraPlaying && <Text style={styles.extraNowTag}>· Playing</Text>}
+              <Text style={[styles.extraEyebrow, { color: theme.accentPrimary }]}>BIRTHDAY HOME</Text>
+              {isExtraPlaying && <Text style={[styles.extraNowTag, { color: theme.accentChipText }]}>· Playing</Text>}
             </View>
-            <Text style={styles.extraTitle} numberOfLines={1}>
+            <Text style={[styles.extraTitle, { color: theme.textPrimary }]} numberOfLines={1}>
               {HOME_EXTRA_SONG.title}
             </Text>
-            <Text style={styles.extraArtist} numberOfLines={1}>
+            <Text style={[styles.extraArtist, { color: theme.textSecondary }]} numberOfLines={1}>
               {extraUnavailable
                 ? `Unavailable (${HOME_EXTRA_SONG.bundledAudioFilename})`
                 : HOME_EXTRA_SONG.artist}
@@ -384,25 +422,21 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
           </View>
 
           <LinearGradient
-            colors={
-              isExtraPlaying
-                ? ['#C026D3', '#7E22CE']
-                : ['rgba(255, 20, 147, 0.36)', 'rgba(192, 38, 211, 0.28)']
-            }
+            colors={theme.accentGradient}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={[styles.extraActionPill, isExtraPlaying && styles.extraActionPillActive]}
+            style={[styles.extraActionPill, { borderColor: theme.accentBorder }]}
           >
             {(isExtraSelected && isLoading) ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={theme.textOnAccent} />
             ) : (
               <>
                 <AppIcon
                   name={extraUnavailable ? 'alert-circle' : isExtraPlaying ? 'pause' : 'play'}
                   size={12}
-                  color="#FFFFFF"
+                  color={theme.textOnAccent}
                 />
-                <Text style={styles.extraActionText}>
+                <Text style={[styles.extraActionText, { color: theme.textOnAccent }]}>
                   {extraUnavailable ? 'Offline' : isExtraPlaying ? 'Pause' : 'Play'}
                 </Text>
               </>

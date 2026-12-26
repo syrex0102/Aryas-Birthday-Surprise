@@ -279,6 +279,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const lockScreenRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerStatusSubRef = useRef<{ remove: () => void } | null>(null);
   const handleStatusRef = useRef<((status: AudioStatus) => void) | null>(null);
+  const nextRef = useRef<(() => Promise<void>) | null>(null);
+  const previousRef = useRef<(() => Promise<void>) | null>(null);
   const loadedSourceUriRef = useRef<string | null>(null);
   const loadedTrackIdRef = useRef<TrackId | null>(null);
   const loadGenerationRef = useRef<number>(0);
@@ -661,11 +663,12 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
 
     let cancelled = false;
     void (async () => {
-      const [sandboxInfo, persisted] = await Promise.all([
-        ensurePrivateAudioSandbox(),
-        loadPersistedPlaybackState(),
-      ]);
-      if (cancelled) return;
+      try {
+        const [sandboxInfo, persisted] = await Promise.all([
+          ensurePrivateAudioSandbox(),
+          loadPersistedPlaybackState(),
+        ]);
+        if (cancelled) return;
 
       setSandboxProtected(sandboxInfo.noMediaProtected);
       // Always use bundled soundtrack files cleanly (purge any legacy imported audio overrides).
@@ -761,6 +764,12 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
           return next;
         });
         await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      } catch (error) {
+        if (!cancelled) {
+          console.warn('Music player hydration fell back safely after storage error:', error);
+          hydratedRef.current = true;
+        }
       }
     })();
 
@@ -1408,6 +1417,13 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
           }
         }
       },
+      onLockScreenTrackCommand: (action) => {
+        if (action === 'next') {
+          void nextRef.current?.();
+        } else if (action === 'previous') {
+          void previousRef.current?.();
+        }
+      },
     }).then((dispose) => {
       if (!mounted) {
         dispose();
@@ -1667,6 +1683,9 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       explicitUserChoice: true,
     });
   }, [loadAndOptionallyPlay, persistCurrentState]);
+
+  nextRef.current = next;
+  previousRef.current = previous;
 
   const seekTo = useCallback(
     async (seconds: number) => {

@@ -28,7 +28,9 @@ import MusicPlayer from '@/components/MusicPlayer';
 import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import { DailyChallengeCard } from '@/components/games/DailyChallengeCard';
 import { SanctuaryTrustAndVaultModal } from '@/components/messenger/SanctuaryTrustAndVaultModal';
+import { CoupleAvatarSeal } from '@/components/privacy/CoupleAvatarSeal';
 import AppDisguiseModal, { DisguiseIconPreview } from '@/components/AppDisguiseModal';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import {
   AppDisguise,
   getAppDisguisePreset,
@@ -65,6 +67,7 @@ function HomeScreenContent() {
     diaryEntries,
   } = usePrivateSpace();
   const { setActiveSection } = useMusicPlayer();
+  const theme = useSanctuaryTheme();
 
   const latestVisibleChat = useMemo(() => {
     for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
@@ -171,15 +174,33 @@ function HomeScreenContent() {
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="light-content" backgroundColor="#0D0018" />
+      <StatusBar
+        barStyle={theme.isDark ? 'light-content' : 'dark-content'}
+        backgroundColor="transparent"
+        translucent
+      />
       <FloatingHearts count={Math.max(2, Math.round(4 * effectMultiplier))} active={isFocused && appForeground} />
+      {insets.top > 0 && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            height: insets.top,
+            backgroundColor: theme.isLight ? 'rgba(252, 231, 243, 0.90)' : 'rgba(13, 0, 24, 0.88)',
+            zIndex: 25,
+          }}
+        />
+      )}
 
       <Animated.ScrollView
         style={styles.scroll}
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingTop: insets.top + (Platform.OS === 'web' ? 67 : 0),
+            paddingTop: Math.max(insets.top, 10) + (Platform.OS === 'web' ? 67 : 0),
             paddingBottom: insets.bottom + 100 + (Platform.OS === 'web' ? 34 : 0),
           },
         ]}
@@ -200,20 +221,33 @@ function HomeScreenContent() {
             accessible={false}
           />
           <LinearGradient
-            colors={['transparent', 'rgba(13,0,24,0.85)', '#0D0018']}
+            colors={
+              theme.isLight
+                ? ['transparent', 'rgba(252, 231, 243, 0.78)', theme.bgPage]
+                : ['transparent', 'rgba(13,0,24,0.85)', '#0D0018']
+            }
             style={styles.bannerGradient}
           />
           <Animated.View style={[styles.heroTextContainer, { opacity: headerOpacity }]}>
+            <View style={{ marginBottom: 4 }}>
+              <CoupleAvatarSeal size={36} accentHex={theme.accentPrimary} animate={isFocused && appForeground} />
+            </View>
             <View style={styles.heroSmallRow}>
-              <AppIcon name="gift" size={14} color="#FFB3D9" />
-              <Text style={styles.heroSmall}>A Special Gift for</Text>
+              <AppIcon name="gift" size={14} color={theme.isLight ? theme.accentSecondary : '#FFB3D9'} />
+              <Text style={[styles.heroSmall, { color: theme.isLight ? theme.textSecondary : '#FFB3D9' }]}>
+                A Special Gift for
+              </Text>
             </View>
             <Pressable onPress={handleHiddenAccessTap} accessibilityRole="button" accessibilityLabel="Arya">
-              <Text style={styles.heroName}>Arya</Text>
+              <Text style={[styles.heroName, theme.isLight && { color: theme.accentSecondary, textShadowColor: 'rgba(255,255,255,0.9)', textShadowRadius: 8 }]}>
+                Arya
+              </Text>
             </Pressable>
             <View style={styles.heroWishRow}>
-              <Text style={styles.heroWish}>Happy Birthday, My Love</Text>
-              <AppIcon name="heart" size={15} color="#FF69B4" />
+              <Text style={[styles.heroWish, { color: theme.isLight ? theme.textPrimary : '#FFE8F0' }]}>
+                Happy Birthday, My Love
+              </Text>
+              <AppIcon name="heart" size={15} color={theme.accentPrimary} />
             </View>
           </Animated.View>
         </Animated.View>
@@ -224,20 +258,22 @@ function HomeScreenContent() {
         </View>
 
         {/* Birthday Message */}
-        {unlocked && <LinearGradient
-          colors={['rgba(255,20,147,0.12)', 'rgba(255,20,147,0.04)']}
-          style={styles.messageCard}
-        >
-          <View style={styles.messageTitleRow}>
-            <AppIcon name="heart" size={16} color="#FF69B4" />
-            <Text style={styles.messageTitle}>{homeMessage.title}</Text>
-          </View>
-          <Text style={styles.messageBody}>{homeMessage.body}</Text>
-          <View style={styles.messageSignatureRow}>
-            <Text style={styles.messageSignature}>{homeMessage.signature}</Text>
-            <AppIcon name="heart" size={14} color="#FF69B4" />
-          </View>
-        </LinearGradient>}
+        {unlocked && (
+          <LinearGradient
+            colors={theme.surfaceCardGradient}
+            style={[styles.messageCard, { borderColor: theme.borderSubtle }]}
+          >
+            <View style={styles.messageTitleRow}>
+              <CoupleAvatarSeal size={24} accentHex={theme.accentPrimary} animate={false} showRing={false} />
+              <Text style={[styles.messageTitle, { color: theme.textPrimary }]}>{homeMessage.title}</Text>
+            </View>
+            <Text style={[styles.messageBody, { color: theme.textSecondary }]}>{homeMessage.body}</Text>
+            <View style={styles.messageSignatureRow}>
+              <Text style={[styles.messageSignature, { color: theme.accentPrimary }]}>{homeMessage.signature}</Text>
+              <AppIcon name="heart" size={14} color={theme.accentPrimary} />
+            </View>
+          </LinearGradient>
+        )}
 
         {unlocked && todayLetter && (
           <>
@@ -248,19 +284,27 @@ function HomeScreenContent() {
               onPress={() => openLetter(Math.floor(Math.random() * loveLetters.length) + 1, true)}
             >
               <LinearGradient
-                colors={['#FF1493', '#B00068']}
+                colors={theme.accentGradient}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.surpriseCardInner}
               >
                 <View style={styles.surpriseCopy}>
-                  <Text style={styles.surpriseEyebrow}>A LITTLE SURPRISE FOR YOU</Text>
-                  <Text style={styles.surpriseTitle}>Open a Surprise Letter</Text>
-                  <Text style={styles.surpriseSubtitle}>Let the next love note find you.</Text>
+                  <Text style={[styles.surpriseEyebrow, { color: theme.textOnAccent, opacity: 0.86 }]}>
+                    A LITTLE SURPRISE FOR YOU
+                  </Text>
+                  <Text style={[styles.surpriseTitle, { color: theme.textOnAccent }]}>
+                    Open a Surprise Letter
+                  </Text>
+                  <Text style={[styles.surpriseSubtitle, { color: theme.textOnAccent, opacity: 0.92 }]}>
+                    Let the next love note find you.
+                  </Text>
                 </View>
                 <View style={styles.surpriseIcon}>
-                  <AppIcon name="mail" size={28} color="#FFFFFF" />
-                  <AppIcon name="star" size={14} color="#FFD700" style={styles.sparkleIcon} />
+                  <AppIcon name="mail" size={28} color={theme.textOnAccent} />
+                  <View pointerEvents="none" style={styles.sparkleIcon}>
+                    <AppIcon name="star" size={14} color="#FFD700" />
+                  </View>
                 </View>
               </LinearGradient>
             </TouchableOpacity>
@@ -268,26 +312,34 @@ function HomeScreenContent() {
             {/* Today's Letter */}
             <TouchableOpacity
               activeOpacity={0.88}
-              style={styles.todayCard}
+              style={[
+                styles.todayCard,
+                {
+                  backgroundColor: theme.surfaceCard,
+                  borderColor: theme.borderSubtle,
+                },
+              ]}
               onPress={() => openLetter(todayLetter.id)}
             >
               <View style={styles.todayTopRow}>
-                <View>
-                  <Text style={styles.todayEyebrow}>TODAY'S LETTER</Text>
-                  <Text style={styles.todayTitle}>{todayLetter.title}</Text>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <Text style={[styles.todayEyebrow, { color: theme.accentPrimary }]}>TODAY&apos;S LETTER</Text>
+                  <Text style={[styles.todayTitle, { color: theme.textPrimary }]}>{todayLetter.title}</Text>
                 </View>
-                <View style={styles.todayNumber}>
-                  <Text style={styles.todayNumberText}>#{todayLetter.id}</Text>
+                <View style={[styles.todayNumber, { backgroundColor: theme.badgeBg, borderColor: theme.badgeBorder }]}>
+                  <Text style={[styles.todayNumberText, { color: theme.badgeText }]}>#{todayLetter.id}</Text>
                 </View>
               </View>
-              <Text style={styles.todayPreview} numberOfLines={2}>
+              <Text style={[styles.todayPreview, { color: theme.textSecondary }]} numberOfLines={2}>
                 {todayLetter.content.split('\n')[2] || todayLetter.content.slice(0, 90)}
               </Text>
               <View style={styles.todayFooter}>
-                <Text style={styles.progressText}>{loveLetters.length} letters waiting for you.</Text>
+                <Text style={[styles.progressText, { color: theme.textMuted }]}>
+                  {loveLetters.length} letters waiting for you.
+                </Text>
                 <View style={styles.todayArrow}>
-                  <Text style={styles.readTodayText}>Read it</Text>
-                  <AppIcon name="arrow-right" size={16} color="#FF69B4" />
+                  <Text style={[styles.readTodayText, { color: theme.accentPrimary }]}>Read it</Text>
+                  <AppIcon name="arrow-right" size={16} color={theme.accentPrimary} />
                 </View>
               </View>
             </TouchableOpacity>
@@ -298,17 +350,17 @@ function HomeScreenContent() {
         <View style={styles.quickGrid}>
           <TouchableOpacity
             activeOpacity={0.84}
-            style={styles.quickTile}
+            style={[styles.quickTile, { borderColor: theme.borderSubtle }]}
             onPress={() => router.navigate('/(tabs)/letters')}
             accessibilityRole="button"
             accessibilityLabel="Open Love Letters"
           >
-            <LinearGradient colors={['rgba(255, 64, 160, 0.26)', 'rgba(70, 14, 92, 0.72)']} style={styles.quickTileInner}>
-              <View style={[styles.quickIconWrap, { borderColor: 'rgba(255, 150, 208, 0.40)' }]}>
-                <AppIcon name="mail" size={18} color="#FF9AD2" />
+            <LinearGradient colors={theme.surfaceCardGradient} style={styles.quickTileInner}>
+              <View style={[styles.quickIconWrap, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
+                <AppIcon name="mail" size={18} color={theme.accentPrimary} />
               </View>
-              <Text style={styles.quickTitle}>Love Letters</Text>
-              <Text style={styles.quickSub}>
+              <Text style={[styles.quickTitle, { color: theme.textPrimary }]}>Love Letters</Text>
+              <Text style={[styles.quickSub, { color: theme.textSecondary }]}>
                 {unlocked ? `${loveLetters.length} waiting for you` : 'Your private notes'}
               </Text>
             </LinearGradient>
@@ -316,17 +368,17 @@ function HomeScreenContent() {
 
           <TouchableOpacity
             activeOpacity={0.84}
-            style={styles.quickTile}
+            style={[styles.quickTile, { borderColor: theme.borderSubtle }]}
             onPress={() => router.navigate('/(tabs)/shayari')}
             accessibilityRole="button"
             accessibilityLabel="Open Shayari"
           >
-            <LinearGradient colors={['rgba(245, 190, 92, 0.22)', 'rgba(64, 22, 72, 0.72)']} style={styles.quickTileInner}>
-              <View style={[styles.quickIconWrap, { borderColor: 'rgba(255, 220, 148, 0.40)' }]}>
-                <AppIcon name="book-open" size={18} color="#FFDF95" />
+            <LinearGradient colors={theme.surfaceCardGradient} style={styles.quickTileInner}>
+              <View style={[styles.quickIconWrap, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
+                <AppIcon name="book-open" size={18} color={theme.goldAccent} />
               </View>
-              <Text style={styles.quickTitle}>Shayari</Text>
-              <Text style={styles.quickSub}>
+              <Text style={[styles.quickTitle, { color: theme.textPrimary }]}>Shayari</Text>
+              <Text style={[styles.quickSub, { color: theme.textSecondary }]}>
                 {unlocked ? `${shayariList.length} verses` : 'Poems for you'}
               </Text>
             </LinearGradient>
@@ -335,20 +387,20 @@ function HomeScreenContent() {
 
         <TouchableOpacity
           activeOpacity={0.84}
-          style={styles.quickWideTile}
+          style={[styles.quickWideTile, { borderColor: theme.borderSubtle }]}
           onPress={() => router.navigate('/(tabs)/gallery')}
           accessibilityRole="button"
           accessibilityLabel="Open our gallery"
         >
-          <LinearGradient colors={['rgba(255, 64, 160, 0.22)', 'rgba(54, 12, 76, 0.78)']} style={styles.quickWideInner}>
-            <View style={[styles.quickIconWrap, { borderColor: 'rgba(255, 190, 224, 0.44)' }]}>
-              <AppIcon name="image" size={18} color="#FF9AD2" />
+          <LinearGradient colors={theme.surfaceCardGradient} style={styles.quickWideInner}>
+            <View style={[styles.quickIconWrap, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
+              <AppIcon name="image" size={18} color={theme.accentPrimary} />
             </View>
             <View style={styles.quickWideTextCol}>
-              <Text style={styles.quickTitle}>Our Beautiful Gallery</Text>
-              <Text style={styles.quickSub}>Photos, slideshow, and little memories</Text>
+              <Text style={[styles.quickTitle, { color: theme.textPrimary }]}>Our Beautiful Gallery</Text>
+              <Text style={[styles.quickSub, { color: theme.textSecondary }]}>Photos, slideshow, and little memories</Text>
             </View>
-            <AppIcon name="chevron-right" size={18} color="#FFB3D9" />
+            <AppIcon name="chevron-right" size={18} color={theme.accentPrimary} />
           </LinearGradient>
         </TouchableOpacity>
 
@@ -356,33 +408,33 @@ function HomeScreenContent() {
         <View style={[styles.quickGrid, { marginTop: 12 }]}>
           <TouchableOpacity
             activeOpacity={0.84}
-            style={styles.quickTile}
+            style={[styles.quickTile, { borderColor: theme.borderSubtle }]}
             onPress={() => router.push('/games' as never)}
             accessibilityRole="button"
             accessibilityLabel="Open Game Lounge"
           >
-            <LinearGradient colors={['rgba(244, 201, 122, 0.22)', 'rgba(62, 18, 52, 0.78)']} style={styles.quickTileInner}>
-              <View style={[styles.quickIconWrap, { borderColor: 'rgba(244, 201, 122, 0.48)' }]}>
-                <AppIcon name="grid" size={18} color="#FDE68A" />
+            <LinearGradient colors={theme.surfaceCardGradient} style={styles.quickTileInner}>
+              <View style={[styles.quickIconWrap, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
+                <AppIcon name="grid" size={18} color={theme.goldAccent} />
               </View>
-              <Text style={styles.quickTitle}>Game Lounge</Text>
-              <Text style={styles.quickSub}>Carrom, Ludo &amp; 6 more</Text>
+              <Text style={[styles.quickTitle, { color: theme.textPrimary }]}>Game Lounge</Text>
+              <Text style={[styles.quickSub, { color: theme.textSecondary }]}>Carrom, Ludo &amp; 6 more</Text>
             </LinearGradient>
           </TouchableOpacity>
 
           <TouchableOpacity
             activeOpacity={0.84}
-            style={styles.quickTile}
+            style={[styles.quickTile, { borderColor: theme.borderSubtle }]}
             onPress={() => router.navigate('/(tabs)/melody')}
             accessibilityRole="button"
             accessibilityLabel="Open Melody Soundtrack"
           >
-            <LinearGradient colors={['rgba(167, 139, 250, 0.24)', 'rgba(42, 14, 78, 0.78)']} style={styles.quickTileInner}>
-              <View style={[styles.quickIconWrap, { borderColor: 'rgba(196, 181, 253, 0.45)' }]}>
-                <AppIcon name="music" size={18} color="#DDD6FE" />
+            <LinearGradient colors={theme.surfaceCardGradient} style={styles.quickTileInner}>
+              <View style={[styles.quickIconWrap, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
+                <AppIcon name="music" size={18} color={theme.accentPrimary} />
               </View>
-              <Text style={styles.quickTitle}>Our Melody</Text>
-              <Text style={styles.quickSub}>Songs made for us</Text>
+              <Text style={[styles.quickTitle, { color: theme.textPrimary }]}>Our Melody</Text>
+              <Text style={[styles.quickSub, { color: theme.textSecondary }]}>Songs made for us</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>
@@ -394,12 +446,12 @@ function HomeScreenContent() {
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
               {(
                 [
-                  { route: '/journey', title: 'Journey Timeline', sub: 'Shared chapters', icon: 'calendar' as const, color: '#F5D28A' },
-                  { route: '/surprises', title: 'Surprise Box', sub: 'Timed keepsakes', icon: 'gift' as const, color: '#FF9AD2' },
-                  { route: '/bucket-list', title: 'Bucket List', sub: 'Dreams together', icon: 'check-circle' as const, color: '#34D399' },
-                  { route: '/tournaments', title: 'Tournaments', sub: '1v1 series & cups', icon: 'shield' as const, color: '#38BDF8' },
-                  { route: '/achievements', title: 'Achievements', sub: 'Private badges', icon: 'star' as const, color: '#FACC15' },
-                  { route: '/player-profile', title: 'Player Profile', sub: 'Stats & frames', icon: 'users' as const, color: '#C084FC' },
+                  { route: '/journey', title: 'Journey Timeline', sub: 'Shared chapters', icon: 'calendar' as const, color: theme.isLight ? '#B45309' : '#F5D28A' },
+                  { route: '/surprises', title: 'Surprise Box', sub: 'Timed keepsakes', icon: 'gift' as const, color: theme.accentPrimary },
+                  { route: '/bucket-list', title: 'Bucket List', sub: 'Dreams together', icon: 'check-circle' as const, color: theme.isLight ? '#047857' : '#34D399' },
+                  { route: '/tournaments', title: 'Tournaments', sub: '1v1 series & cups', icon: 'shield' as const, color: theme.isLight ? '#0369A1' : '#38BDF8' },
+                  { route: '/achievements', title: 'Achievements', sub: 'Private badges', icon: 'star' as const, color: theme.isLight ? '#A16207' : '#FACC15' },
+                  { route: '/player-profile', title: 'Player Profile', sub: 'Stats & frames', icon: 'users' as const, color: theme.isLight ? '#7E22CE' : '#C084FC' },
                 ] as const
               ).map((tile) => (
                 <TouchableOpacity
@@ -410,15 +462,15 @@ function HomeScreenContent() {
                     width: '48.2%',
                     padding: 13,
                     borderRadius: 18,
-                    backgroundColor: 'rgba(44, 12, 62, 0.72)',
+                    backgroundColor: theme.surfaceCard,
                     borderWidth: 1,
-                    borderColor: `${tile.color}44`,
+                    borderColor: theme.borderSubtle,
                     gap: 4,
                   }}
                 >
                   <AppIcon name={tile.icon} size={17} color={tile.color} />
-                  <Text style={styles.quickTitle} numberOfLines={1}>{tile.title}</Text>
-                  <Text style={styles.quickSub} numberOfLines={1}>{tile.sub}</Text>
+                  <Text style={[styles.quickTitle, { color: theme.textPrimary }]} numberOfLines={1}>{tile.title}</Text>
+                  <Text style={[styles.quickSub, { color: theme.textSecondary }]} numberOfLines={1}>{tile.sub}</Text>
                 </TouchableOpacity>
               ))}
             </View>
@@ -428,34 +480,36 @@ function HomeScreenContent() {
         {unlocked && (
           <TouchableOpacity
             activeOpacity={0.84}
-            style={styles.messengerHomeCard}
+            style={[styles.messengerHomeCard, { borderColor: theme.borderStrong }]}
             onPress={() => router.push('/messenger')}
             accessibilityRole="button"
             accessibilityLabel="Open end-to-end encrypted private messenger"
           >
             <GlassGradient
-              colors={['rgba(255, 20, 147, 0.22)', 'rgba(56, 12, 74, 0.82)']}
+              colors={theme.surfaceCardGradient}
               style={styles.messengerHomeInner}
             >
               <View style={styles.messengerHomeTopRow}>
-                <View style={styles.messengerHomeBadge}>
-                  <AppIcon name="lock" size={11} color="#5EEAD4" />
-                  <Text style={styles.messengerHomeBadgeText}>E2E ENCRYPTED · {connectionLabel.toUpperCase()}</Text>
+                <View style={[styles.messengerHomeBadge, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
+                  <AppIcon name="lock" size={11} color={theme.accentPrimary} />
+                  <Text style={[styles.messengerHomeBadgeText, { color: theme.accentChipText }]}>
+                    E2E ENCRYPTED · {connectionLabel.toUpperCase()}
+                  </Text>
                 </View>
                 {unreadChatCount > 0 && (
-                  <View style={styles.messengerUnreadPill}>
-                    <Text style={styles.messengerUnreadText}>{unreadChatCount} new</Text>
+                  <View style={[styles.messengerUnreadPill, { backgroundColor: theme.accentGradient[0] }]}>
+                    <Text style={[styles.messengerUnreadText, { color: theme.textOnAccent }]}>{unreadChatCount} new</Text>
                   </View>
                 )}
               </View>
 
               <View style={styles.messengerHomeBodyRow}>
-                <View style={styles.messengerHomeIconWrap}>
-                  <AppIcon name="message-circle" size={20} color="#F5D28A" />
+                <View style={[styles.messengerHomeIconWrap, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
+                  <AppIcon name="message-circle" size={20} color={theme.accentPrimary} />
                 </View>
                 <View style={styles.messengerHomeTextCol}>
-                  <Text style={styles.messengerHomeTitle}>Private Messages</Text>
-                  <Text numberOfLines={1} style={styles.messengerHomeSub}>
+                  <Text style={[styles.messengerHomeTitle, { color: theme.textPrimary }]}>Private Messages</Text>
+                  <Text numberOfLines={1} style={[styles.messengerHomeSub, { color: theme.textSecondary }]}>
                     {privacyHideHomePreview
                       ? 'Message preview hidden for privacy · Tap to read'
                       : latestVisibleChat
@@ -463,7 +517,7 @@ function HomeScreenContent() {
                         : `Encrypted chat & ${diaryEntries.length} shared diary ${diaryEntries.length === 1 ? 'page' : 'pages'}`}
                   </Text>
                 </View>
-                <AppIcon name="chevron-right" size={18} color="#F5D28A" />
+                <AppIcon name="chevron-right" size={18} color={theme.accentPrimary} />
               </View>
             </GlassGradient>
           </TouchableOpacity>
@@ -471,26 +525,26 @@ function HomeScreenContent() {
 
         {/* Divider */}
         <View style={styles.divider}>
-          <View style={styles.dividerLine} />
-          <View style={styles.dividerIcon}>
-            <AppIcon name="gift" size={17} color="#FFD700" />
+          <View style={[styles.dividerLine, { backgroundColor: theme.divider }]} />
+          <View style={[styles.dividerIcon, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
+            <AppIcon name="gift" size={17} color={theme.goldAccent} />
           </View>
-          <View style={styles.dividerLine} />
+          <View style={[styles.dividerLine, { backgroundColor: theme.divider }]} />
         </View>
 
         {/* Cake Section */}
         <View style={styles.section} onLayout={(event) => setCakeTop(event.nativeEvent.layout.y)}>
           <View style={styles.cakeTitleRow}>
-            <Text style={styles.sectionTitle}>Cut the Birthday Cake</Text>
+            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>Cut the Birthday Cake</Text>
           </View>
-          <Text style={styles.sectionSubtitle}>Tap below to celebrate your special day</Text>
+          <Text style={[styles.sectionSubtitle, { color: theme.textMuted }]}>Tap below to celebrate your special day</Text>
           {cakeReady && <CakeAnimation active={isFocused} />}
         </View>
 
         {/* Special Birthday Ending Soundtrack */}
         <View style={styles.endingSection}>
-          <Text style={styles.endingTitle}>Birthday Finale</Text>
-          <Text style={styles.endingSubtitle}>
+          <Text style={[styles.endingTitle, { color: theme.textPrimary }]}>Birthday Finale</Text>
+          <Text style={[styles.endingSubtitle, { color: theme.textMuted }]}>
             &quot;Our love, our memories, our forever.&quot; Tap play for your finale song
           </Text>
           <SectionSoundtrackBar
@@ -503,30 +557,30 @@ function HomeScreenContent() {
         {unlocked && (
           <TouchableOpacity
             activeOpacity={0.82}
-            style={styles.manageDevicesCard}
+            style={[styles.manageDevicesCard, { borderColor: theme.borderSubtle }]}
             onPress={() => setDisguiseModalVisible(true)}
             accessibilityRole="button"
             accessibilityLabel="Change app logo and name"
           >
             <GlassGradient
-              colors={['rgba(168, 85, 247, 0.16)', 'rgba(255, 20, 147, 0.06)']}
+              colors={theme.surfaceCardGradient}
               style={styles.manageDevicesInner}
             >
               <DisguiseIconPreview presetId={activeDisguiseId} size={36} />
               <View style={styles.manageDevicesTextWrap}>
-                <Text style={styles.manageDevicesTitle}>App Logo & Name</Text>
-                <Text style={styles.manageDevicesSub}>
+                <Text style={[styles.manageDevicesTitle, { color: theme.textPrimary }]}>App Logo & Name</Text>
+                <Text style={[styles.manageDevicesSub, { color: theme.textSecondary }]}>
                   {activeDisguiseId === 'default'
                     ? 'Disguise icon & name so others cannot recognize this app'
                     : `Disguised as "${activeDisguisePreset.appName}" · Tap to switch`}
                 </Text>
               </View>
-              <View style={styles.disguisePill}>
-                <Text style={styles.disguisePillText}>
+              <View style={[styles.disguisePill, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
+                <Text style={[styles.disguisePillText, { color: theme.accentChipText }]}>
                   {activeDisguiseId === 'default' ? 'Original' : activeDisguisePreset.appName}
                 </Text>
               </View>
-              <AppIcon name="chevron-right" size={17} color="#FFB3D9" />
+              <AppIcon name="chevron-right" size={17} color={theme.accentPrimary} />
             </GlassGradient>
           </TouchableOpacity>
         )}
@@ -534,20 +588,22 @@ function HomeScreenContent() {
         {isPrimaryDevice && (
           <TouchableOpacity
             activeOpacity={0.82}
-            style={[styles.manageDevicesCard, styles.manageDevicesCardSpaced]}
+            style={[styles.manageDevicesCard, styles.manageDevicesCardSpaced, { borderColor: theme.borderSubtle }]}
             onPress={() => void openDeviceManagement()}
             accessibilityRole="button"
             accessibilityLabel="Manage shared devices"
           >
-            <GlassGradient colors={['rgba(255, 140, 203, 0.14)', 'rgba(255, 140, 203, 0.04)']} style={styles.manageDevicesInner}>
-              <View style={styles.manageDevicesIcon}>
-                <AppIcon name="users" size={17} color="#FF8CCB" />
+            <GlassGradient colors={theme.surfaceCardGradient} style={styles.manageDevicesInner}>
+              <View style={[styles.manageDevicesIcon, { backgroundColor: theme.accentSoftBg }]}>
+                <AppIcon name="users" size={17} color={theme.accentPrimary} />
               </View>
               <View style={styles.manageDevicesTextWrap}>
-                <Text style={styles.manageDevicesTitle}>Manage Shared Devices</Text>
-                <Text style={styles.manageDevicesSub}>Share invites, approve phones, or revoke access</Text>
+                <Text style={[styles.manageDevicesTitle, { color: theme.textPrimary }]}>Manage Shared Devices</Text>
+                <Text style={[styles.manageDevicesSub, { color: theme.textSecondary }]}>
+                  Share invites, approve phones, or revoke access
+                </Text>
               </View>
-              <AppIcon name="chevron-right" size={17} color="#FFB3D9" />
+              <AppIcon name="chevron-right" size={17} color={theme.accentPrimary} />
             </GlassGradient>
           </TouchableOpacity>
         )}
@@ -555,20 +611,22 @@ function HomeScreenContent() {
         {unlocked && (
           <TouchableOpacity
             activeOpacity={0.82}
-            style={[styles.manageDevicesCard, styles.manageDevicesCardSpaced]}
+            style={[styles.manageDevicesCard, styles.manageDevicesCardSpaced, { borderColor: theme.borderSubtle }]}
             onPress={() => setPersonalizationOpen(true)}
             accessibilityRole="button"
             accessibilityLabel="Open Personalization Studio"
           >
-            <GlassGradient colors={['rgba(255, 90, 168, 0.16)', 'rgba(147, 51, 234, 0.08)']} style={styles.manageDevicesInner}>
-              <View style={styles.manageDevicesIcon}>
-                <AppIcon name="sliders" size={17} color="#FF9AD2" />
+            <GlassGradient colors={theme.surfaceCardGradient} style={styles.manageDevicesInner}>
+              <View style={[styles.manageDevicesIcon, { backgroundColor: theme.accentSoftBg }]}>
+                <AppIcon name="sliders" size={17} color={theme.accentPrimary} />
               </View>
               <View style={styles.manageDevicesTextWrap}>
-                <Text style={styles.manageDevicesTitle}>Personalization Studio</Text>
-                <Text style={styles.manageDevicesSub}>Avatar seal, accent colour, backdrop, sound effects & motion</Text>
+                <Text style={[styles.manageDevicesTitle, { color: theme.textPrimary }]}>Personalization Studio</Text>
+                <Text style={[styles.manageDevicesSub, { color: theme.textSecondary }]}>
+                  Avatar seal, accent colour, backdrop, sound effects & motion
+                </Text>
               </View>
-              <AppIcon name="chevron-right" size={17} color="#FFB3D9" />
+              <AppIcon name="chevron-right" size={17} color={theme.accentPrimary} />
             </GlassGradient>
           </TouchableOpacity>
         )}

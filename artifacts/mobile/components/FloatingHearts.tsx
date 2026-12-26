@@ -16,7 +16,7 @@ interface Heart {
   spin: number;
 }
 
-const heartEmojis = ['❤️', '💕', '💖', '💗', '💓', '💞', '🌹', '✨'];
+const heartEmojis = ['❤️', '💕', '💖', '💗', '💓', '💞', '🌹'];
 
 function SingleHeart({
   heart,
@@ -52,13 +52,13 @@ function SingleHeart({
 
       current = Animated.sequence([
         Animated.delay(delay),
-        Animated.parallel([
-          Animated.timing(translateY, { toValue: -100, duration, useNativeDriver: USE_NATIVE }),
-          Animated.sequence([
-            Animated.timing(opacity, { toValue: 1, duration: 500 * animationDurationScale, useNativeDriver: USE_NATIVE }),
-            Animated.delay(heart.hold * animationDurationScale),
-            Animated.timing(opacity, { toValue: 0, duration: 1000 * animationDurationScale, useNativeDriver: USE_NATIVE }),
-          ]),
+          Animated.parallel([
+            Animated.timing(translateY, { toValue: -100, duration, useNativeDriver: USE_NATIVE }),
+            Animated.sequence([
+              Animated.timing(opacity, { toValue: 0.58, duration: 500 * animationDurationScale, useNativeDriver: USE_NATIVE }),
+              Animated.delay(heart.hold * animationDurationScale),
+              Animated.timing(opacity, { toValue: 0, duration: 1000 * animationDurationScale, useNativeDriver: USE_NATIVE }),
+            ]),
           Animated.timing(scale, { toValue: heart.scaleTo, duration, useNativeDriver: USE_NATIVE }),
           Animated.timing(rotate, { toValue: heart.spin, duration, useNativeDriver: USE_NATIVE }),
         ]),

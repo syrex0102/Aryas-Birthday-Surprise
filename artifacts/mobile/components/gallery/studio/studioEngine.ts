@@ -406,7 +406,8 @@ export function computeBrushStrokeWidth(
 }
 
 /**
- * Generates radial spray/charcoal/textured stipple dots deterministically around stroke points.
+ * Generates lush continuous airbrush/charcoal/textured stipple dots by interpolating
+ * evenly along every path segment so fast pointer swipes never leave sparse gaps.
  */
 export function generateStippleDotsForPoints(
   points: PaintPoint[],
@@ -414,30 +415,59 @@ export function generateStippleDotsForPoints(
   width: number,
   textureIntensity = 0.6,
 ): Array<{ cx: number; cy: number; r: number }> {
+  if (points.length === 0) return [];
   const dots: Array<{ cx: number; cy: number; r: number }> = [];
-  const countPerPt = brush === 'airbrush' ? 6 : brush === 'charcoal' ? 5 : 3;
-  const spread = brush === 'airbrush' ? width * 1.4 : width * 0.9;
-  for (let i = 0; i < points.length; i += 1) {
-    const pt = points[i];
-    for (let k = 0; k < countPerPt; k += 1) {
-      // Deterministic hash so redraws remain 100% reproducible
-      const seed = Math.sin((i + 1) * 12.9898 + (k + 1) * 78.233 + pt.x * 0.1 + pt.y * 0.07) * 43758.5453;
-      const fracA = seed - Math.floor(seed);
-      const fracB = (seed * 1.7) - Math.floor(seed * 1.7);
+  const spread = brush === 'airbrush' ? Math.max(8, width * 1.55) : Math.max(6, width * 0.95);
+  const segStep = Math.max(3.5, width * 0.34);
+  const perSample = brush === 'airbrush' ? 5 : brush === 'charcoal' ? 4 : 3;
+
+  // Build distance-interpolated samples along the polyline
+  const samples: PaintPoint[] = [points[0]];
+  for (let i = 1; i < points.length; i += 1) {
+    const prev = points[i - 1];
+    const cur = points[i];
+    const dist = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    const steps = Math.max(1, Math.min(48, Math.ceil(dist / segStep)));
+    for (let s = 1; s <= steps; s += 1) {
+      const t = s / steps;
+      samples.push({
+        x: prev.x + (cur.x - prev.x) * t,
+        y: prev.y + (cur.y - prev.y) * t,
+      });
+    }
+  }
+
+  // Subsample evenly if stroke is ultra-long so particle count stays fast at 120fps
+  const maxSamples = 360;
+  const stride = samples.length > maxSamples ? samples.length / maxSamples : 1;
+  let sampleIdx = 0;
+  for (let pos = 0; pos < samples.length; pos += stride) {
+    const pt = samples[Math.floor(pos)];
+    for (let k = 0; k < perSample; k += 1) {
+      const seedA =
+        Math.sin((sampleIdx + 1) * 12.9898 + (k + 1) * 78.233 + pt.x * 0.13 + pt.y * 0.09) * 43758.5453;
+      const seedB =
+        Math.sin((sampleIdx + 3) * 39.346 + (k + 7) * 11.135 + pt.x * 0.05 + pt.y * 0.17) * 24634.6345;
+      const fracA = seedA - Math.floor(seedA);
+      const fracB = seedB - Math.floor(seedB);
       const angle = fracA * Math.PI * 2;
-      const dist = Math.sqrt(fracB) * spread * (0.4 + textureIntensity * 0.7);
+      // Soft radial bell distribution (pow > 0.5 clusters softly toward stroke core)
+      const radialFalloff = Math.pow(fracB, 0.78);
+      const dist = radialFalloff * spread * (0.45 + textureIntensity * 0.65);
+      const coreFactor = 1 - Math.min(0.75, radialFalloff * 0.75);
       const radius =
         brush === 'airbrush'
-          ? 0.9 + fracA * Math.max(1.8, width * 0.16)
-          : 0.7 + fracA * Math.max(1.4, width * 0.18);
+          ? 0.9 + coreFactor * Math.max(1.6, width * 0.16)
+          : 0.7 + coreFactor * Math.max(1.3, width * 0.15);
       dots.push({
         cx: Number((pt.x + Math.cos(angle) * dist).toFixed(1)),
         cy: Number((pt.y + Math.sin(angle) * dist).toFixed(1)),
         r: Number(radius.toFixed(1)),
       });
     }
+    sampleIdx += 1;
   }
-  return dots.slice(0, 1400);
+  return dots.slice(0, 2200);
 }
 
 /**

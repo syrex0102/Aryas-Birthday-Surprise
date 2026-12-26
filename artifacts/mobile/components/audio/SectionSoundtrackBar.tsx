@@ -13,6 +13,7 @@ import { GlassView } from '@/components/Glass';
 import AppIcon from '@/components/AppIcon';
 import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
 import {
   getTrackById,
@@ -32,6 +33,7 @@ export default function SectionSoundtrackBar({
   subtitleOverride,
 }: SectionSoundtrackBarProps) {
   const router = useRouter();
+  const theme = useSanctuaryTheme();
   const {
     currentTrackId,
     playbackStatus,
@@ -74,7 +76,13 @@ export default function SectionSoundtrackBar({
       <View style={styles.pillRow}>
         <TouchableOpacity
           onPress={() => void handlePrimaryAction()}
-          style={[styles.pillPlayBtn, isPlaying && styles.pillPlayBtnActive]}
+          style={[
+            styles.pillPlayBtn,
+            {
+              backgroundColor: isPlaying ? theme.accentSoftBg : theme.surfaceCard,
+              borderColor: isPlaying ? theme.accentPrimary : theme.borderStrong,
+            },
+          ]}
           activeOpacity={0.82}
           accessibilityRole="button"
           accessibilityLabel={
@@ -83,25 +91,25 @@ export default function SectionSoundtrackBar({
         >
           <Image source={displayArtwork} style={styles.pillThumb} />
           {isThisLoading ? (
-            <ActivityIndicator size="small" color="#FFE5F1" />
+            <ActivityIndicator size="small" color={theme.accentPrimary} />
           ) : isPlaying ? (
-            <MusicEqualizer active size="sm" color="#FFB6DC" />
+            <MusicEqualizer active size="sm" color={theme.accentPrimary} />
           ) : (
-            <AppIcon name="play" size={12} color="#FFE5F1" />
+            <AppIcon name="play" size={12} color={theme.accentPrimary} />
           )}
-          <Text numberOfLines={1} style={styles.pillText}>
+          <Text numberOfLines={1} style={[styles.pillText, { color: theme.textPrimary }]}>
             {isPlaying ? activeForDisplay.title : recommendedTrack.title}
           </Text>
         </TouchableOpacity>
         {isPlaying && !isThisTrackSelected && (
           <TouchableOpacity
             onPress={() => void playTrack(recommendedId)}
-            style={styles.pillSwitchBtn}
+            style={[styles.pillSwitchBtn, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
             activeOpacity={0.82}
             accessibilityRole="button"
             accessibilityLabel={`Switch to ${recommendedTrack.title}`}
           >
-            <Text numberOfLines={1} style={styles.pillSwitchText}>
+            <Text numberOfLines={1} style={[styles.pillSwitchText, { color: theme.accentChipText }]}>
               {recommendedTrack.title}
             </Text>
           </TouchableOpacity>
@@ -123,25 +131,30 @@ export default function SectionSoundtrackBar({
           ? `Paused · ${recommendedTrack.artist}`
           : subtitleOverride ?? recommendedTrack.dedicatedNote;
 
-  const gradientColors: [string, string, string] = isEnding
-    ? ['rgba(122, 24, 88, 0.72)', 'rgba(54, 10, 56, 0.88)', 'rgba(22, 4, 30, 0.94)']
-    : isSlideshow
-      ? ['rgba(58, 18, 92, 0.82)', 'rgba(28, 7, 50, 0.90)', 'rgba(15, 3, 28, 0.95)']
-      : ['rgba(108, 22, 92, 0.68)', 'rgba(46, 10, 62, 0.86)', 'rgba(20, 4, 32, 0.94)'];
+  const gradientColors: readonly [string, string, string] = theme.isLight
+    ? theme.musicCardGradient
+    : isEnding
+      ? ['rgba(122, 24, 88, 0.72)', 'rgba(54, 10, 56, 0.88)', 'rgba(22, 4, 30, 0.94)']
+      : isSlideshow
+        ? ['rgba(58, 18, 92, 0.82)', 'rgba(28, 7, 50, 0.90)', 'rgba(15, 3, 28, 0.95)']
+        : ['rgba(108, 22, 92, 0.68)', 'rgba(46, 10, 62, 0.86)', 'rgba(20, 4, 32, 0.94)'];
 
   return (
     <GlassView
       radius={isSlideshow ? 24 : 26}
       floating
       tintColor={
-        isEnding
-          ? 'rgba(255, 112, 166, 0.16)'
-          : isSlideshow
-            ? 'rgba(40, 12, 68, 0.78)'
-            : 'rgba(255, 20, 147, 0.10)'
+        theme.isLight
+          ? 'rgba(255, 248, 252, 0.95)'
+          : isEnding
+            ? 'rgba(255, 112, 166, 0.16)'
+            : isSlideshow
+              ? 'rgba(40, 12, 68, 0.78)'
+              : 'rgba(255, 20, 147, 0.10)'
       }
       style={[
         styles.stripOuter,
+        { borderColor: isThisPlaying ? theme.borderStrong : theme.borderSubtle },
         isSlideshow && styles.slideshowOuter,
         isEnding && styles.endingOuter,
         isThisPlaying && styles.stripOuterActive,
@@ -153,7 +166,7 @@ export default function SectionSoundtrackBar({
         end={{ x: 1, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
-      <View pointerEvents="none" style={styles.topSpecularSheen} />
+      <View pointerEvents="none" style={[styles.topSpecularSheen, { backgroundColor: theme.isLight ? 'rgba(255,255,255,0.85)' : 'rgba(255, 232, 246, 0.38)' }]} />
 
       <View style={styles.stripInner}>
         <TouchableOpacity
@@ -164,11 +177,8 @@ export default function SectionSoundtrackBar({
           style={[
             styles.artworkHalo,
             {
-              borderColor: isThisPlaying
-                ? isEnding
-                  ? 'rgba(255, 215, 0, 0.85)'
-                  : recommendedTrack.accentColor
-                : 'rgba(255, 196, 232, 0.30)',
+              backgroundColor: theme.accentSoftBg,
+              borderColor: isThisPlaying ? theme.accentPrimary : theme.borderStrong,
             },
           ]}
         >
@@ -187,26 +197,26 @@ export default function SectionSoundtrackBar({
             <View
               style={[
                 styles.eyebrowDot,
-                { backgroundColor: isEnding ? '#FFD700' : recommendedTrack.accentColor },
+                { backgroundColor: isEnding ? theme.goldAccent : theme.accentPrimary },
               ]}
             />
-            <Text numberOfLines={1} style={[styles.eyebrow, isEnding && styles.eyebrowEnding]}>
+            <Text numberOfLines={1} style={[styles.eyebrow, { color: isEnding ? theme.goldAccent : theme.accentPrimary }]}>
               {recommendedTrack.sectionLabel.toUpperCase()}
             </Text>
             {isThisPlaying && (
-              <View style={styles.liveTag}>
-                <Text style={styles.liveTagText}>NOW PLAYING</Text>
+              <View style={[styles.liveTag, { backgroundColor: theme.badgeBg, borderColor: theme.badgeBorder }]}>
+                <Text style={[styles.liveTagText, { color: theme.badgeText }]}>NOW PLAYING</Text>
               </View>
             )}
           </View>
 
-          <Text numberOfLines={1} style={styles.title}>
+          <Text numberOfLines={1} style={[styles.title, { color: theme.textPrimary }]}>
             {recommendedTrack.title}
           </Text>
 
           <Text
             numberOfLines={isMissingOrBroken ? 2 : 1}
-            style={[styles.subtitle, isMissingOrBroken && styles.errorSubtitle]}
+            style={[styles.subtitle, { color: isMissingOrBroken ? theme.dangerText : theme.textSecondary }]}
           >
             {statusLine}
           </Text>
@@ -215,7 +225,7 @@ export default function SectionSoundtrackBar({
             <MiniProgressHairline
               durationFallbackSec={sourceState?.durationSec ?? recommendedTrack.expectedDurationSec}
               visible={isThisTrackSelected && !isMissingOrBroken}
-              accentColor={isEnding ? '#FFD700' : recommendedTrack.accentColor}
+              accentColor={theme.accentPrimary}
             />
           </View>
         </View>
@@ -225,18 +235,18 @@ export default function SectionSoundtrackBar({
             {isThisTrackSelected && !isMissingOrBroken && (
               <TouchableOpacity
                 onPress={() => void next()}
-                style={styles.miniStepBtn}
+                style={[styles.miniStepBtn, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel="Next soundtrack song"
               >
-                <AppIcon name="skip-forward" size={15} color="#FCE0F0" />
+                <AppIcon name="skip-forward" size={15} color={theme.textPrimary} />
               </TouchableOpacity>
             )}
 
             {isMissingOrBroken ? (
               <View style={styles.importBtn}>
-                <AppIcon name="alert-circle" size={16} color="#FFB8D3" />
+                <AppIcon name="alert-circle" size={16} color={theme.dangerText} />
               </View>
             ) : (
               <TouchableOpacity
@@ -248,24 +258,18 @@ export default function SectionSoundtrackBar({
                 }
               >
                 <LinearGradient
-                  colors={
-                    isEnding
-                      ? ['#FF2D95', '#EAB308']
-                      : isThisPlaying
-                        ? ['#FF5FAE', '#C026D3']
-                        : ['#FF6BB8', '#D92694']
-                  }
+                  colors={theme.accentGradient}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.playBtn}
                 >
                   {isThisLoading ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <ActivityIndicator size="small" color={theme.textOnAccent} />
                   ) : (
                     <AppIcon
                       name={isThisPlaying ? 'pause' : 'play'}
                       size={17}
-                      color="#FFFFFF"
+                      color={theme.textOnAccent}
                     />
                   )}
                 </LinearGradient>
@@ -273,16 +277,27 @@ export default function SectionSoundtrackBar({
             )}
           </View>
 
-          <TouchableOpacity
-            onPress={openMelodyScreen}
-            style={styles.openBtn}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="Open Aaru's Melody"
-          >
-            <AppIcon name="music" size={13} color="#FFD8EE" />
-            <Text style={styles.openBtnText}>MELODY</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 5 }}>
+            <TouchableOpacity
+              onPress={() => openFullPlayer({ showQueue: false })}
+              style={[styles.openBtn, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Open full screen music player"
+            >
+              <AppIcon name="maximize" size={12} color={theme.accentPrimary} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={openMelodyScreen}
+              style={[styles.openBtn, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Open Aaru's Melody"
+            >
+              <AppIcon name="music" size={13} color={theme.accentPrimary} />
+              <Text style={[styles.openBtnText, { color: theme.accentChipText }]}>MELODY</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
     </GlassView>

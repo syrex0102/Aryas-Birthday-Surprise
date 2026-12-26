@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -10,7 +10,7 @@ import { LettersExperienceProvider } from '@/context/LettersExperienceContext';
 import { PrivateSpaceProvider } from '@/context/PrivateSpaceContext';
 import { GalleryViewProvider } from '@/components/gallery/GalleryViewContext';
 import { AdaptivePerformanceProvider } from '@/modules/adaptive-performance';
-import { router, Stack } from 'expo-router';
+import { router, Stack, useRootNavigationState } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -29,23 +29,40 @@ import { CarromInviteBanner } from '@/components/carrom/CarromInviteBanner';
 import CelebrationOverlay from '@/components/common/CelebrationOverlay';
 import { InAppNotificationHost } from '@/components/ui/InAppNotificationHost';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
+import {
+  canDispatchStartupNavigation,
+  resolveNotificationTargetRoute,
+  type StartupNotificationRoute,
+} from '@/services/navigation/startupGuards';
 import { enableFreeze } from 'react-native-screens';
 
 // Freeze inactive tab screens so only the visible tab runs JS work.
-// This keeps the bottom bar and tab switches smooth.
-enableFreeze(true);
+// Guarded so early headless/native activity recreation can never crash startup.
+try {
+  enableFreeze(true);
+} catch (error) {
+  console.warn('Screen freeze setup skipped:', error);
+}
 
-SplashScreen.preventAutoHideAsync();
+try {
+  void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+} catch {
+  // Splash screen may already be dismissed on warm Activity resume.
+}
 
-// Show private message and call notifications while the app is in the foreground.
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
+try {
+  // Show private message and call notifications while the app is in the foreground.
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+} catch (error) {
+  console.warn('Notification handler registration skipped:', error);
+}
 
 function RootLayoutNav() {
   return (
@@ -135,6 +152,10 @@ function RootLayoutNav() {
 }
 
 export default function RootLayout() {
+  const rootNavigationState = useRootNavigationState();
+  const [pendingNotificationRoute, setPendingNotificationRoute] =
+    useState<StartupNotificationRoute | null>(null);
+
   useEffect(() => {
     void setAudioModeAsync({
       playsInSilentMode: true,
@@ -144,47 +165,108 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    void SplashScreen.hideAsync().catch(() => undefined);
-    void AppDisguise.syncTaskDescription().catch(() => undefined);
+    try {
+      void SplashScreen.hideAsync().catch(() => undefined);
+    } catch {
+      // Ignore duplicate splash dismissal attempts.
+    }
+    try {
+      void AppDisguise.syncTaskDescription().catch(() => undefined);
+    } catch {
+      // App disguise task description sync is best-effort on launch.
+    }
   }, []);
 
-  // Open the Messenger or Game Lounge screen when the user taps a notification.
+  // Capture notification taps safely and queue navigation until RootNavigationState is mounted.
   useEffect(() => {
-    let handled = false;
-    const openFromResponse = (response: Notifications.NotificationResponse | null) => {
-      if (!response || handled) return;
-      const data = response.notification.request.content.data as {
-        type?: string;
-        gameType?: string;
-      } | null;
-      if (data?.type === 'game_invite') {
-        handled = true;
-        router.push('/games' as never);
-        return;
-      }
-      if (data?.type !== 'chat_message' && data?.type !== 'incoming_call') return;
-      handled = true;
-      router.push('/messenger');
+    let handledColdResponse = false;
+    const queueFromResponse = (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const targetRoute = resolveNotificationTargetRoute(
+        response.notification.request.content.data,
+      );
+      if (!targetRoute) return;
+      setPendingNotificationRoute(targetRoute);
     };
-    void Notifications.getLastNotificationResponseAsync()
-      .then(openFromResponse)
-      .catch(() => undefined);
-    const sub = Notifications.addNotificationResponseReceivedListener(openFromResponse);
-    return () => sub.remove();
+
+    try {
+      void Notifications.getLastNotificationResponseAsync()
+        .then((response) => {
+          if (handledColdResponse || !response) return;
+          handledColdResponse = true;
+          queueFromResponse(response);
+        })
+        .catch(() => undefined);
+    } catch {
+      // Ignore notification cold-response check errors on unsupported contexts.
+    }
+
+    let sub: Notifications.EventSubscription | null = null;
+    try {
+      sub = Notifications.addNotificationResponseReceivedListener((response) => {
+        try {
+          queueFromResponse(response);
+        } catch {
+          // Malformed notification payloads must never crash launch or resume.
+        }
+      });
+    } catch {
+      sub = null;
+    }
+
+    return () => {
+      try {
+        sub?.remove();
+      } catch {
+        // Ignore cleanup failure on activity teardown.
+      }
+    };
   }, []);
+
+  useEffect(() => {
+    if (
+      !canDispatchStartupNavigation({
+        rootNavKey: rootNavigationState?.key,
+        pendingRoute: pendingNotificationRoute,
+      })
+    ) {
+      return;
+    }
+    const route = pendingNotificationRoute!;
+    setPendingNotificationRoute(null);
+    const timer = setTimeout(() => {
+      try {
+        router.push(route as never);
+      } catch (error) {
+        console.warn('Deferred notification navigation skipped:', error);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [pendingNotificationRoute, rootNavigationState?.key]);
 
   // A remote call_dismiss push stops an active ring when the call is cancelled,
   // rejected, answered on another device, or times out.
   useEffect(() => {
-    const received = Notifications.addNotificationReceivedListener((notification) => {
-      const data = notification.request.content.data as { type?: string } | null;
-      if (data?.type !== 'call_dismiss') return;
-      void Notifications.dismissNotificationAsync(notification.request.identifier).catch(() => undefined);
-      if (AaruAudioSystem.hasNativeIncomingCallRing()) {
-        void AaruAudioSystem.stopIncomingCallRing().catch(() => undefined);
+    let received: Notifications.EventSubscription | null = null;
+    try {
+      received = Notifications.addNotificationReceivedListener((notification) => {
+        const data = notification.request.content.data as { type?: string } | null;
+        if (data?.type !== 'call_dismiss') return;
+        void Notifications.dismissNotificationAsync(notification.request.identifier).catch(() => undefined);
+        if (AaruAudioSystem.hasNativeIncomingCallRing()) {
+          void AaruAudioSystem.stopIncomingCallRing().catch(() => undefined);
+        }
+      });
+    } catch {
+      received = null;
+    }
+    return () => {
+      try {
+        received?.remove();
+      } catch {
+        // Ignore listener removal errors during shutdown.
       }
-    });
-    return () => received.remove();
+    };
   }, []);
 
   return (

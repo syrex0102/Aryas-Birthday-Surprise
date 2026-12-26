@@ -57,6 +57,7 @@ class AaruAudioSystemModule : Module() {
   private var audioManager: AudioManager? = null
   private var playbackWakeLock: PowerManager.WakeLock? = null
   private var noisyReceiverRegistered = false
+  private var lockScreenTransportRegistered = false
   private var modeListenerRegistered = false
   private var pendingPickPromise: Promise? = null
   private var pendingTrackId: String? = null
@@ -79,6 +80,15 @@ class AaruAudioSystemModule : Module() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
         sendEvent("onAudioBecomingNoisy", mapOf("reason" to "headphone_disconnect"))
+      }
+    }
+  }
+
+  private val lockScreenTransportReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      val cmd = intent?.getStringExtra("command") ?: return
+      if (cmd == "next" || cmd == "previous") {
+        sendEvent("onLockScreenTrackCommand", mapOf("action" to cmd))
       }
     }
   }
@@ -109,6 +119,7 @@ class AaruAudioSystemModule : Module() {
     Events(
       "onAudioBecomingNoisy",
       "onAudioInterruption",
+      "onLockScreenTrackCommand",
       "onPipModeChanged",
       "onNetworkRouteChanged",
       "onSpeechDictationResult",
@@ -1188,6 +1199,19 @@ class AaruAudioSystemModule : Module() {
         noisyReceiverRegistered = false
       }
     }
+    if (!lockScreenTransportRegistered) {
+      try {
+        ContextCompat.registerReceiver(
+          context,
+          lockScreenTransportReceiver,
+          IntentFilter("com.aryasbirthday.LOCKSCREEN_TRACK_ACTION"),
+          ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        lockScreenTransportRegistered = true
+      } catch (_: Exception) {
+        lockScreenTransportRegistered = false
+      }
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !modeListenerRegistered && manager != null) {
       modeChangedListener?.let { listener ->
         try {
@@ -1210,6 +1234,15 @@ class AaruAudioSystemModule : Module() {
       }
     }
     noisyReceiverRegistered = false
+
+    if (lockScreenTransportRegistered && context != null) {
+      try {
+        context.unregisterReceiver(lockScreenTransportReceiver)
+      } catch (_: Exception) {
+        // Receiver may already be unregistered
+      }
+    }
+    lockScreenTransportRegistered = false
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modeListenerRegistered) {
       modeChangedListener?.let { listener ->

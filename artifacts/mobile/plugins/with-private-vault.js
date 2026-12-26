@@ -1,4 +1,4 @@
-const { withAndroidManifest, withAppBuildGradle } = require('expo/config-plugins');
+const { withAndroidManifest, withAppBuildGradle, withMainActivity } = require('expo/config-plugins');
 
 function patchAppBuildGradle(contents) {
   let updated = contents;
@@ -104,6 +104,18 @@ module.exports = function withPrivateVault(config) {
   next = withAppBuildGradle(next, (modConfig) => {
     if (modConfig.modResults.language === 'groovy') {
       modConfig.modResults.contents = patchAppBuildGradle(modConfig.modResults.contents);
+    }
+    return modConfig;
+  });
+
+  // Ensure Android never restores stale react-native-screens Fragments across OS process kills
+  next = withMainActivity(next, (modConfig) => {
+    const contents = modConfig.modResults.contents;
+    if (typeof contents === 'string' && contents.includes('super.onCreate(savedInstanceState)')) {
+      modConfig.modResults.contents = contents.replace(
+        'super.onCreate(savedInstanceState)',
+        'super.onCreate(null)',
+      );
     }
     return modConfig;
   });

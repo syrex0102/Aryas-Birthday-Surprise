@@ -13,12 +13,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 type TabBarIconRenderer = NonNullable<TabBarProps['descriptors'][string]['options']['tabBarIcon']>;
 
-const ACTIVE_COLOR = '#FFF5FA';
-const INACTIVE_COLOR = 'rgba(220, 198, 232, 0.72)';
 const HAPTIC_COOLDOWN_MS = 45;
 
 // Active pill renders directly from the authoritative `focused` boolean with zero
@@ -31,6 +30,11 @@ const BottomTabItem = React.memo(
     compact,
     iconSize,
     isLowTier,
+    activeColor,
+    inactiveColor,
+    pillBg,
+    pillBorder,
+    topGlowColor,
     label,
     accessibilityLabel,
     testID,
@@ -44,6 +48,11 @@ const BottomTabItem = React.memo(
     compact: boolean;
     iconSize: number;
     isLowTier: boolean;
+    activeColor: string;
+    inactiveColor: string;
+    pillBg: string;
+    pillBorder: string;
+    topGlowColor: string;
     label: string;
     accessibilityLabel?: string;
     testID?: string;
@@ -52,7 +61,7 @@ const BottomTabItem = React.memo(
     onLongPressRoute: (routeKey: string) => void;
     routeKey: string;
   }) {
-    const color = focused ? ACTIVE_COLOR : INACTIVE_COLOR;
+    const color = focused ? activeColor : inactiveColor;
     const iconElement = renderIcon?.({ focused, color, size: iconSize });
 
     const handlePress = useCallback(() => {
@@ -88,10 +97,14 @@ const BottomTabItem = React.memo(
         <View
           style={[
             styles.tabPill,
-            focused && (isLowTier ? styles.tabPillActiveLow : styles.tabPillActive),
+            focused && {
+              backgroundColor: pillBg,
+              borderColor: pillBorder,
+              overflow: 'hidden',
+            },
           ]}
         >
-          {focused && <View pointerEvents="none" style={styles.activeTopGlow} />}
+          {focused && <View pointerEvents="none" style={[styles.activeTopGlow, { backgroundColor: topGlowColor }]} />}
           <View style={styles.iconSlot}>{iconElement}</View>
           <Text
             numberOfLines={1}
@@ -99,7 +112,10 @@ const BottomTabItem = React.memo(
             style={[
               styles.label,
               compact && styles.labelCompact,
-              focused ? styles.labelFocused : styles.labelInactive,
+              {
+                color,
+                fontWeight: focused ? '700' : '600',
+              },
             ]}
           >
             {label}
@@ -114,6 +130,11 @@ const BottomTabItem = React.memo(
     prev.compact === next.compact &&
     prev.iconSize === next.iconSize &&
     prev.isLowTier === next.isLowTier &&
+    prev.activeColor === next.activeColor &&
+    prev.inactiveColor === next.inactiveColor &&
+    prev.pillBg === next.pillBg &&
+    prev.pillBorder === next.pillBorder &&
+    prev.topGlowColor === next.topGlowColor &&
     prev.label === next.label &&
     prev.accessibilityLabel === next.accessibilityLabel &&
     prev.testID === next.testID &&
@@ -124,6 +145,7 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
   const insets = useSafeAreaInsets();
   const { width: viewportWidth } = useWindowDimensions();
   const { tier } = useAdaptivePerformance();
+  const theme = useSanctuaryTheme();
   const isLowTier = Platform.OS === 'android' && tier === 'low';
   const compact = viewportWidth < 372;
   const iconSize = compact ? 18 : 19;
@@ -170,6 +192,11 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
   }, []);
 
   const dockPaddingBottom = Math.max(insets.bottom, 10);
+  const topGlowColor = theme.isLight ? 'rgba(255,255,255,0.75)' : '#FFD99E';
+  const pillActiveBg = theme.isLight ? theme.accentGradient[0] : theme.bottomNavActivePillBg;
+  const pillActiveBorder = theme.isLight ? theme.accentSecondary : theme.bottomNavActivePillBorder;
+  const activeColor = theme.isLight ? theme.textOnAccent : theme.bottomNavActiveText;
+  const inactiveColor = theme.bottomNavInactiveText;
 
   return (
     <View
@@ -179,44 +206,16 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
         { paddingBottom: dockPaddingBottom },
       ]}
     >
-      <View style={[styles.dockOuter, !isLowTier && styles.dockShadow]}>
+      <View style={[styles.dockOuter, !isLowTier && styles.dockShadow, !isLowTier && { shadowColor: theme.accentPrimary }]}>
         {isLowTier ? (
-          <View style={[styles.dockSurface, styles.dockSurfaceLow]}>
-            <View style={styles.row}>
-              {state.routes.map((route, index) => {
-                const { options } = descriptors[route.key];
-                const focused = state.index === index;
-                const label =
-                  typeof options.tabBarLabel === 'string'
-                    ? options.tabBarLabel
-                    : options.title ?? route.name;
-
-                return (
-                  <BottomTabItem
-                    key={route.key}
-                    index={index}
-                    routeKey={route.key}
-                    focused={focused}
-                    compact={compact}
-                    iconSize={iconSize}
-                    isLowTier={isLowTier}
-                    label={label}
-                    accessibilityLabel={options.tabBarAccessibilityLabel}
-                    testID={options.tabBarButtonTestID}
-                    renderIcon={options.tabBarIcon}
-                    onSelectIndex={handleSelectIndex}
-                    onLongPressRoute={handleLongPressRoute}
-                  />
-                );
-              })}
-            </View>
-          </View>
-        ) : (
-          <LinearGradient
-            colors={['rgba(34, 10, 56, 0.97)', 'rgba(16, 4, 30, 0.985)', 'rgba(10, 2, 20, 0.995)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.dockSurface}
+          <View
+            style={[
+              styles.dockSurface,
+              {
+                backgroundColor: theme.surfaceNav,
+                borderColor: theme.surfaceNavBorder,
+              },
+            ]}
           >
             <View style={styles.row}>
               {state.routes.map((route, index) => {
@@ -236,6 +235,52 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
                     compact={compact}
                     iconSize={iconSize}
                     isLowTier={isLowTier}
+                    activeColor={activeColor}
+                    inactiveColor={inactiveColor}
+                    pillBg={pillActiveBg}
+                    pillBorder={pillActiveBorder}
+                    topGlowColor={topGlowColor}
+                    label={label}
+                    accessibilityLabel={options.tabBarAccessibilityLabel}
+                    testID={options.tabBarButtonTestID}
+                    renderIcon={options.tabBarIcon}
+                    onSelectIndex={handleSelectIndex}
+                    onLongPressRoute={handleLongPressRoute}
+                  />
+                );
+              })}
+            </View>
+          </View>
+        ) : (
+          <LinearGradient
+            colors={theme.bottomDockGradient}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[styles.dockSurface, { borderColor: theme.surfaceNavBorder }]}
+          >
+            <View style={styles.row}>
+              {state.routes.map((route, index) => {
+                const { options } = descriptors[route.key];
+                const focused = state.index === index;
+                const label =
+                  typeof options.tabBarLabel === 'string'
+                    ? options.tabBarLabel
+                    : options.title ?? route.name;
+
+                return (
+                  <BottomTabItem
+                    key={route.key}
+                    index={index}
+                    routeKey={route.key}
+                    focused={focused}
+                    compact={compact}
+                    iconSize={iconSize}
+                    isLowTier={isLowTier}
+                    activeColor={activeColor}
+                    inactiveColor={inactiveColor}
+                    pillBg={pillActiveBg}
+                    pillBorder={pillActiveBorder}
+                    topGlowColor={topGlowColor}
                     label={label}
                     accessibilityLabel={options.tabBarAccessibilityLabel}
                     testID={options.tabBarButtonTestID}
@@ -344,13 +389,5 @@ const styles = StyleSheet.create({
   labelCompact: {
     fontSize: 8.6,
     letterSpacing: -0.2,
-  },
-  labelFocused: {
-    color: ACTIVE_COLOR,
-    fontWeight: '700',
-  },
-  labelInactive: {
-    color: INACTIVE_COLOR,
-    fontWeight: '600',
   },
 });

@@ -14,6 +14,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import AppIcon from '@/components/AppIcon';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 
 const VOLUME_KNOB_SIZE = 16;
 
@@ -36,6 +37,7 @@ export default function VolumeControlBar({
   onSetVolume,
   onToggleMute,
 }: VolumeControlBarProps) {
+  const theme = useSanctuaryTheme();
   const [barWidth, setBarWidth] = useState(0);
   const [dragVolume, setDragVolume] = useState<number | null>(null);
   const trackWidthSV = useSharedValue(0);
@@ -148,11 +150,25 @@ export default function VolumeControlBar({
   const effectivePercent = Math.round(displayedRatio * 100);
 
   return (
-    <View style={styles.panel}>
+    <View
+      style={[
+        styles.panel,
+        {
+          backgroundColor: theme.surfaceCard,
+          borderColor: theme.borderSubtle,
+        },
+      ]}
+    >
       <View style={styles.row}>
         <TouchableOpacity
           onPress={onToggleMute}
-          style={styles.iconBtn}
+          style={[
+            styles.iconBtn,
+            {
+              backgroundColor: muted ? theme.dangerTint : theme.surfaceInput,
+              borderColor: muted ? theme.dangerText : theme.borderSubtle,
+            },
+          ]}
           activeOpacity={0.8}
           accessibilityRole="button"
           accessibilityLabel={muted ? 'Unmute audio' : 'Mute audio'}
@@ -160,18 +176,24 @@ export default function VolumeControlBar({
           <AppIcon
             name={muted || displayedRatio === 0 ? 'volume-x' : 'volume-2'}
             size={15}
-            color="#F7D5B8"
+            color={muted ? theme.dangerText : theme.accentPrimary}
           />
         </TouchableOpacity>
 
         <TouchableOpacity
           onPress={() => onSetVolume(Math.max(0, volume - 0.1), true)}
-          style={styles.stepBtn}
+          style={[
+            styles.stepBtn,
+            {
+              backgroundColor: theme.accentSoftBg,
+              borderColor: theme.accentBorder,
+            },
+          ]}
           activeOpacity={0.8}
           accessibilityRole="button"
           accessibilityLabel="Decrease volume"
         >
-          <Text style={styles.stepText}>-</Text>
+          <Text style={[styles.stepText, { color: theme.textPrimary }]}>-</Text>
         </TouchableOpacity>
 
         <GestureDetector gesture={gesture}>
@@ -184,10 +206,20 @@ export default function VolumeControlBar({
             accessibilityLabel="Music volume"
             accessibilityValue={{ min: 0, max: 100, now: effectivePercent }}
           >
-            <View pointerEvents="none" style={styles.rail}>
+            <View
+              pointerEvents="none"
+              style={[
+                styles.rail,
+                {
+                  backgroundColor: theme.isLight
+                    ? 'rgba(131, 24, 67, 0.14)'
+                    : 'rgba(255, 228, 240, 0.16)',
+                },
+              ]}
+            >
               <Animated.View pointerEvents="none" style={[styles.fillWrap, fillAnimatedStyle]}>
                 <LinearGradient
-                  colors={[accentColor, '#FF76BA', '#F5D28A']}
+                  colors={[accentColor, theme.accentSecondary, theme.goldAccent]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={StyleSheet.absoluteFill}
@@ -195,22 +227,38 @@ export default function VolumeControlBar({
               </Animated.View>
             </View>
             {barWidth > 0 && (
-              <Animated.View pointerEvents="none" style={[styles.knob, knobAnimatedStyle]} />
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.knob,
+                  {
+                    backgroundColor: theme.isLight ? '#FFFFFF' : '#FFF5F8',
+                    borderColor: accentColor,
+                  },
+                  knobAnimatedStyle,
+                ]}
+              />
             )}
           </Animated.View>
         </GestureDetector>
 
         <TouchableOpacity
           onPress={() => onSetVolume(Math.min(1, volume + 0.1), true)}
-          style={styles.stepBtn}
+          style={[
+            styles.stepBtn,
+            {
+              backgroundColor: theme.accentSoftBg,
+              borderColor: theme.accentBorder,
+            },
+          ]}
           activeOpacity={0.8}
           accessibilityRole="button"
           accessibilityLabel="Increase volume"
         >
-          <Text style={styles.stepText}>+</Text>
+          <Text style={[styles.stepText, { color: theme.textPrimary }]}>+</Text>
         </TouchableOpacity>
 
-        <Text style={styles.pctText}>{effectivePercent}%</Text>
+        <Text style={[styles.pctText, { color: theme.textPrimary }]}>{effectivePercent}%</Text>
       </View>
     </View>
   );

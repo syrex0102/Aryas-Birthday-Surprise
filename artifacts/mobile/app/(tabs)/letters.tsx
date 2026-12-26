@@ -22,6 +22,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import AppIcon from '@/components/AppIcon';
+import { CoupleAvatarSeal } from '@/components/privacy/CoupleAvatarSeal';
 import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import * as Haptics from 'expo-haptics';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
@@ -216,9 +217,7 @@ const LettersListHeader = React.memo(function LettersListHeader({
     <View style={styles.header}>
       <View style={styles.mastheadTop}>
         <View style={styles.mastheadBrandRow}>
-          <View style={styles.headerIcon}>
-            <AppIcon name="mail" size={14} color="#F5D28A" />
-          </View>
+          <CoupleAvatarSeal size={26} animate={false} />
           <Text style={styles.mastheadEyebrow}>FOR ARYA · PRIVATE COLLECTION</Text>
         </View>
         <View style={styles.mastheadCountPill}>

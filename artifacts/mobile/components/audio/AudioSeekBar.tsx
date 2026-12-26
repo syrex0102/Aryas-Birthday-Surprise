@@ -14,6 +14,7 @@ import Animated, {
 import { LinearGradient } from 'expo-linear-gradient';
 import { usePlaybackProgress } from '@/context/PlaybackProgressStore';
 import { clampSeekPosition, formatAudioTime } from '@/services/audio/soundtrackCatalog';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 
 interface AudioSeekBarProps {
   durationFallbackSec: number;
@@ -32,6 +33,7 @@ export default function AudioSeekBar({
   onSeek,
   accentColor = '#FF69B4',
 }: AudioSeekBarProps) {
+  const theme = useSanctuaryTheme();
   const progress = usePlaybackProgress();
   const [barWidth, setBarWidth] = useState(0);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
@@ -160,10 +162,17 @@ export default function AudioSeekBar({
   if (disabled) {
     return (
       <View style={compact ? styles.compactContainer : styles.container}>
-        <View style={[styles.track, compact && styles.compactTrack, styles.disabledTrack]} />
+        <View
+          style={[
+            styles.track,
+            compact && styles.compactTrack,
+            styles.disabledTrack,
+            { backgroundColor: theme.dangerTint },
+          ]}
+        />
         <View style={styles.timeRow}>
-          <Text style={styles.timeTextMuted}>0:00</Text>
-          <Text style={styles.timeTextMuted}>Unavailable offline</Text>
+          <Text style={[styles.timeTextMuted, { color: theme.textMuted }]}>0:00</Text>
+          <Text style={[styles.timeTextMuted, { color: theme.textMuted }]}>Unavailable offline</Text>
         </View>
       </View>
     );
@@ -185,10 +194,22 @@ export default function AudioSeekBar({
           }}
           style={[styles.touchArea, compact && styles.compactTouchArea]}
         >
-          <View pointerEvents="none" style={[styles.track, compact && styles.compactTrack]}>
+          <View
+            pointerEvents="none"
+            style={[
+              styles.track,
+              compact && styles.compactTrack,
+              {
+                backgroundColor: theme.isLight
+                  ? 'rgba(131, 24, 67, 0.14)'
+                  : 'rgba(255, 224, 242, 0.16)',
+                borderColor: theme.borderSubtle,
+              },
+            ]}
+          >
             <Animated.View pointerEvents="none" style={[styles.fillWrap, fillStyle]}>
               <LinearGradient
-                colors={[accentColor, '#FF68BE', '#FFD6EB']}
+                colors={[accentColor, theme.accentPrimary, theme.goldAccent]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={StyleSheet.absoluteFill}
@@ -196,7 +217,14 @@ export default function AudioSeekBar({
             </Animated.View>
           </View>
           {!compact && barWidth > 0 && (
-            <Animated.View pointerEvents="none" style={[styles.thumbHalo, thumbStyle]}>
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.thumbHalo,
+                { backgroundColor: `${accentColor}3A` },
+                thumbStyle,
+              ]}
+            >
               <View style={[styles.thumb, { borderColor: accentColor }]} />
             </Animated.View>
           )}
@@ -204,10 +232,10 @@ export default function AudioSeekBar({
       </GestureDetector>
 
       <View style={styles.timeRow}>
-        <Text style={[styles.timeText, compact && styles.compactTime]}>
+        <Text style={[styles.timeText, compact && styles.compactTime, { color: theme.textSecondary }]}>
           {formatAudioTime(displayTime)}
         </Text>
-        <Text style={[styles.timeText, compact && styles.compactTime]}>
+        <Text style={[styles.timeText, compact && styles.compactTime, { color: theme.textSecondary }]}>
           {formatAudioTime(effectiveDuration)}
         </Text>
       </View>

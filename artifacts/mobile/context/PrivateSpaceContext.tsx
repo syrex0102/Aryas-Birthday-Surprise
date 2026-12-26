@@ -2103,6 +2103,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       }
 
     void (async () => {
+      try {
       const devIdentity = await PrivateVault.getDeviceIdentity().catch(() => null);
       if (cancelled || !devIdentity) return;
       identityRef.current = devIdentity;
@@ -2221,6 +2222,12 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         sub?.sendPresence(devIdentity.deviceId, true);
       }
       await syncTask;
+      } catch (error) {
+        if (!cancelled) {
+          console.warn('Private space initialization recovered from startup error:', error);
+          setIsLoaded(true);
+        }
+      }
     })();
 
     return () => {

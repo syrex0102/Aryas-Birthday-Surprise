@@ -61,6 +61,7 @@
       ],
       "./plugins/with-private-vault",
       "./plugins/with-app-disguise",
+      "./plugins/with-lockscreen-controls",
       [
         "@config-plugins/react-native-webrtc",
         {

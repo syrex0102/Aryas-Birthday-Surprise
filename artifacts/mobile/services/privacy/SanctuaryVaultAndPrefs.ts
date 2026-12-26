@@ -1,9 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
 import { PrivateVault } from '@/modules/private-vault/src';
 import { bytesToBase64 } from '@/services/sync/privateSpaceModel';
+import {
+  DEFAULT_SANCTUARY_PREFS,
+  PERSONALIZATION_ACCENTS,
+  PERSONALIZATION_AVATARS,
+  PERSONALIZATION_BACKDROPS,
+  type SanctuaryAppPrefs,
+} from './sanctuaryPrefsModel';
+import { setGameSfxMuted } from '@/services/games/gameSfx';
 
 export interface VaultLockedItem {
   id: string;
@@ -15,21 +23,13 @@ export interface VaultLockedItem {
   createdAt: string;
 }
 
-import {
-  DEFAULT_SANCTUARY_PREFS,
-  PERSONALIZATION_ACCENTS,
-  PERSONALIZATION_AVATARS,
-  PERSONALIZATION_BACKDROPS,
-  type SanctuaryAppPrefs,
-} from './sanctuaryPrefsModel';
-import { setGameSfxMuted } from '@/services/games/gameSfx';
-
 export type { SanctuaryAppPrefs };
 export { DEFAULT_SANCTUARY_PREFS };
 
 const LOCKER_INDEX_KEY = 'arya-private-locker-index-v1:';
 const SANCTUARY_PREFS_KEY = 'arya-sanctuary-app-prefs-v1';
 const sanctuaryPrefListeners = new Set<(prefs: SanctuaryAppPrefs) => void>();
+let cachedPrefs: SanctuaryAppPrefs = DEFAULT_SANCTUARY_PREFS;
 
 export function subscribeSanctuaryPrefs(listener: (prefs: SanctuaryAppPrefs) => void): () => void {
   sanctuaryPrefListeners.add(listener);
@@ -42,49 +42,78 @@ const validAccents = new Set(PERSONALIZATION_ACCENTS.map((a) => a.id));
 const validBackdrops = new Set(PERSONALIZATION_BACKDROPS.map((b) => b.id));
 const validAvatars = new Set(PERSONALIZATION_AVATARS.map((a) => a.id));
 
+function sanitizeSanctuaryPrefs(parsed: Partial<SanctuaryAppPrefs>): SanctuaryAppPrefs {
+  const soundEffectsEnabled = parsed.soundEffectsEnabled !== false;
+  const monogramRaw = typeof parsed.avatarMonogram === 'string' ? parsed.avatarMonogram.trim() : '';
+  const photoZoom =
+    typeof parsed.customAvatarPhotoZoom === 'number' && Number.isFinite(parsed.customAvatarPhotoZoom)
+      ? Math.min(2.4, Math.max(0.85, parsed.customAvatarPhotoZoom))
+      : DEFAULT_SANCTUARY_PREFS.customAvatarPhotoZoom;
+  const offsetX =
+    typeof parsed.customAvatarPhotoOffsetX === 'number' && Number.isFinite(parsed.customAvatarPhotoOffsetX)
+      ? Math.min(40, Math.max(-40, parsed.customAvatarPhotoOffsetX))
+      : 0;
+  const offsetY =
+    typeof parsed.customAvatarPhotoOffsetY === 'number' && Number.isFinite(parsed.customAvatarPhotoOffsetY)
+      ? Math.min(40, Math.max(-40, parsed.customAvatarPhotoOffsetY))
+      : 0;
+  return {
+    reduceMotion: Boolean(parsed.reduceMotion),
+    highContrastBorders: Boolean(parsed.highContrastBorders),
+    largeTouchTargets: Boolean(parsed.largeTouchTargets),
+    hapticsEnabled: parsed.hapticsEnabled !== false,
+    hasSeenFirstUseGuide: Boolean(parsed.hasSeenFirstUseGuide),
+    avatarPresetId:
+      parsed.avatarPresetId && validAvatars.has(parsed.avatarPresetId)
+        ? parsed.avatarPresetId
+        : DEFAULT_SANCTUARY_PREFS.avatarPresetId,
+    avatarMonogram: (monogramRaw || DEFAULT_SANCTUARY_PREFS.avatarMonogram || 'A & A').slice(0, 7),
+    customAvatarPhotoUri:
+      typeof parsed.customAvatarPhotoUri === 'string' && parsed.customAvatarPhotoUri.trim()
+        ? parsed.customAvatarPhotoUri.trim()
+        : null,
+    customAvatarPhotoZoom: photoZoom,
+    customAvatarPhotoOffsetX: offsetX,
+    customAvatarPhotoOffsetY: offsetY,
+    accentColorId:
+      parsed.accentColorId && validAccents.has(parsed.accentColorId)
+        ? parsed.accentColorId
+        : DEFAULT_SANCTUARY_PREFS.accentColorId,
+    backdropStyle:
+      parsed.backdropStyle && validBackdrops.has(parsed.backdropStyle)
+        ? parsed.backdropStyle
+        : DEFAULT_SANCTUARY_PREFS.backdropStyle,
+    visualEffectsEnabled: parsed.visualEffectsEnabled !== false,
+    soundEffectsEnabled,
+  };
+}
+
 export async function loadSanctuaryPrefs(): Promise<SanctuaryAppPrefs> {
   try {
     const raw = await AsyncStorage.getItem(SANCTUARY_PREFS_KEY);
-    if (!raw) return DEFAULT_SANCTUARY_PREFS;
+    if (!raw) return cachedPrefs;
     const parsed = JSON.parse(raw) as Partial<SanctuaryAppPrefs>;
-    const soundEffectsEnabled = parsed.soundEffectsEnabled !== false;
-    void setGameSfxMuted(!soundEffectsEnabled);
-    return {
-      reduceMotion: Boolean(parsed.reduceMotion),
-      highContrastBorders: Boolean(parsed.highContrastBorders),
-      largeTouchTargets: Boolean(parsed.largeTouchTargets),
-      hapticsEnabled: parsed.hapticsEnabled !== false,
-      hasSeenFirstUseGuide: Boolean(parsed.hasSeenFirstUseGuide),
-      avatarPresetId:
-        parsed.avatarPresetId && validAvatars.has(parsed.avatarPresetId)
-          ? parsed.avatarPresetId
-          : DEFAULT_SANCTUARY_PREFS.avatarPresetId,
-      accentColorId:
-        parsed.accentColorId && validAccents.has(parsed.accentColorId)
-          ? parsed.accentColorId
-          : DEFAULT_SANCTUARY_PREFS.accentColorId,
-      backdropStyle:
-        parsed.backdropStyle && validBackdrops.has(parsed.backdropStyle)
-          ? parsed.backdropStyle
-          : DEFAULT_SANCTUARY_PREFS.backdropStyle,
-      visualEffectsEnabled: parsed.visualEffectsEnabled !== false,
-      soundEffectsEnabled,
-    };
+    const normalized = sanitizeSanctuaryPrefs(parsed);
+    cachedPrefs = normalized;
+    void setGameSfxMuted(!normalized.soundEffectsEnabled);
+    return normalized;
   } catch {
     return DEFAULT_SANCTUARY_PREFS;
   }
 }
 
 export async function saveSanctuaryPrefs(prefs: SanctuaryAppPrefs): Promise<void> {
-  await AsyncStorage.setItem(SANCTUARY_PREFS_KEY, JSON.stringify(prefs));
-  void setGameSfxMuted(!prefs.soundEffectsEnabled);
+  const normalized = sanitizeSanctuaryPrefs(prefs);
+  cachedPrefs = normalized;
+  await AsyncStorage.setItem(SANCTUARY_PREFS_KEY, JSON.stringify(normalized));
+  void setGameSfxMuted(!normalized.soundEffectsEnabled);
   for (const listener of sanctuaryPrefListeners) {
-    listener(prefs);
+    listener(normalized);
   }
 }
 
 export function useSanctuaryPrefs(): SanctuaryAppPrefs {
-  const [prefs, setPrefs] = useState<SanctuaryAppPrefs>(DEFAULT_SANCTUARY_PREFS);
+  const [prefs, setPrefs] = useState<SanctuaryAppPrefs>(cachedPrefs);
   useEffect(() => {
     let active = true;
     void loadSanctuaryPrefs().then((loaded) => {
@@ -98,7 +127,30 @@ export function useSanctuaryPrefs(): SanctuaryAppPrefs {
       unsub();
     };
   }, []);
-  return prefs;
+  return useMemo(() => prefs, [prefs]);
+}
+
+export async function savePrivateAvatarPhoto(sourceUri: string): Promise<string> {
+  const base = FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? '';
+  const dir = `${base}arya-avatar-seals/`;
+  const dirInfo = await FileSystem.getInfoAsync(dir);
+  if (!dirInfo.exists) {
+    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+    await FileSystem.writeAsStringAsync(`${dir}.nomedia`, '').catch(() => undefined);
+  }
+  const dest = `${dir}couple-seal-${Date.now()}.jpg`;
+  try {
+    const existing = await FileSystem.readDirectoryAsync(dir);
+    for (const file of existing) {
+      if (file.endsWith('.jpg') || file.endsWith('.png')) {
+        await FileSystem.deleteAsync(`${dir}${file}`, { idempotent: true }).catch(() => undefined);
+      }
+    }
+  } catch {
+    // Non-fatal cleanup error
+  }
+  await FileSystem.copyAsync({ from: sourceUri, to: dest });
+  return dest;
 }
 
 export async function loadVaultLockerItems(vaultId: string): Promise<VaultLockedItem[]> {

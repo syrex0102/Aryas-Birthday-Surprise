@@ -15,6 +15,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import type { LocalDiaryEntry } from '@/services/sync/privateSpaceModel';
 import type { DiaryHabitsState } from '@/services/diary/diaryHabits';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import {
   CALENDAR_CATEGORY_META,
   getCalendarMonthMeta,
@@ -63,6 +64,7 @@ export function DiaryCalendarPanel({
   onOpenEntry,
   onCreateEntryForDate,
 }: DiaryCalendarPanelProps) {
+  const theme = useSanctuaryTheme();
   const [selectedYmd, setSelectedYmd] = useState<string>(todayYmd);
   const [sheetVisible, setSheetVisible] = useState(false);
 
@@ -185,20 +187,34 @@ export function DiaryCalendarPanel({
         </TouchableOpacity>
       </View>
 
-      {/* Legend */}
-      <View style={styles.legendRow}>
-        <View style={styles.legendItem}>
-          <View style={[styles.dot, { backgroundColor: '#FF5AA8' }]} />
-          <Text style={[styles.legendTxt, { color: inkMuted }]}>Journal</Text>
+      {/* Legend + Quick Add Event CTA */}
+      <View style={styles.calendarToolbar}>
+        <View style={styles.legendRow}>
+          <View style={styles.legendItem}>
+            <View style={[styles.dot, { backgroundColor: '#FF5AA8' }]} />
+            <Text style={[styles.legendTxt, { color: inkMuted }]}>Journal</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.dot, { backgroundColor: '#FACC15' }]} />
+            <Text style={[styles.legendTxt, { color: inkMuted }]}>Event</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.dot, { backgroundColor: '#34D399' }]} />
+            <Text style={[styles.legendTxt, { color: inkMuted }]}>Habit</Text>
+          </View>
         </View>
-        <View style={styles.legendItem}>
-          <View style={[styles.dot, { backgroundColor: '#FACC15' }]} />
-          <Text style={[styles.legendTxt, { color: inkMuted }]}>Special Note</Text>
-        </View>
-        <View style={styles.legendItem}>
-          <View style={[styles.dot, { backgroundColor: '#34D399' }]} />
-          <Text style={[styles.legendTxt, { color: inkMuted }]}>Habit</Text>
-        </View>
+        <TouchableOpacity
+          onPress={() => {
+            setSheetVisible(true);
+            openNewEventForm();
+          }}
+          style={[styles.quickAddEventBtn, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
+        >
+          <Ionicons name="sparkles-outline" size={13} color={theme.accentPrimary} />
+          <Text style={{ color: theme.accentChipText, fontSize: 11, fontWeight: '800' }}>
+            + Add Event
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {/* Weekday Grid */}
@@ -267,13 +283,13 @@ export function DiaryCalendarPanel({
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.sheetBackdrop}
+          style={[styles.sheetBackdrop, { backgroundColor: theme.surfaceModalBackdrop }]}
         >
-          <View style={styles.sheetBox}>
+          <View style={[styles.sheetBox, { backgroundColor: theme.surfaceModalSheet, borderColor: theme.borderStrong }]}>
             <View style={styles.sheetHeader}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.sheetEyebrow}>{selectedYmd}</Text>
-                <Text style={styles.sheetTitle}>
+                <Text style={[styles.sheetEyebrow, { color: theme.goldAccent }]}>{selectedYmd}</Text>
+                <Text style={[styles.sheetTitle, { color: theme.textPrimary }]}>
                   {new Date(`${selectedYmd}T12:00:00Z`).toLocaleDateString([], {
                     weekday: 'long',
                     month: 'long',
@@ -283,8 +299,11 @@ export function DiaryCalendarPanel({
                   })}
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => setSheetVisible(false)} style={styles.closeBtn}>
-                <Ionicons name="close" size={20} color="#FFEBF6" />
+              <TouchableOpacity
+                onPress={() => setSheetVisible(false)}
+                style={[styles.closeBtn, { backgroundColor: theme.surfaceCard }]}
+              >
+                <Ionicons name="close" size={20} color={theme.textPrimary} />
               </TouchableOpacity>
             </View>
 
@@ -296,24 +315,24 @@ export function DiaryCalendarPanel({
                     setSheetVisible(false);
                     onCreateEntryForDate(selectedYmd);
                   }}
-                  style={[styles.primaryActionBtn, { flex: 1 }]}
+                  style={[styles.primaryActionBtn, { flex: 1, backgroundColor: theme.accentGradient[0] }]}
                 >
-                  <Ionicons name="create-outline" size={16} color="#FFFFFF" />
-                  <Text style={styles.primaryActionTxt}>Journal Entry Here</Text>
+                  <Ionicons name="create-outline" size={16} color={theme.textOnAccent} />
+                  <Text style={[styles.primaryActionTxt, { color: theme.textOnAccent }]}>Journal Entry Here</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={openNewEventForm}
-                  style={[styles.secondaryActionBtn, { flex: 1 }]}
+                  style={[styles.secondaryActionBtn, { flex: 1, backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
                 >
-                  <Ionicons name="sparkles-outline" size={16} color="#F5D28A" />
-                  <Text style={styles.secondaryActionTxt}>+ Special Note</Text>
+                  <Ionicons name="sparkles-outline" size={16} color={theme.accentPrimary} />
+                  <Text style={[styles.secondaryActionTxt, { color: theme.accentChipText }]}>+ Special Note</Text>
                 </TouchableOpacity>
               </View>
 
               {selectedHabitsDoneCount > 0 && (
-                <View style={styles.habitSummaryStrip}>
-                  <Ionicons name="checkmark-circle" size={15} color="#34D399" />
-                  <Text style={{ color: '#A7F3D0', fontSize: 12, fontWeight: '700' }}>
+                <View style={[styles.habitSummaryStrip, { backgroundColor: theme.successTint, borderColor: theme.successText }]}>
+                  <Ionicons name="checkmark-circle" size={15} color={theme.successText} />
+                  <Text style={{ color: theme.successText, fontSize: 12, fontWeight: '700' }}>
                     {selectedHabitsDoneCount} daily habit{selectedHabitsDoneCount === 1 ? '' : 's'} completed on {selectedYmd}
                   </Text>
                 </View>
@@ -321,8 +340,8 @@ export function DiaryCalendarPanel({
 
               {/* Add / Edit Calendar Event Form */}
               {formOpen && (
-                <View style={styles.eventForm}>
-                  <Text style={styles.formHeading}>
+                <View style={[styles.eventForm, { backgroundColor: theme.surfaceCard, borderColor: theme.borderStrong }]}>
+                  <Text style={[styles.formHeading, { color: theme.textPrimary }]}>
                     {editingEventId ? 'Edit Calendar Memory' : 'New Special Note / Event'}
                   </Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
@@ -335,11 +354,12 @@ export function DiaryCalendarPanel({
                           onPress={() => setEvCategory(cat)}
                           style={[
                             styles.catChip,
+                            { backgroundColor: theme.surfaceInput, borderColor: theme.borderSubtle },
                             active && { backgroundColor: `${info.color}2A`, borderColor: info.color },
                           ]}
                         >
                           <Ionicons name={info.icon as keyof typeof Ionicons.glyphMap} size={13} color={info.color} />
-                          <Text style={{ color: active ? '#FFF' : '#D5B8D2', fontSize: 11, fontWeight: '700' }}>
+                          <Text style={{ color: active ? theme.textPrimary : theme.textSecondary, fontSize: 11, fontWeight: '700' }}>
                             {info.label}
                           </Text>
                         </TouchableOpacity>
@@ -350,63 +370,73 @@ export function DiaryCalendarPanel({
                     value={evTitle}
                     onChangeText={setEvTitle}
                     placeholder="Title (e.g. Our First Date Anniversary)"
-                    placeholderTextColor="rgba(255,255,255,0.45)"
-                    style={styles.input}
+                    placeholderTextColor={theme.placeholderText}
+                    style={[styles.input, { backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder, color: theme.textPrimary }]}
                   />
                   <TextInput
                     value={evDesc}
                     onChangeText={setEvDesc}
                     placeholder="Details or special memory note…"
-                    placeholderTextColor="rgba(255,255,255,0.45)"
+                    placeholderTextColor={theme.placeholderText}
                     multiline
-                    style={[styles.input, { height: 76, paddingTop: 10, textAlignVertical: 'top' }]}
+                    style={[
+                      styles.input,
+                      {
+                        height: 76,
+                        paddingTop: 10,
+                        textAlignVertical: 'top',
+                        backgroundColor: theme.surfaceInput,
+                        borderColor: theme.surfaceInputBorder,
+                        color: theme.textPrimary,
+                      },
+                    ]}
                   />
                   <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
                     <TextInput
                       value={evTime}
                       onChangeText={setEvTime}
                       placeholder="Time HH:MM (opt)"
-                      placeholderTextColor="rgba(255,255,255,0.45)"
-                      style={[styles.input, { flex: 1 }]}
+                      placeholderTextColor={theme.placeholderText}
+                      style={[styles.input, { flex: 1, backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder, color: theme.textPrimary }]}
                     />
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={{ color: '#E8CAE0', fontSize: 12, fontWeight: '700' }}>Remind</Text>
+                      <Text style={{ color: theme.textSecondary, fontSize: 12, fontWeight: '700' }}>Remind</Text>
                       <Switch value={evReminder} onValueChange={setEvReminder} />
                     </View>
                   </View>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <TouchableOpacity onPress={() => setFormOpen(false)} style={[styles.cancelMini, { flex: 1 }]}>
-                      <Text style={{ color: '#D8CAE6', fontWeight: '700' }}>Cancel</Text>
+                    <TouchableOpacity onPress={() => setFormOpen(false)} style={[styles.cancelMini, { flex: 1, backgroundColor: theme.surfaceInput }]}>
+                      <Text style={{ color: theme.textSecondary, fontWeight: '700' }}>Cancel</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity onPress={() => void handleSaveEvent()} style={[styles.saveMini, { flex: 1 }]}>
-                      <Text style={{ color: '#1E092C', fontWeight: '800' }}>Save to Date</Text>
+                    <TouchableOpacity onPress={() => void handleSaveEvent()} style={[styles.saveMini, { flex: 1, backgroundColor: theme.accentGradient[0] }]}>
+                      <Text style={{ color: theme.textOnAccent, fontWeight: '800' }}>Save to Date</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
               )}
 
               {/* Saved Special Memories / Events on this date */}
-              <Text style={styles.sectionLbl}>SPECIAL NOTES &amp; EVENTS ({selectedEvents.length})</Text>
+              <Text style={[styles.sectionLbl, { color: theme.textMuted }]}>SPECIAL NOTES &amp; EVENTS ({selectedEvents.length})</Text>
               {selectedEvents.length === 0 ? (
-                <Text style={styles.emptySub}>No events saved on this date yet.</Text>
+                <Text style={[styles.emptySub, { color: theme.textMuted }]}>No events saved on this date yet.</Text>
               ) : (
                 selectedEvents.map((ev) => {
                   const metaInfo = CALENDAR_CATEGORY_META[ev.category];
                   return (
-                    <View key={ev.id} style={[styles.itemCard, { borderColor: `${ev.accentColor}55` }]}>
+                    <View key={ev.id} style={[styles.itemCard, { backgroundColor: theme.surfaceCard, borderColor: `${ev.accentColor}55` }]}>
                       <Ionicons name={metaInfo.icon as keyof typeof Ionicons.glyphMap} size={17} color={ev.accentColor} />
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={{ color: ev.accentColor, fontSize: 10, fontWeight: '900' }}>
                           {metaInfo.label.toUpperCase()} {ev.timeLabel ? `· ${ev.timeLabel}` : ''}
                         </Text>
-                        <Text style={styles.itemTitle}>{ev.title}</Text>
-                        {ev.description ? <Text style={styles.itemDesc}>{ev.description}</Text> : null}
+                        <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>{ev.title}</Text>
+                        {ev.description ? <Text style={[styles.itemDesc, { color: theme.textSecondary }]}>{ev.description}</Text> : null}
                       </View>
-                      <TouchableOpacity onPress={() => openEditEventForm(ev)} style={styles.sqBtn}>
-                        <Ionicons name="create-outline" size={14} color="#F5D28A" />
+                      <TouchableOpacity onPress={() => openEditEventForm(ev)} style={[styles.sqBtn, { backgroundColor: theme.surfaceInput }]}>
+                        <Ionicons name="create-outline" size={14} color={theme.goldAccent} />
                       </TouchableOpacity>
-                      <TouchableOpacity onPress={() => handleDeleteEvent(ev)} style={styles.sqBtn}>
-                        <Ionicons name="trash-outline" size={14} color="#FCA5A5" />
+                      <TouchableOpacity onPress={() => handleDeleteEvent(ev)} style={[styles.sqBtn, { backgroundColor: theme.surfaceInput }]}>
+                        <Ionicons name="trash-outline" size={14} color={theme.dangerText} />
                       </TouchableOpacity>
                     </View>
                   );
@@ -414,9 +444,9 @@ export function DiaryCalendarPanel({
               )}
 
               {/* Journal Entries on this date */}
-              <Text style={styles.sectionLbl}>JOURNAL PAGES ({selectedEntries.length})</Text>
+              <Text style={[styles.sectionLbl, { color: theme.textMuted }]}>JOURNAL PAGES ({selectedEntries.length})</Text>
               {selectedEntries.length === 0 ? (
-                <Text style={styles.emptySub}>No journal entries on {selectedYmd}.</Text>
+                <Text style={[styles.emptySub, { color: theme.textMuted }]}>No journal entries on {selectedYmd}.</Text>
               ) : (
                 selectedEntries.map((entry) => (
                   <TouchableOpacity
@@ -425,14 +455,14 @@ export function DiaryCalendarPanel({
                       setSheetVisible(false);
                       onOpenEntry(entry);
                     }}
-                    style={styles.itemCard}
+                    style={[styles.itemCard, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}
                   >
-                    <Ionicons name="book-outline" size={16} color="#FF5AA8" />
+                    <Ionicons name="book-outline" size={16} color={theme.accentPrimary} />
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.itemTitle}>{entry.title || 'Untitled Page'}</Text>
-                      <Text numberOfLines={2} style={styles.itemDesc}>{entry.body}</Text>
+                      <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>{entry.title || 'Untitled Page'}</Text>
+                      <Text numberOfLines={2} style={[styles.itemDesc, { color: theme.textSecondary }]}>{entry.body}</Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={16} color="#D8CAE6" />
+                    <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
                   </TouchableOpacity>
                 ))
               )}
@@ -457,7 +487,17 @@ const styles = StyleSheet.create({
   },
   monthTitle: { fontSize: 16, fontWeight: '800', fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif' },
   todayBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1 },
-  legendRow: { flexDirection: 'row', justifyContent: 'center', gap: 14 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
+  calendarToolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  quickAddEventBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    height: 28,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   legendTxt: { fontSize: 10.5, fontWeight: '700' },
   dot: { width: 7, height: 7, borderRadius: 4 },

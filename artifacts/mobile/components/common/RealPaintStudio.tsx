@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { ensureAppSubdirectory } from '@/services/storage/safeFilePaths';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import { triggerGentleHaptic } from '@/utils/haptics';
 import {
   CANVAS_BACKGROUNDS,
@@ -163,10 +164,12 @@ export function RealPaintStudioModal({
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const { runWithExternalActivity } = usePrivateAccess();
+  const theme = useSanctuaryTheme();
   const svgRef = useRef<Svg | null>(null);
 
   const [studioTitle, setStudioTitle] = useState(title);
   const [advancedDrawerOpen, setAdvancedDrawerOpen] = useState(false);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
 
   const [doc, setDoc] = useState<PaintDocumentData>(() => normalizePaintDocument(initialData));
   const [undoStack, setUndoStack] = useState<PaintDocumentData[]>([]);
@@ -240,15 +243,15 @@ export function RealPaintStudioModal({
     };
   }, [visible]);
 
-  const leftDockW = 58;
+  const leftDockW = 60;
   const rightDrawerW = advancedDrawerOpen ? Math.min(238, Math.max(196, Math.round(winW * 0.28))) : 0;
   const topBarH = 44;
-  const bottomStripH = 42;
+  const bottomStripH = 44;
 
   const canvasBox = useMemo(() => {
     const aspect = (doc.canvasWidth ?? 1280) / Math.max(1, doc.canvasHeight ?? 720);
-    const maxW = Math.max(220, winW - insets.left - insets.right - leftDockW - rightDrawerW - 22);
-    const maxH = Math.max(180, winH - insets.top - insets.bottom - topBarH - bottomStripH - 18);
+    const maxW = Math.max(220, winW - Math.max(insets.left, 10) - Math.max(insets.right, 10) - leftDockW - rightDrawerW - 22);
+    const maxH = Math.max(180, winH - Math.max(insets.top, 6) - Math.max(insets.bottom, 6) - topBarH - bottomStripH - 22);
     let w = maxW;
     let h = w / aspect;
     if (h > maxH) {
@@ -431,6 +434,16 @@ export function RealPaintStudioModal({
   const dragPrevRef = useRef<PaintPoint | null>(null);
   const touchModeRef = useRef<'idle' | 'draw' | 'pan' | 'pinch' | 'select-drag'>('idle');
   const pinchStartDistRef = useRef<number>(0);
+  const drawRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (drawRafRef.current !== null) {
+        cancelAnimationFrame(drawRafRef.current);
+        drawRafRef.current = null;
+      }
+    };
+  }, []);
 
   const isBrushTool = (m: StudioToolMode): m is BrushStyle =>
     STUDIO_BRUSH_DEFINITIONS.some((d) => d.id === m) || m === 'pen' || m === 'brush' || m === 'spray';
@@ -601,8 +614,8 @@ export function RealPaintStudioModal({
           const g = gestureRef.current;
           if (touchModeRef.current === 'pan') {
             setPan({
-              x: Math.round(g.panStart.x + gs.dx * 0.25),
-              y: Math.round(g.panStart.y + gs.dy * 0.25),
+              x: Math.round(g.panStart.x + gs.dx * 0.65),
+              y: Math.round(g.panStart.y + gs.dy * 0.65),
             });
             return;
           }
@@ -646,31 +659,41 @@ export function RealPaintStudioModal({
 
           const pts = rawPointsRef.current;
           const lastPt = pts[pts.length - 1];
-          const minStep = Math.max(2, g.brushSettings.spacing * 2.5);
+          const minStep = Math.max(1.4, g.brushSettings.spacing * 1.4);
           if (lastPt && Math.hypot(pt.x - lastPt.x, pt.y - lastPt.y) < minStep) return;
           pts.push(pt);
 
-          const smoothed = smoothPointerPoints(pts, g.brushSettings.smoothing);
-          const bStyle: BrushStyle = isBrushTool(g.tool) ? normalizeLegacyBrush(g.tool) : g.brush;
-          const width = computeBrushStrokeWidth(g.brushSettings.size, smoothed, g.brushSettings.pressureSensitive);
-          const symLists = expandSymmetryPointLists(smoothed, cw, ch, g.guides.symmetry);
-          const makeStrokeObj = (list: PaintPoint[], id: string): PaintStrokeItem => ({
-            id,
-            kind: 'stroke',
-            style: bStyle,
-            d: buildSmoothPath(list),
-            points: list,
-            color: g.color,
-            gradient: g.gradient.enabled ? g.gradient : undefined,
-            width,
-            opacity: g.brushSettings.opacity,
-            sprayDots:
-              bStyle === 'airbrush' || bStyle === 'charcoal'
-                ? generateStippleDotsForPoints(list, bStyle, width, g.brushSettings.textureIntensity)
-                : undefined,
-          });
-          setLiveStroke(makeStrokeObj(symLists[0], 'live'));
-          setLiveSymStrokes(symLists.slice(1).map((sl, si) => makeStrokeObj(sl, `sym-${si}`)));
+          if (drawRafRef.current === null) {
+            drawRafRef.current = requestAnimationFrame(() => {
+              drawRafRef.current = null;
+              const activePts = rawPointsRef.current;
+              if (activePts.length === 0) return;
+              const gg = gestureRef.current;
+              const cwCur = docRef.current.canvasWidth ?? 1280;
+              const chCur = docRef.current.canvasHeight ?? 720;
+              const smoothed = smoothPointerPoints(activePts, gg.brushSettings.smoothing);
+              const bStyle: BrushStyle = isBrushTool(gg.tool) ? normalizeLegacyBrush(gg.tool) : gg.brush;
+              const width = computeBrushStrokeWidth(gg.brushSettings.size, smoothed, gg.brushSettings.pressureSensitive);
+              const symLists = expandSymmetryPointLists(smoothed, cwCur, chCur, gg.guides.symmetry);
+              const makeStrokeObj = (list: PaintPoint[], id: string): PaintStrokeItem => ({
+                id,
+                kind: 'stroke',
+                style: bStyle,
+                d: buildSmoothPath(list),
+                points: list,
+                color: gg.color,
+                gradient: gg.gradient.enabled ? gg.gradient : undefined,
+                width,
+                opacity: gg.brushSettings.opacity,
+                sprayDots:
+                  bStyle === 'airbrush' || bStyle === 'charcoal'
+                    ? generateStippleDotsForPoints(list, bStyle, width, gg.brushSettings.textureIntensity)
+                    : undefined,
+              });
+              setLiveStroke(makeStrokeObj(symLists[0], 'live'));
+              setLiveSymStrokes(symLists.slice(1).map((sl, si) => makeStrokeObj(sl, `sym-${si}`)));
+            });
+          }
         },
 
         onPanResponderRelease: () => {
@@ -928,12 +951,17 @@ export function RealPaintStudioModal({
     }
   };
 
+  const isDirty = undoStack.length > 0 || studioTitle.trim() !== title.trim();
+
   const handleDone = async () => {
     setSaving(true);
     try {
       await onSave(flattenDocView(doc), studioTitle.trim() || title);
       await clearStudioRecoveryDraft();
       triggerGentleHaptic('success');
+      setSaveToast('Sketch saved ✓');
+      await new Promise((r) => setTimeout(r, 320));
+      setSaveToast(null);
       await AaruAudioSystem.setScreenOrientation('portrait');
       onClose();
     } finally {
@@ -942,8 +970,68 @@ export function RealPaintStudioModal({
   };
 
   const handleExit = () => {
-    void AaruAudioSystem.setScreenOrientation('portrait');
-    onClose();
+    if (!isDirty) {
+      void AaruAudioSystem.setScreenOrientation('portrait');
+      onClose();
+      return;
+    }
+    Alert.alert('Unsaved Sketch Changes', 'Do you want to save your artwork before leaving Paint Studio?', [
+      {
+        text: 'Keep Editing',
+        style: 'cancel',
+      },
+      {
+        text: 'Discard',
+        style: 'destructive',
+        onPress: () => {
+          void AaruAudioSystem.setScreenOrientation('portrait');
+          onClose();
+        },
+      },
+      {
+        text: 'Save & Exit',
+        onPress: () => void handleDone(),
+      },
+    ]);
+  };
+
+  const handleClearCanvas = () => {
+    Alert.alert('Reset Canvas?', 'Clears all layers on the canvas (you can tap Undo if needed).', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Clear Canvas',
+        style: 'destructive',
+        onPress: () => {
+          const clearedLayers = (doc.layers ?? []).map((l) => ({
+            ...l,
+            strokes: [],
+            shapes: [],
+            stickers: [],
+            textItems: [],
+          }));
+          commitDocMutation({ ...doc, layers: clearedLayers });
+          setSelectedObj(null);
+          triggerGentleHaptic('medium');
+        },
+      },
+    ]);
+  };
+
+  const handleDeleteSelectedObject = () => {
+    if (!selectedObj) return;
+    const nextLayers = (doc.layers ?? []).map((l) => {
+      if (l.id !== selectedObj.layerId) return l;
+      return {
+        ...l,
+        strokes: selectedObj.kind === 'stroke' ? l.strokes.filter((x) => x.id !== selectedObj.id) : l.strokes,
+        shapes: selectedObj.kind === 'shape' ? l.shapes.filter((x) => x.id !== selectedObj.id) : l.shapes,
+        stickers: selectedObj.kind === 'sticker' ? l.stickers.filter((x) => x.id !== selectedObj.id) : l.stickers,
+        textItems:
+          selectedObj.kind === 'text' ? (l.textItems ?? []).filter((x) => x.id !== selectedObj.id) : l.textItems,
+      };
+    });
+    commitDocMutation({ ...doc, layers: nextLayers });
+    setSelectedObj(null);
   };
 
   const displayDoc = useMemo(() => {
@@ -968,84 +1056,126 @@ export function RealPaintStudioModal({
 
   return (
     <Modal visible={visible} animationType="fade" transparent={false} statusBarTranslucent onRequestClose={handleExit}>
-      <LinearGradient colors={['#120420', '#090211']} style={StyleSheet.absoluteFill} />
+      <LinearGradient
+        colors={theme.isLight ? ['#FCE7F3', '#F5E8FF'] : ['#120420', '#090211']}
+        style={StyleSheet.absoluteFill}
+      />
       <View
         style={[
           styles.root,
           {
-            paddingTop: Math.max(insets.top, 4) + 2,
-            paddingBottom: Math.max(insets.bottom, 4) + 2,
-            paddingLeft: Math.max(insets.left, 6),
-            paddingRight: Math.max(insets.right, 6),
+            paddingTop: Math.max(insets.top, 6) + 2,
+            paddingBottom: Math.max(insets.bottom, 6) + 2,
+            paddingLeft: Math.max(insets.left, 10),
+            paddingRight: Math.max(insets.right, 10),
           },
         ]}
       >
         {/* Sleek Horizontal Top Studio Bar */}
         <View style={styles.topBar}>
-          <TouchableOpacity onPress={handleExit} style={styles.iconBtn} accessibilityLabel="Exit Paint Studio">
-            <Ionicons name="arrow-back" size={18} color="#F3CBDF" />
+          <TouchableOpacity
+            onPress={handleExit}
+            style={[styles.iconBtn, { backgroundColor: theme.surfaceCard, borderWidth: 1, borderColor: theme.borderSubtle }]}
+            accessibilityLabel="Exit Paint Studio"
+          >
+            <Ionicons name="arrow-back" size={18} color={theme.textPrimary} />
           </TouchableOpacity>
           <TextInput
             value={studioTitle}
             onChangeText={setStudioTitle}
             placeholder="Sketch Title…"
-            placeholderTextColor="#956F92"
+            placeholderTextColor={theme.placeholderText}
             maxLength={48}
-            style={styles.titleEditInput}
+            multiline={false}
+            style={[
+              styles.titleEditInput,
+              {
+                backgroundColor: theme.surfaceInput,
+                borderColor: theme.surfaceInputBorder,
+                color: theme.textPrimary,
+              },
+            ]}
           />
-          <Text style={styles.topMeta} numberOfLines={1}>
+          <Text style={[styles.topMeta, { color: theme.textMuted }]} numberOfLines={1}>
             {activeLayer?.name ?? 'Layer'} · {Math.round(zoom * 100)}%
           </Text>
           <TouchableOpacity
             onPress={handleUndo}
             disabled={undoStack.length === 0}
-            style={[styles.iconBtn, undoStack.length === 0 && styles.disabled]}
+            style={[styles.iconBtn, { backgroundColor: theme.surfaceCard }, undoStack.length === 0 && styles.disabled]}
+            accessibilityLabel="Undo"
           >
-            <Ionicons name="arrow-undo" size={16} color="#FFF" />
+            <Ionicons name="arrow-undo" size={16} color={theme.textPrimary} />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={handleRedo}
             disabled={redoStack.length === 0}
-            style={[styles.iconBtn, redoStack.length === 0 && styles.disabled]}
+            style={[styles.iconBtn, { backgroundColor: theme.surfaceCard }, redoStack.length === 0 && styles.disabled]}
+            accessibilityLabel="Redo"
           >
-            <Ionicons name="arrow-redo" size={16} color="#FFF" />
+            <Ionicons name="arrow-redo" size={16} color={theme.textPrimary} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setBrushModalOpen(true)} style={styles.badgeBtn}>
-            <Ionicons name="brush" size={14} color="#FF5AA8" />
-            <Text style={[styles.badgeTxt, { color: '#FF94C8' }]}>{brushSettings.size}px</Text>
+          <TouchableOpacity
+            onPress={() => setBrushModalOpen(true)}
+            style={[styles.badgeBtn, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
+            accessibilityLabel="Brush Size"
+          >
+            <Ionicons name="brush" size={14} color={theme.accentPrimary} />
+            <Text style={[styles.badgeTxt, { color: theme.accentChipText }]}>{brushSettings.size}px</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setColorOpen(true)} style={styles.iconBtn} accessibilityLabel="Color Studio">
-            <View style={[styles.swatchCircle, { backgroundColor: color }]} />
+          <TouchableOpacity
+            onPress={() => setColorOpen(true)}
+            style={[styles.iconBtn, { backgroundColor: theme.surfaceCard }]}
+            accessibilityLabel="Color Studio"
+          >
+            <View style={[styles.swatchCircle, { backgroundColor: color, borderColor: theme.textPrimary }]} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setLayersOpen(true)} style={styles.badgeBtn}>
-            <Ionicons name="layers-outline" size={14} color="#5EEAD4" />
-            <Text style={styles.badgeTxt}>{(doc.layers ?? []).length}</Text>
+          <TouchableOpacity
+            onPress={() => setLayersOpen(true)}
+            style={[styles.badgeBtn, { backgroundColor: theme.surfaceCard, borderColor: theme.borderStrong }]}
+            accessibilityLabel="Layers"
+          >
+            <Ionicons name="layers-outline" size={14} color={theme.accentPrimary} />
+            <Text style={[styles.badgeTxt, { color: theme.textPrimary }]}>{(doc.layers ?? []).length}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => setAdvancedDrawerOpen((v) => !v)}
-            style={[styles.iconBtn, advancedDrawerOpen && { backgroundColor: '#D62482' }]}
+            style={[
+              styles.iconBtn,
+              { backgroundColor: advancedDrawerOpen ? theme.accentPrimary : theme.surfaceCard },
+            ]}
             accessibilityLabel="Toggle Advanced Tools Panel"
           >
-            <Ionicons name="options-outline" size={16} color="#FFF" />
+            <Ionicons name="options-outline" size={16} color={advancedDrawerOpen ? theme.textOnAccent : theme.textPrimary} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setExtrasOpen(true)} style={styles.iconBtn} accessibilityLabel="Templates Timelapse Stickers Export">
-            <Ionicons name="ellipsis-horizontal" size={16} color="#F5D28A" />
+          <TouchableOpacity
+            onPress={() => setExtrasOpen(true)}
+            style={[styles.iconBtn, { backgroundColor: theme.surfaceCard }]}
+            accessibilityLabel="Templates Timelapse Stickers Export"
+          >
+            <Ionicons name="ellipsis-horizontal" size={16} color={theme.goldAccent} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => void handleDone()} disabled={saving} style={styles.saveBtn}>
-            <Text style={styles.saveTxt}>{saving ? 'Saving…' : saveLabel}</Text>
+          <TouchableOpacity
+            onPress={() => void handleDone()}
+            disabled={saving}
+            style={[styles.saveBtn, { backgroundColor: theme.accentGradient[0] }]}
+          >
+            <Text style={[styles.saveTxt, { color: theme.textOnAccent }]}>
+              {saving ? 'Saving…' : saveToast ?? saveLabel}
+            </Text>
           </TouchableOpacity>
         </View>
 
         {/* Reference Side-by-Side Banner when enabled */}
         {doc.referenceImage?.visible && doc.referenceImage.mode === 'side-by-side' && (
-          <View style={styles.refSideStrip}>
+          <View style={[styles.refSideStrip, { backgroundColor: theme.surfaceCard }]}>
             <ExpoImage source={{ uri: doc.referenceImage.uri }} style={styles.refSideImg} contentFit="contain" />
-            <Text style={styles.refSideLabel}>Reference Image (Side-by-Side)</Text>
+            <Text style={[styles.refSideLabel, { color: theme.textSecondary }]}>Reference Image (Side-by-Side)</Text>
           </View>
         )}
 
         {/* MAIN HORIZONTAL WORKSPACE: Left Dock + Maximized Landscape Stage + Collapsible Right Inspector */}
-        <View style={{ flex: 1, flexDirection: 'row', gap: 6, minHeight: 0 }}>
+        <View style={{ flex: 1, flexDirection: 'row', gap: 6, minHeight: 0, overflow: 'hidden' }}>
           {/* Left Compact Tool Dock */}
           <ScrollView
             style={{ width: leftDockW, flexGrow: 0 }}
@@ -1064,10 +1194,24 @@ export function RealPaintStudioModal({
                     }
                     setTool(item.id);
                   }}
-                  style={[styles.leftToolBtn, active && styles.toolChipActive]}
+                  style={[
+                    styles.leftToolBtn,
+                    { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle },
+                    active && { backgroundColor: theme.accentPrimary, borderColor: theme.accentBorder },
+                  ]}
                 >
-                  <Ionicons name={item.icon} size={15} color={active ? '#FFFFFF' : '#DFBBD2'} />
-                  <Text style={[styles.leftToolLbl, active && { color: '#FFFFFF' }]} numberOfLines={1}>
+                  <Ionicons
+                    name={item.icon}
+                    size={15}
+                    color={active ? theme.textOnAccent : theme.textSecondary}
+                  />
+                  <Text
+                    style={[
+                      styles.leftToolLbl,
+                      { color: active ? theme.textOnAccent : theme.textMuted },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {item.label}
                   </Text>
                 </TouchableOpacity>
@@ -1076,7 +1220,7 @@ export function RealPaintStudioModal({
           </ScrollView>
 
           {/* Center Maximized Landscape Canvas Area */}
-          <View style={{ flex: 1, justifyContent: 'space-between', minWidth: 0 }}>
+          <View style={{ flex: 1, justifyContent: 'center', minWidth: 0, minHeight: 0 }}>
             <View style={styles.stageWrap}>
               {(zoom !== 1 || pan.x !== 0 || pan.y !== 0 || canvasRotDeg !== 0) && (
                 <TouchableOpacity
@@ -1085,9 +1229,11 @@ export function RealPaintStudioModal({
                     setPan({ x: 0, y: 0 });
                     setCanvasRotDeg(0);
                   }}
-                  style={styles.resetViewChip}
+                  style={[styles.resetViewChip, { backgroundColor: theme.surfaceElevated, borderColor: theme.accentBorder }]}
                 >
-                  <Text style={styles.resetViewTxt}>Reset View ({Math.round(zoom * 100)}%)</Text>
+                  <Text style={[styles.resetViewTxt, { color: theme.accentPrimary }]}>
+                    Reset View ({Math.round(zoom * 100)}%)
+                  </Text>
                 </TouchableOpacity>
               )}
 
@@ -1097,6 +1243,7 @@ export function RealPaintStudioModal({
                   {
                     width: canvasBox.width,
                     height: canvasBox.height,
+                    borderColor: theme.borderStrong,
                     transform: [
                       { translateX: pan.x },
                       { translateY: pan.y },
@@ -1128,79 +1275,6 @@ export function RealPaintStudioModal({
                   />
                 )}
               </View>
-            </View>
-
-            {/* Bottom Compact Swatch + Size + Guides Horizontal Strip */}
-            <View style={styles.bottomHorizontalStrip}>
-              {tool === 'sticker' ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subStrip}>
-                  {STICKERS.map((g) => (
-                    <TouchableOpacity
-                      key={g}
-                      onPress={() => setActiveSticker(g)}
-                      style={[styles.stampBtn, activeSticker === g && styles.stampBtnActive]}
-                    >
-                      <Text style={styles.stampTxt}>{g}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              ) : (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subStrip}>
-                  {PAINT_COLORS.slice(0, 10).map((hex) => (
-                    <TouchableOpacity
-                      key={hex}
-                      onPress={() => pushColorChoice(hex)}
-                      style={[
-                        styles.quickSwatchBtn,
-                        { backgroundColor: hex },
-                        color === hex && styles.quickSwatchActive,
-                      ]}
-                    />
-                  ))}
-                  {[2, 5, 10, 18, 28].map((sz) => (
-                    <TouchableOpacity
-                      key={`sz-${sz}`}
-                      onPress={() => setBrushSettings((b) => ({ ...b, size: sz }))}
-                      style={[
-                        styles.quickChip,
-                        brushSettings.size === sz && { backgroundColor: '#D62482', borderColor: '#FF9AD0' },
-                      ]}
-                    >
-                      <Text style={styles.smallChipTxt}>{sz}</Text>
-                    </TouchableOpacity>
-                  ))}
-                  {[1, 0.65, 0.35].map((op) => (
-                    <TouchableOpacity
-                      key={`op-${op}`}
-                      onPress={() => setBrushSettings((b) => ({ ...b, opacity: op }))}
-                      style={[
-                        styles.quickChip,
-                        Math.abs(brushSettings.opacity - op) < 0.05 && { backgroundColor: '#7C3AED' },
-                      ]}
-                    >
-                      <Text style={styles.smallChipTxt}>{Math.round(op * 100)}%</Text>
-                    </TouchableOpacity>
-                  ))}
-                  {(tool === 'circle' || tool === 'rect' || tool === 'heart' || tool === 'star') && (
-                    <TouchableOpacity
-                      onPress={() => setShapeFilled((v) => !v)}
-                      style={[styles.quickChip, shapeFilled && styles.accentChip]}
-                    >
-                      <Text style={styles.smallChipTxt}>{shapeFilled ? 'Filled' : 'Outline'}</Text>
-                    </TouchableOpacity>
-                  )}
-                  <TouchableOpacity onPress={() => setGuidesOpen(true)} style={styles.quickChip}>
-                    <Ionicons name="grid-outline" size={13} color="#38BDF8" />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => setCanvasRotDeg((r) => (r + 90) % 360)}
-                    style={styles.quickChip}
-                    accessibilityLabel="Rotate canvas 90 degrees"
-                  >
-                    <Ionicons name="refresh-outline" size={13} color="#F5D28A" />
-                  </TouchableOpacity>
-                </ScrollView>
-              )}
             </View>
           </View>
 
@@ -1262,39 +1336,163 @@ export function RealPaintStudioModal({
           )}
         </View>
 
+        {/* Bottom Horizontal Toolbar (full width below middleRow so Left Rail never collides) */}
+        <View style={styles.bottomHorizontalStrip}>
+          {tool === 'sticker' ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subStrip}>
+              {STICKERS.map((g) => (
+                <TouchableOpacity
+                  key={g}
+                  onPress={() => setActiveSticker(g)}
+                  style={[
+                    styles.stampBtn,
+                    { backgroundColor: theme.surfaceCard },
+                    activeSticker === g && { backgroundColor: theme.accentSoftBg, borderWidth: 1, borderColor: theme.accentPrimary },
+                  ]}
+                >
+                  <Text style={styles.stampTxt}>{g}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subStrip}>
+              {PAINT_COLORS.slice(0, 10).map((hex) => (
+                <TouchableOpacity
+                  key={hex}
+                  onPress={() => pushColorChoice(hex)}
+                  style={[
+                    styles.quickSwatchBtn,
+                    { backgroundColor: hex },
+                    color === hex && { borderWidth: 2.5, borderColor: theme.textPrimary, transform: [{ scale: 1.12 }] },
+                  ]}
+                />
+              ))}
+              {[2, 5, 10, 18, 28].map((sz) => {
+                const active = brushSettings.size === sz;
+                return (
+                  <TouchableOpacity
+                    key={`sz-${sz}`}
+                    onPress={() => setBrushSettings((b) => ({ ...b, size: sz }))}
+                    style={[
+                      styles.quickChip,
+                      { backgroundColor: active ? theme.accentPrimary : theme.surfaceCard, borderColor: active ? theme.accentBorder : theme.borderSubtle },
+                    ]}
+                  >
+                    <Text style={[styles.smallChipTxt, { color: active ? theme.textOnAccent : theme.textPrimary }]}>{sz}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+              {[1, 0.65, 0.35].map((op) => {
+                const active = Math.abs(brushSettings.opacity - op) < 0.05;
+                return (
+                  <TouchableOpacity
+                    key={`op-${op}`}
+                    onPress={() => setBrushSettings((b) => ({ ...b, opacity: op }))}
+                    style={[
+                      styles.quickChip,
+                      { backgroundColor: active ? theme.accentSecondary : theme.surfaceCard, borderColor: theme.borderSubtle },
+                    ]}
+                  >
+                    <Text style={[styles.smallChipTxt, { color: active ? theme.textOnAccent : theme.textPrimary }]}>
+                      {Math.round(op * 100)}%
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+              {(tool === 'circle' || tool === 'rect' || tool === 'heart' || tool === 'star') && (
+                <TouchableOpacity
+                  onPress={() => setShapeFilled((v) => !v)}
+                  style={[styles.quickChip, shapeFilled && { backgroundColor: theme.accentPrimary }]}
+                >
+                  <Text style={[styles.smallChipTxt, { color: shapeFilled ? theme.textOnAccent : theme.textPrimary }]}>
+                    {shapeFilled ? 'Filled' : 'Outline'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                onPress={() =>
+                  setDoc((prev) => {
+                    const nextGrid = !(prev.guides?.gridEnabled ?? prev.showGrid);
+                    return {
+                      ...prev,
+                      showGrid: nextGrid,
+                      guides: { ...(prev.guides ?? {}), gridEnabled: nextGrid } as StudioGuideSettings,
+                    };
+                  })
+                }
+                onLongPress={() => setGuidesOpen(true)}
+                style={[
+                  styles.quickChip,
+                  {
+                    backgroundColor: (doc.guides?.gridEnabled ?? doc.showGrid) ? theme.accentSoftBg : theme.surfaceCard,
+                    borderColor: (doc.guides?.gridEnabled ?? doc.showGrid) ? theme.accentBorder : theme.borderSubtle,
+                  },
+                ]}
+                accessibilityLabel="Toggle Grid"
+              >
+                <Ionicons
+                  name="grid-outline"
+                  size={14}
+                  color={(doc.guides?.gridEnabled ?? doc.showGrid) ? theme.accentPrimary : theme.textSecondary}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setCanvasRotDeg((r) => (r + 90) % 360)}
+                style={[styles.quickChip, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}
+                accessibilityLabel="Rotate canvas 90 degrees"
+              >
+                <Ionicons name="refresh-outline" size={14} color={theme.goldAccent} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleClearCanvas}
+                style={[styles.quickChip, { backgroundColor: theme.dangerTint, borderColor: theme.borderSubtle }]}
+                accessibilityLabel="Clear or Reset canvas"
+              >
+                <Ionicons name="trash-outline" size={14} color={theme.dangerText} />
+              </TouchableOpacity>
+            </ScrollView>
+          )}
+        </View>
+
         {/* Floating Selection Transform Controls when object selected */}
         {selectedObj && !timelapseOpen && (
-          <View style={styles.selectionBar}>
-            <Text style={styles.selLabel}>Transform:</Text>
+          <View style={[styles.selectionBar, { backgroundColor: theme.surfaceElevated, borderColor: theme.accentBorder }]}>
+            <Text style={[styles.selLabel, { color: theme.accentPrimary }]}>Transform:</Text>
             <TouchableOpacity
               onPress={() => commitDocMutation(transformSelectedObject(doc, selectedObj, { rotateDeltaDeg: -15 }))}
-              style={styles.selPill}
+              style={[styles.selPill, { backgroundColor: theme.surfaceCard }]}
             >
-              <Text style={styles.selTxt}>↺ 15°</Text>
+              <Text style={[styles.selTxt, { color: theme.textPrimary }]}>↺ 15°</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => commitDocMutation(transformSelectedObject(doc, selectedObj, { rotateDeltaDeg: 15 }))}
-              style={styles.selPill}
+              style={[styles.selPill, { backgroundColor: theme.surfaceCard }]}
             >
-              <Text style={styles.selTxt}>↻ 15°</Text>
+              <Text style={[styles.selTxt, { color: theme.textPrimary }]}>↻ 15°</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => commitDocMutation(transformSelectedObject(doc, selectedObj, { scaleFactor: 1.15 }))}
-              style={styles.selPill}
+              style={[styles.selPill, { backgroundColor: theme.surfaceCard }]}
             >
-              <Text style={styles.selTxt}>+ Size</Text>
+              <Text style={[styles.selTxt, { color: theme.textPrimary }]}>+ Size</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => commitDocMutation(transformSelectedObject(doc, selectedObj, { scaleFactor: 0.87 }))}
-              style={styles.selPill}
+              style={[styles.selPill, { backgroundColor: theme.surfaceCard }]}
             >
-              <Text style={styles.selTxt}>− Size</Text>
+              <Text style={[styles.selTxt, { color: theme.textPrimary }]}>− Size</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => commitDocMutation(transformSelectedObject(doc, selectedObj, { flipH: true }))}
-              style={styles.selPill}
+              style={[styles.selPill, { backgroundColor: theme.surfaceCard }]}
             >
-              <Text style={styles.selTxt}>Flip</Text>
+              <Text style={[styles.selTxt, { color: theme.textPrimary }]}>Flip</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={handleDeleteSelectedObject}
+              style={[styles.selPill, { backgroundColor: theme.dangerTint }]}
+            >
+              <Text style={[styles.selTxt, { color: theme.dangerText }]}>Delete</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -1518,17 +1716,21 @@ export function RealPaintStudioModal({
 export default RealPaintStudioModal;
 
 const styles = StyleSheet.create({
-  root: { flex: 1, justifyContent: 'space-between', gap: 4 },
-  topBar: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 40 },
+  root: { flex: 1, gap: 6 },
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 42 },
   titleEditInput: {
-    minWidth: 96,
-    maxWidth: 180,
-    height: 32,
+    flex: 1,
+    minWidth: 108,
+    maxWidth: 210,
+    height: 36,
     paddingHorizontal: 10,
-    borderRadius: 9,
+    paddingVertical: 0,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
+    borderRadius: 10,
     backgroundColor: 'rgba(255,255,255,0.08)',
     color: '#FFF6FA',
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
     borderWidth: 1,
     borderColor: 'rgba(255,160,212,0.25)',
@@ -1565,10 +1767,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   saveTxt: { color: '#FFF', fontSize: 12, fontWeight: '800' },
-  leftDockCol: { gap: 4, paddingBottom: 8 },
+  leftDockCol: { gap: 5, paddingTop: 4, paddingBottom: 14 },
   leftToolBtn: {
-    width: 54,
-    paddingVertical: 6,
+    width: 56,
+    paddingVertical: 5,
     borderRadius: 10,
     backgroundColor: 'rgba(255,255,255,0.07)',
     borderWidth: 1,
@@ -1578,7 +1780,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   leftToolLbl: { color: '#DFBBD2', fontSize: 9, fontWeight: '800' },
-  bottomHorizontalStrip: { height: 38, justifyContent: 'center' },
+  bottomHorizontalStrip: { height: 40, justifyContent: 'center', flexShrink: 0 },
   quickSwatchBtn: {
     width: 22,
     height: 22,

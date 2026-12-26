@@ -15,7 +15,23 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import type { DecryptedSharedFeatureRecord } from '@/context/PrivateSpaceContext';
 import type { LocalChatMessage, PairRole } from '@/services/sync/privateSpaceModel';
-import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
+import PillSegmentedTabs from '@/components/ui/PillSegmentedTabs';
+import { CoupleAvatarSeal } from '@/components/privacy/CoupleAvatarSeal';
+import { getSanctuaryPillPalette, useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
+import { triggerGentleHaptic } from '@/utils/haptics';
+
+function formatCountdownShort(iso?: string | null): string {
+  if (!iso) return '';
+  const diff = Date.parse(iso) - Date.now();
+  if (!Number.isFinite(diff) || diff <= 0) return 'Ready now';
+  const totalMin = Math.floor(diff / 60_000);
+  const days = Math.floor(totalMin / 1440);
+  const hrs = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return `${days}d ${hrs}h`;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  return `${Math.max(1, mins)}m`;
+}
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
@@ -81,11 +97,15 @@ export function OurLittleWorldModal({
   onDeleteShared,
   onOpenCinema,
 }: OurLittleWorldModalProps) {
+  const theme = useSanctuaryTheme();
+  const pillPalette = getSanctuaryPillPalette(theme);
   const [tab, setTab] = useState<HubTab>('mood');
 
   // Mood form
   const [moodNote, setMoodNote] = useState('');
+  const [selectedMoodChoice, setSelectedMoodChoice] = useState<(typeof MOODS)[number]>(MOODS[1]);
   const [moodExpiryHours, setMoodExpiryHours] = useState<number>(8);
+  const [worldToast, setWorldToast] = useState<string | null>(null);
 
   // Open When form
   const [openTitle, setOpenTitle] = useState('');
@@ -99,8 +119,17 @@ export function OurLittleWorldModal({
   const [momentNote, setMomentNote] = useState('');
 
   // Scheduled / Capsule form
+  const [capsuleTitle, setCapsuleTitle] = useState('');
   const [capsuleText, setCapsuleText] = useState('');
-  const [capsuleHours, setCapsuleHours] = useState('24');
+  const [capsulePreset, setCapsulePreset] = useState<'6h' | '12h' | '24h' | '3d' | '1w' | 'custom'>('24h');
+  const [customOffsetDays, setCustomOffsetDays] = useState(2);
+  const [customHour, setCustomHour] = useState(20);
+  const [customMinute, setCustomMinute] = useState(0);
+
+  const showToast = (msg: string) => {
+    setWorldToast(msg);
+    setTimeout(() => setWorldToast((cur) => (cur === msg ? null : cur)), 2400);
+  };
 
   const activeRecords = useMemo(
     () => sharedRecords.filter((r) => !r.deletedAt),
@@ -168,7 +197,9 @@ export function OurLittleWorldModal({
       expiresAt,
       authorName: resolveOwner(myRole),
     });
+    triggerGentleHaptic('success');
     setMoodNote('');
+    showToast(`Shared "${label}" for ${moodExpiryHours}h ✓`);
   };
 
   const handleCreateOpenWhen = async () => {
@@ -191,9 +222,11 @@ export function OurLittleWorldModal({
       },
       unlockAt,
     );
+    triggerGentleHaptic('success');
     setOpenTitle('');
     setOpenBody('');
     setOpenDaysLock('0');
+    showToast('Open When note sealed ✓');
   };
 
   const handleCreateMoment = async () => {
@@ -209,159 +242,304 @@ export function OurLittleWorldModal({
       note: momentNote.trim(),
       authorName: myRole ? resolveOwner(myRole) : 'Partner',
     });
+    triggerGentleHaptic('success');
     setMomentTitle('');
     setMomentDate('');
     setMomentNote('');
+    showToast('Moment saved ✓');
+  };
+
+  const computeCapsuleUnlockIso = () => {
+    const presetHours: Record<Exclude<typeof capsulePreset, 'custom'>, number> = {
+      '6h': 6,
+      '12h': 12,
+      '24h': 24,
+      '3d': 72,
+      '1w': 168,
+    };
+    if (capsulePreset !== 'custom') {
+      return new Date(Date.now() + presetHours[capsulePreset] * 3600 * 1000).toISOString();
+    }
+    const target = new Date();
+    target.setDate(target.getDate() + Math.max(0, customOffsetDays));
+    target.setHours(customHour, customMinute, 0, 0);
+    if (target.getTime() <= Date.now() + 60_000) {
+      target.setDate(target.getDate() + 1);
+    }
+    return target.toISOString();
   };
 
   const handleCreateCapsule = async () => {
     const text = capsuleText.trim();
-    if (!text) return;
-    const hrs = Math.max(1, Math.min(24 * 365, Number.parseInt(capsuleHours, 10) || 24));
-    const unlockAt = new Date(Date.now() + hrs * 3600 * 1000).toISOString();
+    if (!text) {
+      Alert.alert('Capsule Message Needed', 'Write a message to seal inside your future time capsule.');
+      return;
+    }
+    const unlockAt = computeCapsuleUnlockIso();
     await onUpsertShared(
       'time_capsule',
       `tc-${Date.now()}`,
       {
+        title: capsuleTitle.trim() || 'Private Time Capsule',
         text,
         authorName: myRole ? resolveOwner(myRole) : 'Partner',
       },
       unlockAt,
     );
+    triggerGentleHaptic('success');
+    setCapsuleTitle('');
     setCapsuleText('');
+    showToast('Time Capsule sealed ✓');
   };
+
+  const myMoodRecord = moodsByRole.find((m) => m.ownerRole === myRole) ?? null;
+  const partnerRole: PairRole = myRole === 'primary' ? 'paired' : 'primary';
+  const partnerMoodRecord = moodsByRole.find((m) => m.ownerRole === partnerRole) ?? null;
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+      <View style={[styles.backdrop, { backgroundColor: theme.surfaceModalBackdrop }]}>
+        <View style={[styles.sheet, { backgroundColor: theme.surfaceModalSheet, borderColor: theme.borderSubtle }]}>
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.title}>Our Little World</Text>
-              <Text style={styles.subtitle}>
+              <Text style={[styles.title, { color: theme.textPrimary }]}>Our Little World</Text>
+              <Text style={[styles.subtitle, { color: theme.textMuted }]}>
                 End-to-end encrypted shared moods, moments, letters & capsules
               </Text>
             </View>
-            <TouchableOpacity onPress={onOpenCinema} style={styles.cinemaBtn}>
-              <Ionicons name="film-outline" size={16} color="#FFFFFF" />
-              <Text style={styles.cinemaBtnText}>Cinema</Text>
+            <TouchableOpacity
+              onPress={onOpenCinema}
+              style={[styles.cinemaBtn, { backgroundColor: theme.accentGradient[0] }]}
+            >
+              <Ionicons name="film-outline" size={16} color={theme.textOnAccent} />
+              <Text style={[styles.cinemaBtnText, { color: theme.textOnAccent }]}>Cinema</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={20} color="#FFEBF6" />
+            <TouchableOpacity
+              onPress={onClose}
+              style={[styles.closeBtn, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle, borderWidth: 1 }]}
+            >
+              <Ionicons name="close" size={20} color={theme.textPrimary} />
             </TouchableOpacity>
           </View>
 
           <PillSegmentedTabs
             value={tab}
             onChange={setTab}
-            palette={SECTION_TAB_PALETTES.messenger}
-            scrollable
+            palette={pillPalette}
+            height={42}
             accessibilityLabel="Our Little World tabs"
             style={{ marginBottom: 10 }}
             items={[
-              { id: 'mood', label: 'Mood & Status' },
+              { id: 'mood', label: 'Moods' },
               { id: 'open_when', label: 'Open When' },
-              { id: 'moments', label: 'Our Moments' },
-              { id: 'schedule', label: 'Capsules & Reminders' },
+              { id: 'moments', label: 'Moments' },
+              { id: 'schedule', label: 'Capsules' },
             ]}
           />
+
+          {worldToast ? (
+            <View style={[styles.toastBanner, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}>
+              <Text style={[styles.toastTxt, { color: theme.accentChipText }]}>{worldToast}</Text>
+            </View>
+          ) : null}
 
           <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
             {tab === 'mood' ? (
               <View style={styles.sectionGap}>
-                <View style={styles.card}>
-                  <Text style={styles.cardTitle}>Current Live Moods</Text>
-                  {moodsByRole.length === 0 ? (
-                    <Text style={styles.muted}>No active moods set right now.</Text>
-                  ) : (
-                    moodsByRole.map((m) => (
-                      <View key={m.id} style={styles.itemRow}>
-                        <Text style={{ fontSize: 22 }}>{String(m.data?.emoji ?? '✨')}</Text>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.itemTitle}>
-                            {resolveOwner(m.ownerRole)} · {String(m.data?.label ?? '')}
+                {/* Partner vs Partner Live Mood Stage */}
+                <View style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
+                  <View style={styles.rowBetween}>
+                    <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Partner Mood Stage</Text>
+                    {myMoodRecord ? (
+                      <TouchableOpacity
+                        onPress={() => void onDeleteShared('mood_status', myMoodRecord.id)}
+                        style={[styles.smallChip, { backgroundColor: theme.dangerTint }]}
+                      >
+                        <Text style={[styles.smallChipText, { color: theme.dangerText }]}>Clear Mine</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    {[
+                      { label: myRole ? resolveOwner(myRole) : 'You', roleTag: 'YOU', rec: myMoodRecord },
+                      { label: resolveOwner(partnerRole), roleTag: 'PARTNER', rec: partnerMoodRecord },
+                    ].map((slot) => (
+                      <View
+                        key={slot.roleTag}
+                        style={[
+                          styles.moodStageBox,
+                          {
+                            backgroundColor: theme.surfaceInput,
+                            borderColor: slot.rec ? theme.accentBorder : theme.borderSubtle,
+                          },
+                        ]}
+                      >
+                        <CoupleAvatarSeal size={36} accentHex={theme.accentPrimary} animate={Boolean(slot.rec)} />
+                        <Text style={[styles.moodStageName, { color: theme.textPrimary }]} numberOfLines={1}>
+                          {slot.label}
+                        </Text>
+                        {slot.rec ? (
+                          <>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                              <Text style={{ fontSize: 18 }}>{String(slot.rec.data?.emoji ?? '✨')}</Text>
+                              <Text style={[styles.itemTitle, { color: theme.accentChipText }]}>
+                                {String(slot.rec.data?.label ?? '')}
+                              </Text>
+                            </View>
+                            {slot.rec.data?.note ? (
+                              <Text style={[styles.moodNoteBubble, { color: theme.textSecondary }]} numberOfLines={2}>
+                                &quot;{String(slot.rec.data.note)}&quot;
+                              </Text>
+                            ) : null}
+                            {typeof slot.rec.data?.expiresAt === 'string' && (
+                              <Text style={[styles.expiryTag, { color: theme.textMuted }]}>
+                                Expires in {formatCountdownShort(slot.rec.data.expiresAt)}
+                              </Text>
+                            )}
+                          </>
+                        ) : (
+                          <Text style={[styles.muted, { color: theme.textMuted, textAlign: 'center' }]}>
+                            {slot.roleTag === 'YOU' ? 'Tap Share Mood below' : 'Quiet right now ♡'}
                           </Text>
-                          {m.data?.note ? (
-                            <Text style={styles.itemBody}>{String(m.data.note)}</Text>
-                          ) : null}
-                        </View>
-                        {m.ownerRole === myRole ? (
-                          <TouchableOpacity onPress={() => void onDeleteShared('mood_status', m.id)}>
-                            <Ionicons name="close-circle-outline" size={18} color="#B88EB4" />
-                          </TouchableOpacity>
-                        ) : null}
+                        )}
                       </View>
-                    ))
-                  )}
+                    ))}
+                  </View>
                 </View>
 
-                <View style={styles.card}>
-                  <Text style={styles.cardTitle}>Share Your Current Mood (Auto-Expires)</Text>
+                <View style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
+                  <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Share Your Current Mood (Auto-Expires)</Text>
                   <TextInput
                     value={moodNote}
                     onChangeText={setMoodNote}
-                    placeholder="Optional short status note…"
-                    placeholderTextColor="#9F789B"
+                    placeholder="Add a warm note for Arya (e.g. Thinking of your smile)…"
+                    placeholderTextColor={theme.placeholderText}
                     maxLength={120}
-                    style={styles.input}
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: theme.surfaceInput,
+                        borderColor: theme.surfaceInputBorder,
+                        color: theme.textPrimary,
+                      },
+                    ]}
                   />
                   <View style={styles.chipWrap}>
-                    {[4, 8, 24].map((hr) => (
-                      <TouchableOpacity
-                        key={hr}
-                        onPress={() => setMoodExpiryHours(hr)}
-                        style={[styles.smallChip, moodExpiryHours === hr && styles.smallChipActive]}
-                      >
-                        <Text style={styles.smallChipText}>Expires {hr}h</Text>
-                      </TouchableOpacity>
-                    ))}
+                    {[4, 8, 24].map((hr) => {
+                      const active = moodExpiryHours === hr;
+                      return (
+                        <TouchableOpacity
+                          key={hr}
+                          onPress={() => setMoodExpiryHours(hr)}
+                          style={[
+                            styles.smallChip,
+                            {
+                              backgroundColor: active ? theme.accentSoftBg : theme.surfaceInput,
+                              borderWidth: 1,
+                              borderColor: active ? theme.accentPrimary : theme.borderSubtle,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.smallChipText,
+                              { color: active ? theme.accentChipText : theme.textSecondary },
+                            ]}
+                          >
+                            Expires {hr}h
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
                   </View>
                   <View style={styles.moodGrid}>
-                    {MOODS.map((m) => (
-                      <TouchableOpacity
-                        key={m.id}
-                        onPress={() => void handleSetMood(m.id, m.label, m.emoji)}
-                        style={styles.moodBtn}
-                      >
-                        <Text style={{ fontSize: 20 }}>{m.emoji}</Text>
-                        <Text style={styles.moodLbl}>{m.label}</Text>
-                      </TouchableOpacity>
-                    ))}
+                    {MOODS.map((m) => {
+                      const active = selectedMoodChoice.id === m.id;
+                      return (
+                        <TouchableOpacity
+                          key={m.id}
+                          onPress={() => setSelectedMoodChoice(m)}
+                          style={[
+                            styles.moodBtn,
+                            {
+                              backgroundColor: active ? theme.accentSoftBg : theme.surfaceInput,
+                              borderColor: active ? theme.accentPrimary : theme.borderSubtle,
+                            },
+                          ]}
+                        >
+                          <Text style={{ fontSize: 20 }}>{m.emoji}</Text>
+                          <Text style={[styles.moodLbl, { color: active ? theme.accentChipText : theme.textSecondary }]}>
+                            {m.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
                   </View>
+                  <TouchableOpacity
+                    onPress={() => void handleSetMood(selectedMoodChoice.id, selectedMoodChoice.label, selectedMoodChoice.emoji)}
+                    style={[styles.primaryBtn, { backgroundColor: theme.accentGradient[0] }]}
+                  >
+                    <Text style={[styles.primaryBtnTxt, { color: theme.textOnAccent }]}>
+                      Share {selectedMoodChoice.emoji} {selectedMoodChoice.label} Mood ({moodExpiryHours}h)
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </View>
             ) : null}
 
             {tab === 'open_when' ? (
               <View style={styles.sectionGap}>
-                <View style={styles.card}>
-                  <Text style={styles.cardTitle}>Create Encrypted &quot;Open When&quot; Note</Text>
+                <View style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
+                  <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Create Encrypted &quot;Open When&quot; Note</Text>
                   <TextInput
                     value={openTitle}
                     onChangeText={setOpenTitle}
                     placeholder="Open when… (e.g. you miss me at night)"
-                    placeholderTextColor="#9F789B"
-                    style={styles.input}
+                    placeholderTextColor={theme.placeholderText}
+                    style={[styles.input, { backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder, color: theme.textPrimary }]}
                   />
                   <TextInput
                     value={openBody}
                     onChangeText={setOpenBody}
                     placeholder="Write your heartfelt note…"
-                    placeholderTextColor="#9F789B"
+                    placeholderTextColor={theme.placeholderText}
                     multiline
-                    style={[styles.input, { minHeight: 80, textAlignVertical: 'top' }]}
+                    style={[
+                      styles.input,
+                      {
+                        minHeight: 80,
+                        textAlignVertical: 'top',
+                        backgroundColor: theme.surfaceInput,
+                        borderColor: theme.surfaceInputBorder,
+                        color: theme.textPrimary,
+                      },
+                    ]}
                   />
                   <View style={styles.rowBetween}>
-                    <Text style={styles.muted}>Time-lock days (0 = ready anytime):</Text>
+                    <Text style={[styles.muted, { color: theme.textMuted }]}>Time-lock days (0 = ready anytime):</Text>
                     <TextInput
                       value={openDaysLock}
                       onChangeText={setOpenDaysLock}
                       keyboardType="number-pad"
-                      style={[styles.input, { width: 70, textAlign: 'center', paddingVertical: 6 }]}
+                      style={[
+                        styles.input,
+                        {
+                          width: 70,
+                          textAlign: 'center',
+                          paddingVertical: 6,
+                          backgroundColor: theme.surfaceInput,
+                          borderColor: theme.surfaceInputBorder,
+                          color: theme.textPrimary,
+                        },
+                      ]}
                     />
                   </View>
-                  <TouchableOpacity onPress={() => void handleCreateOpenWhen()} style={styles.primaryBtn}>
-                    <Text style={styles.primaryBtnTxt}>Seal & Send Open When Note</Text>
+                  <TouchableOpacity
+                    onPress={() => void handleCreateOpenWhen()}
+                    style={[styles.primaryBtn, { backgroundColor: theme.accentGradient[0] }]}
+                  >
+                    <Text style={[styles.primaryBtnTxt, { color: theme.textOnAccent }]}>Seal & Send Open When Note</Text>
                   </TouchableOpacity>
                 </View>
 
@@ -369,37 +547,37 @@ export function OurLittleWorldModal({
                   const locked = item.timeLocked;
                   const revealed = openedNoteId === item.id;
                   return (
-                    <View key={item.id} style={styles.card}>
+                    <View key={item.id} style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
                       <View style={styles.rowBetween}>
-                        <Text style={styles.cardTitle}>
+                        <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
                           {locked
                             ? 'Time-Locked Open When Note'
                             : String(item.data?.title ?? 'Open When Note')}
                         </Text>
                         {item.ownerRole === myRole ? (
                           <TouchableOpacity onPress={() => void onDeleteShared('open_when', item.id)}>
-                            <Ionicons name="trash-outline" size={16} color="#FCA5A5" />
+                            <Ionicons name="trash-outline" size={16} color={theme.dangerText} />
                           </TouchableOpacity>
                         ) : null}
                       </View>
-                      <Text style={styles.muted}>
+                      <Text style={[styles.muted, { color: theme.textMuted }]}>
                         From {resolveOwner(item.ownerRole)}
                         {item.unlockAt
                           ? ` · Unlocks ${new Date(item.unlockAt).toLocaleDateString()}`
                           : ''}
                       </Text>
                       {locked ? (
-                        <Text style={styles.lockedNote}>
+                        <Text style={[styles.lockedNote, { color: theme.goldAccent }]}>
                           Sealed on server until {item.unlockAt ? new Date(item.unlockAt).toLocaleString() : 'target date'}.
                         </Text>
                       ) : revealed ? (
-                        <Text style={styles.itemBody}>{String(item.data?.body ?? '')}</Text>
+                        <Text style={[styles.itemBody, { color: theme.textPrimary }]}>{String(item.data?.body ?? '')}</Text>
                       ) : (
                         <TouchableOpacity
                           onPress={() => setOpenedNoteId(item.id)}
-                          style={styles.secondaryBtn}
+                          style={[styles.secondaryBtn, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
                         >
-                          <Text style={styles.secondaryBtnTxt}>Open Letter Now</Text>
+                          <Text style={[styles.secondaryBtnTxt, { color: theme.accentChipText }]}>Open Letter Now</Text>
                         </TouchableOpacity>
                       )}
                     </View>
@@ -410,65 +588,65 @@ export function OurLittleWorldModal({
 
             {tab === 'moments' ? (
               <View style={styles.sectionGap}>
-                <View style={styles.card}>
+                <View style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
                   <View style={styles.rowBetween}>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.cardTitle}>Hide Milestones Overview</Text>
-                      <Text style={styles.muted}>Only shows dates you explicitly save manually.</Text>
+                      <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Hide Milestones Overview</Text>
+                      <Text style={[styles.muted, { color: theme.textMuted }]}>Only shows dates you explicitly save manually.</Text>
                     </View>
                     <Switch
                       value={momentsHidden}
                       onValueChange={onSetMomentsHidden}
-                      trackColor={{ false: '#3D2650', true: '#D92D8A' }}
+                      trackColor={{ false: theme.borderSubtle, true: theme.accentPrimary }}
                     />
                   </View>
                 </View>
 
                 {!momentsHidden ? (
                   <>
-                    <View style={styles.card}>
-                      <Text style={styles.cardTitle}>Add Confirmed Milestone Date</Text>
+                    <View style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
+                      <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Add Confirmed Milestone Date</Text>
                       <TextInput
                         value={momentTitle}
                         onChangeText={setMomentTitle}
                         placeholder="Title (e.g. First Coffee Date)"
-                        placeholderTextColor="#9F789B"
-                        style={styles.input}
+                        placeholderTextColor={theme.placeholderText}
+                        style={[styles.input, { backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder, color: theme.textPrimary }]}
                       />
                       <TextInput
                         value={momentDate}
                         onChangeText={setMomentDate}
                         placeholder="Explicit Date (YYYY-MM-DD)"
-                        placeholderTextColor="#9F789B"
-                        style={styles.input}
+                        placeholderTextColor={theme.placeholderText}
+                        style={[styles.input, { backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder, color: theme.textPrimary }]}
                       />
                       <TextInput
                         value={momentNote}
                         onChangeText={setMomentNote}
                         placeholder="Memory caption (optional)"
-                        placeholderTextColor="#9F789B"
-                        style={styles.input}
+                        placeholderTextColor={theme.placeholderText}
+                        style={[styles.input, { backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder, color: theme.textPrimary }]}
                       />
                       <TouchableOpacity
                         onPress={() => void handleCreateMoment()}
-                        style={styles.primaryBtn}
+                        style={[styles.primaryBtn, { backgroundColor: theme.accentGradient[0] }]}
                       >
-                        <Text style={styles.primaryBtnTxt}>Save Shared Moment</Text>
+                        <Text style={[styles.primaryBtnTxt, { color: theme.textOnAccent }]}>Save Shared Moment</Text>
                       </TouchableOpacity>
                     </View>
 
                     {milestoneList.map((m) => (
-                      <View key={m.id} style={styles.card}>
+                      <View key={m.id} style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
                         <View style={styles.rowBetween}>
-                          <Text style={styles.cardTitle}>{String(m.data?.title ?? 'Shared Moment')}</Text>
+                          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>{String(m.data?.title ?? 'Shared Moment')}</Text>
                           {m.ownerRole === myRole ? (
                             <TouchableOpacity onPress={() => void onDeleteShared(m.recordType as 'milestone', m.id)}>
-                              <Ionicons name="trash-outline" size={16} color="#FCA5A5" />
+                              <Ionicons name="trash-outline" size={16} color={theme.dangerText} />
                             </TouchableOpacity>
                           ) : null}
                         </View>
-                        <Text style={styles.dateTag}>{String(m.data?.dateYmd ?? m.createdAt.slice(0, 10))}</Text>
-                        {m.data?.note ? <Text style={styles.itemBody}>{String(m.data.note)}</Text> : null}
+                        <Text style={[styles.dateTag, { color: theme.accentPrimary }]}>{String(m.data?.dateYmd ?? m.createdAt.slice(0, 10))}</Text>
+                        {m.data?.note ? <Text style={[styles.itemBody, { color: theme.textSecondary }]}>{String(m.data.note)}</Text> : null}
                         {typeof m.data?.photoUri === 'string' && m.data.photoUri ? (
                           <Image source={{ uri: m.data.photoUri }} style={styles.momentPhoto} contentFit="cover" />
                         ) : null}
@@ -481,39 +659,121 @@ export function OurLittleWorldModal({
 
             {tab === 'schedule' ? (
               <View style={styles.sectionGap}>
-                <View style={styles.card}>
-                  <Text style={styles.cardTitle}>Send Future Time-Capsule Message</Text>
+                <View style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
+                  <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Send Future Time-Capsule Message</Text>
+                  <TextInput
+                    value={capsuleTitle}
+                    onChangeText={setCapsuleTitle}
+                    placeholder="Capsule title (optional, e.g. Read on Our Anniversary)"
+                    placeholderTextColor={theme.placeholderText}
+                    maxLength={60}
+                    style={[styles.input, { backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder, color: theme.textPrimary }]}
+                  />
                   <TextInput
                     value={capsuleText}
                     onChangeText={setCapsuleText}
                     placeholder="Write something to unlock in the future…"
-                    placeholderTextColor="#9F789B"
+                    placeholderTextColor={theme.placeholderText}
                     multiline
-                    style={[styles.input, { minHeight: 72, textAlignVertical: 'top' }]}
+                    maxLength={500}
+                    style={[
+                      styles.input,
+                      {
+                        minHeight: 78,
+                        textAlignVertical: 'top',
+                        backgroundColor: theme.surfaceInput,
+                        borderColor: theme.surfaceInputBorder,
+                        color: theme.textPrimary,
+                      },
+                    ]}
                   />
                   <View style={styles.rowBetween}>
-                    <Text style={styles.muted}>Unlock after hours:</Text>
-                    <TextInput
-                      value={capsuleHours}
-                      onChangeText={setCapsuleHours}
-                      keyboardType="number-pad"
-                      style={[styles.input, { width: 70, textAlign: 'center', paddingVertical: 6 }]}
-                    />
+                    <Text style={[styles.muted, { color: theme.textMuted }]}>Unlock Schedule</Text>
+                    <Text style={[styles.muted, { color: theme.textMuted }]}>{capsuleText.length}/500</Text>
                   </View>
-                  <TouchableOpacity onPress={() => void handleCreateCapsule()} style={styles.primaryBtn}>
-                    <Text style={styles.primaryBtnTxt}>Seal Time Capsule</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipWrap}>
+                    {(['6h', '12h', '24h', '3d', '1w', 'custom'] as const).map((preset) => {
+                      const active = capsulePreset === preset;
+                      const lbl =
+                        preset === '3d'
+                          ? '3 Days'
+                          : preset === '1w'
+                            ? '1 Week'
+                            : preset === 'custom'
+                              ? 'Custom Date'
+                              : preset;
+                      return (
+                        <TouchableOpacity
+                          key={preset}
+                          onPress={() => setCapsulePreset(preset)}
+                          style={[
+                            styles.smallChip,
+                            {
+                              backgroundColor: active ? theme.accentSoftBg : theme.surfaceInput,
+                              borderWidth: 1,
+                              borderColor: active ? theme.accentPrimary : theme.borderSubtle,
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.smallChipText, { color: active ? theme.accentChipText : theme.textSecondary }]}>
+                            {lbl}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {capsulePreset === 'custom' && (
+                    <View style={[styles.customStepperBox, { backgroundColor: theme.surfaceInput, borderColor: theme.borderSubtle }]}>
+                      <View style={styles.rowBetween}>
+                        <Text style={[styles.muted, { color: theme.textSecondary }]}>+{customOffsetDays} day(s) ahead</Text>
+                        <View style={{ flexDirection: 'row', gap: 6 }}>
+                          <TouchableOpacity onPress={() => setCustomOffsetDays((d) => Math.max(0, d - 1))} style={[styles.smallChip, { backgroundColor: theme.surfaceCard }]}>
+                            <Text style={[styles.smallChipText, { color: theme.textPrimary }]}>-1d</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity onPress={() => setCustomOffsetDays((d) => Math.min(365, d + 1))} style={[styles.smallChip, { backgroundColor: theme.surfaceCard }]}>
+                            <Text style={[styles.smallChipText, { color: theme.textPrimary }]}>+1d</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                      <View style={styles.rowBetween}>
+                        <Text style={[styles.muted, { color: theme.textSecondary }]}>
+                          Time: {String(customHour).padStart(2, '0')}:{String(customMinute).padStart(2, '0')}
+                        </Text>
+                        <View style={{ flexDirection: 'row', gap: 6 }}>
+                          <TouchableOpacity onPress={() => setCustomHour((h) => (h + 23) % 24)} style={[styles.smallChip, { backgroundColor: theme.surfaceCard }]}>
+                            <Text style={[styles.smallChipText, { color: theme.textPrimary }]}>-1h</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity onPress={() => setCustomHour((h) => (h + 1) % 24)} style={[styles.smallChip, { backgroundColor: theme.surfaceCard }]}>
+                            <Text style={[styles.smallChipText, { color: theme.textPrimary }]}>+1h</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity onPress={() => setCustomMinute((m) => (m + 15) % 60)} style={[styles.smallChip, { backgroundColor: theme.surfaceCard }]}>
+                            <Text style={[styles.smallChipText, { color: theme.textPrimary }]}>+15m</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    </View>
+                  )}
+
+                  <TouchableOpacity
+                    onPress={() => void handleCreateCapsule()}
+                    style={[styles.primaryBtn, { backgroundColor: theme.accentGradient[0] }]}
+                  >
+                    <Text style={[styles.primaryBtnTxt, { color: theme.textOnAccent }]}>Seal Time Capsule</Text>
                   </TouchableOpacity>
                 </View>
 
                 {reminderList.map((r) => (
-                  <View key={r.id} style={styles.card}>
+                  <View key={r.id} style={[styles.card, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}>
                     <View style={styles.rowBetween}>
-                      <Text style={styles.cardTitle}>
-                        {r.recordType === 'messenger_reminder'
-                          ? 'Saved Message Reminder'
-                          : r.recordType === 'scheduled_message'
-                            ? 'Scheduled Message'
-                            : 'Future Time Capsule'}
+                      <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+                        {String(r.data?.title || (
+                          r.recordType === 'messenger_reminder'
+                            ? 'Saved Message Reminder'
+                            : r.recordType === 'scheduled_message'
+                              ? 'Scheduled Message'
+                              : 'Future Time Capsule'
+                        ))}
                       </Text>
                       <TouchableOpacity
                         onPress={() =>
@@ -523,16 +783,16 @@ export function OurLittleWorldModal({
                           )
                         }
                       >
-                        <Ionicons name="checkmark-done-outline" size={18} color="#5EEAD4" />
+                        <Ionicons name="checkmark-done-outline" size={18} color={theme.accentPrimary} />
                       </TouchableOpacity>
                     </View>
-                    <Text style={styles.muted}>
-                      {r.unlockAt ? `Target: ${new Date(r.unlockAt).toLocaleString()}` : 'Active reminder'}
+                    <Text style={[styles.muted, { color: theme.textMuted }]}>
+                      {r.unlockAt ? `${r.timeLocked ? `Unlocks in ${formatCountdownShort(r.unlockAt)} · ` : ''}${new Date(r.unlockAt).toLocaleString()}` : 'Active reminder'}
                     </Text>
                     {r.timeLocked ? (
-                      <Text style={styles.lockedNote}>Locked on backend until target timestamp.</Text>
+                      <Text style={[styles.lockedNote, { color: theme.goldAccent }]}>Locked on backend until target timestamp.</Text>
                     ) : (
-                      <Text style={styles.itemBody}>
+                      <Text style={[styles.itemBody, { color: theme.textPrimary }]}>
                         {String(r.data?.text ?? r.data?.excerpt ?? 'Encrypted item')}
                       </Text>
                     )}
@@ -691,6 +951,45 @@ const styles = StyleSheet.create({
     gap: 4,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.08)',
+  },
+  moodStageBox: {
+    flex: 1,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 12,
+    alignItems: 'center',
+    gap: 5,
+  },
+  moodStageName: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  moodNoteBubble: {
+    fontSize: 11.5,
+    fontStyle: 'italic',
+    textAlign: 'center',
+  },
+  expiryTag: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  toastBanner: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 8,
+    alignItems: 'center',
+  },
+  toastTxt: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  customStepperBox: {
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 8,
   },
   moodLbl: {
     color: '#F5D6EA',

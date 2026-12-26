@@ -215,6 +215,7 @@ class AdaptivePerformanceModule : Module() {
   }
 
   private fun attachMonitoring(activity: Activity) {
+    if (activity.isFinishing || activity.isDestroyed) return
     if (attachedActivity === activity) return
     detachMonitoring(restorePreferredMode = true)
 
@@ -339,6 +340,7 @@ class AdaptivePerformanceModule : Module() {
   }
 
   private fun applyRequestedDisplayMode(activity: Activity): Boolean {
+    if (activity.isFinishing || activity.isDestroyed) return false
     val mode = findTargetMode(activity, requestedTargetFps) ?: findHighestNativeMode(activity) ?: return false
     return try {
       val attributes = activity.window.attributes

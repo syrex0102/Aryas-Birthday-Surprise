@@ -136,6 +136,7 @@ export const AaruAudioSystem = {
   async startMonitoring(handlers: {
     onBecomingNoisy: () => void;
     onCallInterruptionChange: (active: boolean) => void;
+    onLockScreenTrackCommand?: (action: 'next' | 'previous') => void;
   }): Promise<() => void> {
     const mod = getNativeModule();
     if (!mod) return () => {};
@@ -152,6 +153,17 @@ export const AaruAudioSystem = {
           handlers.onCallInterruptionChange(Boolean(event?.active));
         }),
       );
+      if (handlers.onLockScreenTrackCommand) {
+        const cb = handlers.onLockScreenTrackCommand;
+        subscriptions.push(
+          mod.addListener('onLockScreenTrackCommand', (event) => {
+            const action = event?.action;
+            if (action === 'next' || action === 'previous') {
+              cb(action);
+            }
+          }),
+        );
+      }
     }
 
     try {

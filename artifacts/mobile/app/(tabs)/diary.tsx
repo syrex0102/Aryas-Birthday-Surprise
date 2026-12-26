@@ -43,6 +43,7 @@ import { DiaryEntryCard } from '@/components/diary/DiaryEntryCard';
 import { DiaryReaderModal } from '@/components/diary/DiaryReaderModal';
 import { DiarySketchModal } from '@/components/diary/DiarySketchModal';
 import { DiaryStoryBookModal } from '@/components/diary/DiaryStoryBookModal';
+import { CoupleAvatarSeal } from '@/components/privacy/CoupleAvatarSeal';
 import { DiaryThemeModal } from '@/components/diary/DiaryThemeModal';
 import { DiaryHabitsPanel } from '@/components/diary/DiaryHabitsPanel';
 import { DiaryCalendarPanel } from '@/components/diary/DiaryCalendarPanel';
@@ -543,6 +544,7 @@ function DiaryJournalContent() {
       <View style={styles.headerContainer}>
         {/* Clean Aligned Editorial Diary Header */}
         <View style={styles.newTopBar}>
+          <CoupleAvatarSeal size={36} accentHex={activeDiaryTheme.accentColor} animate={false} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.coverOverline, { color: activeDiaryTheme.accentColor }]}>
               ENCRYPTED JOURNAL · {diaryEntries.length} PAGES · {bookmarkedCount} SAVED

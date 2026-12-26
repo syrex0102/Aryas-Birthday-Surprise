@@ -37,6 +37,7 @@ import {
 } from '@/services/collection/collectionCatalog';
 import { DataBackupModal } from '@/components/backup/DataBackupModal';
 import { SanctuaryTrustAndVaultModal } from '@/components/messenger/SanctuaryTrustAndVaultModal';
+import { CoupleAvatarSeal } from '@/components/privacy/CoupleAvatarSeal';
 import { DailyChallengeCard } from '@/components/games/DailyChallengeCard';
 import { useAppThemeMode } from '@/context/ThemePreferenceContext';
 import { useSanctuaryPrefs } from '@/services/privacy/SanctuaryVaultAndPrefs';
@@ -194,15 +195,11 @@ export default function PlayerProfileScreen() {
               {photo ? (
                 <Image source={{ uri: photo.uri }} style={styles.avatarImg} contentFit="cover" />
               ) : (
-                <View style={styles.avatarFallback}>
-                  {sanctuaryPrefs.avatarPresetId !== 'custom-photo' ? (
-                    <Text style={{ fontSize: 28, color: personalAvatar.ringColors[0] }}>
-                      {personalAvatar.glyph}
-                    </Text>
-                  ) : (
-                    <Ionicons name="person" size={32} color="#FFF8ED" />
-                  )}
-                </View>
+                <CoupleAvatarSeal
+                  size={64}
+                  accentHex={personalAccent.primary}
+                  showRing={false}
+                />
               )}
             </LinearGradient>
           </TouchableOpacity>

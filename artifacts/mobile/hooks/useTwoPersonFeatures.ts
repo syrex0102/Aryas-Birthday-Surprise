@@ -19,6 +19,7 @@ import {
   type ScrapbookLayout,
   type ScrapbookPage,
   type SurpriseBoxItem,
+  type SurpriseWrapStyleId,
   type TwoPersonLocalState,
 } from '@/services/features/twoPersonStore';
 import { triggerCelebration } from '@/services/features/celebrationBus';
@@ -243,6 +244,7 @@ export function useTwoPersonFeatures() {
       title: string;
       secretBody: string;
       mediaPhotoId?: number | null;
+      wrapStyle?: SurpriseWrapStyleId;
       unlockAtIso?: string | null;
     }) => {
       const now = new Date().toISOString();
@@ -251,6 +253,7 @@ export function useTwoPersonFeatures() {
         title: input.title.trim() || 'A Surprise For You',
         secretBody: input.secretBody.trim(),
         mediaPhotoId: input.mediaPhotoId ?? null,
+        wrapStyle: input.wrapStyle ?? 'rose-velvet',
         fromRole: myRole,
         toRole: myRole === 'primary' ? 'paired' : 'primary',
         unlockAtIso: input.unlockAtIso ?? null,

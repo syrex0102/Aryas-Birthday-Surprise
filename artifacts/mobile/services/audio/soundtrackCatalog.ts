@@ -238,7 +238,7 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
     collection: 'library',
     section: 'ending',
     sectionLabel: 'Melody Library',
-    title: 'Romantic Mashup',
+    title: 'Ik Vaari Aa',
     artist: 'Jo Tum Ho To · Nadaan Parinde · Ik Vaari Aa',
     album: 'Our Late Night Mix',
     bundledAudioFilename: 'romantic_mashup.m4a',

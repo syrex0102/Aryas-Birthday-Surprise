@@ -6,6 +6,7 @@ import Svg, {
   G,
   Line as SvgLine,
   LinearGradient as SvgLinearGradient,
+  Mask,
   Path,
   Pattern,
   Rect,
@@ -254,8 +255,8 @@ export function renderStrokeNode(
         <Path
           d={s.d}
           stroke={s.color}
-          strokeWidth={width * 2.5}
-          strokeOpacity={0.28 * opacity}
+          strokeWidth={width * 2.8}
+          strokeOpacity={0.22 * opacity}
           strokeLinecap="round"
           strokeLinejoin="round"
           fill="none"
@@ -263,17 +264,17 @@ export function renderStrokeNode(
         <Path
           d={s.d}
           stroke={s.color}
-          strokeWidth={width * 1.45}
-          strokeOpacity={0.65 * opacity}
+          strokeWidth={width * 1.55}
+          strokeOpacity={0.68 * opacity}
           strokeLinecap="round"
           strokeLinejoin="round"
           fill="none"
         />
         <Path
           d={s.d}
-          stroke="#FFFFFF"
-          strokeWidth={Math.max(1.5, width * 0.56)}
-          strokeOpacity={0.96 * opacity}
+          stroke="#FFF9FD"
+          strokeWidth={Math.max(1.6, width * 0.54)}
+          strokeOpacity={0.98 * opacity}
           strokeLinecap="round"
           strokeLinejoin="round"
           fill="none"
@@ -350,23 +351,33 @@ export function renderStrokeNode(
         />
       </G>
     );
+  } else if (style === 'marker') {
+    body = (
+      <Path
+        d={s.d}
+        stroke={strokePaint}
+        strokeWidth={width * 1.4}
+        strokeOpacity={Math.min(0.84, opacity * 0.78)}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    );
   } else {
     const effOpacity = style === 'highlighter' ? Math.min(0.45, opacity * 0.52) : opacity;
     const effWidth =
       style === 'highlighter'
         ? width * 2.15
-        : style === 'marker'
-          ? width * 1.35
-          : style === 'fineliner' || style === 'pencil'
-            ? Math.max(1.3, width * 0.72)
-            : width;
+        : style === 'fineliner' || style === 'pencil'
+          ? Math.max(1.3, width * 0.72)
+          : width;
     body = (
       <Path
         d={s.d}
         stroke={strokePaint}
         strokeWidth={effWidth}
         strokeOpacity={effOpacity}
-        strokeLinecap={style === 'highlighter' || style === 'marker' ? 'butt' : 'round'}
+        strokeLinecap={style === 'highlighter' ? 'butt' : 'round'}
         strokeLinejoin="round"
         strokeDasharray={style === 'pencil' ? '3 0.9' : undefined}
         fill="none"
@@ -431,7 +442,25 @@ export const PaintCanvasSvg = React.memo(function PaintCanvasSvg({
   const bgGradId = `paint-bggrad-${patternIdSuffix}`;
 
   const collectGradientDefs: Array<{ id: string; start: string; end: string }> = [];
+  const layerEraserMasks: Array<{
+    maskId: string;
+    erasers: PaintStrokeItem[];
+  }> = [];
+
+  const liveIsEraserOnLayer = (layerId: string) =>
+    Boolean(liveStroke && normalizeLegacyBrush(liveStroke.style) === 'eraser' && doc.activeLayerId === layerId);
+
   for (const lay of doc.layers ?? []) {
+    const erasers = lay.strokes.filter((s) => normalizeLegacyBrush(s.style) === 'eraser');
+    if (liveIsEraserOnLayer(lay.id) && liveStroke) {
+      erasers.push(liveStroke);
+    }
+    if (erasers.length > 0) {
+      layerEraserMasks.push({
+        maskId: `erase-mask-${patternIdSuffix}-${lay.id}`,
+        erasers,
+      });
+    }
     for (const s of lay.strokes) {
       if (s.gradient?.enabled) {
         collectGradientDefs.push({
@@ -504,6 +533,22 @@ export const PaintCanvasSvg = React.memo(function PaintCanvasSvg({
               <Stop offset="1" stopColor={gd.end} />
             </SvgLinearGradient>
           ))}
+          {layerEraserMasks.map((em) => (
+            <Mask key={em.maskId} id={em.maskId} x={0} y={0} width={canvasW} height={canvasH}>
+              <Rect x={0} y={0} width={canvasW} height={canvasH} fill="#FFFFFF" />
+              {em.erasers.map((er, ei) => (
+                <Path
+                  key={`${em.maskId}-${er.id || ei}`}
+                  d={er.d}
+                  stroke="#000000"
+                  strokeWidth={(typeof er.width === 'number' ? er.width : 8) * 1.2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  fill="none"
+                />
+              ))}
+            </Mask>
+          ))}
         </Defs>
 
         {/* Canvas Background / Checkerboard */}
@@ -522,144 +567,167 @@ export const PaintCanvasSvg = React.memo(function PaintCanvasSvg({
           <Rect x={0} y={0} width={canvasW} height={canvasH} fill={`url(#${patId})`} />
         )}
 
-        {/* Multi-layer artwork stack */}
+        {/* Multi-layer artwork stack (erasers mask ONLY their own layer, preserving lower layers & backdrop!) */}
         {(doc.layers ?? []).map((layer) => {
           if (!layer.visible) return null;
+          const layerMaskId = layerEraserMasks.find(
+            (em) => em.maskId === `erase-mask-${patternIdSuffix}-${layer.id}`,
+          )?.maskId;
+          const lastEraserIdx = layer.strokes.reduce(
+            (best, st, idx) => (normalizeLegacyBrush(st.style) === 'eraser' ? idx : best),
+            -1,
+          );
+          const preEraserStrokes = layerMaskId
+            ? layer.strokes.slice(0, liveIsEraserOnLayer(layer.id) ? layer.strokes.length : lastEraserIdx + 1)
+            : layer.strokes;
+          const postEraserStrokes = layerMaskId && !liveIsEraserOnLayer(layer.id)
+            ? layer.strokes.slice(lastEraserIdx + 1)
+            : [];
+
+          const renderNonEraserStrokes = (list: PaintStrokeItem[], offset: number) =>
+            list.map((st, idx) => {
+              if (normalizeLegacyBrush(st.style) === 'eraser') return null;
+              return renderStrokeNode(
+                st as PaintStrokeItem,
+                st.id || `st-${offset + idx}`,
+                canvasW,
+                canvasH,
+                Boolean(
+                  selectedObject &&
+                    selectedObject.layerId === layer.id &&
+                    selectedObject.kind === 'stroke' &&
+                    selectedObject.id === st.id,
+                ),
+                eraserColor,
+                `${patternIdSuffix}-${st.id}`,
+              );
+            });
+
           return (
             <G key={layer.id} opacity={layer.opacity}>
-              {layer.shapes.map((sh, i) =>
-                renderShapeNode(
-                  sh,
-                  sh.id || `sh-${i}`,
-                  Boolean(
+              <G mask={layerMaskId ? `url(#${layerMaskId})` : undefined}>
+                {layer.shapes.map((sh, i) =>
+                  renderShapeNode(
+                    sh,
+                    sh.id || `sh-${i}`,
+                    Boolean(
+                      selectedObject &&
+                        selectedObject.layerId === layer.id &&
+                        selectedObject.kind === 'shape' &&
+                        selectedObject.id === sh.id,
+                    ),
+                  ),
+                )}
+
+                {renderNonEraserStrokes(preEraserStrokes, 0)}
+
+                {layer.stickers.map((stk) => {
+                  const isSel = Boolean(
                     selectedObject &&
                       selectedObject.layerId === layer.id &&
-                      selectedObject.kind === 'shape' &&
-                      selectedObject.id === sh.id,
-                  ),
-                ),
-              )}
-
-              {layer.strokes.map((st, idx) =>
-                renderStrokeNode(
-                  st as PaintStrokeItem,
-                  st.id || `st-${idx}`,
-                  canvasW,
-                  canvasH,
-                  Boolean(
-                    selectedObject &&
-                      selectedObject.layerId === layer.id &&
-                      selectedObject.kind === 'stroke' &&
-                      selectedObject.id === st.id,
-                  ),
-                  eraserColor,
-                  `${patternIdSuffix}-${st.id}`,
-                ),
-              )}
-
-              {layer.stickers.map((stk) => {
-                const isSel = Boolean(
-                  selectedObject &&
-                    selectedObject.layerId === layer.id &&
-                    selectedObject.kind === 'sticker' &&
-                    selectedObject.id === stk.id,
-                );
-                return (
-                  <G
-                    key={stk.id}
-                    transform={
-                      stk.rotationDeg ? `rotate(${stk.rotationDeg} ${stk.x} ${stk.y})` : undefined
-                    }
-                  >
-                    {Array.isArray(stk.customSvgPaths) && stk.customSvgPaths.length > 0 ? (
-                      <G
-                        transform={`translate(${stk.x - 40} ${stk.y - 40}) scale(${((stk.size ?? 44) / 480).toFixed(3)})`}
-                      >
-                        {stk.customSvgPaths.map((p, pi) => (
-                          <Path
-                            key={pi}
-                            d={p.d}
-                            stroke={p.color}
-                            strokeWidth={p.width}
-                            strokeOpacity={p.opacity ?? 1}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            fill="none"
-                          />
-                        ))}
-                      </G>
-                    ) : (
-                      <SvgText
-                        x={stk.x}
-                        y={stk.y}
-                        fill={stk.color ?? '#F5D28A'}
-                        fontSize={stk.size ?? 38}
-                        fontWeight="700"
-                        textAnchor="middle"
-                      >
-                        {stk.glyph}
-                      </SvgText>
-                    )}
-                    {isSel && (
-                      <SvgCircle
-                        cx={stk.x}
-                        cy={stk.y - 8}
-                        r={Math.max(24, (stk.size ?? 38) * 0.72)}
-                        stroke="#5EEAD4"
-                        strokeWidth={2}
-                        strokeDasharray="5 4"
-                        fill="none"
-                      />
-                    )}
-                  </G>
-                );
-              })}
-
-              {(layer.textItems ?? []).map((txt) => {
-                const isSel = Boolean(
-                  selectedObject &&
-                    selectedObject.layerId === layer.id &&
-                    selectedObject.kind === 'text' &&
-                    selectedObject.id === txt.id,
-                );
-                return (
-                  <G
-                    key={txt.id}
-                    transform={
-                      txt.rotationDeg ? `rotate(${txt.rotationDeg} ${txt.x} ${txt.y})` : undefined
-                    }
-                  >
-                    <SvgText
-                      x={txt.x}
-                      y={txt.y}
-                      fill={txt.color}
-                      fontSize={txt.fontSize}
-                      fontWeight="700"
-                      fontFamily={txt.fontFamily === 'serif' ? 'serif' : undefined}
-                      textAnchor={txt.align ?? 'middle'}
+                      selectedObject.kind === 'sticker' &&
+                      selectedObject.id === stk.id,
+                  );
+                  return (
+                    <G
+                      key={stk.id}
+                      transform={
+                        stk.rotationDeg ? `rotate(${stk.rotationDeg} ${stk.x} ${stk.y})` : undefined
+                      }
                     >
-                      {txt.text}
-                    </SvgText>
-                    {isSel && (
-                      <SvgCircle
-                        cx={txt.x}
-                        cy={txt.y - txt.fontSize * 0.3}
-                        r={txt.fontSize * 0.85}
-                        stroke="#5EEAD4"
-                        strokeWidth={2}
-                        strokeDasharray="5 4"
-                        fill="none"
-                      />
-                    )}
-                  </G>
-                );
-              })}
+                      {Array.isArray(stk.customSvgPaths) && stk.customSvgPaths.length > 0 ? (
+                        <G
+                          transform={`translate(${stk.x - 40} ${stk.y - 40}) scale(${((stk.size ?? 44) / 480).toFixed(3)})`}
+                        >
+                          {stk.customSvgPaths.map((p, pi) => (
+                            <Path
+                              key={pi}
+                              d={p.d}
+                              stroke={p.color}
+                              strokeWidth={p.width}
+                              strokeOpacity={p.opacity ?? 1}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              fill="none"
+                            />
+                          ))}
+                        </G>
+                      ) : (
+                        <SvgText
+                          x={stk.x}
+                          y={stk.y}
+                          fill={stk.color ?? '#F5D28A'}
+                          fontSize={stk.size ?? 38}
+                          fontWeight="700"
+                          textAnchor="middle"
+                        >
+                          {stk.glyph}
+                        </SvgText>
+                      )}
+                      {isSel && (
+                        <SvgCircle
+                          cx={stk.x}
+                          cy={stk.y - 8}
+                          r={Math.max(24, (stk.size ?? 38) * 0.72)}
+                          stroke="#5EEAD4"
+                          strokeWidth={2}
+                          strokeDasharray="5 4"
+                          fill="none"
+                        />
+                      )}
+                    </G>
+                  );
+                })}
+
+                {(layer.textItems ?? []).map((txt) => {
+                  const isSel = Boolean(
+                    selectedObject &&
+                      selectedObject.layerId === layer.id &&
+                      selectedObject.kind === 'text' &&
+                      selectedObject.id === txt.id,
+                  );
+                  return (
+                    <G
+                      key={txt.id}
+                      transform={
+                        txt.rotationDeg ? `rotate(${txt.rotationDeg} ${txt.x} ${txt.y})` : undefined
+                      }
+                    >
+                      <SvgText
+                        x={txt.x}
+                        y={txt.y}
+                        fill={txt.color}
+                        fontSize={txt.fontSize}
+                        fontWeight="700"
+                        fontFamily={txt.fontFamily === 'serif' ? 'serif' : undefined}
+                        textAnchor={txt.align ?? 'middle'}
+                      >
+                        {txt.text}
+                      </SvgText>
+                      {isSel && (
+                        <SvgCircle
+                          cx={txt.x}
+                          cy={txt.y - txt.fontSize * 0.3}
+                          r={txt.fontSize * 0.85}
+                          stroke="#5EEAD4"
+                          strokeWidth={2}
+                          strokeDasharray="5 4"
+                          fill="none"
+                        />
+                      )}
+                    </G>
+                  );
+                })}
+              </G>
+              {postEraserStrokes.length > 0 && renderNonEraserStrokes(postEraserStrokes, lastEraserIdx + 1)}
             </G>
           );
         })}
 
-        {/* Active interactive in-flight preview */}
-        {liveStroke && renderStrokeNode(liveStroke, 'live-stroke', canvasW, canvasH, false, eraserColor, 'live')}
+        {/* Active interactive in-flight preview (skip live eraser because mask already shows it punching live holes!) */}
+        {liveStroke &&
+          normalizeLegacyBrush(liveStroke.style) !== 'eraser' &&
+          renderStrokeNode(liveStroke, 'live-stroke', canvasW, canvasH, false, eraserColor, 'live')}
         {liveSymmetryStrokes.map((st, idx) =>
           renderStrokeNode(st, `live-sym-${idx}`, canvasW, canvasH, false, eraserColor, `sym-${idx}`),
         )}

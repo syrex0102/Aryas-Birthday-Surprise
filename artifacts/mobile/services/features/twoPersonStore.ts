@@ -86,11 +86,19 @@ export interface GalleryMemoryMeta {
   updatedAt: string;
 }
 
+export type SurpriseWrapStyleId =
+  | 'rose-velvet'
+  | 'pastel-blush'
+  | 'starlight-gold'
+  | 'lavender-dream'
+  | 'midnight-plum';
+
 export interface SurpriseBoxItem {
   id: string;
   title: string;
   secretBody?: string;
   mediaPhotoId?: number | null;
+  wrapStyle?: SurpriseWrapStyleId;
   fromRole: PairRole;
   toRole: PairRole;
   unlockAtIso: string | null;

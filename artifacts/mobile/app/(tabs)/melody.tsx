@@ -6,6 +6,7 @@ import {
   Modal,
   Platform,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -16,13 +17,14 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
-import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
+import PillSegmentedTabs from '@/components/ui/PillSegmentedTabs';
 import TabScene, { useScreenFocused } from '@/components/TabScene';
 import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import { MusicSyncCard } from '@/components/audio/MusicSyncCard';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import { getSanctuaryPillPalette, useSanctuaryTheme, type SanctuaryThemeTokens } from '@/services/theme/sanctuaryThemeTokens';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
 import {
   MOOD_CATEGORIES,
@@ -63,6 +65,8 @@ const MelodyTrackRow = React.memo(function MelodyTrackRow({
   isLoadingThis,
   isUnavailable,
   isFavorite,
+  isQueued,
+  theme,
   onPress,
   onToggleFavorite,
   onEnqueue,
@@ -74,9 +78,11 @@ const MelodyTrackRow = React.memo(function MelodyTrackRow({
   isLoadingThis: boolean;
   isUnavailable: boolean;
   isFavorite: boolean;
+  isQueued: boolean;
+  theme: SanctuaryThemeTokens;
   onPress: (trackId: TrackId) => void;
   onToggleFavorite: (trackId: TrackId) => void;
-  onEnqueue: (trackId: TrackId) => void;
+  onEnqueue: (trackId: TrackId, trackTitle: string) => void;
 }) {
   const artwork = BUNDLED_SOUNDTRACK_ASSETS[track.id].artworkAsset;
 
@@ -86,41 +92,61 @@ const MelodyTrackRow = React.memo(function MelodyTrackRow({
       activeOpacity={0.84}
       accessibilityRole="button"
       accessibilityLabel={`${track.title} by ${track.artist}`}
-      style={[styles.trackRow, isCurrent && styles.trackRowActive]}
+      style={[
+        styles.trackRow,
+        {
+          backgroundColor: isCurrent ? theme.accentSoftBg : theme.surfaceCard,
+          borderColor: isCurrent ? theme.borderStrong : theme.borderSubtle,
+        },
+      ]}
     >
+      {/* Track number placed cleanly OUTSIDE album artwork so cover art is never obscured */}
+      <View style={styles.trackIndexCol}>
+        <Text
+          style={[
+            styles.trackIndexNum,
+            { color: isCurrent ? theme.accentPrimary : theme.textMuted },
+          ]}
+        >
+          {String(displayIndex).padStart(2, '0')}
+        </Text>
+      </View>
+
       <View style={styles.trackThumbBox}>
         <Image source={artwork} style={styles.trackThumb} />
-        {isPlayingThis ? (
+        {isPlayingThis && (
           <View style={styles.thumbPlayingMask}>
             <MusicEqualizer active size="sm" color="#F5D28A" />
-          </View>
-        ) : (
-          <View style={styles.thumbOrderTag}>
-            <Text style={styles.thumbOrderTxt}>{displayIndex}</Text>
           </View>
         )}
       </View>
 
       <View style={styles.trackMeta}>
         <View style={styles.trackTitleLine}>
-          <Text numberOfLines={1} style={[styles.trackTitle, isCurrent && styles.trackTitleActive]}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.trackTitle,
+              { color: isCurrent ? theme.accentPrimary : theme.textPrimary },
+            ]}
+          >
             {track.title}
           </Text>
           {track.isOriginalHomeSong && (
-            <View style={styles.badgePill}>
-              <Text style={styles.badgeTxt}>HOME</Text>
+            <View style={[styles.badgePill, { backgroundColor: theme.badgeBg }]}>
+              <Text style={[styles.badgeTxt, { color: theme.badgeText }]}>HOME</Text>
             </View>
           )}
           {track.isFeaturedSpecial && (
-            <View style={styles.badgePill}>
-              <Text style={styles.badgeTxt}>SPECIAL</Text>
+            <View style={[styles.badgePill, { backgroundColor: theme.badgeBg }]}>
+              <Text style={[styles.badgeTxt, { color: theme.badgeText }]}>SPECIAL</Text>
             </View>
           )}
         </View>
-        <Text numberOfLines={1} style={styles.trackArtist}>
+        <Text numberOfLines={1} style={[styles.trackArtist, { color: theme.textSecondary }]}>
           {track.artist}
         </Text>
-        <Text numberOfLines={1} style={styles.trackSub}>
+        <Text numberOfLines={1} style={[styles.trackSub, { color: theme.textMuted }]}>
           {track.sectionLabel} · {isUnavailable ? 'Unavailable' : formatAudioTime(track.expectedDurationSec)}
         </Text>
       </View>
@@ -129,13 +155,22 @@ const MelodyTrackRow = React.memo(function MelodyTrackRow({
         <TouchableOpacity
           onPress={(e) => {
             e.stopPropagation();
-            onEnqueue(track.id);
+            onEnqueue(track.id, track.title);
           }}
-          style={styles.actionSqBtn}
+          style={[
+            styles.actionSqBtn,
+            {
+              backgroundColor: isQueued ? theme.accentSoftBg : theme.surfaceInput,
+              borderWidth: isQueued ? 1 : 0,
+              borderColor: theme.accentBorder,
+            },
+          ]}
           accessibilityRole="button"
-          accessibilityLabel={`Add ${track.title} to queue`}
+          accessibilityLabel={`Add ${track.title} to Up Next queue`}
         >
-          <Text style={styles.actionSqTxt}>+Q</Text>
+          <Text style={[styles.actionSqTxt, { color: isQueued ? theme.accentPrimary : theme.goldAccent }]}>
+            {isQueued ? '✓Q' : '+Q'}
+          </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -143,14 +178,17 @@ const MelodyTrackRow = React.memo(function MelodyTrackRow({
             e.stopPropagation();
             onToggleFavorite(track.id);
           }}
-          style={[styles.actionSqBtn, isFavorite && styles.actionSqFav]}
+          style={[
+            styles.actionSqBtn,
+            { backgroundColor: isFavorite ? theme.accentSoftBg : theme.surfaceInput },
+          ]}
           accessibilityRole="button"
           accessibilityLabel={`Favorite ${track.title}`}
         >
           <AppIcon
             name={isFavorite ? 'heart-filled' : 'heart'}
             size={14}
-            color={isFavorite ? '#FF5FA5' : '#D9A7C7'}
+            color={isFavorite ? theme.accentPrimary : theme.textMuted}
           />
         </TouchableOpacity>
 
@@ -159,14 +197,17 @@ const MelodyTrackRow = React.memo(function MelodyTrackRow({
             e.stopPropagation();
             onPress(track.id);
           }}
-          style={[styles.actionPlayBtn, isPlayingThis && styles.actionPlayBtnActive]}
+          style={[
+            styles.actionPlayBtn,
+            { backgroundColor: isPlayingThis ? theme.accentGradient[0] : theme.accentSecondary },
+          ]}
           accessibilityRole="button"
           accessibilityLabel={isPlayingThis ? `Pause ${track.title}` : `Play ${track.title}`}
         >
           {isLoadingThis ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
+            <ActivityIndicator size="small" color={theme.textOnAccent} />
           ) : (
-            <AppIcon name={isPlayingThis ? 'pause' : 'play'} size={14} color="#FFFFFF" />
+            <AppIcon name={isPlayingThis ? 'pause' : 'play'} size={14} color={theme.textOnAccent} />
           )}
         </TouchableOpacity>
       </View>
@@ -185,6 +226,8 @@ export default function AarusMelodyScreen() {
   const isFocused = useScreenFocused();
   const { appForeground } = useAdaptivePerformance();
   const privateSpace = useOptionalPrivateSpace();
+  const theme = useSanctuaryTheme();
+  const pillPalette = getSanctuaryPillPalette(theme);
 
   const {
     tracks,
@@ -237,6 +280,19 @@ export default function AarusMelodyScreen() {
   const [editArtist, setEditArtist] = useState('');
   const [editAlbum, setEditAlbum] = useState('');
   const [editNote, setEditNote] = useState('');
+  const [queueToast, setQueueToast] = useState<string | null>(null);
+
+  const queuedIdSet = useMemo(() => new Set(upNextQueue), [upNextQueue]);
+
+  const handleEnqueueWithFeedback = useCallback(
+    (trackId: TrackId, trackTitle: string) => {
+      enqueueTrack(trackId);
+      const msg = `Added "${trackTitle}" to Up Next Queue`;
+      setQueueToast(msg);
+      setTimeout(() => setQueueToast((cur) => (cur === msg ? null : cur)), 2400);
+    },
+    [enqueueTrack],
+  );
 
   useEffect(() => {
     void loadCustomMoodTags().then(setCustomMoods);
@@ -427,6 +483,25 @@ export default function AarusMelodyScreen() {
   return (
     <TabScene>
       <View style={styles.root}>
+        <StatusBar
+          barStyle={theme.isDark ? 'light-content' : 'dark-content'}
+          backgroundColor="transparent"
+          translucent
+        />
+        {insets.top > 0 && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height: insets.top,
+              backgroundColor: theme.isLight ? 'rgba(252, 231, 243, 0.94)' : 'rgba(13, 0, 24, 0.92)',
+              zIndex: 25,
+            }}
+          />
+        )}
         <ScrollView
           style={styles.scroll}
           showsVerticalScrollIndicator={false}
@@ -434,7 +509,7 @@ export default function AarusMelodyScreen() {
           contentContainerStyle={[
             styles.scrollContent,
             {
-              paddingTop: Math.max(insets.top, 10) + 8,
+              paddingTop: Math.max(insets.top, 12) + 10,
               paddingBottom: Math.max(insets.bottom, 14) + 104,
             },
           ]}
@@ -442,33 +517,54 @@ export default function AarusMelodyScreen() {
           {/* Editorial Melody Header */}
           <View style={styles.headerRow}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.eyebrow}>OUR MUSIC LIBRARY · {tracks.length} SONGS</Text>
-              <Text style={styles.screenTitle}>Melody</Text>
+              <Text style={[styles.eyebrow, { color: theme.accentPrimary }]}>
+                OUR MUSIC LIBRARY · {tracks.length} SONGS
+              </Text>
+              <Text style={[styles.screenTitle, { color: theme.textPrimary }]}>Melody</Text>
             </View>
             <View style={styles.headerActions}>
               <TouchableOpacity
                 onPress={() => openFullPlayer({ showQueue: true })}
-                style={styles.iconBtn}
+                style={[styles.iconBtn, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}
                 accessibilityRole="button"
                 accessibilityLabel="Open queue"
               >
-                <AppIcon name="list" size={17} color="#F5D28A" />
+                <AppIcon name="list" size={17} color={theme.goldAccent} />
                 {upNextQueue.length > 0 && (
-                  <View style={styles.queueDot}>
-                    <Text style={styles.queueDotTxt}>{upNextQueue.length}</Text>
+                  <View style={[styles.queueDot, { backgroundColor: theme.accentPrimary }]}>
+                    <Text style={[styles.queueDotTxt, { color: theme.textOnAccent }]}>{upNextQueue.length}</Text>
                   </View>
                 )}
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => openFullPlayer({ showQueue: false })}
-                style={[styles.iconBtn, styles.iconBtnPrimary]}
+                style={[
+                  styles.fullPlayerPillBtn,
+                  { backgroundColor: theme.accentGradient[0], borderColor: theme.accentBorder },
+                ]}
                 accessibilityRole="button"
-                accessibilityLabel="Open dedicated Music Player"
+                accessibilityLabel="Open Full Screen Music Player"
               >
-                <AppIcon name="maximize" size={17} color="#FFFFFF" />
+                <AppIcon name="maximize" size={15} color={theme.textOnAccent} />
+                <Text style={[styles.fullPlayerPillTxt, { color: theme.textOnAccent }]}>Full Player</Text>
               </TouchableOpacity>
             </View>
           </View>
+
+          {queueToast && (
+            <TouchableOpacity
+              onPress={() => openFullPlayer({ showQueue: true })}
+              activeOpacity={0.85}
+              style={[
+                styles.queueToastBanner,
+                { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder },
+              ]}
+            >
+              <Text style={[styles.queueToastTxt, { color: theme.accentChipText }]} numberOfLines={1}>
+                {queueToast} · Tap to view ({upNextQueue.length})
+              </Text>
+            </TouchableOpacity>
+          )}
 
           {/* Redesigned Hero Now Spinning Card with Visualizer, Transport + Stop, and Progress Hairline */}
           <TouchableOpacity
@@ -477,24 +573,25 @@ export default function AarusMelodyScreen() {
             accessibilityRole="button"
             accessibilityLabel="Open full screen music player"
           >
-            <GlassView radius={24} tintColor="rgba(76, 14, 72, 0.48)" style={styles.nowSpinningCard}>
+            <GlassView
+              radius={24}
+              tintColor={theme.miniPlayerTint}
+              style={[styles.nowSpinningCard, { borderColor: isPlaying ? theme.borderStrong : theme.borderSubtle }]}
+            >
               <LinearGradient
-                colors={[
-                  isPlaying ? 'rgba(136, 20, 96, 0.72)' : 'rgba(92, 16, 72, 0.65)',
-                  'rgba(24, 4, 36, 0.96)',
-                ]}
+                colors={theme.musicCardGradient}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={StyleSheet.absoluteFill}
               />
               <View style={styles.nowHeroTop}>
-                <View style={[styles.nowArtFrame, { borderColor: `${currentTrack.accentColor}88` }]}>
+                <View style={[styles.nowArtFrame, { borderColor: theme.accentBorder }]}>
                   <Image source={currentArtwork} style={styles.nowArt} />
                 </View>
                 <View style={{ flex: 1, gap: 3 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    {isPlaying && <MusicEqualizer active={isFocused && appForeground} size="sm" color="#F5D28A" />}
-                    <Text style={styles.nowEyebrow}>
+                    {isPlaying && <MusicEqualizer active={isFocused && appForeground} size="sm" color={theme.accentPrimary} />}
+                    <Text style={[styles.nowEyebrow, { color: theme.accentPrimary }]}>
                       {listeningTogetherOn
                         ? 'SYNCED WITH PARTNER'
                         : isPlaying
@@ -502,8 +599,10 @@ export default function AarusMelodyScreen() {
                           : 'READY IN MELODY'}
                     </Text>
                   </View>
-                  <Text numberOfLines={1} style={styles.nowTitle}>{displayCurrentTrack.title}</Text>
-                  <Text numberOfLines={1} style={styles.nowArtist}>
+                  <Text numberOfLines={1} style={[styles.nowTitle, { color: theme.textPrimary }]}>
+                    {displayCurrentTrack.title}
+                  </Text>
+                  <Text numberOfLines={1} style={[styles.nowArtist, { color: theme.textSecondary }]}>
                     {displayCurrentTrack.artist} · {displayCurrentTrack.album}
                   </Text>
                 </View>
@@ -515,36 +614,36 @@ export default function AarusMelodyScreen() {
                     e.stopPropagation();
                     void stop();
                   }}
-                  style={styles.miniTransportBtn}
+                  style={[styles.miniTransportBtn, { backgroundColor: theme.dangerTint }]}
                   accessibilityRole="button"
                   accessibilityLabel="Stop audio"
                 >
-                  <AppIcon name="stop" size={13} color="#FDA4AF" />
+                  <AppIcon name="stop" size={13} color={theme.dangerText} />
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={(e) => {
                     e.stopPropagation();
                     void previous();
                   }}
-                  style={styles.miniTransportBtn}
+                  style={[styles.miniTransportBtn, { backgroundColor: theme.surfaceCard }]}
                   accessibilityRole="button"
                   accessibilityLabel="Previous song"
                 >
-                  <AppIcon name="skip-back" size={15} color="#FDE68A" />
+                  <AppIcon name="skip-back" size={15} color={theme.textPrimary} />
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={(e) => {
                     e.stopPropagation();
                     void togglePlayPause();
                   }}
-                  style={styles.miniPlayBtn}
+                  style={[styles.miniPlayBtn, { backgroundColor: theme.accentGradient[0] }]}
                   accessibilityRole="button"
                   accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
                 >
                   {isLoading ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <ActivityIndicator size="small" color={theme.textOnAccent} />
                   ) : (
-                    <AppIcon name={isPlaying ? 'pause' : 'play'} size={16} color="#FFFFFF" />
+                    <AppIcon name={isPlaying ? 'pause' : 'play'} size={16} color={theme.textOnAccent} />
                   )}
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -552,21 +651,21 @@ export default function AarusMelodyScreen() {
                     e.stopPropagation();
                     void next();
                   }}
-                  style={styles.miniTransportBtn}
+                  style={[styles.miniTransportBtn, { backgroundColor: theme.surfaceCard }]}
                   accessibilityRole="button"
                   accessibilityLabel="Next song"
                 >
-                  <AppIcon name="skip-forward" size={15} color="#FDE68A" />
+                  <AppIcon name="skip-forward" size={15} color={theme.textPrimary} />
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={(e) => {
                     e.stopPropagation();
                     openFullPlayer({ showQueue: false });
                   }}
-                  style={styles.expandChipBtn}
+                  style={[styles.expandChipBtn, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
                 >
-                  <AppIcon name="maximize" size={13} color="#FFF4FA" />
-                  <Text style={styles.expandChipTxt}>Player</Text>
+                  <AppIcon name="maximize" size={13} color={theme.accentPrimary} />
+                  <Text style={[styles.expandChipTxt, { color: theme.accentChipText }]}>Player</Text>
                 </TouchableOpacity>
               </View>
 
@@ -574,7 +673,7 @@ export default function AarusMelodyScreen() {
                 <MiniProgressHairline
                   durationFallbackSec={trackSources[currentTrackId]?.durationSec ?? currentTrack.expectedDurationSec}
                   visible
-                  accentColor={currentTrack.accentColor}
+                  accentColor={theme.accentPrimary}
                 />
               </View>
             </GlassView>
@@ -583,8 +682,8 @@ export default function AarusMelodyScreen() {
           {/* Featured Soundtrack & Special Artwork Shelf */}
           <View style={styles.sectionBlock}>
             <View style={styles.sectionTopRow}>
-              <Text style={styles.sectionHeading}>Curated Highlights</Text>
-              <Text style={styles.clearLinkTxt}>{tracks.length} Bundled Offline</Text>
+              <Text style={[styles.sectionHeading, { color: theme.textPrimary }]}>Curated Highlights</Text>
+              <Text style={[styles.clearLinkTxt, { color: theme.accentPrimary }]}>{tracks.length} Bundled Offline</Text>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.moodRail}>
               {displayTracks
@@ -601,21 +700,24 @@ export default function AarusMelodyScreen() {
                     activeOpacity={0.86}
                     style={[
                       styles.featuredCard,
-                      active && { borderColor: '#FF5AA8', backgroundColor: 'rgba(255, 90, 168, 0.16)' },
+                      {
+                        backgroundColor: active ? theme.accentSoftBg : theme.surfaceCard,
+                        borderColor: active ? theme.accentPrimary : theme.borderSubtle,
+                      },
                     ]}
                   >
                     <View style={styles.featuredArtWrap}>
                       <Image source={art} style={styles.featuredArt} />
-                      <View style={styles.featuredPlayBadge}>
+                      <View style={[styles.featuredPlayBadge, { backgroundColor: theme.accentGradient[0] }]}>
                         <AppIcon
                           name={active && isPlaying ? 'pause' : 'play'}
                           size={12}
-                          color="#FFFFFF"
+                          color={theme.textOnAccent}
                         />
                       </View>
                     </View>
-                    <Text numberOfLines={1} style={styles.featuredTitle}>{item.title}</Text>
-                    <Text numberOfLines={1} style={styles.featuredArtist}>{item.artist}</Text>
+                    <Text numberOfLines={1} style={[styles.featuredTitle, { color: theme.textPrimary }]}>{item.title}</Text>
+                    <Text numberOfLines={1} style={[styles.featuredArtist, { color: theme.textSecondary }]}>{item.artist}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -625,10 +727,10 @@ export default function AarusMelodyScreen() {
           {/* Mood-Based Discovery Shelf */}
           <View style={styles.sectionBlock}>
             <View style={styles.sectionTopRow}>
-              <Text style={styles.sectionHeading}>Mood Playlists</Text>
+              <Text style={[styles.sectionHeading, { color: theme.textPrimary }]}>Mood Playlists</Text>
               {selectedMood !== 'all' && (
                 <TouchableOpacity onPress={() => setSelectedMood('all')} style={styles.clearLink}>
-                  <Text style={styles.clearLinkTxt}>Reset Mood</Text>
+                  <Text style={[styles.clearLinkTxt, { color: theme.accentPrimary }]}>Reset Mood</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -643,13 +745,16 @@ export default function AarusMelodyScreen() {
                     activeOpacity={0.85}
                     style={[
                       styles.moodCard,
-                      active && { borderColor: mood.accent, backgroundColor: `${mood.accent}24` },
+                      {
+                        backgroundColor: active ? `${mood.accent}24` : theme.surfaceCard,
+                        borderColor: active ? mood.accent : theme.borderSubtle,
+                      },
                     ]}
                   >
                     <View style={[styles.moodDot, { backgroundColor: mood.accent }]} />
-                    <Text numberOfLines={1} style={styles.moodTitle}>{mood.label}</Text>
-                    <Text numberOfLines={1} style={styles.moodSub}>{mood.subtitle}</Text>
-                    <Text style={[styles.moodCount, { color: mood.accent }]}>{count} songs</Text>
+                    <Text numberOfLines={1} style={[styles.moodTitle, { color: theme.textPrimary }]}>{mood.label}</Text>
+                    <Text numberOfLines={1} style={[styles.moodSub, { color: theme.textMuted }]}>{mood.subtitle}</Text>
+                    <Text style={[styles.moodCount, { color: theme.isLight ? theme.accentPrimary : mood.accent }]}>{count} songs</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -657,18 +762,18 @@ export default function AarusMelodyScreen() {
           </View>
 
           {/* Unified Search + Single-Height Filter Pills */}
-          <View style={styles.searchBar}>
-            <AppIcon name="search" size={15} color="#D4A4C6" />
+          <View style={[styles.searchBar, { backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder }]}>
+            <AppIcon name="search" size={15} color={theme.textMuted} />
             <TextInput
               value={searchQuery}
               onChangeText={setSearchQuery}
               placeholder="Search songs, artists, or albums…"
-              placeholderTextColor="rgba(220, 184, 210, 0.5)"
-              style={styles.searchInput}
+              placeholderTextColor={theme.placeholderText}
+              style={[styles.searchInput, { color: theme.textPrimary }]}
             />
             {searchQuery.length > 0 && (
               <TouchableOpacity onPress={() => setSearchQuery('')}>
-                <AppIcon name="x" size={15} color="#D4A4C6" />
+                <AppIcon name="x" size={15} color={theme.textMuted} />
               </TouchableOpacity>
             )}
           </View>
@@ -679,7 +784,7 @@ export default function AarusMelodyScreen() {
               setSelectedMood('all');
               setCollectionFilter(next);
             }}
-            palette={SECTION_TAB_PALETTES.melody}
+            palette={pillPalette}
             scrollable
             accessibilityLabel="Melody collection filters"
             items={[
@@ -693,10 +798,10 @@ export default function AarusMelodyScreen() {
 
           {/* Track Catalog List */}
           {visibleTracks.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <AppIcon name="music" size={24} color="#F5D28A" />
-              <Text style={styles.emptyTitle}>No matching songs</Text>
-              <Text style={styles.emptySub}>Try another search, mood, or mark favorite songs.</Text>
+            <View style={[styles.emptyCard, { backgroundColor: theme.surfaceCard }]}>
+              <AppIcon name="music" size={24} color={theme.accentPrimary} />
+              <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>No matching songs</Text>
+              <Text style={[styles.emptySub, { color: theme.textMuted }]}>Try another search, mood, or mark favorite songs.</Text>
             </View>
           ) : (
             <View style={{ gap: 8 }}>
@@ -714,9 +819,11 @@ export default function AarusMelodyScreen() {
                     isLoadingThis={isCurrent && isLoading}
                     isUnavailable={unavailable}
                     isFavorite={isFavoriteTrack(track.id)}
+                    isQueued={queuedIdSet.has(track.id)}
+                    theme={theme}
                     onPress={handleTrackPress}
                     onToggleFavorite={toggleFavoriteTrack}
-                    onEnqueue={enqueueTrack}
+                    onEnqueue={handleEnqueueWithFeedback}
                   />
                 );
               })}
@@ -877,6 +984,39 @@ const styles = StyleSheet.create({
   iconBtnPrimary: {
     backgroundColor: '#C026D3',
     borderColor: 'rgba(255,255,255,0.28)',
+  },
+  fullPlayerPillBtn: {
+    height: 40,
+    paddingHorizontal: 13,
+    borderRadius: 13,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  fullPlayerPillTxt: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  queueToastBanner: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  queueToastTxt: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  trackIndexCol: {
+    width: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trackIndexNum: {
+    fontSize: 12,
+    fontWeight: '800',
   },
   queueDot: {
     position: 'absolute',
