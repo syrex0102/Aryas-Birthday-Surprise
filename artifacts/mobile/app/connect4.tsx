@@ -25,6 +25,7 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
+import { useMatchPalette } from '@/services/games/gamePaletteStore';
 import {
   makeIdempotencyKey,
   sendGameRoomAction,
@@ -58,6 +59,9 @@ export default function Connect4Screen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
+  const { palette: matchPalette } = useMatchPalette();
+  const discColors = [matchPalette.p1Color.primary, matchPalette.p2Color.primary] as const;
+  const discBorders = [matchPalette.p1Color.hudBorder, matchPalette.p2Color.hudBorder] as const;
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
   const privateSpace = useOptionalPrivateSpace();
@@ -86,6 +90,8 @@ export default function Connect4Screen() {
   const stateRef = useRef<C4GameState | null>(null);
   const mountedRef = useRef(true);
   const lastRemoteSeqRef = useRef(0);
+  const activeRoomRef = useRef<GameRoomRow | null>(activeRoom);
+  activeRoomRef.current = activeRoom;
   stateRef.current = state;
 
   useEffect(() => {
@@ -143,6 +149,7 @@ export default function Connect4Screen() {
           if (!mountedRef.current) return;
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
+          activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.board)) {
             lastRemoteSeqRef.current = res.room.seq;
@@ -160,6 +167,7 @@ export default function Connect4Screen() {
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
+    activeRoomRef.current = room;
     setActiveRoom(room);
     setRoomSeat(seat);
     setLobbyMode('online');
@@ -198,14 +206,15 @@ export default function Connect4Screen() {
       if (onlineMatchId) {
         arcade.broadcastGameState('connect4', onlineMatchId, next as unknown as Record<string, unknown>);
       }
-      if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+      const liveRoom = activeRoomRef.current;
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
         const winnerSeat = next.phase === 'gameover' && next.winner !== 'draw' ? next.winner : null;
         void sendGameRoomAction({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
-          roomId: activeRoom.id,
+          roomId: liveRoom.id,
           actionType: 'move',
-          expectedSeq: activeRoom.seq,
+          expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('c4'),
           payload: {
             nextState: next as unknown as Record<string, unknown>,
@@ -218,6 +227,7 @@ export default function Connect4Screen() {
         })
           .then((res) => {
             if (!mountedRef.current) return;
+            activeRoomRef.current = res.room;
             if (res.conflict && Array.isArray(res.room.state_json?.board)) {
               lastRemoteSeqRef.current = res.room.seq;
               setActiveRoom(res.room);
@@ -230,7 +240,7 @@ export default function Connect4Screen() {
           .catch(() => undefined);
       }
     },
-    [activeRoom, animateDrop, arcade, localSeat, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
+    [animateDrop, arcade, localSeat, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
   );
 
   // Bot turn
@@ -452,7 +462,7 @@ export default function Connect4Screen() {
             <Ionicons name="menu" size={20} color="#FFFFFF" />
           </TouchableOpacity>
           <View style={styles.turnPill}>
-            <View style={[styles.turnDot, { backgroundColor: DISC_COLORS[state.turn] }]} />
+            <View style={[styles.turnDot, { backgroundColor: discColors[state.turn] }]} />
             <Text style={styles.turnTxt}>
               {reconnecting
                 ? 'RECONNECTING…'
@@ -473,13 +483,23 @@ export default function Connect4Screen() {
         </View>
 
         <View style={styles.playersBar}>
-          <View style={[styles.playerChip, state.turn === 0 && styles.playerChipActiveRose]}>
-            <View style={[styles.chipDisc, { backgroundColor: DISC_COLORS[0] }]} />
+          <View
+            style={[
+              styles.playerChip,
+              state.turn === 0 && { borderColor: discBorders[0], backgroundColor: `${discColors[0]}26` },
+            ]}
+          >
+            <View style={[styles.chipDisc, { backgroundColor: discColors[0], borderWidth: 1.5, borderColor: discBorders[0] }]} />
             <Text style={styles.chipName} numberOfLines={1}>{p0Name}</Text>
           </View>
           {activeRoom && <Text style={styles.roomBadge}>{activeRoom.room_code}</Text>}
-          <View style={[styles.playerChip, state.turn === 1 && styles.playerChipActiveGold]}>
-            <View style={[styles.chipDisc, { backgroundColor: DISC_COLORS[1] }]} />
+          <View
+            style={[
+              styles.playerChip,
+              state.turn === 1 && { borderColor: discBorders[1], backgroundColor: `${discColors[1]}26` },
+            ]}
+          >
+            <View style={[styles.chipDisc, { backgroundColor: discColors[1], borderWidth: 1.5, borderColor: discBorders[1] }]} />
             <Text style={styles.chipName} numberOfLines={1}>{p1Name}</Text>
           </View>
         </View>
@@ -498,7 +518,7 @@ export default function Connect4Screen() {
                 <Ionicons
                   name="caret-down"
                   size={20}
-                  color={full || !isHumanTurn || state.phase !== 'playing' ? 'rgba(255,255,255,0.12)' : DISC_COLORS[state.turn]}
+                  color={full || !isHumanTurn || state.phase !== 'playing' ? 'rgba(255,255,255,0.12)' : discColors[state.turn]}
                 />
               </Pressable>
             );
@@ -528,8 +548,8 @@ export default function Connect4Screen() {
                           style={[
                             styles.disc,
                             {
-                              backgroundColor: DISC_COLORS[cell],
-                              borderColor: isWin ? '#FFFFFF' : DISC_BORDERS[cell],
+                              backgroundColor: discColors[cell],
+                              borderColor: isWin ? '#FFFFFF' : discBorders[cell],
                               borderWidth: isWin ? 3.5 : 2,
                             },
                             isLast && lastDropStyle,

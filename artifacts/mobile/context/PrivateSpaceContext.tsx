@@ -322,6 +322,10 @@ interface PrivateSpaceContextValue {
     onlyRole?: PairRole,
   ) => Promise<Array<{ recipientDeviceId: string; ciphertextType: number; ciphertext: string }>>;
   registerCallSignalListener: (listener: () => void) => () => void;
+  registerCallEndedListener: (
+    listener: (payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => void,
+  ) => () => void;
+  broadcastInstantCallEnded: (payload: { callId: string; reason?: string }) => void;
   registerSpaceTableListener: (listener: (table: string) => void) => () => void;
   livePresenceByDeviceId: Record<string, { online: boolean; atMs: number; iso: string }>;
   registerListenSyncListener: (listener: (payload: LiveListenSyncPayload) => void) => () => void;
@@ -691,10 +695,14 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     sendPresence: (deviceId: string, online: boolean) => void;
     sendListenSync: (payloadCiphertext: string) => void;
     sendCarromEvent: (payloadCiphertext: string) => void;
+    sendCallEnded: (payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => void;
     unsubscribe: () => void;
   } | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const callSignalListenersRef = useRef<Set<() => void>>(new Set());
+  const callEndedListenersRef = useRef<
+    Set<(payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => void>
+  >(new Set());
   const spaceTableListenersRef = useRef<Set<(table: string) => void>>(new Set());
   const listenSyncListenersRef = useRef<Set<(payload: LiveListenSyncPayload) => void>>(new Set());
   const carromEventListenersRef = useRef<Set<(payload: Record<string, unknown>) => void>>(new Set());
@@ -2212,6 +2220,10 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             })
             .catch(() => undefined);
         },
+        onCallEnded: (payload) => {
+          if (payload.senderId.toLowerCase() === devIdentity.deviceId.toLowerCase()) return;
+          callEndedListenersRef.current.forEach((cb) => cb(payload));
+        },
       }).catch(() => null);
       if (cancelled) {
         sub?.unsubscribe();
@@ -3338,6 +3350,32 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     };
   }, []);
 
+  const registerCallEndedListener = useCallback(
+    (
+      listener: (payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => void,
+    ) => {
+      callEndedListenersRef.current.add(listener);
+      return () => {
+        callEndedListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  const broadcastInstantCallEnded = useCallback(
+    (payload: { callId: string; reason?: string }) => {
+      const devId = identityRef.current;
+      if (!devId || !payload.callId) return;
+      channelRef.current?.sendCallEnded({
+        callId: payload.callId,
+        senderId: devId.deviceId,
+        reason: payload.reason ?? 'hangup',
+        timestamp: Date.now(),
+      });
+    },
+    [],
+  );
+
   const registerSpaceTableListener = useCallback((listener: (table: string) => void) => {
     spaceTableListenersRef.current.add(listener);
     return () => {
@@ -3819,6 +3857,8 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       rotateSignalPreKeys,
       wrapSignalPayloadForDevices,
       registerCallSignalListener,
+      registerCallEndedListener,
+      broadcastInstantCallEnded,
       registerSpaceTableListener,
       livePresenceByDeviceId,
       registerListenSyncListener,
@@ -3830,6 +3870,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       addDiaryComment,
       addDiaryPartnerAddition,
       broadcastCarromEvent,
+      broadcastInstantCallEnded,
       broadcastListenSync,
       callHistory,
       callStats,
@@ -3862,6 +3903,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       partnerTyping,
       pinChatMessage,
       refreshCallHistory,
+      registerCallEndedListener,
       registerCallSignalListener,
       registerSpaceTableListener,
       livePresenceByDeviceId,

@@ -64,3 +64,19 @@ test('mallet collision transfers momentum and bot stays constrained to top half'
   const botPos = computeAirHockeyBotTarget(state, 'hard', 0.016);
   assert.ok(botPos.y < TABLE_H / 2);
 });
+
+test('stationary mallet velocity decays smoothly and corner-goal shots score fairly', () => {
+  let state = createInitialAirHockeyState(7, 180);
+  state = applyMalletTarget(state, 0, TABLE_W / 2 + 120, TABLE_H - 220, 0.016);
+  assert.ok(Math.abs(state.mallets[0].vx) > 0);
+  for (let i = 0; i < 24; i += 1) {
+    state = stepAirHockey(state, 0.016).state;
+  }
+  assert.ok(Math.abs(state.mallets[0].vx) < 10);
+
+  // Near-post shot inside expanded 400px goal mouth scores cleanly
+  let postState = createInitialAirHockeyState(7, 180);
+  postState.puck = { x: 335, y: 18, vx: 0, vy: -900 };
+  const postRes = stepAirHockey(postState, 0.016);
+  assert.equal(postRes.events.scoredBy, 0);
+});

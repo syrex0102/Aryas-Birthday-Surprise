@@ -1,16 +1,33 @@
 /**
  * Stage 7: Strictly 1v1 Private Tournament Engine (Anup vs Arya).
- * Supports Carrom, Air Hockey, and Chess in Best-of-3 / Best-of-5 series,
+ * Supports ALL 10 playable games in Best-of-3 / Best-of-5 series,
  * with Daily / Weekly / Custom UTC period boundaries and idempotent match recording.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export type TournamentGameType = 'carrom' | 'airhockey' | 'chess';
+export const TOURNAMENT_GAME_IDS = [
+  'carrom',
+  'airhockey',
+  'chess',
+  'ludo',
+  'snakes',
+  'connect4',
+  'cardmatch',
+  'tictactoe',
+  'rope',
+  'dots',
+] as const;
+
+export type TournamentGameType = (typeof TOURNAMENT_GAME_IDS)[number];
 export type TournamentFormat = 'bo3' | 'bo5';
 export type TournamentCadence = 'custom' | 'daily' | 'weekly';
 export type TournamentStatus = 'active' | 'completed' | 'cancelled';
 export type TournamentPlayer = 'anup' | 'arya';
 export type TournamentMatchOutcome = 'anup' | 'arya' | 'draw';
+
+export function isTournamentGameType(value: unknown): value is TournamentGameType {
+  return typeof value === 'string' && (TOURNAMENT_GAME_IDS as readonly string[]).includes(value);
+}
 
 export interface TournamentMatchRecord {
   matchId: string;
@@ -62,10 +79,33 @@ export interface TournamentTrophy {
 
 export const TOURNAMENT_STORAGE_KEY = 'arya_tournaments_v1';
 
-export const TOURNAMENT_GAMES: Array<{ id: TournamentGameType; label: string; route: string; color: string }> = [
-  { id: 'carrom', label: 'Carrom', route: '/carrom', color: '#F4C97A' },
-  { id: 'airhockey', label: 'Air Hockey', route: '/airhockey', color: '#38BDF8' },
-  { id: 'chess', label: 'Chess', route: '/chess', color: '#D4AF37' },
+export const TOURNAMENT_GAMES: ReadonlyArray<{
+  id: TournamentGameType;
+  label: string;
+  route: string;
+  color: string;
+  icon:
+    | 'disc-outline'
+    | 'flash-outline'
+    | 'shield-outline'
+    | 'grid-outline'
+    | 'trending-up-outline'
+    | 'apps-outline'
+    | 'layers-outline'
+    | 'close-circle-outline'
+    | 'fitness-outline'
+    | 'ellipse-outline';
+}> = [
+  { id: 'carrom', label: 'Carrom', route: '/carrom', color: '#F4C97A', icon: 'disc-outline' },
+  { id: 'airhockey', label: 'Air Hockey', route: '/airhockey', color: '#38BDF8', icon: 'flash-outline' },
+  { id: 'chess', label: 'Chess', route: '/chess', color: '#D4AF37', icon: 'shield-outline' },
+  { id: 'ludo', label: 'Ludo', route: '/ludo', color: '#4ADE80', icon: 'grid-outline' },
+  { id: 'snakes', label: 'Snake & Ladders', route: '/snakes', color: '#22C55E', icon: 'trending-up-outline' },
+  { id: 'connect4', label: 'Connect 4', route: '/connect4', color: '#F59E0B', icon: 'apps-outline' },
+  { id: 'cardmatch', label: 'Memory Cards', route: '/cardmatch', color: '#E879F9', icon: 'layers-outline' },
+  { id: 'tictactoe', label: 'Tic-Tac-Toe', route: '/tictactoe', color: '#2DD4BF', icon: 'close-circle-outline' },
+  { id: 'rope', label: 'Pull the Rope', route: '/rope', color: '#FB7185', icon: 'fitness-outline' },
+  { id: 'dots', label: 'Dots & Boxes', route: '/dots', color: '#60A5FA', icon: 'ellipse-outline' },
 ];
 
 export function getTargetWins(format: TournamentFormat): 2 | 3 {
@@ -215,11 +255,13 @@ export function cancelTournament(tournament: TournamentRecord, now = new Date())
 }
 
 export function computeTournamentStandings(tournaments: TournamentRecord[]): TournamentStandings {
-  const byGame: TournamentStandings['byGame'] = {
-    carrom: { anup: 0, arya: 0, played: 0 },
-    airhockey: { anup: 0, arya: 0, played: 0 },
-    chess: { anup: 0, arya: 0, played: 0 },
-  };
+  const byGame = TOURNAMENT_GAME_IDS.reduce(
+    (acc, id) => {
+      acc[id] = { anup: 0, arya: 0, played: 0 };
+      return acc;
+    },
+    {} as TournamentStandings['byGame'],
+  );
   let totalCompleted = 0;
   let anupChampionships = 0;
   let aryaChampionships = 0;
@@ -228,6 +270,7 @@ export function computeTournamentStandings(tournaments: TournamentRecord[]): Tou
 
   for (const t of tournaments) {
     if (t.status !== 'completed') continue;
+    if (!isTournamentGameType(t.gameType)) continue;
     totalCompleted += 1;
     byGame[t.gameType].played += 1;
     if (t.winner === 'anup') {
@@ -260,10 +303,11 @@ export function computeTournamentTrophies(tournaments: TournamentRecord[]): Tour
       t.status === 'completed' &&
       ((t.winner === 'anup' && t.aryaWins === 0) || (t.winner === 'arya' && t.anupWins === 0)),
   );
-  const hasAllThree =
-    standings.byGame.carrom.played > 0 &&
-    standings.byGame.airhockey.played > 0 &&
-    standings.byGame.chess.played > 0;
+  const distinctGamesPlayed = TOURNAMENT_GAME_IDS.filter(
+    (id) => standings.byGame[id].played > 0,
+  ).length;
+  const hasThreeGames = distinctGamesPlayed >= 3;
+  const hasAllTenGames = distinctGamesPlayed >= TOURNAMENT_GAME_IDS.length;
 
   const leader: 'anup' | 'arya' | 'shared' | null =
     standings.totalCompleted === 0
@@ -295,19 +339,21 @@ export function computeTournamentTrophies(tournaments: TournamentRecord[]): Tour
     },
     {
       id: 'tri-game',
-      title: 'Tri-Game Rivals',
-      subtitle: 'Complete tournaments in Carrom, Air Hockey & Chess',
+      title: 'Multi-Game Rivals',
+      subtitle: 'Complete tournaments across 3+ different games',
       icon: 'medal',
-      unlocked: hasAllThree,
-      holder: hasAllThree ? 'shared' : null,
+      unlocked: hasThreeGames,
+      holder: hasThreeGames ? 'shared' : null,
     },
     {
       id: 'five-cups',
-      title: 'Five-Cup Legacy',
-      subtitle: 'Complete 5 private tournaments together',
+      title: hasAllTenGames ? 'Grand Arcade Legends' : 'Five-Cup Legacy',
+      subtitle: hasAllTenGames
+        ? 'All 10 games conquered together'
+        : `Complete 5 private tournaments (${distinctGamesPlayed}/${TOURNAMENT_GAME_IDS.length} games played)`,
       icon: 'star',
-      unlocked: standings.totalCompleted >= 5,
-      holder: standings.totalCompleted >= 5 ? leader : null,
+      unlocked: standings.totalCompleted >= 5 || hasAllTenGames,
+      holder: standings.totalCompleted >= 5 || hasAllTenGames ? leader : null,
     },
   ];
 }
@@ -319,7 +365,7 @@ export function sanitizeTournamentList(raw: unknown): TournamentRecord[] {
     if (!item || typeof item !== 'object') continue;
     const t = item as Partial<TournamentRecord>;
     if (!t.id || typeof t.id !== 'string') continue;
-    if (t.gameType !== 'carrom' && t.gameType !== 'airhockey' && t.gameType !== 'chess') continue;
+    if (!isTournamentGameType(t.gameType)) continue;
     if (t.format !== 'bo3' && t.format !== 'bo5') continue;
     valid.push({
       id: t.id,
@@ -355,4 +401,64 @@ export async function loadTournaments(): Promise<TournamentRecord[]> {
 
 export async function saveTournaments(list: TournamentRecord[]): Promise<void> {
   await AsyncStorage.setItem(TOURNAMENT_STORAGE_KEY, JSON.stringify(list)).catch(() => undefined);
+}
+
+/**
+ * Pure helper applying one completed match result to matching active series
+ * for the given `gameType`. Returns the updated list and affected series IDs.
+ */
+export function recordOutcomeIntoActiveTournaments(
+  list: TournamentRecord[],
+  input: {
+    gameType: TournamentGameType;
+    outcome: TournamentMatchOutcome;
+    matchId: string;
+    recordedBy?: TournamentPlayer;
+    now?: Date;
+  },
+): { tournaments: TournamentRecord[]; updatedIds: string[] } {
+  const now = input.now ?? new Date();
+  const dailyKey = getUtcDailyKey(now);
+  const weeklyKey = getUtcWeeklyKey(now);
+  const updatedIds: string[] = [];
+
+  const next = list.map((t) => {
+    if (t.status !== 'active' || t.gameType !== input.gameType) return t;
+    if (t.cadence === 'daily' && t.periodKey !== dailyKey) return t;
+    if (t.cadence === 'weekly' && t.periodKey !== weeklyKey) return t;
+    const res = recordTournamentMatch(t, {
+      matchId: `${t.id}-${input.matchId}`,
+      outcome: input.outcome,
+      recordedBy: input.recordedBy ?? (input.outcome === 'arya' ? 'arya' : 'anup'),
+      now,
+    });
+    if (!res.duplicate && !res.rejectedReason) {
+      updatedIds.push(t.id);
+      return res.tournament;
+    }
+    return t;
+  });
+
+  return { tournaments: next, updatedIds };
+}
+
+/**
+ * Automatically records an arcade match win/draw into any active matching 1v1 tournament series.
+ */
+export async function recordActiveTournamentAutoResult(
+  gameType: TournamentGameType,
+  outcome: TournamentMatchOutcome,
+): Promise<TournamentRecord[]> {
+  const current = await loadTournaments();
+  if (current.length === 0) return current;
+  const matchId = `auto-${gameType}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const { tournaments, updatedIds } = recordOutcomeIntoActiveTournaments(current, {
+    gameType,
+    outcome,
+    matchId,
+  });
+  if (updatedIds.length > 0) {
+    await saveTournaments(tournaments);
+  }
+  return tournaments;
 }

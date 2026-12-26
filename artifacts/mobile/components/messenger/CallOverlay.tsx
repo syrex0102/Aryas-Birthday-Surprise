@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { PanResponder } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
   Modal,
+  PanResponder,
   Platform,
   ScrollView,
   StyleSheet,
@@ -13,16 +13,21 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useCallManager } from '@/services/calls/CallManagerContext';
-import { formatCallDurationClock } from '@/services/calls/callHelpers';
+import { formatCallDurationClock, type CallAudioRoute, type CallNetworkDiagnostics, type CallPhase } from '@/services/calls/callHelpers';
 import {
+  DEFAULT_VIDEO_FILTER_PREFS,
+  applyBeautyPreset,
   computeBeautyOverlay,
   isLowPowerDevice,
   useVideoFilterPrefs,
+  type BeautyOverlayPlan,
+  type BeautyPresetId,
 } from '@/services/calls/videoFilterStore';
+
+const OFF_BEAUTY_PLAN = computeBeautyOverlay(DEFAULT_VIDEO_FILTER_PREFS, false);
 
 type RtcViewComponentType = React.ComponentType<{
   streamURL?: string;
@@ -132,6 +137,297 @@ function DraggableSlider({
   );
 }
 
+const RemoteVideoStage = React.memo(function RemoteVideoStage({
+  RtcView,
+  streamUrl,
+  beautyPlan,
+}: {
+  RtcView: RtcViewComponentType | null;
+  streamUrl: string | null;
+  beautyPlan: BeautyOverlayPlan;
+}) {
+  if (!RtcView || !streamUrl) return null;
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <RtcView
+        streamURL={streamUrl}
+        objectFit="cover"
+        zOrder={0}
+        style={StyleSheet.absoluteFill}
+      />
+      {!beautyPlan.bypassProcessing &&
+        beautyPlan.layers.map((layer, idx) => (
+          <View
+            key={`remote-beauty-${idx}`}
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: layer.color, opacity: layer.opacity }]}
+          />
+        ))}
+    </View>
+  );
+});
+
+const LocalPipStage = React.memo(function LocalPipStage({
+  RtcView,
+  streamUrl,
+  isFrontCamera,
+  top,
+  width,
+  height,
+  beautyPlan,
+  beautyEnabled,
+  naturalSkin,
+}: {
+  RtcView: RtcViewComponentType | null;
+  streamUrl: string | null;
+  isFrontCamera: boolean;
+  top: number;
+  width: number;
+  height: number;
+  beautyPlan: BeautyOverlayPlan;
+  beautyEnabled: boolean;
+  naturalSkin: boolean;
+}) {
+  if (!RtcView || !streamUrl) return null;
+  return (
+    <View style={[styles.localPipWrap, { top, right: 16, width, height }]}>
+      <RtcView
+        streamURL={streamUrl}
+        mirror={isFrontCamera}
+        objectFit="cover"
+        zOrder={1}
+        style={StyleSheet.absoluteFill}
+      />
+      {!beautyPlan.bypassProcessing &&
+        beautyPlan.layers.map((layer, idx) => (
+          <View
+            key={`local-beauty-${idx}`}
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: layer.color, opacity: layer.opacity }]}
+          />
+        ))}
+      {beautyEnabled ? (
+        <View pointerEvents="none" style={styles.localBeautyBadge}>
+          <Text style={styles.localBeautyBadgeText}>
+            {naturalSkin ? 'Natural Beauty' : 'Soft Glow'}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+const CallStatusHeader = React.memo(function CallStatusHeader({
+  topPadding,
+  pathType,
+  relayProtocol,
+  turnConfigured,
+  phase,
+  canEnterPip,
+  onEnterPip,
+}: {
+  topPadding: number;
+  pathType?: CallNetworkDiagnostics['pathType'];
+  relayProtocol?: string | null;
+  turnConfigured: boolean;
+  phase: CallPhase;
+  canEnterPip: boolean;
+  onEnterPip: () => void;
+}) {
+  return (
+    <View style={[styles.topBar, { paddingTop: topPadding }]}>
+      <View style={styles.securityPill}>
+        <Ionicons name="shield-checkmark" size={14} color="#5EEAD4" />
+        <Text style={styles.securityText}>
+          {pathType === 'turn_relay'
+            ? `DTLS-SRTP + E2EE · TURN${relayProtocol ? ` (${relayProtocol.toUpperCase()})` : ''}`
+            : pathType === 'direct_stun'
+              ? 'DTLS-SRTP + E2EE · STUN P2P'
+              : pathType === 'direct_host'
+                ? 'DTLS-SRTP + E2EE · Direct LAN'
+                : turnConfigured
+                  ? 'DTLS-SRTP + E2EE · STUN/TURN'
+                  : 'DTLS-SRTP + E2EE · STUN P2P'}
+        </Text>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        {phase === 'connected' || phase === 'reconnecting' ? (
+          <View style={styles.bioSafePill}>
+            <Ionicons name="lock-open-outline" size={12} color="#FDE68A" />
+            <Text style={styles.bioSafeText}>Call Lock Continuity</Text>
+          </View>
+        ) : null}
+        {canEnterPip ? (
+          <TouchableOpacity
+            onPress={onEnterPip}
+            style={styles.pipTriggerBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Minimize call into picture in picture"
+          >
+            <Ionicons name="contract-outline" size={15} color="#FFEBF6" />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+
+const CallControlsBar = React.memo(function CallControlsBar({
+  bottomPadding,
+  phase,
+  callType,
+  micMuted,
+  cameraEnabled,
+  audioRoute,
+  routeLabel,
+  routeIcon,
+  beautyOpen,
+  beautyEnabled,
+  onAccept,
+  onDecline,
+  onDismiss,
+  onToggleMic,
+  onCycleRoute,
+  onToggleCamera,
+  onFlipCamera,
+  onToggleBeauty,
+  onEndCall,
+}: {
+  bottomPadding: number;
+  phase: CallPhase;
+  callType: 'voice' | 'video';
+  micMuted: boolean;
+  cameraEnabled: boolean;
+  audioRoute: CallAudioRoute;
+  routeLabel: string;
+  routeIcon: keyof typeof Ionicons.glyphMap;
+  beautyOpen: boolean;
+  beautyEnabled: boolean;
+  onAccept: () => void;
+  onDecline: () => void;
+  onDismiss: () => void;
+  onToggleMic: () => void;
+  onCycleRoute: () => void;
+  onToggleCamera: () => void;
+  onFlipCamera: () => void;
+  onToggleBeauty: () => void;
+  onEndCall: () => void;
+}) {
+  return (
+    <View style={[styles.bottomBar, { paddingBottom: bottomPadding }]}>
+      {phase === 'incoming_ringing' ? (
+        <View style={styles.incomingRow}>
+          <TouchableOpacity
+            onPress={onDecline}
+            style={[styles.circleActionBtn, styles.endBtn]}
+            accessibilityRole="button"
+            accessibilityLabel="Decline Call"
+          >
+            <Ionicons name="close" size={28} color="#FFFFFF" />
+            <Text style={styles.btnCaption}>Decline</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={onAccept}
+            style={[styles.circleActionBtn, styles.acceptBtn]}
+            accessibilityRole="button"
+            accessibilityLabel="Accept Call"
+          >
+            <Ionicons name={callType === 'video' ? 'videocam' : 'call'} size={28} color="#FFFFFF" />
+            <Text style={styles.btnCaption}>Accept</Text>
+          </TouchableOpacity>
+        </View>
+      ) : phase === 'ended' || phase === 'failed' ? (
+        <TouchableOpacity onPress={onDismiss} style={styles.dismissBtn}>
+          <Text style={styles.dismissText}>Close</Text>
+        </TouchableOpacity>
+      ) : (
+        <View style={styles.controlsGrid}>
+          <TouchableOpacity
+            onPress={onToggleMic}
+            style={[styles.controlBtn, micMuted && styles.controlBtnActive]}
+            accessibilityLabel={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+          >
+            <Ionicons
+              name={micMuted ? 'mic-off' : 'mic'}
+              size={22}
+              color={micMuted ? '#140424' : '#FFF4FA'}
+            />
+            <Text style={[styles.controlTxt, micMuted && styles.controlTxtDark]}>
+              {micMuted ? 'Muted' : 'Mute'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={onCycleRoute}
+            style={[styles.controlBtn, audioRoute === 'speaker' && styles.controlBtnActive]}
+            accessibilityLabel={`Audio output ${routeLabel}`}
+          >
+            <Ionicons
+              name={routeIcon}
+              size={22}
+              color={audioRoute === 'speaker' ? '#140424' : '#FFF4FA'}
+            />
+            <Text style={[styles.controlTxt, audioRoute === 'speaker' && styles.controlTxtDark]}>
+              {routeLabel}
+            </Text>
+          </TouchableOpacity>
+
+          {callType === 'video' ? (
+            <>
+              <TouchableOpacity
+                onPress={onToggleCamera}
+                style={[styles.controlBtn, !cameraEnabled && styles.controlBtnActive]}
+                accessibilityLabel={cameraEnabled ? 'Turn camera off' : 'Turn camera on'}
+              >
+                <Ionicons
+                  name={cameraEnabled ? 'videocam' : 'videocam-off'}
+                  size={22}
+                  color={!cameraEnabled ? '#140424' : '#FFF4FA'}
+                />
+                <Text style={[styles.controlTxt, !cameraEnabled && styles.controlTxtDark]}>
+                  {cameraEnabled ? 'Cam On' : 'Cam Off'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={onFlipCamera}
+                style={styles.controlBtn}
+                accessibilityLabel="Switch camera"
+              >
+                <Ionicons name="camera-reverse-outline" size={22} color="#FFF4FA" />
+                <Text style={styles.controlTxt}>Flip</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={onToggleBeauty}
+                style={[styles.controlBtn, (beautyOpen || beautyEnabled) && styles.controlBtnActive]}
+                accessibilityRole="button"
+                accessibilityLabel="Beauty mode"
+              >
+                <Ionicons
+                  name="sparkles-outline"
+                  size={22}
+                  color={beautyOpen || beautyEnabled ? '#140424' : '#FFF4FA'}
+                />
+                <Text style={[styles.controlTxt, (beautyOpen || beautyEnabled) && styles.controlTxtDark]}>
+                  {beautyEnabled ? 'Beauty On' : 'Beauty'}
+                </Text>
+              </TouchableOpacity>
+            </>
+          ) : null}
+
+          <TouchableOpacity
+            onPress={onEndCall}
+            style={[styles.controlBtn, styles.endCallPill]}
+            accessibilityLabel="End call"
+          >
+            <Ionicons name="call" size={22} color="#FFFFFF" style={{ transform: [{ rotate: '135deg' }] }} />
+            <Text style={styles.controlTxt}>End</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+});
+
 export function CallOverlay() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -178,18 +474,18 @@ export function CallOverlay() {
     try {
       return computeBeautyOverlay(beautyPrefs, lowPower);
     } catch {
-      return { layers: [], blurIntensity: 0, blurTint: 'light' as const };
+      return OFF_BEAUTY_PLAN;
     }
   }, [beautyPrefs, lowPower]);
   const remoteBeautyPrefs = callState.remoteFilterPrefs;
   const remoteBeautyOverlay = useMemo(() => {
     if (!remoteBeautyPrefs) {
-      return { layers: [], blurIntensity: 0, blurTint: 'light' as const };
+      return OFF_BEAUTY_PLAN;
     }
     try {
       return computeBeautyOverlay(remoteBeautyPrefs, lowPower);
     } catch {
-      return { layers: [], blurIntensity: 0, blurTint: 'light' as const };
+      return OFF_BEAUTY_PLAN;
     }
   }, [lowPower, remoteBeautyPrefs]);
 
@@ -224,6 +520,30 @@ export function CallOverlay() {
     });
     return () => sub.remove();
   }, [callState.isInPipMode, canEnterPip, enterPipMode, visible]);
+
+  const handleEnterPip = useCallback(() => {
+    void enterPipMode();
+  }, [enterPipMode]);
+
+  const handleAcceptCall = useCallback(() => {
+    void acceptIncomingCall();
+  }, [acceptIncomingCall]);
+
+  const handleDeclineCall = useCallback(() => {
+    void declineIncomingCall();
+  }, [declineIncomingCall]);
+
+  const handleCycleRoute = useCallback(() => {
+    void cycleAudioRoute();
+  }, [cycleAudioRoute]);
+
+  const handleToggleBeauty = useCallback(() => {
+    setBeautyOpen((open) => !open);
+  }, []);
+
+  const handleEndCall = useCallback(() => {
+    void endActiveCall('hangup');
+  }, [endActiveCall]);
 
   if (!visible) return null;
 
@@ -310,31 +630,13 @@ export function CallOverlay() {
 
   const overlaySurface = (
     <LinearGradient colors={['#090212', '#1B0731', '#0D031A']} style={styles.root}>
-      {/* Remote Video Canvas (applies soft-skin Beauty Mode synced from partner phone) */}
-      {isVideoActive && RtcView && callState.remoteStreamUrl ? (
-        <View style={StyleSheet.absoluteFill} pointerEvents="none">
-          <RtcView
-            streamURL={callState.remoteStreamUrl}
-            objectFit="cover"
-            zOrder={0}
-            style={StyleSheet.absoluteFill}
-          />
-          {remoteBeautyOverlay.blurIntensity > 0 ? (
-            <BlurView
-              intensity={remoteBeautyOverlay.blurIntensity}
-              tint={remoteBeautyOverlay.blurTint}
-              style={StyleSheet.absoluteFill}
-              pointerEvents="none"
-            />
-          ) : null}
-          {remoteBeautyOverlay.layers.map((layer, idx) => (
-            <View
-              key={`remote-beauty-${idx}`}
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { backgroundColor: layer.color, opacity: layer.opacity }]}
-            />
-          ))}
-        </View>
+      {/* Remote Video Canvas (memoized so 1s timer ticks never re-render RtcView) */}
+      {isVideoActive ? (
+        <RemoteVideoStage
+          RtcView={RtcView}
+          streamUrl={callState.remoteStreamUrl}
+          beautyPlan={remoteBeautyOverlay}
+        />
       ) : null}
 
       {/* Subtle Top/Bottom Gradient Scrim */}
@@ -344,90 +646,31 @@ export function CallOverlay() {
         pointerEvents="none"
       />
 
-      {/* Local Picture-in-Picture Preview for Video Calls */}
-      {isVideoActive && RtcView && callState.localStreamUrl && callState.cameraEnabled ? (
-        <View
-          style={[
-            styles.localPipWrap,
-            {
-              top: Math.max(insets.top, 14) + 56,
-              right: 16,
-              width: isLandscape ? 148 : 108,
-              height: isLandscape ? 104 : 154,
-            },
-          ]}
-        >
-          <RtcView
-            streamURL={callState.localStreamUrl}
-            mirror={callState.isFrontCamera}
-            objectFit="cover"
-            zOrder={1}
-            style={StyleSheet.absoluteFill}
-          />
-          {/* Subtle real-time soft-skin Beauty Mode layers (pointerEvents="none") */}
-          {localBeautyOverlay.blurIntensity > 0 ? (
-            <BlurView
-              intensity={localBeautyOverlay.blurIntensity}
-              tint={localBeautyOverlay.blurTint}
-              style={StyleSheet.absoluteFill}
-              pointerEvents="none"
-            />
-          ) : null}
-          {localBeautyOverlay.layers.map((layer, idx) => (
-            <View
-              key={`local-beauty-${idx}`}
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { backgroundColor: layer.color, opacity: layer.opacity }]}
-            />
-          ))}
-          {beautyPrefs.enabled ? (
-            <View
-              pointerEvents="none"
-              style={styles.localBeautyBadge}
-            >
-              <Text style={styles.localBeautyBadgeText}>
-                {beautyPrefs.naturalSkin ? 'Soft Skin' : 'Beauty'}
-              </Text>
-            </View>
-          ) : null}
-        </View>
+      {/* Local Picture-in-Picture Preview (memoized with sharp features & zero full-frame blur) */}
+      {isVideoActive && callState.cameraEnabled ? (
+        <LocalPipStage
+          RtcView={RtcView}
+          streamUrl={callState.localStreamUrl}
+          isFrontCamera={callState.isFrontCamera}
+          top={Math.max(insets.top, 14) + 56}
+          width={isLandscape ? 148 : 108}
+          height={isLandscape ? 104 : 154}
+          beautyPlan={localBeautyOverlay}
+          beautyEnabled={beautyPrefs.enabled}
+          naturalSkin={beautyPrefs.naturalSkin}
+        />
       ) : null}
 
       {/* Header */}
-      <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 14) + 6 }]}>
-        <View style={styles.securityPill}>
-          <Ionicons name="shield-checkmark" size={14} color="#5EEAD4" />
-          <Text style={styles.securityText}>
-            {callState.diagnostics.pathType === 'turn_relay'
-              ? `DTLS-SRTP + E2EE · TURN${callState.diagnostics.relayProtocol ? ` (${callState.diagnostics.relayProtocol.toUpperCase()})` : ''}`
-              : callState.diagnostics.pathType === 'direct_stun'
-                ? 'DTLS-SRTP + E2EE · STUN P2P'
-                : callState.diagnostics.pathType === 'direct_host'
-                  ? 'DTLS-SRTP + E2EE · Direct LAN'
-                  : callState.turnConfigured
-                    ? 'DTLS-SRTP + E2EE · STUN/TURN'
-                    : 'DTLS-SRTP + E2EE · STUN P2P'}
-          </Text>
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          {callState.phase === 'connected' || callState.phase === 'reconnecting' ? (
-            <View style={styles.bioSafePill}>
-              <Ionicons name="lock-open-outline" size={12} color="#FDE68A" />
-              <Text style={styles.bioSafeText}>Call Lock Continuity</Text>
-            </View>
-          ) : null}
-          {canEnterPip ? (
-            <TouchableOpacity
-              onPress={() => void enterPipMode()}
-              style={styles.pipTriggerBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Minimize call into picture in picture"
-            >
-              <Ionicons name="contract-outline" size={15} color="#FFEBF6" />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-      </View>
+      <CallStatusHeader
+        topPadding={Math.max(insets.top, 14) + 6}
+        pathType={callState.diagnostics.pathType}
+        relayProtocol={callState.diagnostics.relayProtocol}
+        turnConfigured={callState.turnConfigured}
+        phase={callState.phase}
+        canEnterPip={canEnterPip}
+        onEnterPip={handleEnterPip}
+      />
 
         {/* Center Identity & Measured Stats */}
         {(!isVideoActive || !callState.remoteStreamUrl) && (
@@ -527,26 +770,61 @@ export function CallOverlay() {
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ gap: 10 }}
             >
+              <View style={styles.beautyPresetRow}>
+                {(
+                  [
+                    { id: 'off', label: 'Off' },
+                    { id: 'natural', label: 'Natural' },
+                    { id: 'soft-glow', label: 'Soft Glow' },
+                  ] as Array<{ id: BeautyPresetId; label: string }>
+                ).map((presetOpt) => {
+                  const activePreset: BeautyPresetId = !beautyPrefs.enabled
+                    ? 'off'
+                    : beautyPrefs.preset === 'soft-glow'
+                      ? 'soft-glow'
+                      : 'natural';
+                  const active = activePreset === presetOpt.id;
+                  return (
+                    <TouchableOpacity
+                      key={presetOpt.id}
+                      onPress={() => updateBeautyPrefs(applyBeautyPreset(presetOpt.id, beautyPrefs))}
+                      style={[styles.beautyPresetPill, active && styles.beautyPresetPillActive]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Text
+                        style={[
+                          styles.beautyPresetText,
+                          active && styles.beautyPresetTextActive,
+                        ]}
+                      >
+                        {presetOpt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
               <View style={[styles.filterSlidersCard, !beautyPrefs.enabled && { opacity: 0.55 }]}>
                 {[
                   {
                     key: 'softness' as const,
-                    label: 'Skin Softness',
-                    hint: 'Gentle focus diffusion',
+                    label: 'Skin Smoothness',
+                    hint: 'Preserves eyes, brows, lashes & hair edges',
                     value: beautyPrefs.softness,
                     color: '#FF69B4',
                   },
                   {
                     key: 'glow' as const,
-                    label: 'Natural Warm Glow',
-                    hint: 'Healthy skin tone warmth',
+                    label: 'Warm Skin Glow',
+                    hint: 'Highlight-safe natural radiance',
                     value: beautyPrefs.glow,
                     color: '#FFD700',
                   },
                   {
                     key: 'brightness' as const,
-                    label: 'Low-Light Bright',
-                    hint: 'Subtle indoor lighting lift',
+                    label: 'Balanced Tone Lift',
+                    hint: 'Soft shadow lift without washing out tones',
                     value: beautyPrefs.brightness,
                     color: '#FFE8F0',
                   },
@@ -565,6 +843,7 @@ export function CallOverlay() {
                       onChange={(v) =>
                         updateBeautyPrefs({
                           enabled: true,
+                          preset: beautyPrefs.preset === 'soft-glow' ? 'soft-glow' : 'natural',
                           [row.key]: v,
                         })
                       }
@@ -611,147 +890,35 @@ export function CallOverlay() {
               </View>
 
               <Text style={styles.filterNote}>
-                {lowPower ? 'Light mode is active for smooth call performance. ' : ''}
-                Uses gentle soft-focus diffusion and balanced skin lighting — no harsh filters or fake color tints. Syncs live to your partner’s call screen.
+                {lowPower ? 'Light mode is active for smooth 60fps call performance. ' : ''}
+                Sharp-edge tone balancing keeps eyes, eyebrows, lashes, lips, and hair crisp with zero whole-frame blur. Syncs live to your partner’s call screen.
               </Text>
             </ScrollView>
           </View>
         ) : null}
 
-        {/* Bottom Controls */}
-        <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}>
-          {callState.phase === 'incoming_ringing' ? (
-            <View style={styles.incomingRow}>
-              <TouchableOpacity
-                onPress={() => void declineIncomingCall()}
-                style={[styles.circleActionBtn, styles.endBtn]}
-                accessibilityRole="button"
-                accessibilityLabel="Decline Call"
-              >
-                <Ionicons name="close" size={28} color="#FFFFFF" />
-                <Text style={styles.btnCaption}>Decline</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => void acceptIncomingCall()}
-                style={[styles.circleActionBtn, styles.acceptBtn]}
-                accessibilityRole="button"
-                accessibilityLabel="Accept Call"
-              >
-                <Ionicons
-                  name={callState.callType === 'video' ? 'videocam' : 'call'}
-                  size={28}
-                  color="#FFFFFF"
-                />
-                <Text style={styles.btnCaption}>Accept</Text>
-              </TouchableOpacity>
-            </View>
-          ) : callState.phase === 'ended' || callState.phase === 'failed' ? (
-            <TouchableOpacity onPress={dismissEndedBanner} style={styles.dismissBtn}>
-              <Text style={styles.dismissText}>Close</Text>
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.controlsGrid}>
-              <TouchableOpacity
-                onPress={toggleMuteMic}
-                style={[styles.controlBtn, callState.micMuted && styles.controlBtnActive]}
-                accessibilityLabel={callState.micMuted ? 'Unmute microphone' : 'Mute microphone'}
-              >
-                <Ionicons
-                  name={callState.micMuted ? 'mic-off' : 'mic'}
-                  size={22}
-                  color={callState.micMuted ? '#140424' : '#FFF4FA'}
-                />
-                <Text style={[styles.controlTxt, callState.micMuted && styles.controlTxtDark]}>
-                  {callState.micMuted ? 'Muted' : 'Mute'}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => void cycleAudioRoute()}
-                style={[
-                  styles.controlBtn,
-                  callState.audioRoute === 'speaker' && styles.controlBtnActive,
-                ]}
-                accessibilityLabel={`Audio output ${routeLabel}`}
-              >
-                <Ionicons
-                  name={routeIcon}
-                  size={22}
-                  color={callState.audioRoute === 'speaker' ? '#140424' : '#FFF4FA'}
-                />
-                <Text
-                  style={[
-                    styles.controlTxt,
-                    callState.audioRoute === 'speaker' && styles.controlTxtDark,
-                  ]}
-                >
-                  {routeLabel}
-                </Text>
-              </TouchableOpacity>
-
-              {callState.callType === 'video' ? (
-                <>
-                  <TouchableOpacity
-                    onPress={toggleCameraEnabled}
-                    style={[styles.controlBtn, !callState.cameraEnabled && styles.controlBtnActive]}
-                    accessibilityLabel={callState.cameraEnabled ? 'Turn camera off' : 'Turn camera on'}
-                  >
-                    <Ionicons
-                      name={callState.cameraEnabled ? 'videocam' : 'videocam-off'}
-                      size={22}
-                      color={!callState.cameraEnabled ? '#140424' : '#FFF4FA'}
-                    />
-                    <Text
-                      style={[styles.controlTxt, !callState.cameraEnabled && styles.controlTxtDark]}
-                    >
-                      {callState.cameraEnabled ? 'Cam On' : 'Cam Off'}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={flipCamera}
-                    style={styles.controlBtn}
-                    accessibilityLabel="Switch camera"
-                  >
-                    <Ionicons name="camera-reverse-outline" size={22} color="#FFF4FA" />
-                    <Text style={styles.controlTxt}>Flip</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => setBeautyOpen((open) => !open)}
-                    style={[
-                      styles.controlBtn,
-                      (beautyOpen || beautyPrefs.enabled) && styles.controlBtnActive,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Beauty mode"
-                  >
-                    <Ionicons
-                      name="sparkles-outline"
-                      size={22}
-                      color={beautyOpen || beautyPrefs.enabled ? '#140424' : '#FFF4FA'}
-                    />
-                    <Text
-                      style={[
-                        styles.controlTxt,
-                        (beautyOpen || beautyPrefs.enabled) && styles.controlTxtDark,
-                      ]}
-                    >
-                      {beautyPrefs.enabled ? 'Beauty On' : 'Beauty'}
-                    </Text>
-                  </TouchableOpacity>
-                </>
-              ) : null}
-
-              <TouchableOpacity
-                onPress={() => void endActiveCall('hangup')}
-                style={[styles.controlBtn, styles.endCallPill]}
-                accessibilityLabel="End call"
-              >
-                <Ionicons name="call" size={22} color="#FFFFFF" style={{ transform: [{ rotate: '135deg' }] }} />
-                <Text style={styles.controlTxt}>End</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
+        {/* Bottom Controls (memoized) */}
+        <CallControlsBar
+          bottomPadding={Math.max(insets.bottom, 16) + 12}
+          phase={callState.phase}
+          callType={callState.callType}
+          micMuted={callState.micMuted}
+          cameraEnabled={callState.cameraEnabled}
+          audioRoute={callState.audioRoute}
+          routeLabel={routeLabel}
+          routeIcon={routeIcon}
+          beautyOpen={beautyOpen}
+          beautyEnabled={beautyPrefs.enabled}
+          onAccept={handleAcceptCall}
+          onDecline={handleDeclineCall}
+          onDismiss={dismissEndedBanner}
+          onToggleMic={toggleMuteMic}
+          onCycleRoute={handleCycleRoute}
+          onToggleCamera={toggleCameraEnabled}
+          onFlipCamera={flipCamera}
+          onToggleBeauty={handleToggleBeauty}
+          onEndCall={handleEndCall}
+        />
       </LinearGradient>
   );
 
@@ -805,6 +972,33 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 0.8,
+  },
+  beautyPresetRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  beautyPresetPill: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 196, 228, 0.18)',
+  },
+  beautyPresetPillActive: {
+    backgroundColor: 'rgba(232, 68, 152, 0.34)',
+    borderColor: 'rgba(255, 215, 0, 0.65)',
+  },
+  beautyPresetText: {
+    color: '#E9D3E6',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  beautyPresetTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '800',
   },
   filterPanel: {
     position: 'absolute',

@@ -94,9 +94,99 @@ export interface CallMediaProfile {
   width: number;
   height: number;
   frameRate: number;
+  idealFrameRate: number;
+  minFrameRate: number;
+  degradationPreference: 'maintain-framerate' | 'balanced';
   maxVideoBitrateBps: number;
   maxAudioBitrateBps: number;
   statsIntervalMs: number;
+}
+
+export interface CallEndedSignalPayload {
+  type: 'call_ended';
+  callId: string;
+  senderId: string;
+  reason: string;
+  timestamp: number;
+}
+
+export function buildCallEndedSignalPayload(params: {
+  callId: string;
+  senderId: string;
+  reason?: string;
+  timestamp?: number;
+}): CallEndedSignalPayload {
+  return {
+    type: 'call_ended',
+    callId: params.callId.trim(),
+    senderId: params.senderId.trim(),
+    reason: (params.reason ?? 'hangup').trim() || 'hangup',
+    timestamp:
+      typeof params.timestamp === 'number' && Number.isFinite(params.timestamp)
+        ? params.timestamp
+        : Date.now(),
+  };
+}
+
+export function parseCallEndedSignalPayload(raw: unknown): CallEndedSignalPayload | null {
+  let obj: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== 'object') return null;
+  const rec = obj as Record<string, unknown>;
+  if (rec.type !== 'call_ended') return null;
+  const callId = typeof rec.callId === 'string' ? rec.callId.trim() : '';
+  const senderId = typeof rec.senderId === 'string' ? rec.senderId.trim() : '';
+  if (!callId) return null;
+  return {
+    type: 'call_ended',
+    callId,
+    senderId,
+    reason: typeof rec.reason === 'string' && rec.reason.trim() ? rec.reason.trim() : 'hangup',
+    timestamp:
+      typeof rec.timestamp === 'number' && Number.isFinite(rec.timestamp)
+        ? rec.timestamp
+        : Date.now(),
+  };
+}
+
+export function shouldIgnoreClosedCall(
+  callId: string | null | undefined,
+  closedCallIds: ReadonlySet<string> | ReadonlyArray<string>,
+): boolean {
+  const normalized = typeof callId === 'string' ? callId.trim() : '';
+  if (!normalized) return false;
+  if (Array.isArray(closedCallIds)) {
+    return closedCallIds.includes(normalized);
+  }
+  return (closedCallIds as ReadonlySet<string>).has(normalized);
+}
+
+export function buildVideoCaptureConstraints(profile: CallMediaProfile) {
+  return {
+    facingMode: 'user' as const,
+    width: { ideal: profile.width },
+    height: { ideal: profile.height },
+    frameRate: { ideal: profile.idealFrameRate, min: profile.minFrameRate },
+  };
+}
+
+export function orderPreferredVideoCodecs<T extends { mimeType?: string }>(codecs: readonly T[]): T[] {
+  if (!Array.isArray(codecs) || codecs.length === 0) return [];
+  const score = (codec: T): number => {
+    const mime = (codec.mimeType ?? '').toLowerCase();
+    if (mime === 'video/h264') return 0;
+    if (mime === 'video/vp8') return 1;
+    if (mime === 'video/vp9') return 2;
+    if (mime === 'video/av1') return 3;
+    return 4;
+  };
+  return [...codecs].sort((a, b) => score(a) - score(b));
 }
 
 export function buildCallSignalAad(
@@ -419,8 +509,11 @@ export function selectAdaptiveCallMediaProfile(params: {
       ramTier: '3gb',
       width: 480,
       height: 360,
-      frameRate: 18,
-      maxVideoBitrateBps: 380_000,
+      frameRate: 24,
+      idealFrameRate: 30,
+      minFrameRate: 20,
+      degradationPreference: 'maintain-framerate',
+      maxVideoBitrateBps: 420_000,
       maxAudioBitrateBps: 24_000,
       statsIntervalMs: 3500,
     };
@@ -429,8 +522,11 @@ export function selectAdaptiveCallMediaProfile(params: {
       ramTier: '4gb',
       width: 640,
       height: 480,
-      frameRate: 24,
-      maxVideoBitrateBps: 650_000,
+      frameRate: 30,
+      idealFrameRate: 60,
+      minFrameRate: 30,
+      degradationPreference: 'maintain-framerate',
+      maxVideoBitrateBps: 750_000,
       maxAudioBitrateBps: 32_000,
       statsIntervalMs: 2800,
     };
@@ -438,9 +534,12 @@ export function selectAdaptiveCallMediaProfile(params: {
     base = {
       ramTier: '6gb',
       width: 960,
-      height: 720,
-      frameRate: 24,
-      maxVideoBitrateBps: 1_100_000,
+      height: 540,
+      frameRate: 60,
+      idealFrameRate: 60,
+      minFrameRate: 30,
+      degradationPreference: 'maintain-framerate',
+      maxVideoBitrateBps: 1_450_000,
       maxAudioBitrateBps: 40_000,
       statsIntervalMs: 2400,
     };
@@ -449,8 +548,11 @@ export function selectAdaptiveCallMediaProfile(params: {
       ramTier: '8gb',
       width: 1280,
       height: 720,
-      frameRate: 30,
-      maxVideoBitrateBps: 1_650_000,
+      frameRate: 60,
+      idealFrameRate: 60,
+      minFrameRate: 30,
+      degradationPreference: 'maintain-framerate',
+      maxVideoBitrateBps: 2_200_000,
       maxAudioBitrateBps: 48_000,
       statsIntervalMs: 2200,
     };
@@ -462,7 +564,9 @@ export function selectAdaptiveCallMediaProfile(params: {
       ...base,
       width: Math.min(base.width, 480),
       height: Math.min(base.height, 360),
-      frameRate: Math.min(base.frameRate, 18),
+      frameRate: Math.min(base.frameRate, 24),
+      idealFrameRate: Math.min(base.idealFrameRate, 24),
+      minFrameRate: Math.min(base.minFrameRate, 15),
       maxVideoBitrateBps: Math.min(base.maxVideoBitrateBps, 380_000),
       statsIntervalMs: Math.max(base.statsIntervalMs, 3500),
     };
@@ -473,7 +577,9 @@ export function selectAdaptiveCallMediaProfile(params: {
       ...base,
       width: Math.min(base.width, 640),
       height: Math.min(base.height, 480),
-      frameRate: Math.min(base.frameRate, 24),
+      frameRate: Math.min(base.frameRate, 30),
+      idealFrameRate: Math.min(base.idealFrameRate, 30),
+      minFrameRate: Math.min(base.minFrameRate, 24),
       maxVideoBitrateBps: Math.min(base.maxVideoBitrateBps, 800_000),
     };
   }

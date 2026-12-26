@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import AppIcon from '@/components/AppIcon';
 import { SERIF, SectionHeading } from '@/components/gallery/shared';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import type { GalleryViewMode } from './GalleryViewContext';
 
 type EmotionalCopy = {
@@ -75,6 +76,13 @@ const EMOTIONAL_COPY: Record<GalleryViewMode, EmotionalCopy> = {
 
 export default function EmotionalLines({ width, mode }: { width: number; mode: GalleryViewMode }) {
   const copy = EMOTIONAL_COPY[mode];
+  const theme = useSanctuaryTheme();
+  const eyebrowColor = theme.isLight ? theme.goldAccent : '#F5D28A';
+  const cardBorder = theme.isLight ? theme.borderSubtle : 'rgba(245, 210, 138, 0.16)';
+  const cardQuoteColor = theme.isLight ? theme.textPrimary : '#FFF4EA';
+  const letterOuterGradient: readonly [string, string, string] = theme.isLight
+    ? theme.surfaceCardStrongGradient
+    : ['rgba(92, 24, 72, 0.88)', 'rgba(42, 10, 48, 0.96)', 'rgba(20, 4, 28, 0.98)'];
 
   return (
     <View style={{ width, gap: 14 }}>
@@ -89,42 +97,79 @@ export default function EmotionalLines({ width, mode }: { width: number; mode: G
         <LinearGradient
           key={line.label}
           colors={
-            index % 2 === 0
-              ? ['rgba(74, 22, 68, 0.72)', 'rgba(26, 7, 38, 0.94)']
-              : ['rgba(56, 20, 74, 0.72)', 'rgba(22, 6, 36, 0.94)']
+            theme.isLight
+              ? theme.surfaceCardGradient
+              : index % 2 === 0
+                ? ['rgba(74, 22, 68, 0.72)', 'rgba(26, 7, 38, 0.94)']
+                : ['rgba(56, 20, 74, 0.72)', 'rgba(22, 6, 36, 0.94)']
           }
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={styles.card}
+          style={[styles.card, { borderColor: cardBorder }]}
         >
           <View style={styles.cardTop}>
-            <Text style={styles.labelStar}>✦</Text>
-            <Text style={styles.label}>{line.label}</Text>
+            <Text style={[styles.labelStar, { color: eyebrowColor }]}>✦</Text>
+            <Text style={[styles.label, { color: eyebrowColor }]}>{line.label}</Text>
           </View>
-          <Text style={styles.text}>“{line.text}”</Text>
+          <Text style={[styles.text, { color: cardQuoteColor }]}>“{line.text}”</Text>
         </LinearGradient>
       ))}
 
       <LinearGradient
-        colors={['rgba(92, 24, 72, 0.88)', 'rgba(42, 10, 48, 0.96)', 'rgba(20, 4, 28, 0.98)']}
+        colors={letterOuterGradient}
         locations={[0, 0.55, 1]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={styles.letterOuter}
+        style={[
+          styles.letterOuter,
+          { borderColor: theme.isLight ? theme.borderStrong : 'rgba(245, 210, 138, 0.34)' },
+        ]}
       >
-        <View style={styles.letterInner}>
+        <View
+          style={[
+            styles.letterInner,
+            { borderColor: theme.isLight ? theme.borderSubtle : 'rgba(245, 210, 138, 0.24)' },
+          ]}
+        >
           <View style={styles.letterCrest}>
-            <View style={styles.crestLine} />
-            <View style={styles.crestSeal}>
-              <AppIcon name="heart-filled" size={13} color="#FCE8D5" />
+            <View
+              style={[
+                styles.crestLine,
+                { backgroundColor: theme.isLight ? theme.borderStrong : 'rgba(245, 210, 138, 0.34)' },
+              ]}
+            />
+            <View
+              style={[
+                styles.crestSeal,
+                theme.isLight && {
+                  backgroundColor: theme.accentPrimary,
+                  borderColor: theme.borderStrong,
+                },
+              ]}
+            >
+              <AppIcon name="heart-filled" size={13} color={theme.isLight ? theme.textOnAccent : '#FCE8D5'} />
             </View>
-            <View style={styles.crestLine} />
+            <View
+              style={[
+                styles.crestLine,
+                { backgroundColor: theme.isLight ? theme.borderStrong : 'rgba(245, 210, 138, 0.34)' },
+              ]}
+            />
           </View>
-          <Text style={styles.letterTitle}>Dearest Arya,</Text>
-          <Text style={styles.letterBody}>{copy.letter}</Text>
+          <Text style={[styles.letterTitle, { color: theme.isLight ? theme.accentSecondary : '#FFF2E0' }]}>
+            Dearest Arya,
+          </Text>
+          <Text style={[styles.letterBody, { color: theme.isLight ? theme.textPrimary : 'rgba(255, 238, 245, 0.92)' }]}>
+            {copy.letter}
+          </Text>
           <View style={styles.signatureRow}>
-            <View style={styles.sigDash} />
-            <Text style={styles.signature}>FOREVER YOURS, ANUP</Text>
+            <View
+              style={[
+                styles.sigDash,
+                { backgroundColor: theme.isLight ? theme.goldAccent : 'rgba(245, 210, 138, 0.6)' },
+              ]}
+            />
+            <Text style={[styles.signature, { color: eyebrowColor }]}>FOREVER YOURS, ANUP</Text>
           </View>
         </View>
       </LinearGradient>

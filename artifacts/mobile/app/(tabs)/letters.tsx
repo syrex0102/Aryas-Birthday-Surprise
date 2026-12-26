@@ -36,6 +36,11 @@ import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import { useBookmarks } from '@/context/BookmarksContext';
 import { useLikes } from '@/context/LikesContext';
 import { useLettersExperience } from '@/context/LettersExperienceContext';
+import {
+  getSanctuaryPillPalette,
+  useSanctuaryTheme,
+  type SanctuaryThemeTokens,
+} from '@/services/theme/sanctuaryThemeTokens';
 import { getLetterThemePalette, type LetterThemeId } from '@/services/letters/letterThemes';
 import {
   formatReadingProgressSummary,
@@ -47,7 +52,18 @@ type LettersFilterMode = 'all' | 'recent' | 'saved' | 'liked';
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 const GRID_PADDING = 16;
 const GRID_GAP = 12;
-const LETTER_CARD_HEIGHT = 186;
+const LETTER_CARD_HEIGHT = 190;
+const WEB_CARD_PERF_STYLE: any =
+  Platform.OS === 'web'
+    ? {
+        contentVisibility: 'auto',
+        containIntrinsicSize: `1px ${LETTER_CARD_HEIGHT + 12}px`,
+        contain: 'layout style paint',
+        touchAction: 'manipulation',
+      }
+    : null;
+const WEB_SCROLL_PERF_STYLE: any =
+  Platform.OS === 'web' ? { overscrollBehaviorY: 'contain' } : null;
 
 function extractLetterPreview(content: string): string {
   const firstBreak = content.indexOf('\n');
@@ -66,6 +82,26 @@ const LetterCard = React.memo(function LetterCard({
   preview,
   themeId,
   progress,
+  isLight,
+  cardBg,
+  cardSurfaceBg,
+  cardBorder,
+  numColor,
+  titleColor,
+  previewColor,
+  actionBg,
+  actionBorder,
+  actionIconColor,
+  badgeBg,
+  badgeBorder,
+  badgeText,
+  doneBadgeBg,
+  doneBadgeBorder,
+  doneBadgeText,
+  trackBg,
+  trackFill,
+  iconBg,
+  iconRingBorder,
   onPress,
 }: {
   letter: LoveLetter;
@@ -73,6 +109,26 @@ const LetterCard = React.memo(function LetterCard({
   preview: string;
   themeId?: LetterThemeId;
   progress?: LetterReadingProgress;
+  isLight: boolean;
+  cardBg: string;
+  cardSurfaceBg: string;
+  cardBorder: string;
+  numColor: string;
+  titleColor: string;
+  previewColor: string;
+  actionBg: string;
+  actionBorder: string;
+  actionIconColor: string;
+  badgeBg: string;
+  badgeBorder: string;
+  badgeText: string;
+  doneBadgeBg: string;
+  doneBadgeBorder: string;
+  doneBadgeText: string;
+  trackBg: string;
+  trackFill: string;
+  iconBg: string;
+  iconRingBorder: string;
   onPress: (letter: LoveLetter) => void;
 }) {
   const handlePress = useCallback(() => {
@@ -88,19 +144,35 @@ const LetterCard = React.memo(function LetterCard({
 
   return (
     <Pressable
-      style={({ pressed }) => [styles.card, { width: cardWidth, height: LETTER_CARD_HEIGHT }, pressed && styles.cardPressed]}
+      style={({ pressed }) => [
+        styles.card,
+        {
+          width: cardWidth,
+          height: LETTER_CARD_HEIGHT,
+          backgroundColor: cardBg,
+          borderColor: cardBorder,
+        },
+        WEB_CARD_PERF_STYLE,
+        pressed && styles.cardPressed,
+      ]}
       onPress={handlePress}
       accessibilityRole="button"
       accessibilityLabel={`Letter ${letter.id}: ${letter.title}`}
     >
-      <View style={[styles.cardGradient, styles.cardSurfaceFast]}>
+      <View style={[styles.cardGradient, { backgroundColor: cardSurfaceBg }]}>
         {/* Top Row: subtle letter number & spacious actions */}
         <View style={styles.cardTopRow}>
           <View style={styles.cardMetaLeft}>
-            <Text style={styles.cardNum}>#{String(letter.id).padStart(2, '0')}</Text>
+            <Text style={[styles.cardNum, { color: numColor }]}>#{String(letter.id).padStart(2, '0')}</Text>
             {customTheme && (
               <View
-                style={[styles.cardThemeDot, { backgroundColor: customTheme.swatchColor }]}
+                style={[
+                  styles.cardThemeDot,
+                  {
+                    backgroundColor: customTheme.swatchColor,
+                    borderColor: isLight ? 'rgba(42, 18, 48, 0.35)' : 'rgba(255, 255, 255, 0.5)',
+                  },
+                ]}
               />
             )}
           </View>
@@ -110,38 +182,47 @@ const LetterCard = React.memo(function LetterCard({
               id={letter.id}
               title={letter.title}
               iconSize={13}
-              inactiveColor="rgba(255, 220, 236, 0.72)"
-              buttonStyle={styles.cardActionBtn}
+              inactiveColor={actionIconColor}
+              buttonStyle={[
+                styles.cardActionBtn,
+                { backgroundColor: actionBg, borderColor: actionBorder },
+              ]}
             />
             <BookmarkButton
               kind="letter"
               id={letter.id}
               title={letter.title}
               iconSize={13}
-              inactiveColor="rgba(255, 220, 236, 0.72)"
-              buttonStyle={styles.cardActionBtn}
+              inactiveColor={actionIconColor}
+              buttonStyle={[
+                styles.cardActionBtn,
+                { backgroundColor: actionBg, borderColor: actionBorder },
+              ]}
             />
           </View>
         </View>
 
         {/* Wax-seal inspired emblem + optional status pill */}
         <View style={styles.cardEmblemRow}>
-          <View style={styles.cardIconRing}>
-            <View style={styles.cardIconInner}>
-              <AppIcon name="mail" size={14} color="#F7C992" />
+          <View style={[styles.cardIconRing, { borderColor: iconRingBorder, backgroundColor: badgeBg }]}>
+            <View style={[styles.cardIconInner, { backgroundColor: iconBg }]}>
+              <AppIcon name="mail" size={14} color={isLight ? '#FFFFFF' : '#F7C992'} />
             </View>
           </View>
           {progressPct > 0 && (
             <View
               style={[
                 styles.cardProgressBadge,
-                progressPct === 100 && styles.cardProgressBadgeDone,
+                {
+                  backgroundColor: progressPct === 100 ? doneBadgeBg : badgeBg,
+                  borderColor: progressPct === 100 ? doneBadgeBorder : badgeBorder,
+                },
               ]}
             >
               <Text
                 style={[
                   styles.cardProgressText,
-                  progressPct === 100 && styles.cardProgressTextDone,
+                  { color: progressPct === 100 ? doneBadgeText : badgeText },
                 ]}
               >
                 {progressPct === 100 ? 'READ' : `${progressPct}%`}
@@ -152,18 +233,23 @@ const LetterCard = React.memo(function LetterCard({
 
         {/* Editorial Serif Title & Preview */}
         <View style={styles.cardBody}>
-          <Text style={styles.cardTitle} numberOfLines={2}>
+          <Text style={[styles.cardTitle, { color: titleColor }]} numberOfLines={2}>
             {letter.title}
           </Text>
-          <Text style={styles.cardPreview} numberOfLines={3}>
+          <Text style={[styles.cardPreview, { color: previewColor }]} numberOfLines={3}>
             {preview}
           </Text>
         </View>
 
         {/* Subtle progress track only when partially read */}
         {progressPct > 0 && progressPct < 100 && (
-          <View style={styles.cardMiniProgressTrack}>
-            <View style={[styles.cardMiniProgressFill, { width: `${progressPct}%` }]} />
+          <View style={[styles.cardMiniProgressTrack, { backgroundColor: trackBg }]}>
+            <View
+              style={[
+                styles.cardMiniProgressFill,
+                { width: `${progressPct}%`, backgroundColor: trackFill },
+              ]}
+            />
           </View>
         )}
       </View>
@@ -186,6 +272,7 @@ const LettersListHeader = React.memo(function LettersListHeader({
   onClearSearch,
   onSurprise,
   openedLettersCount,
+  theme,
 }: {
   totalCount: number;
   filteredCount: number;
@@ -201,6 +288,7 @@ const LettersListHeader = React.memo(function LettersListHeader({
   onClearSearch: () => void;
   onSurprise: () => void;
   openedLettersCount: number;
+  theme: SanctuaryThemeTokens;
 }) {
   const progressSummary = useMemo(
     () => formatReadingProgressSummary(openedLettersCount, totalCount || 1550, 'Letters'),
@@ -212,42 +300,83 @@ const LettersListHeader = React.memo(function LettersListHeader({
     { id: 'saved', label: 'Saved', count: savedCount },
     { id: 'liked', label: 'Favorites', count: likedCount },
   ];
+  const pillPalette = useMemo(
+    () =>
+      theme.isLight
+        ? getSanctuaryPillPalette(theme)
+        : SECTION_TAB_PALETTES.letters,
+    [theme],
+  );
+  const eyebrowColor = theme.isLight ? theme.accentSecondary : '#FFB8D3';
+  const countPillBg = theme.isLight ? theme.surfaceElevated : 'rgba(255, 255, 255, 0.05)';
+  const countPillBorder = theme.isLight ? theme.borderSubtle : 'rgba(245, 210, 138, 0.24)';
+  const countTextColor = theme.isLight ? theme.textSecondary : 'rgba(255, 240, 224, 0.85)';
+  const accentColor = theme.isLight ? theme.accentPrimary : '#FF8AB8';
+  const goalCardBg = theme.isLight ? theme.surfaceCard : 'rgba(42, 12, 54, 0.72)';
+  const goalCardBorder = theme.isLight ? theme.borderSubtle : 'rgba(245, 210, 138, 0.18)';
+  const trackBg = theme.isLight ? theme.divider : 'rgba(255, 255, 255, 0.10)';
+  const progressColors: readonly [string, string] = theme.isLight
+    ? theme.accentGradient
+    : ['#F5D28A', '#FF7EB6'];
+  const ctaColors: readonly [string, string] = theme.isLight
+    ? theme.accentGradient
+    : ['#EC4899', '#BE185D'];
+  const recentCardBg = theme.isLight ? theme.surfaceElevated : 'rgba(54, 16, 62, 0.72)';
+  const recentCardBorder = theme.isLight ? theme.borderSubtle : 'rgba(245, 210, 138, 0.22)';
 
   return (
     <View style={styles.header}>
       <View style={styles.mastheadTop}>
         <View style={styles.mastheadBrandRow}>
           <CoupleAvatarSeal size={26} animate={false} />
-          <Text style={styles.mastheadEyebrow}>FOR ARYA · PRIVATE COLLECTION</Text>
+          <Text style={[styles.mastheadEyebrow, { color: eyebrowColor }]}>
+            FOR ARYA · PRIVATE COLLECTION
+          </Text>
         </View>
-        <View style={styles.mastheadCountPill}>
-          <View style={styles.mastheadDot} />
-          <Text style={styles.mastheadCountText}>{totalCount} NOTES</Text>
+        <View
+          style={[
+            styles.mastheadCountPill,
+            { backgroundColor: countPillBg, borderColor: countPillBorder },
+          ]}
+        >
+          <View style={[styles.mastheadDot, { backgroundColor: theme.goldAccent }]} />
+          <Text style={[styles.mastheadCountText, { color: countTextColor }]}>
+            {totalCount} NOTES
+          </Text>
         </View>
       </View>
 
-      <Text style={styles.headerTitle}>
-        Love <Text style={styles.headerTitleAccent}>Letters</Text>
+      <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>
+        Love <Text style={[styles.headerTitleAccent, { color: accentColor }]}>Letters</Text>
       </Text>
-      <Text style={styles.headerSub}>Every quiet thought and promise, sealed just for you.</Text>
-      <View style={styles.mastheadRule} />
+      <Text style={[styles.headerSub, { color: theme.textSecondary }]}>
+        Every quiet thought and promise, sealed just for you.
+      </Text>
+      <View style={[styles.mastheadRule, { backgroundColor: theme.divider }]} />
 
       {/* Refined Keepsake Reading Progress Card */}
       <View
-        style={styles.readingGoalCard}
+        style={[
+          styles.readingGoalCard,
+          { backgroundColor: goalCardBg, borderColor: goalCardBorder },
+        ]}
         accessible
         accessibilityLabel={`${progressSummary.label}, ${progressSummary.percentText} complete`}
       >
         <View style={styles.readingGoalTop}>
           <View style={styles.readingGoalLabelRow}>
-            <AppIcon name="book-open" size={13} color="#F5D28A" />
-            <Text style={styles.readingGoalLabel}>{progressSummary.label}</Text>
+            <AppIcon name="book-open" size={13} color={theme.goldAccent} />
+            <Text style={[styles.readingGoalLabel, { color: theme.textPrimary }]}>
+              {progressSummary.label}
+            </Text>
           </View>
-          <Text style={styles.readingGoalPct}>{progressSummary.percentText}</Text>
+          <Text style={[styles.readingGoalPct, { color: theme.goldAccent }]}>
+            {progressSummary.percentText}
+          </Text>
         </View>
-        <View style={styles.readingGoalTrack}>
+        <View style={[styles.readingGoalTrack, { backgroundColor: trackBg }]}>
           <LinearGradient
-            colors={['#F5D28A', '#FF7EB6']}
+            colors={progressColors}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={[
@@ -259,19 +388,27 @@ const LettersListHeader = React.memo(function LettersListHeader({
       </View>
 
       {/* Velvet Search Bar */}
-      <View style={styles.searchBox}>
-        <AppIcon name="search" size={16} color="#E6A9C6" />
+      <View
+        style={[
+          styles.searchBox,
+          {
+            backgroundColor: theme.isLight ? theme.surfaceElevated : theme.surfaceInput,
+            borderColor: theme.surfaceInputBorder,
+          },
+        ]}
+      >
+        <AppIcon name="search" size={16} color={theme.isLight ? theme.accentSecondary : '#E6A9C6'} />
         <TextInput
           value={search}
           onChangeText={onChangeSearch}
           placeholder="Search by title, memory, or phrase..."
-          placeholderTextColor="rgba(214, 174, 200, 0.56)"
-          style={styles.searchInput}
+          placeholderTextColor={theme.placeholderText}
+          style={[styles.searchInput, { color: theme.textPrimary }]}
           returnKeyType="search"
         />
         {search.length > 0 && (
           <TouchableOpacity onPress={onClearSearch} hitSlop={10}>
-            <AppIcon name="x-circle" size={16} color="#F5A8CE" />
+            <AppIcon name="x-circle" size={16} color={accentColor} />
           </TouchableOpacity>
         )}
       </View>
@@ -280,7 +417,7 @@ const LettersListHeader = React.memo(function LettersListHeader({
       <PillSegmentedTabs
         value={filterMode}
         onChange={onSelectFilter}
-        palette={SECTION_TAB_PALETTES.letters}
+        palette={pillPalette}
         scrollable
         accessibilityLabel="Letters filter"
         style={styles.filterScroller}
@@ -293,17 +430,26 @@ const LettersListHeader = React.memo(function LettersListHeader({
         activeOpacity={0.86}
         accessibilityRole="button"
         accessibilityLabel="Surprise me with a letter"
-        style={styles.surpriseButtonWrap}
+        style={[
+          styles.surpriseButtonWrap,
+          { borderColor: theme.isLight ? theme.accentBorder : 'rgba(255, 224, 200, 0.32)' },
+        ]}
       >
         <LinearGradient
-          colors={['#EC4899', '#BE185D']}
+          colors={ctaColors}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={styles.surpriseButton}
         >
-          <AppIcon name="star" size={14} color="#FCE8D5" />
-          <Text style={styles.surpriseButtonText}>Surprise Me With a Letter</Text>
-          <AppIcon name="chevron-right" size={15} color="rgba(255, 240, 246, 0.85)" />
+          <AppIcon name="star" size={14} color={theme.isLight ? theme.textOnAccent : '#FCE8D5'} />
+          <Text style={[styles.surpriseButtonText, { color: theme.isLight ? theme.textOnAccent : '#FFFFFF' }]}>
+            Surprise Me With a Letter
+          </Text>
+          <AppIcon
+            name="chevron-right"
+            size={15}
+            color={theme.isLight ? theme.textOnAccent : 'rgba(255, 240, 246, 0.85)'}
+          />
         </LinearGradient>
       </TouchableOpacity>
 
@@ -311,9 +457,9 @@ const LettersListHeader = React.memo(function LettersListHeader({
       {filterMode === 'all' && search.trim().length === 0 && recentLetters.length > 0 && (
         <View style={styles.recentSection}>
           <View style={styles.recentHeaderRow}>
-            <Text style={styles.recentHeading}>✦  RECENTLY OPENED</Text>
+            <Text style={[styles.recentHeading, { color: theme.goldAccent }]}>✦  RECENTLY OPENED</Text>
             <TouchableOpacity onPress={() => onSelectFilter('recent')}>
-              <Text style={styles.recentSeeAll}>View trail →</Text>
+              <Text style={[styles.recentSeeAll, { color: accentColor }]}>View trail →</Text>
             </TouchableOpacity>
           </View>
           <ScrollView
@@ -329,17 +475,22 @@ const LettersListHeader = React.memo(function LettersListHeader({
                   key={item.id}
                   onPress={() => onOpenLetter(item)}
                   activeOpacity={0.84}
-                  style={styles.recentMiniCard}
+                  style={[
+                    styles.recentMiniCard,
+                    { backgroundColor: recentCardBg, borderColor: recentCardBorder },
+                  ]}
                 >
                   <View style={styles.recentMiniTop}>
-                    <Text style={styles.recentMiniNum}>#{String(item.id).padStart(2, '0')}</Text>
+                    <Text style={[styles.recentMiniNum, { color: theme.goldAccent }]}>
+                      #{String(item.id).padStart(2, '0')}
+                    </Text>
                     {pct > 0 && (
-                      <Text style={styles.recentMiniPct}>
+                      <Text style={[styles.recentMiniPct, { color: accentColor }]}>
                         {pct === 100 ? 'Read' : `${pct}%`}
                       </Text>
                     )}
                   </View>
-                  <Text style={styles.recentMiniTitle} numberOfLines={2}>
+                  <Text style={[styles.recentMiniTitle, { color: theme.textPrimary }]} numberOfLines={2}>
                     {item.title}
                   </Text>
                 </TouchableOpacity>
@@ -354,8 +505,8 @@ const LettersListHeader = React.memo(function LettersListHeader({
       </View>
 
       <View style={styles.resultRow}>
-        <Text style={styles.resultEyebrow}>COLLECTION</Text>
-        <Text style={styles.resultCount}>
+        <Text style={[styles.resultEyebrow, { color: theme.goldAccent }]}>COLLECTION</Text>
+        <Text style={[styles.resultCount, { color: theme.textSecondary }]}>
           {filteredCount} {filteredCount === 1 ? 'letter' : 'letters'}
         </Text>
       </View>
@@ -369,6 +520,7 @@ function LettersScreenContent() {
   const cardWidth = Math.max(140, Math.floor((screenWidth - GRID_PADDING * 2 - GRID_GAP) / 2));
 
   const { loveLetters } = usePrivateContent();
+  const theme = useSanctuaryTheme();
   const { setActiveSection } = useMusicPlayer();
   const { tier } = useAdaptivePerformance();
   const { bookmarkedIds } = useBookmarks();
@@ -505,6 +657,56 @@ function LettersScreenContent() {
     [handlePress],
   );
 
+  const cardPalette = useMemo(
+    () =>
+      theme.isLight
+        ? {
+            isLight: true,
+            cardBg: 'rgba(255, 250, 253, 0.94)',
+            cardSurfaceBg: 'rgba(255, 251, 254, 0.98)',
+            cardBorder: theme.borderSubtle,
+            numColor: theme.goldAccent,
+            titleColor: theme.textPrimary,
+            previewColor: theme.textSecondary,
+            actionBg: 'rgba(131, 24, 67, 0.06)',
+            actionBorder: theme.borderSubtle,
+            actionIconColor: theme.textSecondary,
+            badgeBg: theme.accentSoftBg,
+            badgeBorder: theme.accentBorder,
+            badgeText: theme.accentChipText,
+            doneBadgeBg: theme.badgeBg,
+            doneBadgeBorder: theme.badgeBorder,
+            doneBadgeText: theme.goldAccent,
+            trackBg: theme.divider,
+            trackFill: theme.accentPrimary,
+            iconBg: theme.accentSecondary,
+            iconRingBorder: theme.accentBorder,
+          }
+        : {
+            isLight: false,
+            cardBg: '#1B0728',
+            cardSurfaceBg: '#250A35',
+            cardBorder: 'rgba(245, 210, 138, 0.16)',
+            numColor: '#F5D28A',
+            titleColor: '#FFF2E0',
+            previewColor: 'rgba(226, 198, 218, 0.72)',
+            actionBg: 'rgba(255, 255, 255, 0.06)',
+            actionBorder: 'rgba(255, 216, 236, 0.14)',
+            actionIconColor: 'rgba(255, 220, 236, 0.72)',
+            badgeBg: 'rgba(255, 138, 184, 0.16)',
+            badgeBorder: 'rgba(255, 138, 184, 0.32)',
+            badgeText: '#FFB4D4',
+            doneBadgeBg: 'rgba(245, 210, 138, 0.14)',
+            doneBadgeBorder: 'rgba(245, 210, 138, 0.36)',
+            doneBadgeText: '#F5D28A',
+            trackBg: 'rgba(255, 255, 255, 0.10)',
+            trackFill: '#F5D28A',
+            iconBg: 'rgba(138, 30, 82, 0.45)',
+            iconRingBorder: 'rgba(245, 210, 138, 0.34)',
+          },
+    [theme],
+  );
+
   const renderItem = useCallback(
     ({ item: letter }: { item: LoveLetter }) => (
       <LetterCard
@@ -513,10 +715,30 @@ function LettersScreenContent() {
         preview={previewById.get(letter.id) ?? extractLetterPreview(letter.content)}
         themeId={themesByLetterId[String(letter.id)]}
         progress={readingProgress[String(letter.id)]}
+        isLight={cardPalette.isLight}
+        cardBg={cardPalette.cardBg}
+        cardSurfaceBg={cardPalette.cardSurfaceBg}
+        cardBorder={cardPalette.cardBorder}
+        numColor={cardPalette.numColor}
+        titleColor={cardPalette.titleColor}
+        previewColor={cardPalette.previewColor}
+        actionBg={cardPalette.actionBg}
+        actionBorder={cardPalette.actionBorder}
+        actionIconColor={cardPalette.actionIconColor}
+        badgeBg={cardPalette.badgeBg}
+        badgeBorder={cardPalette.badgeBorder}
+        badgeText={cardPalette.badgeText}
+        doneBadgeBg={cardPalette.doneBadgeBg}
+        doneBadgeBorder={cardPalette.doneBadgeBorder}
+        doneBadgeText={cardPalette.doneBadgeText}
+        trackBg={cardPalette.trackBg}
+        trackFill={cardPalette.trackFill}
+        iconBg={cardPalette.iconBg}
+        iconRingBorder={cardPalette.iconRingBorder}
         onPress={handleCardPress}
       />
     ),
-    [cardWidth, handleCardPress, previewById, readingProgress, themesByLetterId],
+    [cardPalette, cardWidth, handleCardPress, previewById, readingProgress, themesByLetterId],
   );
 
   const openRandomLetter = useCallback(() => {
@@ -556,6 +778,7 @@ function LettersScreenContent() {
         onChangeSearch={setSearch}
         onClearSearch={handleClearSearch}
         onSurprise={openRandomLetter}
+        theme={theme}
       />
     ),
     [
@@ -571,6 +794,7 @@ function LettersScreenContent() {
       readingProgress,
       recentLetters,
       search,
+      theme,
     ],
   );
 
@@ -611,7 +835,7 @@ function LettersScreenContent() {
     <View style={styles.root}>
       <Reanimated.FlatList<LoveLetter>
         ref={listRef}
-        style={styles.list}
+        style={[styles.list, WEB_SCROLL_PERF_STYLE]}
         data={filteredLetters}
         onLayout={handleListLayout}
         onContentSizeChange={handleContentSizeChange}
@@ -619,11 +843,12 @@ function LettersScreenContent() {
         onMomentumScrollEnd={handleListScroll}
         onScrollEndDrag={handleListScroll}
         scrollEventThrottle={16}
-        initialNumToRender={isLowEndAndroid ? 10 : 14}
-        maxToRenderPerBatch={isLowEndAndroid ? 12 : 18}
-        updateCellsBatchingPeriod={16}
-        windowSize={isLowEndAndroid ? 11 : 17}
-        removeClippedSubviews={false}
+        initialNumToRender={isLowEndAndroid ? 8 : 12}
+        maxToRenderPerBatch={isLowEndAndroid ? 8 : 14}
+        updateCellsBatchingPeriod={24}
+        windowSize={isLowEndAndroid ? 7 : 13}
+        removeClippedSubviews={Platform.OS === 'android'}
+        overScrollMode="never"
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
         columnWrapperStyle={styles.letterRow}
@@ -634,20 +859,36 @@ function LettersScreenContent() {
         ListHeaderComponent={listHeader}
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <View style={styles.emptyIcon}>
-              <AppIcon name="mail" size={26} color="#F5D28A" />
+            <View
+              style={[
+                styles.emptyIcon,
+                {
+                  backgroundColor: theme.isLight ? theme.badgeBg : 'rgba(245, 210, 138, 0.10)',
+                  borderColor: theme.isLight ? theme.badgeBorder : 'rgba(245, 210, 138, 0.28)',
+                },
+              ]}
+            >
+              <AppIcon name="mail" size={26} color={theme.goldAccent} />
             </View>
-            <Text style={styles.emptyTitle}>{emptyMessage.title}</Text>
-            <Text style={styles.emptyText}>{emptyMessage.text}</Text>
+            <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>{emptyMessage.title}</Text>
+            <Text style={[styles.emptyText, { color: theme.textSecondary }]}>{emptyMessage.text}</Text>
             {(filterMode !== 'all' || search.length > 0) && (
               <TouchableOpacity
                 onPress={() => {
                   setFilterMode('all');
                   setSearch('');
                 }}
-                style={styles.emptyResetBtn}
+                style={[
+                  styles.emptyResetBtn,
+                  {
+                    backgroundColor: theme.accentSoftBg,
+                    borderColor: theme.accentBorder,
+                  },
+                ]}
               >
-                <Text style={styles.emptyResetText}>Show All Letters</Text>
+                <Text style={[styles.emptyResetText, { color: theme.isLight ? theme.accentSecondary : '#FFF2F8' }]}>
+                  Show All Letters
+                </Text>
               </TouchableOpacity>
             )}
           </View>
@@ -678,7 +919,7 @@ function LettersScreenContent() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#0D0018',
+    backgroundColor: 'transparent',
   },
   list: {
     flex: 1,
@@ -986,7 +1227,7 @@ const styles = StyleSheet.create({
     gap: GRID_GAP,
   },
   card: {
-    height: 194,
+    height: LETTER_CARD_HEIGHT,
     borderRadius: 22,
     overflow: 'hidden',
     borderWidth: 1,

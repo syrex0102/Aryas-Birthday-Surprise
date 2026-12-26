@@ -1,7 +1,8 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -82,25 +83,56 @@ export default function TournamentsScreen() {
   const vaultId = privateSpace?.identity?.vaultId ?? null;
   const deviceId = privateSpace?.identity?.deviceId ?? null;
 
+  const gameMetaById = useMemo(
+    () => new Map(TOURNAMENT_GAMES.map((g) => [g.id, g] as const)),
+    [],
+  );
+  const gameStripRef = useRef<ScrollView | null>(null);
+
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      void loadTournaments().then((list) => {
-        if (active) setTournaments(list);
-      });
-      if (vaultId && deviceId) {
-        void listServerTournaments({ vaultId, deviceId })
-          .then((res) => {
-            if (!active) return;
-            const mapped = res.tournaments.map(mapServerTournament);
-            setCloudSynced(true);
-            setTournaments(mapped);
-            void saveTournaments(mapped);
-          })
-          .catch(() => {
-            if (active) setCloudSynced(false);
-          });
-      }
+      void (async () => {
+        const localList = await loadTournaments();
+        if (active) setTournaments(localList);
+        if (!vaultId || !deviceId) return;
+        try {
+          const res = await listServerTournaments({ vaultId, deviceId });
+          if (!active) return;
+          let mapped = res.tournaments.map(mapServerTournament);
+          // Reconcile any match auto-recorded offline/locally into matching cloud series
+          for (const srv of mapped) {
+            if (srv.status !== 'active') continue;
+            const localCopy = localList.find((l) => l.id === srv.id);
+            if (!localCopy) continue;
+            const knownIds = new Set(srv.matches.map((m) => m.matchId));
+            const unsynced = localCopy.matches.filter((m) => !knownIds.has(m.matchId));
+            for (const missing of unsynced) {
+              try {
+                const syncRes = await recordServerTournamentMatch({
+                  vaultId,
+                  deviceId,
+                  tournamentId: srv.id,
+                  matchId: missing.matchId,
+                  outcome: missing.outcome,
+                  reason: missing.reason,
+                });
+                mapped = mapped.map((row) =>
+                  row.id === srv.id ? mapServerTournament(syncRes.tournament) : row,
+                );
+              } catch {
+                // Keep unsynced match cleanly in local list until next sync
+              }
+            }
+          }
+          if (!active) return;
+          setCloudSynced(true);
+          setTournaments(mapped);
+          await saveTournaments(mapped);
+        } catch {
+          if (active) setCloudSynced(false);
+        }
+      })();
       return () => {
         active = false;
       };
@@ -140,9 +172,10 @@ export default function TournamentsScreen() {
           t.periodKey === periodKey,
       )
     ) {
+      const gameLabel = gameMetaById.get(selectedGame)?.label ?? selectedGame;
       Alert.alert(
         'Series already active',
-        `There is already an active ${selectedCadence} ${selectedGame} series for ${periodKey} UTC.`,
+        `There is already an active ${selectedCadence} ${gameLabel} series for ${periodKey} UTC.`,
       );
       return;
     }
@@ -291,15 +324,59 @@ export default function TournamentsScreen() {
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Start Private 1v1 Series</Text>
 
-          <Text style={styles.fieldLabel}>Game</Text>
-          <PillSegmentedTabs
-            value={selectedGame}
-            onChange={setSelectedGame}
-            palette={SECTION_TAB_PALETTES.tournaments}
-            height={42}
+          <View style={styles.fieldHeaderRow}>
+            <Text style={styles.fieldLabel}>Game</Text>
+            <Text style={styles.fieldCount}>{TOURNAMENT_GAMES.length} Games</Text>
+          </View>
+          <ScrollView
+            ref={gameStripRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            snapToAlignment="start"
+            decelerationRate="fast"
+            contentContainerStyle={styles.gameStripContent}
+            accessibilityRole="tablist"
             accessibilityLabel="Tournament game"
-            items={TOURNAMENT_GAMES.map((g) => ({ id: g.id, label: g.label }))}
-          />
+          >
+            {TOURNAMENT_GAMES.map((g) => {
+              const selected = selectedGame === g.id;
+              return (
+                <Pressable
+                  key={g.id}
+                  onPress={() => {
+                    playGameSfx('ui_tap', 0.35, 30);
+                    setSelectedGame(g.id);
+                  }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={g.label}
+                  style={({ pressed }) => [
+                    styles.gameChip,
+                    selected && {
+                      backgroundColor: `${g.color}28`,
+                      borderColor: g.color,
+                    },
+                    pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] },
+                  ]}
+                >
+                  <Ionicons
+                    name={g.icon}
+                    size={15}
+                    color={selected ? g.color : '#CBD5E1'}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.gameChipText,
+                      selected && { color: '#FFFFFF', fontWeight: '900' },
+                    ]}
+                  >
+                    {g.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
 
           <Text style={styles.fieldLabel}>Format</Text>
           <PillSegmentedTabs
@@ -338,7 +415,9 @@ export default function TournamentsScreen() {
         <Text style={styles.sectionHeader}>Active Series ({activeTournaments.length})</Text>
         {activeTournaments.length === 0 ? (
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>No active tournament series. Start one above for Carrom, Air Hockey, or Chess.</Text>
+            <Text style={styles.emptyText}>
+              No active tournament series. Pick any game above to start a private 1v1 series.
+            </Text>
           </View>
         ) : (
           activeTournaments.map((t) => {
@@ -527,6 +606,22 @@ const styles = StyleSheet.create({
   sectionTitle: { color: '#FFF8ED', fontSize: 16, fontWeight: '800' },
   sectionHeader: { color: '#D8CAE6', fontSize: 11, fontWeight: '900', letterSpacing: 1.1, textTransform: 'uppercase' },
   fieldLabel: { color: '#C6B4D6', fontSize: 11, fontWeight: '700' },
+  fieldHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  fieldCount: { color: '#38BDF8', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.4 },
+  gameStripContent: { gap: 8, paddingVertical: 2, paddingRight: 10 },
+  gameChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 38,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1.2,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(12, 16, 36, 0.72)',
+  },
+  gameChipText: { color: '#CBDDF6', fontSize: 12.5, fontWeight: '700' },
   dualRow: { flexDirection: 'row', gap: 10 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {

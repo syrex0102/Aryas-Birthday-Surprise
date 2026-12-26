@@ -20,6 +20,7 @@ import SectionSoundtrackBar from '@/components/audio/SectionSoundtrackBar';
 import type { GalleryItem } from '@/modules/private-vault/types';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import { HeartButton, Photo, SERIF, selectionFeedback } from './shared';
 
 /** Default slide duration exported for GalleryExperience and Viewer copy. */
@@ -67,6 +68,7 @@ export default function Slideshow({
   const { appForeground, tier } = useAdaptivePerformance();
   const { loadPrivateImage, unlocked } = usePrivateAccess();
   const focused = useScreenFocused();
+  const theme = useSanctuaryTheme();
 
   const total = items.length;
   const compact = viewportHeight < 820;
@@ -356,8 +358,12 @@ export default function Slideshow({
           accessibilityState={{ selected: active }}
           style={[
             styles.thumbCard,
+            theme.isLight && {
+              backgroundColor: theme.surfaceCard,
+              borderColor: theme.borderSubtle,
+            },
             { width: thumbW, height: thumbH },
-            active && styles.thumbCardActive,
+            active && [styles.thumbCardActive, theme.isLight && { borderColor: theme.accentPrimary }],
           ]}
         >
           <PrivateVaultImage
@@ -373,15 +379,26 @@ export default function Slideshow({
             accessible={false}
           />
           {!active && <View pointerEvents="none" style={styles.thumbScrim} />}
-          <View pointerEvents="none" style={[styles.thumbNumBadge, active && styles.thumbNumBadgeActive]}>
-            <Text style={[styles.thumbNumText, active && { color: '#14031F' }]}>
+          <View
+            pointerEvents="none"
+            style={[
+              styles.thumbNumBadge,
+              active && [styles.thumbNumBadgeActive, theme.isLight && { backgroundColor: theme.accentPrimary }],
+            ]}
+          >
+            <Text
+              style={[
+                styles.thumbNumText,
+                active && { color: theme.isLight ? theme.textOnAccent : '#14031F' },
+              ]}
+            >
               {String(idx + 1).padStart(2, '0')}
             </Text>
           </View>
         </Pressable>
       );
     },
-    [currentIndex, jumpTo, thumbH, thumbW],
+    [currentIndex, jumpTo, theme.accentPrimary, theme.borderSubtle, theme.isLight, theme.surfaceCard, theme.textOnAccent, thumbH, thumbW],
   );
 
   const textShiftY = useMemo(
@@ -411,13 +428,20 @@ export default function Slideshow({
 
   const pad2 = (n: number) => String(n).padStart(2, '0');
   const liked = isLiked(activeItem.id);
+  const dockIconColor = theme.isLight ? theme.textPrimary : '#FFEAF4';
+  const dockAccentColor = theme.isLight ? theme.accentSecondary : '#FFD99E';
 
   return (
     <View style={{ width, alignSelf: 'center', gap: compact ? 11 : 14 }}>
       {/* Editorial Full-Bleed Cinema Frame */}
       <View
         onLayout={onStageLayout}
-        style={[styles.stage, { width, height: stageHeight }, !isLowTier && styles.stageShadow]}
+        style={[
+          styles.stage,
+          { width, height: stageHeight },
+          theme.isLight && { borderColor: theme.borderStrong, backgroundColor: theme.surfaceElevated },
+          !isLowTier && styles.stageShadow,
+        ]}
         {...swipeResponder.panHandlers}
       >
         <LinearGradient
@@ -565,16 +589,28 @@ export default function Slideshow({
       </View>
 
       {/* Sculptural Single-Row Cinema Transport Bar */}
-      <View style={styles.dock}>
+      <View
+        style={[
+          styles.dock,
+          theme.isLight && {
+            backgroundColor: theme.surfaceNav,
+            borderColor: theme.surfaceNavBorder,
+          },
+        ]}
+      >
         <View style={styles.dockTransport}>
           <Pressable
             hitSlop={8}
             onPress={() => stepSlide(-1)}
             accessibilityRole="button"
             accessibilityLabel="Previous photo"
-            style={({ pressed }) => [styles.skipBtn, pressed && styles.btnPressed]}
+            style={({ pressed }) => [
+              styles.skipBtn,
+              theme.isLight && { backgroundColor: theme.accentSoftBg },
+              pressed && styles.btnPressed,
+            ]}
           >
-            <AppIcon name="chevron-left" size={19} color="#FFEAF4" />
+            <AppIcon name="chevron-left" size={19} color={dockIconColor} />
           </Pressable>
 
           <Pressable
@@ -585,7 +621,7 @@ export default function Slideshow({
             style={({ pressed }) => [styles.playOrbWrap, pressed && { transform: [{ scale: 0.92 }] }]}
           >
             <LinearGradient
-              colors={['#F472B6', '#D92684']}
+              colors={theme.isLight ? theme.accentGradient : ['#F472B6', '#D92684']}
               start={{ x: 0.1, y: 0 }}
               end={{ x: 0.9, y: 1 }}
               style={styles.playOrb}
@@ -599,17 +635,21 @@ export default function Slideshow({
             onPress={() => stepSlide(1)}
             accessibilityRole="button"
             accessibilityLabel="Change image to next photo"
-            style={({ pressed }) => [styles.skipBtn, pressed && styles.btnPressed]}
+            style={({ pressed }) => [
+              styles.skipBtn,
+              theme.isLight && { backgroundColor: theme.accentSoftBg },
+              pressed && styles.btnPressed,
+            ]}
           >
-            <AppIcon name="chevron-right" size={19} color="#FFEAF4" />
+            <AppIcon name="chevron-right" size={19} color={dockIconColor} />
           </Pressable>
         </View>
 
         <View style={styles.dockCenter}>
-          <Text numberOfLines={1} style={styles.dockStateLabel}>
+          <Text numberOfLines={1} style={[styles.dockStateLabel, theme.isLight && { color: theme.accentSecondary }]}>
             {playing ? (shuffle ? 'SHUFFLE' : 'AUTO PLAY') : 'PAUSED'}
           </Text>
-          <Text numberOfLines={1} style={styles.dockSubLabel}>
+          <Text numberOfLines={1} style={[styles.dockSubLabel, theme.isLight && { color: theme.textSecondary }]}>
             {durationMs / 1000}s each
           </Text>
         </View>
@@ -619,9 +659,15 @@ export default function Slideshow({
             onPress={handleCyclePace}
             accessibilityRole="button"
             accessibilityLabel={`Slide duration ${durationMs / 1000} seconds`}
-            style={({ pressed }) => [styles.toolChip, pressed && styles.btnPressed]}
+            style={({ pressed }) => [
+              styles.toolChip,
+              theme.isLight && { backgroundColor: theme.badgeBg, borderColor: theme.badgeBorder },
+              pressed && styles.btnPressed,
+            ]}
           >
-            <Text style={styles.toolChipText}>{durationMs / 1000}s</Text>
+            <Text style={[styles.toolChipText, theme.isLight && { color: theme.badgeText }]}>
+              {durationMs / 1000}s
+            </Text>
           </Pressable>
 
           <Pressable
@@ -631,11 +677,14 @@ export default function Slideshow({
             accessibilityLabel={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
             style={({ pressed }) => [
               styles.toolIconBtn,
-              shuffle && styles.toolIconBtnActive,
+              theme.isLight && { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle },
+              shuffle && (theme.isLight
+                ? { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }
+                : styles.toolIconBtnActive),
               pressed && styles.btnPressed,
             ]}
           >
-            <AppIcon name="shuffle" size={14} color={shuffle ? '#FFD99E' : '#FFEAF4'} />
+            <AppIcon name="shuffle" size={14} color={shuffle ? dockAccentColor : dockIconColor} />
           </Pressable>
         </View>
       </View>
@@ -643,8 +692,8 @@ export default function Slideshow({
       {/* Curated Memory Filmstrip */}
       <View style={styles.reelSection}>
         <View style={styles.reelHeader}>
-          <Text style={styles.reelTitle}>✦  MEMORIES</Text>
-          <Text style={styles.reelCounter}>
+          <Text style={[styles.reelTitle, theme.isLight && { color: theme.goldAccent }]}>✦  MEMORIES</Text>
+          <Text style={[styles.reelCounter, theme.isLight && { color: theme.textSecondary }]}>
             {pad2(currentIndex + 1)} OF {pad2(total)}
           </Text>
         </View>

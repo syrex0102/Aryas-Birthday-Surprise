@@ -11,12 +11,13 @@ export type AirHockeySeat = 0 | 1;
 
 export const TABLE_W = 1000;
 export const TABLE_H = 1600;
-export const GOAL_W = 340;
+export const GOAL_W = 400;
 export const GOAL_LEFT = (TABLE_W - GOAL_W) / 2;
 export const GOAL_RIGHT = (TABLE_W + GOAL_W) / 2;
 export const PUCK_R = 38;
 export const MALLET_R = 62;
 export const MAX_PUCK_SPEED = 2400;
+export const MAX_MALLET_SPEED = 3200;
 export const DEFAULT_TARGET_GOALS = 7;
 export const DEFAULT_MATCH_SECONDS = 180;
 
@@ -108,8 +109,14 @@ export function applyMalletTarget(
   const safeDt = Math.max(0.004, Math.min(0.05, dtSec));
   const clamped = clampMalletPosition(seat, targetX, targetY);
   const cur = state.mallets[seat];
-  const vx = (clamped.x - cur.x) / safeDt;
-  const vy = (clamped.y - cur.y) / safeDt;
+  let vx = (clamped.x - cur.x) / safeDt;
+  let vy = (clamped.y - cur.y) / safeDt;
+  const speed = Math.hypot(vx, vy);
+  if (speed > MAX_MALLET_SPEED) {
+    const scale = MAX_MALLET_SPEED / speed;
+    vx *= scale;
+    vy *= scale;
+  }
   const nextMallets: [AirHockeyMallet, AirHockeyMallet] = [
     seat === 0 ? { x: clamped.x, y: clamped.y, vx, vy } : { ...state.mallets[0] },
     seat === 1 ? { x: clamped.x, y: clamped.y, vx, vy } : { ...state.mallets[1] },
@@ -117,27 +124,41 @@ export function applyMalletTarget(
   return { ...state, mallets: nextMallets };
 }
 
-/** Fair bot target constrained strictly to seat 1's half-court and max speed. */
+/** Balanced bot target constrained strictly to seat 1's half-court and realistic speed. */
 export function computeAirHockeyBotTarget(
   state: AirHockeyState,
   difficulty: AirHockeyDifficulty,
   dtSec: number,
 ): Vec2 {
-  const maxSpeed = difficulty === 'hard' ? 1480 : difficulty === 'medium' ? 1050 : 720;
+  const maxSpeed = difficulty === 'hard' ? 1180 : difficulty === 'medium' ? 860 : 580;
   const cur = state.mallets[1];
   const puck = state.puck;
 
-  let goalX = TABLE_W / 2;
-  let goalY = difficulty === 'hard' ? 230 : 190;
+  // Natural guard position well clear of the goal mouth so angled shots have playable lanes
+  const standY = difficulty === 'hard' ? 255 : difficulty === 'medium' ? 235 : 215;
+  const swayOffset =
+    difficulty === 'easy'
+      ? Math.sin(state.remainingSec * 1.9) * 44
+      : difficulty === 'medium'
+        ? Math.sin(state.remainingSec * 2.4) * 20
+        : 0;
+  let goalX = TABLE_W / 2 + swayOffset;
+  let goalY = standY;
 
-  // Chase puck when in bot's half or coming toward bot
-  if (puck.y < TABLE_H * 0.56 || puck.vy < -80) {
-    goalX = puck.x + puck.vx * (difficulty === 'hard' ? 0.08 : 0.03);
-    if (puck.y < TABLE_H / 2 - MALLET_R * 0.3 && puck.y > 110) {
-      // Strike downward toward bottom goal
-      goalY = Math.max(120, puck.y - (difficulty === 'hard' ? 16 : 36));
+  // Chase or attack when puck enters bot territory or travels upward
+  if (puck.y < TABLE_H * 0.52 || puck.vy < -120) {
+    const leadSec = difficulty === 'hard' ? 0.055 : difficulty === 'medium' ? 0.025 : 0;
+    goalX = puck.x + puck.vx * leadSec + swayOffset * 0.45;
+    if (puck.y < cur.y - 12 && Math.abs(puck.x - cur.x) < MALLET_R + PUCK_R + 18) {
+      // Swing around behind a corner/top puck instead of trapping it against the back wall
+      const sidestep = puck.x < TABLE_W / 2 ? 1 : -1;
+      goalX = puck.x + sidestep * (MALLET_R + PUCK_R + 28);
+      goalY = Math.max(MALLET_R + 18, puck.y - 24);
+    } else if (puck.y < TABLE_H / 2 - MALLET_R * 0.25 && puck.y >= 115) {
+      // Strike forward toward player's bottom goal
+      goalY = Math.min(TABLE_H / 2 - MALLET_R - 8, puck.y + (difficulty === 'hard' ? 18 : 6));
     } else {
-      goalY = 175;
+      goalY = Math.max(standY - 35, 165);
     }
   }
 
@@ -208,11 +229,11 @@ export function stepAirHockey(
     events.hitStrength = Math.max(events.hitStrength, Math.min(1, Math.abs(pvx) / 1400));
   }
 
-  const inGoalMouth = px > GOAL_LEFT + PUCK_R * 0.25 && px < GOAL_RIGHT - PUCK_R * 0.25;
+  const inGoalMouth = px > GOAL_LEFT + PUCK_R * 0.18 && px < GOAL_RIGHT - PUCK_R * 0.18;
 
   // Top edge / Seat 0 scores!
   if (py - PUCK_R < 0) {
-    if (inGoalMouth) {
+    if (inGoalMouth && (py <= PUCK_R * 0.65 || pvy < 0)) {
       events.scoredBy = 0;
     } else {
       py = PUCK_R;
@@ -223,7 +244,7 @@ export function stepAirHockey(
   }
   // Bottom edge / Seat 1 scores!
   if (py + PUCK_R > TABLE_H) {
-    if (inGoalMouth) {
+    if (inGoalMouth && (py >= TABLE_H - PUCK_R * 0.65 || pvy > 0)) {
       events.scoredBy = 1;
     } else {
       py = TABLE_H - PUCK_R;
@@ -286,6 +307,20 @@ export function stepAirHockey(
 
   // Re-clamp puck inside horizontal walls after mallet separation
   px = Math.max(PUCK_R, Math.min(TABLE_W - PUCK_R, px));
+  // Decay mallet velocity so a stationary parked finger does not retain stale impulse
+  const malletVelDecay = Math.exp(-20 * safeDt);
+  const nextMallets: [AirHockeyMallet, AirHockeyMallet] = [
+    {
+      ...state.mallets[0],
+      vx: Math.abs(state.mallets[0].vx * malletVelDecay) < 4 ? 0 : state.mallets[0].vx * malletVelDecay,
+      vy: Math.abs(state.mallets[0].vy * malletVelDecay) < 4 ? 0 : state.mallets[0].vy * malletVelDecay,
+    },
+    {
+      ...state.mallets[1],
+      vx: Math.abs(state.mallets[1].vx * malletVelDecay) < 4 ? 0 : state.mallets[1].vx * malletVelDecay,
+      vy: Math.abs(state.mallets[1].vy * malletVelDecay) < 4 ? 0 : state.mallets[1].vy * malletVelDecay,
+    },
+  ];
   const clamped = clampPuckSpeed(pvx, pvy);
   const nextRemaining = Math.max(0, state.remainingSec - safeDt);
   const timedOut = nextRemaining <= 0;
@@ -296,6 +331,7 @@ export function stepAirHockey(
     return {
       state: {
         ...state,
+        mallets: nextMallets,
         phase: 'gameover',
         puck: { x: px, y: py, vx: 0, vy: 0 },
         remainingSec: 0,
@@ -309,6 +345,7 @@ export function stepAirHockey(
   return {
     state: {
       ...state,
+      mallets: nextMallets,
       puck: { x: px, y: py, vx: clamped.vx, vy: clamped.vy },
       remainingSec: nextRemaining,
     },

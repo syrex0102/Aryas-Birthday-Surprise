@@ -56,9 +56,11 @@ import {
   buildTimelapseReplayDoc,
   computeBrushStrokeWidth,
   createDocumentFromTemplate,
+  decimateLivePreviewPoints,
   deleteStudioLayer,
   duplicateStudioLayer,
   expandSymmetryPointLists,
+  exportDocumentToSvgMarkup,
   flattenDocView,
   generateStippleDotsForPoints,
   hitTestLayerObject,
@@ -69,13 +71,18 @@ import {
   renameStudioLayer,
   reorderStudioLayer,
   sampleCanvasColorAtPoint,
+  screenPointToCanvasPoint,
   smoothPointerPoints,
   transformSelectedObject,
   trySnapFreehandToShape,
   updateStudioLayerFlags,
   type SelectedStudioObject,
 } from '@/components/gallery/studio/studioEngine';
-import { PaintCanvasSvg } from '@/components/gallery/studio/PaintCanvasSvg';
+import {
+  LiveStrokeOverlayHost,
+  PaintCanvasSvg,
+  type LiveStrokeOverlayHandle,
+} from '@/components/gallery/studio/PaintCanvasSvg';
 import {
   StudioBrushModal,
   StudioColorModal,
@@ -102,13 +109,20 @@ const STICKERS = ['♥', '★', '✦', '❀', '☾', '✨', '🌹', '🦋', '♫
 const TOOL_ITEMS: ReadonlyArray<{ id: StudioToolMode; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
   { id: 'ink', label: 'Ink', icon: 'brush-outline' },
   { id: 'pencil', label: 'Pencil', icon: 'pencil-outline' },
+  { id: 'fineliner', label: 'Fine', icon: 'create-outline' },
   { id: 'marker', label: 'Marker', icon: 'color-wand-outline' },
+  { id: 'watercolor', label: 'Water', icon: 'rainy-outline' },
+  { id: 'oil', label: 'Oil', icon: 'color-palette-outline' },
+  { id: 'charcoal', label: 'Grain', icon: 'contrast-outline' },
+  { id: 'highlighter', label: 'Glow', icon: 'sunny-outline' },
   { id: 'airbrush', label: 'Spray', icon: 'water-outline' },
   { id: 'neon', label: 'Neon', icon: 'flash-outline' },
+  { id: 'textured', label: 'Bristle', icon: 'layers-outline' },
   { id: 'eraser', label: 'Eraser', icon: 'backspace-outline' },
+  { id: 'fill', label: 'Fill', icon: 'color-fill-outline' },
+  { id: 'eyedropper', label: 'Dropper', icon: 'eyedrop-outline' },
   { id: 'select', label: 'Select', icon: 'move-outline' },
   { id: 'hand', label: 'Pan', icon: 'hand-left-outline' },
-  { id: 'eyedropper', label: 'Dropper', icon: 'eyedrop-outline' },
   { id: 'line', label: 'Line', icon: 'remove-outline' },
   { id: 'circle', label: 'Circle', icon: 'ellipse-outline' },
   { id: 'rect', label: 'Box', icon: 'square-outline' },
@@ -226,10 +240,13 @@ export function RealPaintStudioModal({
   const [timelapseSpeed, setTimelapseSpeed] = useState<1 | 2 | 4>(2);
   const [timelapseIdx, setTimelapseIdx] = useState(0);
 
-  // Live drawing feedback state
-  const [liveStroke, setLiveStroke] = useState<PaintStrokeItem | null>(null);
-  const [liveSymStrokes, setLiveSymStrokes] = useState<PaintStrokeItem[]>([]);
-  const [liveShape, setLiveShape] = useState<PaintShapeItem | null>(null);
+  // Live eraser preview only (non-eraser live strokes/shapes/cursor live inside LiveStrokeOverlayHost!)
+  const [eraserLiveStroke, setEraserLiveStroke] = useState<PaintStrokeItem | null>(null);
+  const liveOverlayRef = useRef<LiveStrokeOverlayHandle | null>(null);
+  const stageViewRef = useRef<View | null>(null);
+  const stageCenterRef = useRef<{ x: number; y: number } | null>(null);
+  const dirtyRef = useRef(false);
+  const selectStartDocRef = useRef<PaintDocumentData | null>(null);
   const [saving, setSaving] = useState(false);
   const [exportTransparentFlag, setExportTransparentFlag] = useState(false);
 
@@ -261,28 +278,64 @@ export function RealPaintStudioModal({
     return { width: Math.round(w), height: Math.round(h) };
   }, [doc.canvasHeight, doc.canvasWidth, insets.bottom, insets.left, insets.right, insets.top, leftDockW, rightDrawerW, winH, winW]);
 
+  const canvasBoxRef = useRef(canvasBox);
+  canvasBoxRef.current = canvasBox;
+
+  const measureStageCenter = useCallback(() => {
+    stageViewRef.current?.measureInWindow((wx, wy, w, h) => {
+      if (Number.isFinite(wx) && Number.isFinite(wy) && w > 0 && h > 0) {
+        stageCenterRef.current = { x: wx + w * 0.5, y: wy + h * 0.5 };
+      }
+    });
+  }, []);
+
   const toCanvasCoords = useCallback(
-    (lx: number, ly: number): PaintPoint => {
-      const cw = doc.canvasWidth ?? 1280;
-      const ch = doc.canvasHeight ?? 720;
-      const sx = cw / Math.max(1, canvasBox.width);
-      const sy = ch / Math.max(1, canvasBox.height);
+    (pageX: number, pageY: number, fallbackLocX?: number, fallbackLocY?: number): PaintPoint => {
+      const cw = docRef.current.canvasWidth ?? 1280;
+      const ch = docRef.current.canvasHeight ?? 720;
+      const box = canvasBoxRef.current;
+      const center = stageCenterRef.current;
+      const g = gestureRef.current;
+      if (center) {
+        return screenPointToCanvasPoint({
+          pageX,
+          pageY,
+          stageCenterX: center.x,
+          stageCenterY: center.y,
+          boxWidth: box.width,
+          boxHeight: box.height,
+          canvasWidth: cw,
+          canvasHeight: ch,
+          panX: g.panStart.x,
+          panY: g.panStart.y,
+          zoom: g.zoomStart,
+          rotationDeg: g.rotDeg,
+        });
+      }
+      const lx = fallbackLocX ?? 0;
+      const ly = fallbackLocY ?? 0;
+      const sx = cw / Math.max(1, box.width);
+      const sy = ch / Math.max(1, box.height);
       return {
         x: Math.max(0, Math.min(cw, lx * sx)),
         y: Math.max(0, Math.min(ch, ly * sy)),
       };
     },
-    [canvasBox.height, canvasBox.width, doc.canvasHeight, doc.canvasWidth],
+    [],
   );
 
   // Hydrate studio palettes, custom stickers, and reset undo when modal opens
   useEffect(() => {
     if (!visible) return;
+    dirtyRef.current = false;
+    selectStartDocRef.current = null;
     setStudioTitle(title);
     setDoc(normalizePaintDocument(initialData));
     setUndoStack([]);
     setRedoStack([]);
     setSelectedObj(null);
+    setEraserLiveStroke(null);
+    liveOverlayRef.current?.clear();
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setCanvasRotDeg(0);
@@ -291,17 +344,18 @@ export function RealPaintStudioModal({
     void loadCustomStickerCollections().then(setStickerCollections);
   }, [initialData, title, visible]);
 
-  // Crash-safe debounced draft autosave while studio is open
+  // Crash-safe debounced draft autosave (only when dirty and NOT mid-stroke!)
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !dirtyRef.current) return;
     const timer = setTimeout(() => {
+      if (touchActiveRef.current || !dirtyRef.current) return;
       void saveStudioRecoveryDraft({
         drawingId,
         title,
         savedAtIso: new Date().toISOString(),
         data: doc,
       });
-    }, 1800);
+    }, 3500);
     return () => clearTimeout(timer);
   }, [doc, drawingId, title, visible]);
 
@@ -324,8 +378,9 @@ export function RealPaintStudioModal({
   const docRef = useRef(doc);
   docRef.current = doc;
 
-  const commitDocMutation = useCallback((nextDoc: PaintDocumentData) => {
-    setUndoStack((u) => [...u.slice(-34), docRef.current]);
+  const commitDocMutation = useCallback((nextDoc: PaintDocumentData, overrideUndoSnapshot?: PaintDocumentData) => {
+    dirtyRef.current = true;
+    setUndoStack((u) => [...u.slice(-27), overrideUndoSnapshot ?? docRef.current]);
     setRedoStack([]);
     setDoc(flattenDocView(nextDoc));
   }, []);
@@ -376,6 +431,7 @@ export function RealPaintStudioModal({
     selectedObj: SelectedStudioObject | null;
     panStart: { x: number; y: number };
     zoomStart: number;
+    rotDeg: number;
   }>({
     tool,
     brush: activeBrush,
@@ -401,6 +457,7 @@ export function RealPaintStudioModal({
     selectedObj,
     panStart: pan,
     zoomStart: zoom,
+    rotDeg: canvasRotDeg,
   });
   gestureRef.current = {
     tool,
@@ -427,17 +484,32 @@ export function RealPaintStudioModal({
     selectedObj,
     panStart: pan,
     zoomStart: zoom,
+    rotDeg: canvasRotDeg,
   };
 
   const rawPointsRef = useRef<PaintPoint[]>([]);
   const shapeOriginRef = useRef<PaintPoint | null>(null);
+  const liveShapeRef = useRef<PaintShapeItem | null>(null);
   const dragPrevRef = useRef<PaintPoint | null>(null);
+  const pendingSelectDragRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const touchModeRef = useRef<'idle' | 'draw' | 'pan' | 'pinch' | 'select-drag'>('idle');
+  const touchActiveRef = useRef<boolean>(false);
   const pinchStartDistRef = useRef<number>(0);
+  const pinchStartMidRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const pinchStartPanRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const pinchStartZoomRef = useRef<number>(1);
   const drawRafRef = useRef<number | null>(null);
+
+  const cancelPendingDrawRaf = useCallback(() => {
+    if (drawRafRef.current !== null) {
+      cancelAnimationFrame(drawRafRef.current);
+      drawRafRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
+      touchActiveRef.current = false;
       if (drawRafRef.current !== null) {
         cancelAnimationFrame(drawRafRef.current);
         drawRafRef.current = null;
@@ -453,18 +525,27 @@ export function RealPaintStudioModal({
       PanResponder.create({
         onStartShouldSetPanResponder: () => !timelapseOpen,
         onMoveShouldSetPanResponder: () => !timelapseOpen,
+        onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: (evt, gs) => {
+          measureStageCenter();
           const touches = evt.nativeEvent.touches;
           if (touches.length >= 2) {
             touchModeRef.current = 'pinch';
+            touchActiveRef.current = false;
+            cancelPendingDrawRaf();
             pinchStartDistRef.current = Math.hypot(
               touches[0].pageX - touches[1].pageX,
               touches[0].pageY - touches[1].pageY,
             );
+            pinchStartMidRef.current = {
+              x: (touches[0].pageX + touches[1].pageX) * 0.5,
+              y: (touches[0].pageY + touches[1].pageY) * 0.5,
+            };
+            pinchStartPanRef.current = { ...gestureRef.current.panStart };
+            pinchStartZoomRef.current = gestureRef.current.zoomStart;
             rawPointsRef.current = [];
-            setLiveStroke(null);
-            setLiveSymStrokes([]);
-            setLiveShape(null);
+            setEraserLiveStroke(null);
+            liveOverlayRef.current?.clear();
             return;
           }
 
@@ -475,9 +556,21 @@ export function RealPaintStudioModal({
             return;
           }
 
-          const ptRaw = toCanvasCoords(evt.nativeEvent.locationX, evt.nativeEvent.locationY);
-          const cw = docRef.current.canvasWidth ?? 900;
-          const ch = docRef.current.canvasHeight ?? 1120;
+          const ptRaw = toCanvasCoords(
+            evt.nativeEvent.pageX,
+            evt.nativeEvent.pageY,
+            evt.nativeEvent.locationX,
+            evt.nativeEvent.locationY,
+          );
+          const cw = docRef.current.canvasWidth ?? 1280;
+          const ch = docRef.current.canvasHeight ?? 720;
+
+          if (g.tool === 'fill') {
+            commitDocMutation({ ...docRef.current, canvasBg: g.color, transparentBg: false });
+            triggerGentleHaptic('light');
+            touchModeRef.current = 'idle';
+            return;
+          }
 
           if (g.tool === 'eyedropper') {
             const sampled = sampleCanvasColorAtPoint(docRef.current, ptRaw.x, ptRaw.y);
@@ -506,6 +599,7 @@ export function RealPaintStudioModal({
             const hit = hitTestLayerObject(docRef.current, curLay.id, ptRaw.x, ptRaw.y);
             setSelectedObj(hit);
             dragPrevRef.current = ptRaw;
+            selectStartDocRef.current = hit ? docRef.current : null;
             touchModeRef.current = hit ? 'select-drag' : 'idle';
             return;
           }
@@ -548,8 +642,10 @@ export function RealPaintStudioModal({
           pt.force = typeof evt.nativeEvent.force === 'number' ? evt.nativeEvent.force : undefined;
 
           if (g.tool === 'line' || g.tool === 'circle' || g.tool === 'rect' || g.tool === 'heart' || g.tool === 'star' || g.tool === 'arrow') {
+            cancelPendingDrawRaf();
+            touchActiveRef.current = true;
             shapeOriginRef.current = pt;
-            setLiveShape({
+            const initShape: PaintShapeItem = {
               id: 'live',
               kind: 'shape',
               shape: g.tool,
@@ -561,10 +657,17 @@ export function RealPaintStudioModal({
               width: g.brushSettings.size,
               opacity: g.brushSettings.opacity,
               filled: g.shapeFilled,
+            };
+            liveShapeRef.current = initShape;
+            liveOverlayRef.current?.update({
+              liveShape: initShape,
+              cursor: { x: pt.x, y: pt.y, radius: Math.max(4, g.brushSettings.size * 0.6), color: g.color },
             });
             return;
           }
 
+          cancelPendingDrawRaf();
+          touchActiveRef.current = true;
           rawPointsRef.current = [pt];
           const bStyle: BrushStyle = isBrushTool(g.tool) ? normalizeLegacyBrush(g.tool) : g.brush;
           const baseStroke: PaintStrokeItem = {
@@ -579,34 +682,52 @@ export function RealPaintStudioModal({
             opacity: g.brushSettings.opacity,
             sprayDots:
               bStyle === 'airbrush' || bStyle === 'charcoal'
-                ? generateStippleDotsForPoints([pt], bStyle, g.brushSettings.size, g.brushSettings.textureIntensity)
+                ? generateStippleDotsForPoints([pt], bStyle, g.brushSettings.size, g.brushSettings.textureIntensity, 240)
                 : undefined,
           };
-          setLiveStroke(baseStroke);
+          if (bStyle === 'eraser') {
+            setEraserLiveStroke(baseStroke);
+            liveOverlayRef.current?.update({
+              cursor: { x: pt.x, y: pt.y, radius: Math.max(6, g.brushSettings.size * 0.6), color: '#FFFFFF', isEraser: true },
+            });
+          } else {
+            liveOverlayRef.current?.update({
+              liveStroke: baseStroke,
+              cursor: { x: pt.x, y: pt.y, radius: Math.max(4, g.brushSettings.size * 0.6), color: g.color },
+            });
+          }
         },
 
         onPanResponderMove: (evt, gs) => {
           const touches = evt.nativeEvent.touches;
           if (touches.length >= 2) {
+            const dist = Math.hypot(
+              touches[0].pageX - touches[1].pageX,
+              touches[0].pageY - touches[1].pageY,
+            );
+            const midX = (touches[0].pageX + touches[1].pageX) * 0.5;
+            const midY = (touches[0].pageY + touches[1].pageY) * 0.5;
             if (touchModeRef.current !== 'pinch') {
               touchModeRef.current = 'pinch';
-              pinchStartDistRef.current = Math.hypot(
-                touches[0].pageX - touches[1].pageX,
-                touches[0].pageY - touches[1].pageY,
-              );
+              touchActiveRef.current = false;
+              cancelPendingDrawRaf();
+              pinchStartDistRef.current = dist;
+              pinchStartMidRef.current = { x: midX, y: midY };
+              pinchStartPanRef.current = { ...gestureRef.current.panStart };
+              pinchStartZoomRef.current = gestureRef.current.zoomStart;
               rawPointsRef.current = [];
-              setLiveStroke(null);
-              setLiveSymStrokes([]);
-              setLiveShape(null);
-            } else {
-              const dist = Math.hypot(
-                touches[0].pageX - touches[1].pageX,
-                touches[0].pageY - touches[1].pageY,
-              );
-              if (pinchStartDistRef.current > 10) {
-                const factor = dist / pinchStartDistRef.current;
-                setZoom(Math.min(3.2, Math.max(0.6, Number((gestureRef.current.zoomStart * factor).toFixed(2)))));
-              }
+              shapeOriginRef.current = null;
+              liveShapeRef.current = null;
+              setEraserLiveStroke(null);
+              liveOverlayRef.current?.clear();
+            } else if (pinchStartDistRef.current > 10) {
+              const factor = dist / pinchStartDistRef.current;
+              const nextZoom = Math.min(3.5, Math.max(0.55, Number((pinchStartZoomRef.current * factor).toFixed(2))));
+              setZoom(nextZoom);
+              setPan({
+                x: Math.round(pinchStartPanRef.current.x + (midX - pinchStartMidRef.current.x)),
+                y: Math.round(pinchStartPanRef.current.y + (midY - pinchStartMidRef.current.y)),
+              });
             }
             return;
           }
@@ -614,21 +735,39 @@ export function RealPaintStudioModal({
           const g = gestureRef.current;
           if (touchModeRef.current === 'pan') {
             setPan({
-              x: Math.round(g.panStart.x + gs.dx * 0.65),
-              y: Math.round(g.panStart.y + gs.dy * 0.65),
+              x: Math.round(g.panStart.x + gs.dx * 0.72),
+              y: Math.round(g.panStart.y + gs.dy * 0.72),
             });
             return;
           }
 
-          const ptRaw = toCanvasCoords(evt.nativeEvent.locationX, evt.nativeEvent.locationY);
-          const cw = docRef.current.canvasWidth ?? 900;
-          const ch = docRef.current.canvasHeight ?? 1120;
+          const ptRaw = toCanvasCoords(
+            evt.nativeEvent.pageX,
+            evt.nativeEvent.pageY,
+            evt.nativeEvent.locationX,
+            evt.nativeEvent.locationY,
+          );
+          const cw = docRef.current.canvasWidth ?? 1280;
+          const ch = docRef.current.canvasHeight ?? 720;
 
           if (touchModeRef.current === 'select-drag' && g.selectedObj && dragPrevRef.current) {
             const dx = ptRaw.x - dragPrevRef.current.x;
             const dy = ptRaw.y - dragPrevRef.current.y;
             dragPrevRef.current = ptRaw;
-            setDoc((prev) => transformSelectedObject(prev, g.selectedObj!, { dx, dy }));
+            pendingSelectDragRef.current = {
+              dx: pendingSelectDragRef.current.dx + dx,
+              dy: pendingSelectDragRef.current.dy + dy,
+            };
+            if (drawRafRef.current === null) {
+              drawRafRef.current = requestAnimationFrame(() => {
+                drawRafRef.current = null;
+                const delta = pendingSelectDragRef.current;
+                pendingSelectDragRef.current = { dx: 0, dy: 0 };
+                const sel = gestureRef.current.selectedObj;
+                if (!sel || (delta.dx === 0 && delta.dy === 0)) return;
+                setDoc((prev) => transformSelectedObject(prev, sel, delta));
+              });
+            }
             return;
           }
 
@@ -641,7 +780,7 @@ export function RealPaintStudioModal({
           pt.force = typeof evt.nativeEvent.force === 'number' ? evt.nativeEvent.force : undefined;
 
           if (shapeOriginRef.current && (g.tool === 'line' || g.tool === 'circle' || g.tool === 'rect' || g.tool === 'heart' || g.tool === 'star' || g.tool === 'arrow')) {
-            setLiveShape({
+            const nextShape: PaintShapeItem = {
               id: 'live',
               kind: 'shape',
               shape: g.tool,
@@ -653,28 +792,44 @@ export function RealPaintStudioModal({
               width: g.brushSettings.size,
               opacity: g.brushSettings.opacity,
               filled: g.shapeFilled,
-            });
+            };
+            liveShapeRef.current = nextShape;
+            if (drawRafRef.current === null) {
+              drawRafRef.current = requestAnimationFrame(() => {
+                drawRafRef.current = null;
+                if (!touchActiveRef.current || !liveShapeRef.current) return;
+                const curS = liveShapeRef.current;
+                liveOverlayRef.current?.update({
+                  liveShape: curS,
+                  cursor: { x: curS.x2, y: curS.y2, radius: Math.max(4, curS.width * 0.6), color: curS.color },
+                });
+              });
+            }
             return;
           }
 
           const pts = rawPointsRef.current;
           const lastPt = pts[pts.length - 1];
-          const minStep = Math.max(1.4, g.brushSettings.spacing * 1.4);
+          const minStep = Math.max(1.8, g.brushSettings.spacing * 1.45);
           if (lastPt && Math.hypot(pt.x - lastPt.x, pt.y - lastPt.y) < minStep) return;
           pts.push(pt);
 
           if (drawRafRef.current === null) {
             drawRafRef.current = requestAnimationFrame(() => {
               drawRafRef.current = null;
+              if (!touchActiveRef.current) return;
               const activePts = rawPointsRef.current;
               if (activePts.length === 0) return;
               const gg = gestureRef.current;
               const cwCur = docRef.current.canvasWidth ?? 1280;
               const chCur = docRef.current.canvasHeight ?? 720;
-              const smoothed = smoothPointerPoints(activePts, gg.brushSettings.smoothing);
+              const previewPts = decimateLivePreviewPoints(activePts, 175);
+              const smoothed = smoothPointerPoints(previewPts, gg.brushSettings.smoothing);
               const bStyle: BrushStyle = isBrushTool(gg.tool) ? normalizeLegacyBrush(gg.tool) : gg.brush;
               const width = computeBrushStrokeWidth(gg.brushSettings.size, smoothed, gg.brushSettings.pressureSensitive);
               const symLists = expandSymmetryPointLists(smoothed, cwCur, chCur, gg.guides.symmetry);
+              const liveDotCap = Math.max(110, Math.floor(380 / Math.max(1, symLists.length)));
+              const tip = smoothed[smoothed.length - 1];
               const makeStrokeObj = (list: PaintPoint[], id: string): PaintStrokeItem => ({
                 id,
                 kind: 'stroke',
@@ -687,35 +842,59 @@ export function RealPaintStudioModal({
                 opacity: gg.brushSettings.opacity,
                 sprayDots:
                   bStyle === 'airbrush' || bStyle === 'charcoal'
-                    ? generateStippleDotsForPoints(list, bStyle, width, gg.brushSettings.textureIntensity)
+                    ? generateStippleDotsForPoints(list, bStyle, width, gg.brushSettings.textureIntensity, liveDotCap)
                     : undefined,
               });
-              setLiveStroke(makeStrokeObj(symLists[0], 'live'));
-              setLiveSymStrokes(symLists.slice(1).map((sl, si) => makeStrokeObj(sl, `sym-${si}`)));
+              if (bStyle === 'eraser') {
+                setEraserLiveStroke(makeStrokeObj(symLists[0], 'live'));
+                liveOverlayRef.current?.update({
+                  cursor: { x: tip.x, y: tip.y, radius: Math.max(6, width * 0.6), color: '#FFFFFF', isEraser: true },
+                });
+              } else {
+                liveOverlayRef.current?.update({
+                  liveStroke: makeStrokeObj(symLists[0], 'live'),
+                  liveSymmetryStrokes: symLists.slice(1).map((sl, si) => makeStrokeObj(sl, `sym-${si}`)),
+                  cursor: { x: tip.x, y: tip.y, radius: Math.max(4, width * 0.55), color: gg.color },
+                });
+              }
             });
           }
         },
 
         onPanResponderRelease: () => {
+          touchActiveRef.current = false;
+          cancelPendingDrawRaf();
           const mode = touchModeRef.current;
           touchModeRef.current = 'idle';
+          liveOverlayRef.current?.clear();
+          setEraserLiveStroke(null);
           if (mode === 'pinch' || mode === 'pan') return;
           const g = gestureRef.current;
           const curLay = (docRef.current.layers ?? []).find((l) => l.id === docRef.current.activeLayerId);
           if (!curLay) return;
 
           if (mode === 'select-drag') {
-            commitDocMutation(docRef.current);
+            const delta = pendingSelectDragRef.current;
+            pendingSelectDragRef.current = { dx: 0, dy: 0 };
+            const preDragDoc = selectStartDocRef.current;
+            selectStartDocRef.current = null;
+            if (g.selectedObj && (delta.dx !== 0 || delta.dy !== 0)) {
+              const adjusted = transformSelectedObject(docRef.current, g.selectedObj, delta);
+              commitDocMutation(adjusted, preDragDoc ?? undefined);
+            } else if (preDragDoc && preDragDoc !== docRef.current) {
+              commitDocMutation(docRef.current, preDragDoc);
+            }
             return;
           }
 
-          const cw = docRef.current.canvasWidth ?? 900;
-          const ch = docRef.current.canvasHeight ?? 1120;
+          const cw = docRef.current.canvasWidth ?? 1280;
+          const ch = docRef.current.canvasHeight ?? 720;
 
           if (shapeOriginRef.current && (g.tool === 'line' || g.tool === 'circle' || g.tool === 'rect' || g.tool === 'heart' || g.tool === 'star' || g.tool === 'arrow')) {
             shapeOriginRef.current = null;
-            setLiveShape((prevShape) => {
-              if (!prevShape) return null;
+            const prevShape = liveShapeRef.current;
+            liveShapeRef.current = null;
+            if (prevShape) {
               const finalShape: PaintShapeItem = { ...prevShape, id: makeStudioId('sh') };
               const nextLayers = (docRef.current.layers ?? []).map((l) =>
                 l.id === curLay.id ? { ...l, shapes: [...l.shapes, finalShape] } : l,
@@ -733,15 +912,12 @@ export function RealPaintStudioModal({
                 layers: nextLayers,
                 timelapse: [...(docRef.current.timelapse ?? []), ev],
               });
-              return null;
-            });
+            }
             return;
           }
 
           const rawPts = rawPointsRef.current;
           rawPointsRef.current = [];
-          setLiveStroke(null);
-          setLiveSymStrokes([]);
           if (rawPts.length === 0) return;
 
           const smoothed = smoothPointerPoints(rawPts, g.brushSettings.smoothing);
@@ -778,7 +954,6 @@ export function RealPaintStudioModal({
             kind: 'stroke',
             style: bStyle,
             d: buildSmoothPath(list),
-            points: list,
             color: g.color,
             gradient: g.gradient.enabled ? g.gradient : undefined,
             width,
@@ -790,6 +965,7 @@ export function RealPaintStudioModal({
                 ? generateStippleDotsForPoints(list, bStyle, width, g.brushSettings.textureIntensity)
                 : undefined,
           }));
+          // Store lightweight stroke payloads in timelapse (no redundant points array!)
           const newEvents = newStrokes.map((st) => ({
             id: makeStudioId('ev'),
             atMs: Date.now(),
@@ -804,20 +980,24 @@ export function RealPaintStudioModal({
           commitDocMutation({
             ...docRef.current,
             layers: nextLayers,
-            timelapse: [...(docRef.current.timelapse ?? []), ...newEvents],
+            timelapse: [...(docRef.current.timelapse ?? []), ...newEvents].slice(-350),
           });
         },
 
         onPanResponderTerminate: () => {
+          touchActiveRef.current = false;
+          cancelPendingDrawRaf();
+          pendingSelectDragRef.current = { dx: 0, dy: 0 };
+          selectStartDocRef.current = null;
           touchModeRef.current = 'idle';
           rawPointsRef.current = [];
           shapeOriginRef.current = null;
-          setLiveStroke(null);
-          setLiveSymStrokes([]);
-          setLiveShape(null);
+          liveShapeRef.current = null;
+          setEraserLiveStroke(null);
+          liveOverlayRef.current?.clear();
         },
       }),
-    [commitDocMutation, lastDrawBrush, pushColorChoice, timelapseOpen, toCanvasCoords],
+    [cancelPendingDrawRaf, commitDocMutation, lastDrawBrush, measureStageCenter, pushColorChoice, timelapseOpen, toCanvasCoords],
   );
 
   const handleSaveTextItem = () => {
@@ -882,20 +1062,7 @@ export function RealPaintStudioModal({
       const cacheDir = await ensureAppSubdirectory('studio-exports', 'cache');
 
       if (mode === 'svg') {
-        const layersSvg = (doc.layers ?? [])
-          .filter((l) => l.visible)
-          .map((lay) =>
-            lay.strokes
-              .map(
-                (st) =>
-                  `<path d="${st.d}" stroke="${st.color}" stroke-width="${st.width}" stroke-opacity="${st.opacity}" fill="none" stroke-linecap="round" stroke-linejoin="round" />`,
-              )
-              .join('\n'),
-          )
-          .join('\n');
-        const svgMarkup = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${doc.canvasWidth ?? 1280} ${doc.canvasHeight ?? 720}">\n${
-          doc.transparentBg ? '' : `<rect width="100%" height="100%" fill="${doc.canvasBg ?? '#120521'}" />\n`
-        }${layersSvg}\n</svg>`;
+        const svgMarkup = exportDocumentToSvgMarkup(doc);
         const outSvg = `${cacheDir}arya-art-${Date.now()}.svg`;
         await FileSystem.writeAsStringAsync(outSvg, svgMarkup);
         await runWithExternalActivity('share', () =>
@@ -957,6 +1124,7 @@ export function RealPaintStudioModal({
     setSaving(true);
     try {
       await onSave(flattenDocView(doc), studioTitle.trim() || title);
+      dirtyRef.current = false;
       await clearStudioRecoveryDraft();
       triggerGentleHaptic('success');
       setSaveToast('Sketch saved ✓');
@@ -964,6 +1132,8 @@ export function RealPaintStudioModal({
       setSaveToast(null);
       await AaruAudioSystem.setScreenOrientation('portrait');
       onClose();
+    } catch (err) {
+      Alert.alert('Save Failed', err instanceof Error ? err.message : 'Unable to save artwork. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -1009,7 +1179,7 @@ export function RealPaintStudioModal({
             stickers: [],
             textItems: [],
           }));
-          commitDocMutation({ ...doc, layers: clearedLayers });
+          commitDocMutation({ ...doc, layers: clearedLayers, timelapse: [] });
           setSelectedObj(null);
           triggerGentleHaptic('medium');
         },
@@ -1220,8 +1390,12 @@ export function RealPaintStudioModal({
           </ScrollView>
 
           {/* Center Maximized Landscape Canvas Area */}
-          <View style={{ flex: 1, justifyContent: 'center', minWidth: 0, minHeight: 0 }}>
-            <View style={styles.stageWrap}>
+          <View
+            ref={stageViewRef}
+            onLayout={measureStageCenter}
+            style={{ flex: 1, justifyContent: 'center', minWidth: 0, minHeight: 0 }}
+          >
+            <View style={styles.stageWrap} {...panResponder.panHandlers}>
               {(zoom !== 1 || pan.x !== 0 || pan.y !== 0 || canvasRotDeg !== 0) && (
                 <TouchableOpacity
                   onPress={() => {
@@ -1252,18 +1426,21 @@ export function RealPaintStudioModal({
                     ],
                   },
                 ]}
-                {...panResponder.panHandlers}
               >
                 <PaintCanvasSvg
                   data={displayDoc}
                   svgRef={svgRef}
-                  liveStroke={liveStroke}
-                  liveSymmetryStrokes={liveSymStrokes}
-                  liveShape={liveShape}
+                  liveStroke={eraserLiveStroke}
                   selectedObject={selectedObj}
                   showGuides={!timelapseOpen}
                   exportTransparent={exportTransparentFlag}
                   patternIdSuffix="studio-main"
+                />
+                <LiveStrokeOverlayHost
+                  ref={liveOverlayRef}
+                  canvasW={displayDoc.canvasWidth ?? 1280}
+                  canvasH={displayDoc.canvasHeight ?? 720}
+                  eraserColor={displayDoc.canvasBg || '#120521'}
                 />
 
                 {doc.referenceImage?.visible && doc.referenceImage.mode === 'overlay' && (
@@ -1640,8 +1817,8 @@ export function RealPaintStudioModal({
             const stamped: PaintStickerItem = {
               id: makeStudioId('stk'),
               glyph: '✦',
-              x: (doc.canvasWidth ?? 900) * 0.5,
-              y: (doc.canvasHeight ?? 1120) * 0.5,
+              x: (doc.canvasWidth ?? 1280) * 0.5,
+              y: (doc.canvasHeight ?? 720) * 0.5,
               size: 160,
               customSvgPaths: item.paths,
             };
@@ -1660,7 +1837,7 @@ export function RealPaintStudioModal({
             const created: CustomStickerItem = {
               id: makeStudioId('cstk'),
               name: `${activeLayer?.name ?? 'Custom'} ${firstCol.items.length + 1}`,
-              viewBoxSize: doc.canvasWidth ?? 900,
+              viewBoxSize: doc.canvasWidth ?? 1280,
               paths,
               createdAtIso: new Date().toISOString(),
             };

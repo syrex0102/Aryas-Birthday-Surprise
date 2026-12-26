@@ -24,8 +24,8 @@ export const ROPE_DIFFICULTIES: ReadonlyArray<{
   description: string;
 }> = [
   { id: 'noob', label: 'NOOB', tapMs: 520, tapPower: ROPE_BASE_TAP, jitterMs: 110, accent: '#4ADE80', description: 'Relaxed pace (~1.9 taps/s)' },
-  { id: 'pro', label: 'PRO', tapMs: 280, tapPower: ROPE_BASE_TAP, jitterMs: 55, accent: '#38BDF8', description: 'Steady challenger (~3.6 taps/s)' },
-  { id: 'hard', label: 'HARD', tapMs: 185, tapPower: ROPE_BASE_TAP, jitterMs: 30, accent: '#F59E0B', description: 'Fast sprinter (~5.4 taps/s)' },
+  { id: 'pro', label: 'PRO', tapMs: 340, tapPower: ROPE_BASE_TAP, jitterMs: 65, accent: '#38BDF8', description: 'Balanced challenger (~2.9 taps/s)' },
+  { id: 'hard', label: 'HARD', tapMs: 225, tapPower: ROPE_BASE_TAP, jitterMs: 35, accent: '#F59E0B', description: 'Fast sprinter (~4.4 taps/s)' },
 ];
 
 export interface RopePlayerState {

@@ -266,7 +266,7 @@ export async function voteGameRoomRematch(params: {
 export interface ServerTournamentRow {
   id: string;
   vault_id: string;
-  game_type: 'carrom' | 'airhockey' | 'chess';
+  game_type: MultiplayerGameType;
   title: string;
   format: 'bo3' | 'bo5';
   cadence: 'custom' | 'daily' | 'weekly';
@@ -293,7 +293,7 @@ export async function listServerTournaments(params: {
 export async function createServerTournament(params: {
   vaultId: string;
   deviceId: string;
-  gameType: 'carrom' | 'airhockey' | 'chess';
+  gameType: MultiplayerGameType;
   format: 'bo3' | 'bo5';
   cadence: 'custom' | 'daily' | 'weekly';
   periodKey: string;

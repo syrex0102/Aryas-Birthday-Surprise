@@ -15,6 +15,9 @@ import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { PRIMARY_PERMANENT_DISPLAY_NAME } from '@/services/sync/privateSpaceModel';
+import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
+import { saveMatchPalettePrefs, useMatchPalette } from '@/services/games/gamePaletteStore';
+import { parseMatchPalettePayload, type TunedPuckPaletteId } from '@/services/games/gamePuckPalettes';
 import {
   createGameRoom,
   joinGameRoom,
@@ -115,6 +118,24 @@ export function GameRoomModal({
     return () => clearInterval(t);
   }, [activeRoom, deviceId, onEnterMatch, vaultId, visible]);
 
+  const { paletteId: matchPaletteId, swapped: matchPaletteSwapped, setPalette: setLocalMatchPalette } = useMatchPalette();
+  const handleSelectPalette = useCallback(
+    (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      setLocalMatchPalette(nextId, nextSwapped);
+      void privateSpace
+        ?.broadcastCarromEvent({
+          kind: 'palette_changed',
+          type: 'palette_changed',
+          paletteId: nextId,
+          swapped: nextSwapped,
+          roomId: activeRoom?.id,
+          rev: Date.now(),
+        })
+        .catch(() => undefined);
+    },
+    [activeRoom?.id, privateSpace, setLocalMatchPalette],
+  );
+
   const handleCreate = async () => {
     if (!vaultId || !deviceId) {
       setError('Pair your phones in the app first to create an online room.');
@@ -129,8 +150,14 @@ export function GameRoomModal({
         gameType,
         mode,
         hostName: myName,
-        rules,
-        initialState,
+        rules: {
+          ...(rules ?? {}),
+          matchPalette: { paletteId: matchPaletteId, swapped: matchPaletteSwapped },
+        },
+        initialState: {
+          ...(initialState ?? {}),
+          matchPalette: { paletteId: matchPaletteId, swapped: matchPaletteSwapped },
+        },
       });
       setActiveRoom(res.room);
       setMySeat(0);
@@ -162,6 +189,12 @@ export function GameRoomModal({
       });
       setActiveRoom(res.room);
       setMySeat(res.seat);
+      const roomPalette =
+        parseMatchPalettePayload(res.room.state_json?.matchPalette) ??
+        parseMatchPalettePayload(res.room.rules_json?.matchPalette);
+      if (roomPalette) {
+        void saveMatchPalettePrefs(roomPalette);
+      }
       if (res.room.status === 'playing') {
         onEnterMatch(res.room, res.seat);
       }
@@ -181,7 +214,10 @@ export function GameRoomModal({
         vaultId,
         deviceId,
         roomId: activeRoom.id,
-        initialState,
+        initialState: {
+          ...(initialState ?? {}),
+          matchPalette: { paletteId: matchPaletteId, swapped: matchPaletteSwapped },
+        },
       });
       onEnterMatch(res.room, mySeat);
     } catch (e) {
@@ -232,7 +268,7 @@ export function GameRoomModal({
                 <View style={styles.playerRow}>
                   <View style={[styles.dot, { backgroundColor: '#4ADE80' }]} />
                   <Text style={styles.playerName}>{activeRoom.host_name}</Text>
-                  <Text style={styles.seatTag}>HOST · {gameType === 'carrom' ? 'WHITE' : 'SEAT 1'}</Text>
+                  <Text style={styles.seatTag}>HOST · SEAT 1 (P1)</Text>
                 </View>
                 <View style={styles.playerRow}>
                   <View style={[styles.dot, { backgroundColor: activeRoom.guest_device_id ? '#4ADE80' : '#64748B' }]} />
@@ -240,10 +276,19 @@ export function GameRoomModal({
                     {activeRoom.guest_name ?? 'Waiting for partner to join…'}
                   </Text>
                   {activeRoom.guest_device_id && (
-                    <Text style={styles.seatTag}>GUEST · {gameType === 'carrom' ? 'BLACK' : 'SEAT 2'}</Text>
+                    <Text style={styles.seatTag}>GUEST · SEAT 2 (P2)</Text>
                   )}
                 </View>
               </View>
+
+              <MatchPalettePicker
+                compact
+                paletteId={matchPaletteId}
+                swapped={matchPaletteSwapped}
+                p1Label={activeRoom.host_name || 'P1'}
+                p2Label={activeRoom.guest_name || 'P2'}
+                onSelectPalette={handleSelectPalette}
+              />
 
               {mySeat === 0 ? (
                 <TouchableOpacity

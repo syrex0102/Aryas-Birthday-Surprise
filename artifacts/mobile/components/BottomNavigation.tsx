@@ -1,24 +1,30 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
   type AccessibilityActionEvent,
+  type LayoutChangeEvent,
 } from 'react-native';
 import { Tabs } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
+import {
+  computeAutoCenterScrollX,
+  resolveBottomDockLayout,
+} from '@/services/navigation/bottomDockLayout';
 import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 type TabBarIconRenderer = NonNullable<TabBarProps['descriptors'][string]['options']['tabBarIcon']>;
 
-const HAPTIC_COOLDOWN_MS = 45;
+const HAPTIC_COOLDOWN_MS = 35;
 
 // Active pill renders directly from the authoritative `focused` boolean with zero
 // Reanimated shared values and zero hardware-texture caching, so the pill can
@@ -27,9 +33,10 @@ const BottomTabItem = React.memo(
   function BottomTabItem({
     index,
     focused,
-    compact,
+    itemWidth,
     iconSize,
-    isLowTier,
+    labelFontSize,
+    labelLineHeight,
     activeColor,
     inactiveColor,
     pillBg,
@@ -45,9 +52,10 @@ const BottomTabItem = React.memo(
   }: {
     index: number;
     focused: boolean;
-    compact: boolean;
+    itemWidth?: number;
     iconSize: number;
-    isLowTier: boolean;
+    labelFontSize: number;
+    labelLineHeight: number;
     activeColor: string;
     inactiveColor: string;
     pillBg: string;
@@ -91,6 +99,10 @@ const BottomTabItem = React.memo(
         testID={testID}
         style={({ pressed }) => [
           styles.tab,
+          itemWidth !== undefined
+            ? { width: itemWidth, flexGrow: 0, flexShrink: 0 }
+            : styles.tabFixed,
+          WEB_TOUCH_STYLE,
           pressed && !focused && styles.pressedTab,
         ]}
       >
@@ -111,8 +123,9 @@ const BottomTabItem = React.memo(
             maxFontSizeMultiplier={1.06}
             style={[
               styles.label,
-              compact && styles.labelCompact,
               {
+                fontSize: labelFontSize,
+                lineHeight: labelLineHeight,
                 color,
                 fontWeight: focused ? '700' : '600',
               },
@@ -127,9 +140,10 @@ const BottomTabItem = React.memo(
   (prev, next) =>
     prev.index === next.index &&
     prev.focused === next.focused &&
-    prev.compact === next.compact &&
+    prev.itemWidth === next.itemWidth &&
     prev.iconSize === next.iconSize &&
-    prev.isLowTier === next.isLowTier &&
+    prev.labelFontSize === next.labelFontSize &&
+    prev.labelLineHeight === next.labelLineHeight &&
     prev.activeColor === next.activeColor &&
     prev.inactiveColor === next.inactiveColor &&
     prev.pillBg === next.pillBg &&
@@ -141,20 +155,69 @@ const BottomTabItem = React.memo(
     prev.routeKey === next.routeKey,
 );
 
+const WEB_TOUCH_STYLE: any = Platform.OS === 'web'
+  ? {
+      touchAction: 'manipulation',
+      WebkitTapHighlightColor: 'transparent',
+      userSelect: 'none',
+    }
+  : null;
+
+const WEB_SCROLL_BAR_STYLE: any = Platform.OS === 'web'
+  ? {
+      scrollbarWidth: 'none',
+      msOverflowStyle: 'none',
+      overscrollBehaviorX: 'contain',
+      WebkitOverflowScrolling: 'touch',
+    }
+  : null;
+
 export default function BottomNavigation({ state, descriptors, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
   const { width: viewportWidth } = useWindowDimensions();
   const { tier } = useAdaptivePerformance();
   const theme = useSanctuaryTheme();
   const isLowTier = Platform.OS === 'android' && tier === 'low';
-  const compact = viewportWidth < 372;
-  const iconSize = compact ? 18 : 19;
+  const dockLayout = resolveBottomDockLayout(viewportWidth, state.routes.length);
+  const scrollRef = useRef<ScrollView | null>(null);
+  const [scrollContainerWidth, setScrollContainerWidth] = useState(
+    Math.max(240, viewportWidth - dockLayout.horizontalGutter * 2),
+  );
 
   const stateRef = useRef(state);
   const navigationRef = useRef(navigation);
   const lastHapticAt = useRef(0);
   stateRef.current = state;
   navigationRef.current = navigation;
+
+  useEffect(() => {
+    if (dockLayout.mode !== 'scrollable' || !dockLayout.itemWidth) return;
+    const targetX = computeAutoCenterScrollX({
+      activeIndex: state.index,
+      itemWidth: dockLayout.itemWidth,
+      containerWidth: scrollContainerWidth,
+      totalItems: state.routes.length,
+      horizontalPadding: 6,
+    });
+    const raf = requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ x: targetX, animated: !isLowTier });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [
+    dockLayout.itemWidth,
+    dockLayout.mode,
+    isLowTier,
+    scrollContainerWidth,
+    state.index,
+    state.routes.length,
+  ]);
+
+  const handleScrollContainerLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    if (nextWidth > 0) {
+      setScrollContainerWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+    }
+  }, []);
 
   const triggerTabHaptic = useCallback(() => {
     if (Platform.OS === 'web') return;
@@ -191,19 +254,97 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
     navigationRef.current.emit({ type: 'tabLongPress', target: routeKey });
   }, []);
 
-  const dockPaddingBottom = Math.max(insets.bottom, 10);
-  const topGlowColor = theme.isLight ? 'rgba(255,255,255,0.75)' : '#FFD99E';
+  const dockPaddingBottom = Math.max(insets.bottom, 8);
+  const topGlowColor = theme.isLight ? 'rgba(255,255,255,0.78)' : '#FFD99E';
   const pillActiveBg = theme.isLight ? theme.accentGradient[0] : theme.bottomNavActivePillBg;
   const pillActiveBorder = theme.isLight ? theme.accentSecondary : theme.bottomNavActivePillBorder;
   const activeColor = theme.isLight ? theme.textOnAccent : theme.bottomNavActiveText;
   const inactiveColor = theme.bottomNavInactiveText;
+  const edgeFadeSolid = theme.isLight ? theme.surfaceNav : theme.bottomDockGradient[0];
+  const edgeFadeTransparent = theme.isLight ? 'rgba(255, 255, 255, 0)' : 'rgba(18, 4, 32, 0)';
+
+  const items = state.routes.map((route, index) => {
+    const { options } = descriptors[route.key];
+    const focused = state.index === index;
+    const label =
+      typeof options.tabBarLabel === 'string'
+        ? options.tabBarLabel
+        : options.title ?? route.name;
+
+    return (
+      <BottomTabItem
+        key={route.key}
+        index={index}
+        routeKey={route.key}
+        focused={focused}
+        itemWidth={dockLayout.itemWidth}
+        iconSize={dockLayout.iconSize}
+        labelFontSize={dockLayout.labelFontSize}
+        labelLineHeight={dockLayout.labelLineHeight}
+        activeColor={activeColor}
+        inactiveColor={inactiveColor}
+        pillBg={pillActiveBg}
+        pillBorder={pillActiveBorder}
+        topGlowColor={topGlowColor}
+        label={label}
+        accessibilityLabel={options.tabBarAccessibilityLabel}
+        testID={options.tabBarButtonTestID}
+        renderIcon={options.tabBarIcon}
+        onSelectIndex={handleSelectIndex}
+        onLongPressRoute={handleLongPressRoute}
+      />
+    );
+  });
+
+  const innerContent =
+    dockLayout.mode === 'scrollable' ? (
+      <View style={styles.scrollWrap} onLayout={handleScrollContainerLayout}>
+        <ScrollView
+          ref={scrollRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          bounces={false}
+          overScrollMode="never"
+          decelerationRate="fast"
+          snapToInterval={dockLayout.itemWidth}
+          snapToAlignment="center"
+          scrollEventThrottle={16}
+          style={[styles.scrollView, WEB_SCROLL_BAR_STYLE]}
+          contentContainerStyle={[styles.scrollRow, { minHeight: dockLayout.dockHeight }]}
+        >
+          {items}
+        </ScrollView>
+        {dockLayout.showEdgeFades && (
+          <>
+            <LinearGradient
+              pointerEvents="none"
+              colors={[edgeFadeSolid, edgeFadeTransparent]}
+              start={{ x: 0, y: 0.5 }}
+              end={{ x: 1, y: 0.5 }}
+              style={[styles.edgeFade, styles.edgeFadeLeft]}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={[edgeFadeTransparent, edgeFadeSolid]}
+              start={{ x: 0, y: 0.5 }}
+              end={{ x: 1, y: 0.5 }}
+              style={[styles.edgeFade, styles.edgeFadeRight]}
+            />
+          </>
+        )}
+      </View>
+    ) : (
+      <View style={[styles.row, { minHeight: dockLayout.dockHeight }]}>{items}</View>
+    );
 
   return (
     <View
       style={[
         styles.container,
-        compact && styles.containerCompact,
-        { paddingBottom: dockPaddingBottom },
+        {
+          paddingHorizontal: dockLayout.horizontalGutter,
+          paddingBottom: dockPaddingBottom,
+        },
       ]}
     >
       <View style={[styles.dockOuter, !isLowTier && styles.dockShadow, !isLowTier && { shadowColor: theme.accentPrimary }]}>
@@ -212,85 +353,39 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
             style={[
               styles.dockSurface,
               {
+                minHeight: dockLayout.dockHeight,
                 backgroundColor: theme.surfaceNav,
                 borderColor: theme.surfaceNavBorder,
               },
             ]}
           >
-            <View style={styles.row}>
-              {state.routes.map((route, index) => {
-                const { options } = descriptors[route.key];
-                const focused = state.index === index;
-                const label =
-                  typeof options.tabBarLabel === 'string'
-                    ? options.tabBarLabel
-                    : options.title ?? route.name;
-
-                return (
-                  <BottomTabItem
-                    key={route.key}
-                    index={index}
-                    routeKey={route.key}
-                    focused={focused}
-                    compact={compact}
-                    iconSize={iconSize}
-                    isLowTier={isLowTier}
-                    activeColor={activeColor}
-                    inactiveColor={inactiveColor}
-                    pillBg={pillActiveBg}
-                    pillBorder={pillActiveBorder}
-                    topGlowColor={topGlowColor}
-                    label={label}
-                    accessibilityLabel={options.tabBarAccessibilityLabel}
-                    testID={options.tabBarButtonTestID}
-                    renderIcon={options.tabBarIcon}
-                    onSelectIndex={handleSelectIndex}
-                    onLongPressRoute={handleLongPressRoute}
-                  />
-                );
-              })}
-            </View>
+            {innerContent}
           </View>
         ) : (
           <LinearGradient
             colors={theme.bottomDockGradient}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={[styles.dockSurface, { borderColor: theme.surfaceNavBorder }]}
+            style={[
+              styles.dockSurface,
+              {
+                minHeight: dockLayout.dockHeight,
+                borderColor: theme.surfaceNavBorder,
+              },
+            ]}
           >
-            <View style={styles.row}>
-              {state.routes.map((route, index) => {
-                const { options } = descriptors[route.key];
-                const focused = state.index === index;
-                const label =
-                  typeof options.tabBarLabel === 'string'
-                    ? options.tabBarLabel
-                    : options.title ?? route.name;
-
-                return (
-                  <BottomTabItem
-                    key={route.key}
-                    index={index}
-                    routeKey={route.key}
-                    focused={focused}
-                    compact={compact}
-                    iconSize={iconSize}
-                    isLowTier={isLowTier}
-                    activeColor={activeColor}
-                    inactiveColor={inactiveColor}
-                    pillBg={pillActiveBg}
-                    pillBorder={pillActiveBorder}
-                    topGlowColor={topGlowColor}
-                    label={label}
-                    accessibilityLabel={options.tabBarAccessibilityLabel}
-                    testID={options.tabBarButtonTestID}
-                    renderIcon={options.tabBarIcon}
-                    onSelectIndex={handleSelectIndex}
-                    onLongPressRoute={handleLongPressRoute}
-                  />
-                );
-              })}
-            </View>
+            <View
+              pointerEvents="none"
+              style={[
+                styles.dockTopSheen,
+                {
+                  backgroundColor: theme.isLight
+                    ? 'rgba(255, 255, 255, 0.72)'
+                    : 'rgba(255, 220, 242, 0.16)',
+                },
+              ]}
+            />
+            {innerContent}
           </LinearGradient>
         )}
       </View>
@@ -301,11 +396,7 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
 const styles = StyleSheet.create({
   container: {
     backgroundColor: 'transparent',
-    paddingHorizontal: 8,
-    paddingTop: 6,
-  },
-  containerCompact: {
-    paddingHorizontal: 5,
+    paddingTop: 4,
   },
   dockOuter: {
     borderRadius: 28,
@@ -313,81 +404,98 @@ const styles = StyleSheet.create({
   dockShadow: {
     shadowColor: '#D92D8A',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.22,
-    shadowRadius: 14,
-    elevation: 10,
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
+    elevation: 8,
   },
   dockSurface: {
-    minHeight: 66,
+    minHeight: 60,
     borderRadius: 28,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(244, 148, 202, 0.26)',
   },
-  dockSurfaceLow: {
-    backgroundColor: '#160526',
+  dockTopSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 28,
+    right: 28,
+    height: 1,
+    zIndex: 2,
   },
-  row: {
-    minHeight: 64,
+  scrollWrap: {
+    position: 'relative',
+    width: '100%',
+  },
+  scrollView: {
+    width: '100%',
+  },
+  scrollRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  edgeFade: {
+    position: 'absolute',
+    top: 2,
+    bottom: 2,
+    width: 18,
+    zIndex: 4,
+  },
+  edgeFadeLeft: {
+    left: 0,
+  },
+  edgeFadeRight: {
+    right: 0,
+  },
+  row: {
+    minHeight: 60,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 5,
     paddingVertical: 4,
   },
   tab: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 56,
+    minHeight: 52,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 1,
   },
+  tabFixed: {
+    flex: 1,
+    minWidth: 0,
+  },
   pressedTab: {
-    opacity: 0.72,
+    opacity: 0.82,
     transform: [{ scale: 0.94 }],
   },
   tabPill: {
     width: '100%',
-    minHeight: 52,
+    height: 48,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2.5,
-    paddingHorizontal: 1,
+    gap: 3,
+    paddingHorizontal: 2,
     borderWidth: 1,
     borderColor: 'transparent',
-  },
-  tabPillActive: {
-    backgroundColor: 'rgba(232, 68, 152, 0.30)',
-    borderColor: 'rgba(255, 204, 158, 0.42)',
-    overflow: 'hidden',
-  },
-  tabPillActiveLow: {
-    backgroundColor: 'rgba(232, 68, 152, 0.34)',
-    borderColor: 'rgba(255, 168, 214, 0.42)',
-    overflow: 'hidden',
   },
   activeTopGlow: {
     position: 'absolute',
     top: 0,
     width: 22,
-    height: 2.5,
+    height: 2,
     borderRadius: 2,
-    backgroundColor: '#FFD99E',
   },
   iconSlot: {
-    height: 22,
+    height: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
   label: {
     maxWidth: '100%',
-    fontSize: 9.2,
-    lineHeight: 11,
+    textAlign: 'center',
     letterSpacing: -0.1,
-  },
-  labelCompact: {
-    fontSize: 8.6,
-    letterSpacing: -0.2,
   },
 });

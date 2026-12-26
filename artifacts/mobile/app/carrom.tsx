@@ -28,6 +28,12 @@ import { PRIMARY_PERMANENT_DISPLAY_NAME } from '@/services/sync/privateSpaceMode
 import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
+import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
+import { saveMatchPalettePrefs, useMatchPalette } from '@/services/games/gamePaletteStore';
+import {
+  parseMatchPalettePayload,
+  type TunedPuckPaletteId,
+} from '@/services/games/gamePuckPalettes';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   isGameSfxMuted,
@@ -64,6 +70,7 @@ import {
   BASELINE_MAX_X,
   BASELINE_MIN_X,
   CARROM_MODES,
+  MAX_LAUNCH_SPEED,
   clampStrikerX,
   computeAiShot,
   createInitialGameState,
@@ -278,14 +285,28 @@ export default function CarromScreen() {
   // Persisted online room state
   const [activeRoom, setActiveRoom] = useState<GameRoomRow | null>(null);
   const [opponentCosmetics, setOpponentCosmetics] = useState<{ strikerId?: string; puckId?: string; rev?: number }>({});
+  const [remoteAimPreview, setRemoteAimPreview] = useState<{
+    active: boolean;
+    aimDx: number;
+    aimDy: number;
+    powerRatio: number;
+  } | null>(null);
+  const aimPreviewThrottleRef = useRef(0);
   const cosmeticRevRef = useRef(0);
   const opponentCosmeticRevRef = useRef(-1);
+  const {
+    palette: matchPalette,
+    paletteId: matchPaletteId,
+    swapped: matchPaletteSwapped,
+    setPalette: setLocalMatchPalette,
+  } = useMatchPalette();
   const [roomSeat, setRoomSeat] = useState<CarromSeat>(0);
   const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
 
   const boardRef = useRef<CarromBoardViewHandle | null>(null);
   const isSimulatingRef = useRef(false);
+  const pendingBoardSyncRef = useRef<CarromGameState | null>(null);
   const mountedRef = useRef(true);
   const appActiveRef = useRef(true);
   const strikerSyncThrottleRef = useRef(0);
@@ -309,6 +330,8 @@ export default function CarromScreen() {
         : carrom.activeOnlineMatch?.localSeat ?? 0
       : 0;
   const flipBoard = playType === 'online' && localSeat === 1;
+  const flipBoardRef = useRef(flipBoard);
+  flipBoardRef.current = flipBoard;
   const activeOnlineMatchId = activeRoom?.id ?? carrom.activeOnlineMatch?.matchId ?? null;
 
   useEffect(() => {
@@ -420,13 +443,25 @@ export default function CarromScreen() {
     () => CARROM_POWERS.find((p) => p.id === equipment.equippedPowerId) ?? null,
     [equipment.equippedPowerId],
   );
-  const equippedPuckAppearance = useMemo(
-    () => resolvePuckAppearance(equipment.equippedPuckId),
-    [equipment.equippedPuckId],
-  );
   const equippedStats = useMemo(
     () => getStrikerStats(equippedStriker, equipment.strikerLevels[equippedStriker.id] ?? 1, equippedPower),
     [equippedPower, equippedStriker, equipment.strikerLevels],
+  );
+  void resolvePuckAppearance;
+
+  const handleSelectPalette = useCallback(
+    (nextPaletteId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      playGameSfx('ui_tap', 0.38, 30);
+      setLocalMatchPalette(nextPaletteId, nextSwapped);
+      carrom.sendPaletteChange({
+        type: 'palette_changed',
+        paletteId: nextPaletteId,
+        swapped: nextSwapped,
+        matchId: activeOnlineMatchId ?? undefined,
+        roomId: activeRoomRef.current?.id,
+      });
+    },
+    [activeOnlineMatchId, carrom, setLocalMatchPalette],
   );
 
   // Large, prominent portrait Carrom board sizing
@@ -497,6 +532,12 @@ export default function CarromScreen() {
       activeRoomRef.current = online.authoritativeRoom;
       setActiveRoom(online.authoritativeRoom);
       lastRemoteSeqRef.current = online.authoritativeRoom.seq;
+      const roomPal =
+        parseMatchPalettePayload(online.authoritativeRoom.state_json?.matchPalette) ??
+        parseMatchPalettePayload(online.authoritativeRoom.rules_json?.matchPalette);
+      if (roomPal) {
+        void saveMatchPalettePrefs(roomPal);
+      }
     } else {
       activeRoomRef.current = null;
       setActiveRoom(null);
@@ -525,6 +566,12 @@ export default function CarromScreen() {
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
           setActiveRoom(res.room);
+          const roomPal =
+            parseMatchPalettePayload(res.room.state_json?.matchPalette) ??
+            parseMatchPalettePayload(res.room.rules_json?.matchPalette);
+          if (roomPal) {
+            void saveMatchPalettePrefs(roomPal);
+          }
           if (
             res.room.seq > lastRemoteSeqRef.current &&
             Array.isArray(res.room.state_json?.pieces) &&
@@ -553,6 +600,8 @@ export default function CarromScreen() {
         phase: 'shooting',
       };
       isSimulatingRef.current = true;
+      pendingBoardSyncRef.current = null;
+      setRemoteAimPreview(null);
       setGameState(shootingState);
       playGameSfx('carrom_shot', 0.72, 80);
 
@@ -584,13 +633,20 @@ export default function CarromScreen() {
           onSettled: (settledPieces, pocketedIds) => {
             if (!mountedRef.current) return;
             isSimulatingRef.current = false;
-            const { nextState, summary } = resolveCarromTurn(
+            const deferredSync = pendingBoardSyncRef.current;
+            pendingBoardSyncRef.current = null;
+            const localResolved = resolveCarromTurn(
               shootingState,
               settledPieces,
               pocketedIds,
             );
+            const nextState =
+              !isLocalShooter && deferredSync && deferredSync.shotSeq >= localResolved.nextState.shotSeq
+                ? deferredSync
+                : localResolved.nextState;
+            const banner = nextState.lastBanner ?? localResolved.summary.banner;
             setGameState(nextState);
-            if (summary.banner) showToast(summary.banner);
+            if (banner) showToast(banner);
 
             if (nextState.phase === 'gameover' && !recordedWinRef.current) {
               recordedWinRef.current = true;
@@ -631,9 +687,10 @@ export default function CarromScreen() {
                   })
                   .catch(() => undefined);
               }
-              if (activeMatchRef.current) {
+              const liveSyncId = activeMatchRef.current?.matchId ?? activeRoomRef.current?.id;
+              if (liveSyncId) {
                 carrom.sendBoardSync({
-                  matchId: activeMatchRef.current.matchId,
+                  matchId: liveSyncId,
                   state: nextState,
                 });
               }
@@ -650,10 +707,13 @@ export default function CarromScreen() {
     return carrom.registerMatchHandlers({
       onRemoteStrikerMove: (ev) => {
         const match = activeMatchRef.current;
-        if (!match || ev.matchId !== match.matchId) return;
+        const room = activeRoomRef.current;
+        const idOk = (match && ev.matchId === match.matchId) || (room && ev.matchId === room.id);
+        if (!idOk) return;
+        const sx = clampStrikerX(ev.strikerX);
+        boardRef.current?.syncStrikerXDirect(sx, ev.seat, flipBoardRef.current);
         setGameState((prev) => {
           if (!prev || prev.phase !== 'aiming' || prev.turn !== ev.seat) return prev;
-          const sx = clampStrikerX(ev.strikerX);
           return {
             ...prev,
             strikerX: sx,
@@ -663,10 +723,33 @@ export default function CarromScreen() {
           };
         });
       },
+      onRemoteAimPreview: (ev) => {
+        const match = activeMatchRef.current;
+        const room = activeRoomRef.current;
+        const idOk = (match && ev.matchId === match.matchId) || (room && ev.matchId === room.id);
+        if (!idOk || ev.seat === localSeat) return;
+        setRemoteAimPreview(
+          ev.active
+            ? { active: true, aimDx: ev.aimDx, aimDy: ev.aimDy, powerRatio: ev.powerRatio }
+            : null,
+        );
+      },
+      onRemotePaletteChange: (ev) => {
+        const curRoom = activeRoomRef.current;
+        const curMatch = activeMatchRef.current;
+        const matchesRoom =
+          (!ev.matchId && !ev.roomId) ||
+          (curRoom && ev.roomId === curRoom.id) ||
+          (curMatch && ev.matchId === curMatch.matchId);
+        if (!matchesRoom) return;
+        void saveMatchPalettePrefs({ paletteId: ev.paletteId, swapped: ev.swapped });
+      },
       onRemoteShot: (ev) => {
         const match = activeMatchRef.current;
+        const room = activeRoomRef.current;
         const cur = activeStateRef.current;
-        if (!match || !cur || ev.matchId !== match.matchId) return;
+        const idOk = (match && ev.matchId === match.matchId) || (room && ev.matchId === room.id);
+        if (!idOk || !cur) return;
         const shotKey = ev.shotId || `${ev.matchId}:${ev.seq}:${ev.seat}`;
         if (seenShotSeqRef.current.has(shotKey)) return;
         seenShotSeqRef.current.add(shotKey);
@@ -683,7 +766,9 @@ export default function CarromScreen() {
       },
       onRemoteCosmetics: (ev) => {
         const match = activeMatchRef.current;
-        if (!match || ev.matchId !== match.matchId) return;
+        const room = activeRoomRef.current;
+        const idOk = (match && ev.matchId === match.matchId) || (room && ev.matchId === room.id);
+        if (!idOk) return;
         if (ev.seat === localSeat) return;
         if (ev.rev < opponentCosmeticRevRef.current) return;
         opponentCosmeticRevRef.current = ev.rev;
@@ -700,11 +785,18 @@ export default function CarromScreen() {
       },
       onRemoteBoardSync: (ev) => {
         const match = activeMatchRef.current;
-        if (!match || ev.matchId !== match.matchId) return;
+        const room = activeRoomRef.current;
+        const idOk = (match && ev.matchId === match.matchId) || (room && ev.matchId === room.id);
+        if (!idOk) return;
         const cur = activeStateRef.current;
         if (cur && typeof ev.state.shotSeq === 'number' && ev.state.shotSeq < cur.shotSeq) {
           return;
         }
+        if (isSimulatingRef.current && cur && ev.state.shotSeq <= cur.shotSeq + 1) {
+          pendingBoardSyncRef.current = ev.state;
+          return;
+        }
+        pendingBoardSyncRef.current = null;
         isSimulatingRef.current = false;
         boardRef.current?.cancelShotSimulation();
         setGameState(ev.state);
@@ -712,12 +804,17 @@ export default function CarromScreen() {
       },
       onRemoteEmote: (ev) => {
         const match = activeMatchRef.current;
-        if (!match || ev.matchId !== match.matchId) return;
+        const room = activeRoomRef.current;
+        const idOk = (match && ev.matchId === match.matchId) || (room && ev.matchId === room.id);
+        if (!idOk) return;
         showEmote(ev.emoji, ev.fromName);
       },
       onRemoteRematch: (matchId, mode) => {
         const match = activeMatchRef.current;
-        if (!match || matchId !== match.matchId) return;
+        const room = activeRoomRef.current;
+        const idOk = (match && matchId === match.matchId) || (room && matchId === room.id);
+        if (!idOk) return;
+        pendingBoardSyncRef.current = null;
         isSimulatingRef.current = false;
         boardRef.current?.cancelShotSimulation();
         recordedWinRef.current = false;
@@ -726,7 +823,10 @@ export default function CarromScreen() {
       },
       onRemoteLeave: (matchId, fromName) => {
         const match = activeMatchRef.current;
-        if (!match || matchId !== match.matchId) return;
+        const room = activeRoomRef.current;
+        const idOk = (match && matchId === match.matchId) || (room && matchId === room.id);
+        if (!idOk) return;
+        pendingBoardSyncRef.current = null;
         isSimulatingRef.current = false;
         boardRef.current?.cancelShotSimulation();
         setPlayType(null);
@@ -739,14 +839,31 @@ export default function CarromScreen() {
   // Bot turn execution (strictly seat 1, never accepts human input)
   useEffect(() => {
     if (playType !== 'ai' || !gameState || gameState.phase !== 'aiming' || gameState.turn !== 1) return;
-    const t = setTimeout(() => {
+    const plannedAi = computeAiShot(gameState, 1, aiDifficulty);
+    const shotSpeed = Math.hypot(plannedAi.vx, plannedAi.vy) || 1;
+    const aimDx = plannedAi.vx / shotSpeed;
+    const aimDy = plannedAi.vy / shotSpeed;
+    const aimPower = Math.min(0.95, Math.max(0.28, shotSpeed / MAX_LAUNCH_SPEED));
+    const tSlide = setTimeout(() => {
+      if (!appActiveRef.current) return;
+      boardRef.current?.syncStrikerXDirect(plannedAi.strikerX, 1, flipBoardRef.current);
+    }, 140);
+    const tAim = setTimeout(() => {
+      if (!appActiveRef.current) return;
+      setRemoteAimPreview({ active: true, aimDx, aimDy, powerRatio: aimPower });
+    }, 250);
+    const tShoot = setTimeout(() => {
       if (!appActiveRef.current) return;
       const cur = activeStateRef.current;
       if (!cur || cur.phase !== 'aiming' || cur.turn !== 1) return;
-      const ai = computeAiShot(cur, 1, aiDifficulty);
-      runShotSimulation(cur, ai.strikerX, ai.vx, ai.vy, true);
-    }, 460);
-    return () => clearTimeout(t);
+      runShotSimulation(cur, plannedAi.strikerX, plannedAi.vx, plannedAi.vy, true);
+    }, 520);
+    return () => {
+      clearTimeout(tSlide);
+      clearTimeout(tAim);
+      clearTimeout(tShoot);
+      setRemoteAimPreview(null);
+    };
   }, [aiDifficulty, gameState, playType, runShotSimulation]);
 
   useEffect(() => {
@@ -760,15 +877,15 @@ export default function CarromScreen() {
       if (!canSeatControlInput(cur, ownerSeat, playTypeRef.current, localSeat) || !cur) return;
       const boardX = clampStrikerX(flipBoard ? 1000 - visualX : visualX);
       boardRef.current?.syncStrikerXDirect(boardX, cur.turn, flipBoard);
-      if (playTypeRef.current === 'online' && carrom.activeOnlineMatch) {
+      if (playTypeRef.current === 'online' && activeOnlineMatchId) {
         const now = Date.now();
         if (now - strikerSyncThrottleRef.current > 65) {
           strikerSyncThrottleRef.current = now;
-          carrom.sendStrikerMove(carrom.activeOnlineMatch.matchId, localSeat, boardX);
+          carrom.sendStrikerMove(activeOnlineMatchId, localSeat, boardX);
         }
       }
     },
-    [carrom, flipBoard, localSeat],
+    [activeOnlineMatchId, carrom, flipBoard, localSeat],
   );
 
   const handleStrikerSlide = useCallback(
@@ -778,8 +895,8 @@ export default function CarromScreen() {
           return prev;
         }
         const clamped = clampStrikerX(flipBoard ? 1000 - visualX : visualX);
-        if (playTypeRef.current === 'online' && carrom.activeOnlineMatch) {
-          carrom.sendStrikerMove(carrom.activeOnlineMatch.matchId, localSeat, clamped);
+        if (playTypeRef.current === 'online' && activeOnlineMatchId) {
+          carrom.sendStrikerMove(activeOnlineMatchId, localSeat, clamped);
         }
         return {
           ...prev,
@@ -790,7 +907,24 @@ export default function CarromScreen() {
         };
       });
     },
-    [carrom, flipBoard, localSeat],
+    [activeOnlineMatchId, carrom, flipBoard, localSeat],
+  );
+
+  const handleAimPreview = useCallback(
+    (preview: { active: boolean; aimDx: number; aimDy: number; powerRatio: number }) => {
+      if (playTypeRef.current !== 'online') return;
+      const targetId = activeRoomRef.current?.id ?? carrom.activeOnlineMatch?.matchId;
+      if (!targetId) return;
+      const now = Date.now();
+      if (preview.active && now - aimPreviewThrottleRef.current < 55) return;
+      aimPreviewThrottleRef.current = now;
+      carrom.sendAimPreview({
+        matchId: targetId,
+        seat: localSeat,
+        ...preview,
+      });
+    },
+    [carrom, localSeat],
   );
 
   const handleShoot = useCallback(
@@ -829,11 +963,11 @@ export default function CarromScreen() {
             })
             .catch(() => undefined);
         }
-        if (carrom.activeOnlineMatch) {
+        if (activeOnlineMatchId) {
           const nextSeq = cur.shotSeq + 1;
           carrom.sendShot({
-            matchId: carrom.activeOnlineMatch.matchId,
-            shotId: `${carrom.activeOnlineMatch.matchId}:${localSeat}:${nextSeq}:${Date.now().toString(36)}`,
+            matchId: activeOnlineMatchId,
+            shotId: `${activeOnlineMatchId}:${localSeat}:${nextSeq}:${Date.now().toString(36)}`,
             seq: nextSeq,
             seat: localSeat,
             strikerX: sx,
@@ -848,7 +982,7 @@ export default function CarromScreen() {
 
       runShotSimulation(cur, sx, vx, vy, true);
     },
-    [activeRoom, carrom, equipment.equippedPuckId, equippedStriker.id, localSeat, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, runShotSimulation, showToast],
+    [activeOnlineMatchId, carrom, equipment.equippedPuckId, equippedStriker.id, localSeat, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, runShotSimulation, showToast],
   );
 
   const toggleMute = () => {
@@ -872,11 +1006,21 @@ export default function CarromScreen() {
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
+    activeRoomRef.current = room;
     setActiveRoom(room);
     setRoomSeat(seat);
     setPlayType('online');
+    pendingBoardSyncRef.current = null;
+    setRemoteAimPreview(null);
     recordedWinRef.current = false;
+    seenShotSeqRef.current.clear();
     lastRemoteSeqRef.current = room.seq;
+    const roomPal =
+      parseMatchPalettePayload(room.state_json?.matchPalette) ??
+      parseMatchPalettePayload(room.rules_json?.matchPalette);
+    if (roomPal) {
+      void saveMatchPalettePrefs(roomPal);
+    }
     const mode = (room.mode as CarromMode) || 'carrom';
     const rs = room.state_json as unknown as CarromGameState;
     if (rs && Array.isArray(rs.pieces) && rs.pieces.length > 0) {
@@ -884,7 +1028,7 @@ export default function CarromScreen() {
     } else {
       setGameState(createInitialGameState(mode, 0));
     }
-    showToast(`Room ${room.room_code} · You are ${seat === 0 ? 'White' : 'Black'}`);
+    showToast(`Room ${room.room_code} · You are ${seat === 0 ? 'P1' : 'P2'}`);
   }, [showToast]);
 
   const handleExitGame = () => {
@@ -908,13 +1052,14 @@ export default function CarromScreen() {
 
   const handleRematch = () => {
     if (!gameState) return;
+    pendingBoardSyncRef.current = null;
     isSimulatingRef.current = false;
     boardRef.current?.cancelShotSimulation();
     setMenuOpen(false);
     recordedWinRef.current = false;
     seenShotSeqRef.current.clear();
-    if (playType === 'online' && carrom.activeOnlineMatch) {
-      carrom.sendRematch(carrom.activeOnlineMatch.matchId, gameState.mode);
+    if (playType === 'online' && activeOnlineMatchId) {
+      carrom.sendRematch(activeOnlineMatchId, gameState.mode);
     }
     setGameState(createInitialGameState(gameState.mode, 0));
   };
@@ -1013,37 +1158,53 @@ export default function CarromScreen() {
                 </View>
               </TouchableOpacity>
 
-              {/* Clear colour ownership legend reflecting the exact equipped puck colours */}
+              {/* Single Source of Truth Legend + Synced Tuned Puck Style Selector */}
               <View style={styles.legendCard}>
                 <View style={styles.legendItem}>
                   <View
                     style={[
                       styles.pCoinWhite,
                       {
-                        backgroundColor: equippedPuckAppearance.whiteBase,
-                        borderColor: equippedPuckAppearance.whiteBorder,
+                        backgroundColor: matchPalette.p1Color.primary,
+                        borderColor: matchPalette.p1Color.hudBorder,
                       },
                     ]}
                   />
-                  <Text style={styles.legendTxt}>P1 · {equippedPuckAppearance.puck.name}</Text>
+                  <Text style={styles.legendTxt}>P1 · {matchPalette.preset.label}</Text>
                 </View>
                 <View style={styles.legendItem}>
                   <View
                     style={[
                       styles.pCoinBlack,
                       {
-                        backgroundColor: equippedPuckAppearance.blackBase,
-                        borderColor: equippedPuckAppearance.blackRidge,
+                        backgroundColor: matchPalette.p2Color.primary,
+                        borderColor: matchPalette.p2Color.hudBorder,
                       },
                     ]}
                   />
                   <Text style={styles.legendTxt}>P2</Text>
                 </View>
                 <View style={styles.legendItem}>
-                  <View style={styles.pCoinQueen} />
-                  <Text style={styles.legendTxt}>Red Queen</Text>
+                  <View
+                    style={[
+                      styles.pCoinQueen,
+                      {
+                        backgroundColor: matchPalette.queen.primary,
+                        borderColor: matchPalette.queen.outerGoldRing,
+                      },
+                    ]}
+                  />
+                  <Text style={styles.legendTxt}>Queen</Text>
                 </View>
               </View>
+
+              <MatchPalettePicker
+                paletteId={matchPaletteId}
+                swapped={matchPaletteSwapped}
+                p1Label="P1"
+                p2Label="P2"
+                onSelectPalette={handleSelectPalette}
+              />
 
               {/* Custom Carrom Arenas selector (synced across 2 devices, purely cosmetic) */}
               <Text style={styles.sectionLabel}>Custom Carrom Arena</Text>
@@ -1196,33 +1357,55 @@ export default function CarromScreen() {
       return (
         <View style={styles.freestyleChip}>
           <Text style={styles.freestyleChipTxt}>PTS</Text>
-          {isQueenOwner && <View style={styles.miniQueenDot} />}
+          {isQueenOwner && (
+            <View
+              style={[
+                styles.miniQueenDot,
+                {
+                  backgroundColor: matchPalette.queen.primary,
+                  borderColor: matchPalette.queen.outerGoldRing,
+                },
+              ]}
+            />
+          )}
         </View>
       );
     }
+    const coinColor = color === 'white' ? matchPalette.p1Color : matchPalette.p2Color;
     return (
       <View style={styles.coinOwnerPill}>
         <View
-          style={
-            color === 'white'
-              ? [
-                  styles.pCoinWhite,
-                  {
-                    backgroundColor: equippedPuckAppearance.whiteBase,
-                    borderColor: equippedPuckAppearance.whiteBorder,
-                  },
-                ]
-              : [
-                  styles.pCoinBlack,
-                  {
-                    backgroundColor: equippedPuckAppearance.blackBase,
-                    borderColor: equippedPuckAppearance.blackRidge,
-                  },
-                ]
-          }
-        />
+          style={[
+            styles.pCoinUnified,
+            {
+              backgroundColor: coinColor.primary,
+              borderColor: coinColor.hudBorder,
+            },
+          ]}
+        >
+          <View
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 3.5,
+              backgroundColor: coinColor.centerFill,
+              borderWidth: 0.75,
+              borderColor: coinColor.rim,
+            }}
+          />
+        </View>
         <Text style={styles.coinOwnerTxt}>{color === 'white' ? 'P1' : 'P2'}</Text>
-        {isQueenOwner && <View style={styles.miniQueenDot} />}
+        {isQueenOwner && (
+          <View
+            style={[
+              styles.miniQueenDot,
+              {
+                backgroundColor: matchPalette.queen.primary,
+                borderColor: matchPalette.queen.outerGoldRing,
+              },
+            ]}
+          />
+        )}
       </View>
     );
   };
@@ -1240,12 +1423,18 @@ export default function CarromScreen() {
           { paddingTop: Math.max(insets.top, 6) + 4, paddingBottom: Math.max(insets.bottom, 8) + 4 },
         ]}
       >
-        {/* Top Player HUD (Player Profile Photo & Name ONLY — zero player level!) */}
+        {/* Top Player HUD — Both HUD Coin Badges & Board Read Identical Synced Palette */}
         <View style={styles.topPlayersRow}>
           <View style={styles.pHud}>
             <LinearGradient
               colors={gameState.turn === bottomSeat ? ['#38BDF8', '#0369A1'] : ['#475569', '#1E293B']}
-              style={[styles.pAvatarBox, gameState.turn === bottomSeat && styles.pAvatarActive]}
+              style={[
+                styles.pAvatarBox,
+                gameState.turn === bottomSeat && [
+                  styles.pAvatarActive,
+                  { borderColor: (bottomSeat === 0 ? matchPalette.p1Color : matchPalette.p2Color).highlight },
+                ],
+              ]}
             >
               {myPhoto ? (
                 <Image source={{ uri: myPhoto.uri }} style={styles.pAvatarImg} contentFit="cover" />
@@ -1278,9 +1467,10 @@ export default function CarromScreen() {
                 <Text style={styles.arenaToastText}>{toast}</Text>
               </Animated.View>
             ) : gameState.queenPendingCover !== null ? (
-              <View style={[styles.arenaToast, { borderColor: '#FB7185' }]}>
+              <View style={[styles.arenaToast, { borderColor: matchPalette.queen.outerGoldRing, flexDirection: 'row', alignItems: 'center', gap: 5 }]}>
+                <View style={[styles.miniQueenDot, { backgroundColor: matchPalette.queen.primary, borderColor: matchPalette.queen.outerGoldRing }]} />
                 <Text style={[styles.arenaToastText, { color: '#FECDD3' }]}>
-                  Cover the Queen!
+                  Cover Queen · {gameState.queenPendingCover === 0 ? 'P1' : 'P2'}
                 </Text>
               </View>
             ) : (
@@ -1316,7 +1506,13 @@ export default function CarromScreen() {
           <View style={[styles.pHud, { flexDirection: 'row-reverse' }]}>
             <LinearGradient
               colors={gameState.turn === topSeat ? ['#FB923C', '#C2410C'] : ['#475569', '#1E293B']}
-              style={[styles.pAvatarBox, gameState.turn === topSeat && styles.pAvatarActive]}
+              style={[
+                styles.pAvatarBox,
+                gameState.turn === topSeat && [
+                  styles.pAvatarActive,
+                  { borderColor: (topSeat === 0 ? matchPalette.p1Color : matchPalette.p2Color).highlight },
+                ],
+              ]}
             >
               {playType === 'online' && partnerAvatar ? (
                 <Image source={{ uri: partnerAvatar }} style={styles.pAvatarImg} contentFit="cover" />
@@ -1380,11 +1576,14 @@ export default function CarromScreen() {
                   : opponentCosmetics.puckId ?? 'classic'
                 : equipment.equippedPuckId
             }
+            matchPalette={matchPalette}
             trailId={equipment.equippedTrailId}
             pocketId={equipment.equippedPocketId}
             boardTheme={boardTheme}
             forceStat={equippedStats.force}
             aimStat={equippedStats.aim}
+            remoteAimPreview={remoteAimPreview}
+            onAimPreview={handleAimPreview}
             onShoot={handleShoot}
             size={boardSize}
           />
@@ -1428,8 +1627,8 @@ export default function CarromScreen() {
                 key={emoji}
                 onPress={() => {
                   showEmote(emoji, 'You');
-                  if (playType === 'online' && carrom.activeOnlineMatch) {
-                    carrom.sendEmote(carrom.activeOnlineMatch.matchId, localSeat, emoji);
+                  if (playType === 'online' && activeOnlineMatchId) {
+                    carrom.sendEmote(activeOnlineMatchId, localSeat, emoji);
                   }
                 }}
                 style={styles.emoteMini}
@@ -1455,8 +1654,16 @@ export default function CarromScreen() {
       {/* Menu Modal */}
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#5A2310', '#2E1106']} style={styles.menuModal}>
+          <LinearGradient colors={['#5A2310', '#2E1106']} style={[styles.menuModal, { maxWidth: 348 }]}>
             <Text style={styles.menuModalTitle}>Carrom Menu</Text>
+            <MatchPalettePicker
+              compact
+              paletteId={matchPaletteId}
+              swapped={matchPaletteSwapped}
+              p1Label="P1"
+              p2Label="P2"
+              onSelectPalette={handleSelectPalette}
+            />
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.menuOptGreen}>
               <Text style={styles.menuOptTxt}>Resume Match</Text>
             </TouchableOpacity>
@@ -1685,6 +1892,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#E11D48',
     borderWidth: 1,
     borderColor: '#FEF08A',
+  },
+  pCoinUnified: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pCoinBlack: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#1F2329', borderWidth: 1.8, borderColor: '#9CA3AF' },
   pCoinWhite: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#FBF3E2', borderWidth: 1.8, borderColor: '#B08952' },

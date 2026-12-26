@@ -13,6 +13,7 @@ import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import type { GalleryItem } from '@/modules/private-vault/types';
 import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 
 export const MAX_CONTENT_WIDTH = 560;
 export const PAGE_PADDING = 18;
@@ -203,17 +204,22 @@ export const SectionHeading = React.memo(function SectionHeading({
   accent?: string;
   note?: string;
 }) {
+  const theme = useSanctuaryTheme();
+  const eyebrowColor = theme.isLight ? theme.goldAccent : '#F5D28A';
+  const titleColor = theme.isLight ? theme.textPrimary : '#FFF8F2';
+  const accentColor = theme.isLight ? theme.accentSecondary : '#FF9AC8';
+  const noteColor = theme.isLight ? theme.textSecondary : 'rgba(232, 206, 224, 0.78)';
   return (
     <View style={styles.heading}>
       <View style={styles.eyebrowRow}>
-        <Text style={styles.eyebrowStar}>✦</Text>
-        <Text style={styles.eyebrow}>{eyebrow}</Text>
+        <Text style={[styles.eyebrowStar, { color: eyebrowColor }]}>✦</Text>
+        <Text style={[styles.eyebrow, { color: eyebrowColor }]}>{eyebrow}</Text>
       </View>
-      <Text style={styles.title}>
+      <Text style={[styles.title, { color: titleColor }]}>
         {title}
-        {accent ? <Text style={styles.titleAccent}> {accent}</Text> : null}
+        {accent ? <Text style={[styles.titleAccent, { color: accentColor }]}> {accent}</Text> : null}
       </Text>
-      {note ? <Text style={styles.note}>{note}</Text> : null}
+      {note ? <Text style={[styles.note, { color: noteColor }]}>{note}</Text> : null}
     </View>
   );
 });

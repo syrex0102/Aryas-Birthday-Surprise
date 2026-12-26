@@ -229,9 +229,6 @@ function HomeScreenContent() {
             style={styles.bannerGradient}
           />
           <Animated.View style={[styles.heroTextContainer, { opacity: headerOpacity }]}>
-            <View style={{ marginBottom: 4 }}>
-              <CoupleAvatarSeal size={36} accentHex={theme.accentPrimary} animate={isFocused && appForeground} />
-            </View>
             <View style={styles.heroSmallRow}>
               <AppIcon name="gift" size={14} color={theme.isLight ? theme.accentSecondary : '#FFB3D9'} />
               <Text style={[styles.heroSmall, { color: theme.isLight ? theme.textSecondary : '#FFB3D9' }]}>
@@ -680,15 +677,17 @@ const styles = StyleSheet.create({
   },
   heroTextContainer: {
     position: 'absolute',
-    bottom: 20,
+    bottom: 18,
     left: 0,
     right: 0,
+    paddingHorizontal: 16,
     alignItems: 'center',
   },
   heroSmallRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
+    marginBottom: 2,
   },
   heroSmall: {
     color: '#FFB3D9',

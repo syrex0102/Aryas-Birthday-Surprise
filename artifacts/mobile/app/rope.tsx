@@ -40,6 +40,8 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
+import { useMatchPalette } from '@/services/games/gamePaletteStore';
+import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
 import {
   makeIdempotencyKey,
   sendGameRoomAction,
@@ -286,6 +288,7 @@ export default function RopeScreen() {
 
   const onlineMatchId = activeRoom?.id ?? inviteMatchId;
   const localSeat: RopePlayerIdx = activeRoom ? roomSeat : inviteSeat;
+  const { palette: matchPalette } = useMatchPalette();
 
   // True 120 FPS UI-thread Reanimated springs for zero-latency rapid tapping!
   const ropeXSV = useSharedValue(0);
@@ -308,6 +311,8 @@ export default function RopeScreen() {
   const lastRemoteSeqRef = useRef(0);
   const lastRoomSyncAtRef = useRef(0);
   const tapTimesRef = useRef<number[]>([]);
+  const activeRoomRef = useRef<GameRoomRow | null>(activeRoom);
+  activeRoomRef.current = activeRoom;
   stateRef.current = state;
 
   useEffect(() => {
@@ -364,17 +369,19 @@ export default function RopeScreen() {
 
   const persistRopeState = useCallback(
     (next: RopeGameState, force = false) => {
-      if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
+      const liveRoom = activeRoomRef.current;
+      if (!liveRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
       const now = Date.now();
-      if (!force && now - lastRoomSyncAtRef.current < 1200) return;
+      const isPhaseTransition = next.phase !== 'playing';
+      if (!force && !isPhaseTransition && now - lastRoomSyncAtRef.current < 1200) return;
       lastRoomSyncAtRef.current = now;
       const winnerIdx = next.phase === 'gameover' ? (next.matchWinner ?? 0) : null;
       void sendGameRoomAction({
         vaultId: privateSpace.identity.vaultId,
         deviceId: privateSpace.identity.deviceId,
-        roomId: activeRoom.id,
+        roomId: liveRoom.id,
         actionType: 'pull',
-        expectedSeq: activeRoom.seq,
+        expectedSeq: liveRoom.seq,
         idempotencyKey: makeIdempotencyKey('rope'),
         payload: {
           nextState: next as unknown as Record<string, unknown>,
@@ -388,11 +395,12 @@ export default function RopeScreen() {
           if (res.room.seq > lastRemoteSeqRef.current) {
             lastRemoteSeqRef.current = res.room.seq;
           }
+          activeRoomRef.current = res.room;
           setActiveRoom(res.room);
         })
         .catch(() => undefined);
     },
-    [activeRoom, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
+    [privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
   );
 
   useEffect(() => {
@@ -407,10 +415,22 @@ export default function RopeScreen() {
           if (!mountedRef.current) return;
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
+          activeRoomRef.current = res.room;
           setActiveRoom(res.room);
-          if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.players)) {
+          const remoteRope = res.room.state_json as unknown as RopeGameState | undefined;
+          const curRound = stateRef.current?.round ?? 1;
+          if (
+            res.room.seq > lastRemoteSeqRef.current &&
+            remoteRope &&
+            Array.isArray(remoteRope.players) &&
+            (res.room.status === 'finished' ||
+              remoteRope.phase === 'gameover' ||
+              remoteRope.round > curRound ||
+              !stateRef.current ||
+              stateRef.current.phase !== 'playing')
+          ) {
             lastRemoteSeqRef.current = res.room.seq;
-            setState(res.room.state_json as unknown as RopeGameState);
+            setState(remoteRope);
           }
         })
         .catch(() => {
@@ -424,6 +444,7 @@ export default function RopeScreen() {
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
+    activeRoomRef.current = room;
     setActiveRoom(room);
     setRoomSeat(seat);
     setMode('online');
@@ -717,6 +738,10 @@ export default function RopeScreen() {
   // =========================================================================
   const myP = state.players[myIdx];
   const oppP = state.players[oppIdx];
+  const myCoin = myIdx === 0 ? matchPalette.p1Color : matchPalette.p2Color;
+  const oppCoin = oppIdx === 0 ? matchPalette.p1Color : matchPalette.p2Color;
+  const myAccent = getReadablePaletteAccent(myCoin, 'dark');
+  const oppAccent = getReadablePaletteAccent(oppCoin, 'dark');
   const advPct = Math.round(((displayRopePos + ROPE_WIN_THRESHOLD) / (ROPE_WIN_THRESHOLD * 2)) * 100);
   const clampedAdv = Math.max(4, Math.min(96, advPct));
   const momentumLabel = tapBurst >= 9 ? 'ON FIRE!' : tapBurst >= 6 ? 'FAST!' : tapBurst >= 3 ? 'PULLING' : 'TAP FAST!';
@@ -763,11 +788,14 @@ export default function RopeScreen() {
         {/* Score Cards + Tug Tension Bar */}
         <View style={{ width: '100%', gap: 8 }}>
           <View style={styles.scoreRow}>
-            <View style={[styles.scoreCard, { borderColor: '#FB7185' }]}>
-              <Text style={styles.scoreName} numberOfLines={1}>{myP.name}</Text>
+            <View style={[styles.scoreCard, { borderColor: myAccent }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: myCoin.primary, borderWidth: 1, borderColor: myCoin.hudBorder }} />
+                <Text style={styles.scoreName} numberOfLines={1}>{myP.name}</Text>
+              </View>
               <View style={styles.scoreBottom}>
-                <Text style={[styles.scoreBig, { color: '#FB7185' }]}>{myP.roundsWon}</Text>
-                <WinPips won={myP.roundsWon} total={state.winsRequired} color="#FB7185" />
+                <Text style={[styles.scoreBig, { color: myAccent }]}>{myP.roundsWon}</Text>
+                <WinPips won={myP.roundsWon} total={state.winsRequired} color={myAccent} />
               </View>
             </View>
 
@@ -775,18 +803,21 @@ export default function RopeScreen() {
               <Text style={styles.vsTxt}>VS</Text>
             </View>
 
-            <View style={[styles.scoreCard, { borderColor: '#38BDF8', alignItems: 'flex-end' }]}>
-              <Text style={styles.scoreName} numberOfLines={1}>{oppP.name}</Text>
+            <View style={[styles.scoreCard, { borderColor: oppAccent, alignItems: 'flex-end' }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Text style={styles.scoreName} numberOfLines={1}>{oppP.name}</Text>
+                <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: oppCoin.primary, borderWidth: 1, borderColor: oppCoin.hudBorder }} />
+              </View>
               <View style={styles.scoreBottom}>
-                <WinPips won={oppP.roundsWon} total={state.winsRequired} color="#38BDF8" />
-                <Text style={[styles.scoreBig, { color: '#38BDF8' }]}>{oppP.roundsWon}</Text>
+                <WinPips won={oppP.roundsWon} total={state.winsRequired} color={oppAccent} />
+                <Text style={[styles.scoreBig, { color: oppAccent }]}>{oppP.roundsWon}</Text>
               </View>
             </View>
           </View>
 
           {/* Dynamic Advantage Tension Meter */}
           <View style={styles.tensionTrack}>
-            <View style={[styles.tensionLeftFill, { width: `${clampedAdv}%` }]} />
+            <View style={[styles.tensionLeftFill, { width: `${clampedAdv}%`, backgroundColor: myAccent }]} />
             <View style={styles.tensionCenterTick} />
           </View>
         </View>
@@ -798,10 +829,10 @@ export default function RopeScreen() {
             onPressIn={() => handlePull(oppIdx)}
             style={({ pressed }) => [
               styles.pullBtnOuter,
-              { width: '100%', borderColor: '#7DD3FC', transform: [{ rotate: '180deg' }, { scale: pressed ? 0.95 : 1 }] },
+              { width: '100%', borderColor: oppCoin.hudBorder, transform: [{ rotate: '180deg' }, { scale: pressed ? 0.95 : 1 }] },
             ]}
           >
-            <LinearGradient colors={['#38BDF8', '#0284C7', '#0C4A6E']} style={styles.pullBtnSplit}>
+            <LinearGradient colors={[oppAccent, oppCoin.rim, '#0C4A6E']} style={styles.pullBtnSplit}>
               <Ionicons name="hand-left" size={20} color="#E0F2FE" />
               <Text style={styles.pullBtnTxt}>PULL!</Text>
             </LinearGradient>

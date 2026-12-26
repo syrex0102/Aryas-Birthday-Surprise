@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import AppIcon from '@/components/AppIcon';
 import type { GalleryItem } from '@/modules/private-vault/types';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import { Photo, SERIF, selectionFeedback } from './shared';
 
 type Props = {
@@ -100,6 +101,7 @@ const PolaroidPrint = React.memo(function PolaroidPrint({
 
 /** Heirloom cotton-paper prints with frosted tape, swiped sideways like keepsakes on velvet. */
 export default function Polaroids({ items, width, isLiked, onToggleLike, onOpen }: Props) {
+  const theme = useSanctuaryTheme();
   const cardWidth = Math.round(Math.min(width * 0.78, 320));
   const photoHeight = Math.round(cardWidth * 1.12);
   const likedKey = useMemo(
@@ -140,8 +142,21 @@ export default function Polaroids({ items, width, isLiked, onToggleLike, onOpen 
         contentContainerStyle={styles.content}
         accessibilityLabel="Polaroid prints"
       />
-      <View style={styles.hintPill}>
-        <Text style={styles.hintText}>
+      <View
+        style={[
+          styles.hintPill,
+          theme.isLight && {
+            backgroundColor: theme.badgeBg,
+            borderColor: theme.badgeBorder,
+          },
+        ]}
+      >
+        <Text
+          style={[
+            styles.hintText,
+            theme.isLight && { color: theme.goldAccent },
+          ]}
+        >
           ✦  SWIPE TO EXPLORE  ·  {items.length} KEEPSAKE PRINTS  ✦
         </Text>
       </View>

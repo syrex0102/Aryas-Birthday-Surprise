@@ -414,6 +414,7 @@ export function generateStippleDotsForPoints(
   brush: BrushStyle,
   width: number,
   textureIntensity = 0.6,
+  maxDots = 2200,
 ): Array<{ cx: number; cy: number; r: number }> {
   if (points.length === 0) return [];
   const dots: Array<{ cx: number; cy: number; r: number }> = [];
@@ -437,8 +438,8 @@ export function generateStippleDotsForPoints(
     }
   }
 
-  // Subsample evenly if stroke is ultra-long so particle count stays fast at 120fps
-  const maxSamples = 360;
+  // Subsample evenly if stroke is ultra-long or preview cap is requested so rendering stays 60fps
+  const maxSamples = Math.min(360, Math.max(24, Math.ceil(maxDots / perSample)));
   const stride = samples.length > maxSamples ? samples.length / maxSamples : 1;
   let sampleIdx = 0;
   for (let pos = 0; pos < samples.length; pos += stride) {
@@ -467,7 +468,24 @@ export function generateStippleDotsForPoints(
     }
     sampleIdx += 1;
   }
-  return dots.slice(0, 2200);
+  return dots.slice(0, maxDots);
+}
+
+/**
+ * Uniformly decimates live freehand points to a bounded preview budget while always
+ * keeping the start and latest tip point intact so live drawing never lags on long strokes.
+ */
+export function decimateLivePreviewPoints(points: PaintPoint[], maxPoints = 180): PaintPoint[] {
+  if (points.length <= maxPoints || maxPoints < 3) return points;
+  const out: PaintPoint[] = [points[0]];
+  const innerCount = maxPoints - 2;
+  const span = points.length - 2;
+  for (let i = 1; i <= innerCount; i += 1) {
+    const idx = Math.min(points.length - 2, Math.max(1, Math.round((i / (innerCount + 1)) * span)));
+    out.push(points[idx]);
+  }
+  out.push(points[points.length - 1]);
+  return out;
 }
 
 /**
@@ -1090,4 +1108,210 @@ export function buildTimelapseReplayDoc(
     layers: Array.from(layerMap.values()),
     showGrid: false,
   });
+}
+
+/**
+ * Inverts pan, zoom, and rotation transforms from window coordinates (pageX/pageY)
+ * back into exact canvas coordinate space [0..canvasWidth, 0..canvasHeight].
+ */
+export function screenPointToCanvasPoint(input: {
+  pageX: number;
+  pageY: number;
+  stageCenterX: number;
+  stageCenterY: number;
+  boxWidth: number;
+  boxHeight: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  panX: number;
+  panY: number;
+  zoom: number;
+  rotationDeg: number;
+}): PaintPoint {
+  const safeZoom = Math.max(0.1, Number.isFinite(input.zoom) ? input.zoom : 1);
+  const dx = input.pageX - input.stageCenterX - input.panX;
+  const dy = input.pageY - input.stageCenterY - input.panY;
+  const rad = -((input.rotationDeg || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const unrotX = (dx * cos - dy * sin) / safeZoom;
+  const unrotY = (dx * sin + dy * cos) / safeZoom;
+  const localX = unrotX + input.boxWidth * 0.5;
+  const localY = unrotY + input.boxHeight * 0.5;
+  const sx = input.canvasWidth / Math.max(1, input.boxWidth);
+  const sy = input.canvasHeight / Math.max(1, input.boxHeight);
+  return {
+    x: Math.max(0, Math.min(input.canvasWidth, localX * sx)),
+    y: Math.max(0, Math.min(input.canvasHeight, localY * sy)),
+  };
+}
+
+function escapeXmlAttr(raw: string): string {
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Serializes a complete multi-layer studio document (backdrop, shapes, strokes,
+ * airbrush/charcoal stipple dots, neon halos, stickers, and typography) into valid SVG XML.
+ */
+export function exportDocumentToSvgMarkup(docInput: PaintDocumentData): string {
+  const doc = normalizePaintDocument(docInput);
+  const cw = doc.canvasWidth ?? 1280;
+  const ch = doc.canvasHeight ?? 720;
+  const isTransparent = Boolean(doc.transparentBg || doc.canvasBg === 'transparent');
+  const bg = doc.canvasBg || '#120521';
+
+  const parts: string[] = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cw} ${ch}" width="${cw}" height="${ch}">`,
+  ];
+
+  if (!isTransparent) {
+    if (doc.bgGradient?.enabled) {
+      parts.push(
+        `<defs><linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${escapeXmlAttr(doc.bgGradient.startColor)}"/><stop offset="1" stop-color="${escapeXmlAttr(doc.bgGradient.endColor)}"/></linearGradient></defs>`,
+        `<rect width="${cw}" height="${ch}" fill="url(#bgGrad)"/>`,
+      );
+    } else {
+      parts.push(`<rect width="${cw}" height="${ch}" fill="${escapeXmlAttr(bg)}"/>`);
+    }
+  }
+
+  for (const lay of doc.layers ?? []) {
+    if (!lay.visible) continue;
+    const op = typeof lay.opacity === 'number' ? Math.max(0.05, Math.min(1, lay.opacity)) : 1;
+    parts.push(`<g opacity="${op.toFixed(2)}">`);
+
+    for (const sh of lay.shapes) {
+      const fill = sh.filled ? escapeXmlAttr(sh.color) : 'none';
+      const fillOp = sh.filled ? Math.min(0.5, (sh.opacity ?? 1) * 0.65).toFixed(2) : '0';
+      const stroke = escapeXmlAttr(sh.color);
+      const sw = sh.width ?? 4;
+      const sop = (sh.opacity ?? 1).toFixed(2);
+      if (sh.shape === 'line' || sh.shape === 'arrow') {
+        parts.push(
+          `<line x1="${sh.x1}" y1="${sh.y1}" x2="${sh.x2}" y2="${sh.y2}" stroke="${stroke}" stroke-width="${sw}" stroke-opacity="${sop}" stroke-linecap="round"/>`,
+        );
+        if (sh.shape === 'arrow') {
+          const ang = Math.atan2(sh.y2 - sh.y1, sh.x2 - sh.x1);
+          const len = Math.max(12, sw * 2.8);
+          const ax = sh.x2 - len * Math.cos(ang - Math.PI / 6);
+          const ay = sh.y2 - len * Math.sin(ang - Math.PI / 6);
+          const bx = sh.x2 - len * Math.cos(ang + Math.PI / 6);
+          const by = sh.y2 - len * Math.sin(ang + Math.PI / 6);
+          parts.push(
+            `<path d="M${ax.toFixed(1)},${ay.toFixed(1)} L${sh.x2.toFixed(1)},${sh.y2.toFixed(1)} L${bx.toFixed(1)},${by.toFixed(1)}" stroke="${stroke}" stroke-width="${sw}" stroke-opacity="${sop}" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
+          );
+        }
+      } else if (sh.shape === 'circle') {
+        const cx = (sh.x1 + sh.x2) * 0.5;
+        const cy = (sh.y1 + sh.y2) * 0.5;
+        const r = Math.max(4, Math.hypot(sh.x2 - sh.x1, sh.y2 - sh.y1) * 0.5);
+        parts.push(
+          `<circle cx="${cx}" cy="${cy}" r="${r}" stroke="${stroke}" stroke-width="${sw}" stroke-opacity="${sop}" fill="${fill}" fill-opacity="${fillOp}"/>`,
+        );
+      } else if (sh.shape === 'rect') {
+        const x = Math.min(sh.x1, sh.x2);
+        const y = Math.min(sh.y1, sh.y2);
+        const w = Math.max(6, Math.abs(sh.x2 - sh.x1));
+        const h = Math.max(6, Math.abs(sh.y2 - sh.y1));
+        parts.push(
+          `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" stroke="${stroke}" stroke-width="${sw}" stroke-opacity="${sop}" fill="${fill}" fill-opacity="${fillOp}"/>`,
+        );
+      } else if (sh.shape === 'star') {
+        const cx = (sh.x1 + sh.x2) * 0.5;
+        const cy = (sh.y1 + sh.y2) * 0.5;
+        const outer = Math.max(10, Math.min(Math.abs(sh.x2 - sh.x1), Math.abs(sh.y2 - sh.y1)) * 0.5);
+        const inner = outer * 0.42;
+        const pts: string[] = [];
+        for (let i = 0; i < 10; i += 1) {
+          const r = i % 2 === 0 ? outer : inner;
+          const a = -Math.PI / 2 + (i * Math.PI) / 5;
+          pts.push(`${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`);
+        }
+        parts.push(
+          `<path d="M${pts.join(' L')} Z" stroke="${stroke}" stroke-width="${sw}" stroke-opacity="${sop}" stroke-linejoin="round" fill="${fill}" fill-opacity="${fillOp}"/>`,
+        );
+      } else {
+        const minX = Math.min(sh.x1, sh.x2);
+        const minY = Math.min(sh.y1, sh.y2);
+        const w = Math.max(12, Math.abs(sh.x2 - sh.x1));
+        const h = Math.max(12, Math.abs(sh.y2 - sh.y1));
+        const cx = minX + w * 0.5;
+        const topY = minY + h * 0.3;
+        const d = `M${cx.toFixed(1)},${(minY + h).toFixed(1)} C${minX.toFixed(1)},${(minY + h * 0.68).toFixed(1)} ${minX.toFixed(1)},${minY.toFixed(1)} ${cx.toFixed(1)},${topY.toFixed(1)} C${(minX + w).toFixed(1)},${minY.toFixed(1)} ${(minX + w).toFixed(1)},${(minY + h * 0.68).toFixed(1)} ${cx.toFixed(1)},${(minY + h).toFixed(1)} Z`;
+        parts.push(
+          `<path d="${d}" stroke="${stroke}" stroke-width="${sw}" stroke-opacity="${sop}" stroke-linejoin="round" fill="${fill}" fill-opacity="${fillOp}"/>`,
+        );
+      }
+    }
+
+    for (const st of lay.strokes) {
+      const style = normalizeLegacyBrush(st.style);
+      const col = style === 'eraser' ? (isTransparent ? '#000000' : bg) : st.color;
+      const safeCol = escapeXmlAttr(col);
+      const safeD = escapeXmlAttr(st.d);
+      const w = typeof st.width === 'number' && Number.isFinite(st.width) ? st.width : 4;
+      const sop = (typeof st.opacity === 'number' ? st.opacity : 1).toFixed(2);
+      if ((style === 'airbrush' || style === 'spray') && Array.isArray(st.sprayDots) && st.sprayDots.length > 0) {
+        parts.push(`<g opacity="${sop}">`);
+        for (const pt of st.sprayDots) {
+          parts.push(`<circle cx="${pt.cx}" cy="${pt.cy}" r="${pt.r}" fill="${safeCol}"/>`);
+        }
+        parts.push('</g>');
+      } else if (style === 'neon') {
+        parts.push(
+          `<path d="${safeD}" stroke="${safeCol}" stroke-width="${w * 2.8}" stroke-opacity="${(0.22 * Number(sop)).toFixed(2)}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+          `<path d="${safeD}" stroke="${safeCol}" stroke-width="${w * 1.55}" stroke-opacity="${(0.68 * Number(sop)).toFixed(2)}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+          `<path d="${safeD}" stroke="#FFF9FD" stroke-width="${Math.max(1.6, w * 0.54)}" stroke-opacity="${(0.98 * Number(sop)).toFixed(2)}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+        );
+      } else if (style === 'charcoal') {
+        parts.push(
+          `<path d="${safeD}" stroke="${safeCol}" stroke-width="${Math.max(1.5, w * 0.72)}" stroke-opacity="${(0.78 * Number(sop)).toFixed(2)}" stroke-dasharray="2 1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+        );
+        if (Array.isArray(st.sprayDots)) {
+          for (const pt of st.sprayDots) {
+            parts.push(`<circle cx="${pt.cx}" cy="${pt.cy}" r="${pt.r}" fill="${safeCol}" fill-opacity="${(0.48 * Number(sop)).toFixed(2)}"/>`);
+          }
+        }
+      } else {
+        parts.push(
+          `<path d="${safeD}" stroke="${safeCol}" stroke-width="${w}" stroke-opacity="${sop}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+        );
+      }
+    }
+
+    for (const stk of lay.stickers) {
+      if (Array.isArray(stk.customSvgPaths) && stk.customSvgPaths.length > 0) {
+        const sc = ((stk.size ?? 44) / 480).toFixed(3);
+        parts.push(`<g transform="translate(${stk.x - 40} ${stk.y - 40}) scale(${sc})">`);
+        for (const p of stk.customSvgPaths) {
+          parts.push(
+            `<path d="${escapeXmlAttr(p.d)}" stroke="${escapeXmlAttr(p.color)}" stroke-width="${p.width}" stroke-opacity="${p.opacity ?? 1}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+          );
+        }
+        parts.push('</g>');
+      } else {
+        parts.push(
+          `<text x="${stk.x}" y="${stk.y}" fill="${escapeXmlAttr(stk.color ?? '#F5D28A')}" font-size="${stk.size ?? 38}" font-weight="700" text-anchor="middle">${escapeXmlAttr(stk.glyph)}</text>`,
+        );
+      }
+    }
+
+    for (const txt of lay.textItems ?? []) {
+      parts.push(
+        `<text x="${txt.x}" y="${txt.y}" fill="${escapeXmlAttr(txt.color)}" font-size="${txt.fontSize}" font-weight="700" text-anchor="${txt.align ?? 'middle'}">${escapeXmlAttr(txt.text)}</text>`,
+      );
+    }
+
+    parts.push('</g>');
+  }
+
+  parts.push('</svg>');
+  return parts.join('\n');
 }

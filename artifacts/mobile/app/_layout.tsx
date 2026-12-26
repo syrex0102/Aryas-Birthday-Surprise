@@ -29,6 +29,7 @@ import { CarromInviteBanner } from '@/components/carrom/CarromInviteBanner';
 import CelebrationOverlay from '@/components/common/CelebrationOverlay';
 import { InAppNotificationHost } from '@/components/ui/InAppNotificationHost';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import {
   canDispatchStartupNavigation,
   resolveNotificationTargetRoute,
@@ -64,11 +65,21 @@ try {
   console.warn('Notification handler registration skipped:', error);
 }
 
+function ThemedGestureRoot({ children }: { children: React.ReactNode }) {
+  const theme = useSanctuaryTheme();
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: theme.bgPage }}>
+      {children}
+    </GestureHandlerRootView>
+  );
+}
+
 function RootLayoutNav() {
+  const theme = useSanctuaryTheme();
   return (
     <>
-      <StatusBar style="light" backgroundColor="#0D0018" />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0D0018' } }}>
+      <StatusBar style={theme.isLight ? 'dark' : 'light'} backgroundColor={theme.bgPage} />
+      <Stack screenOptions={{ headerShown: false, freezeOnBlur: true, contentStyle: { backgroundColor: theme.bgPage } }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen
           name="messenger"
@@ -274,7 +285,7 @@ export default function RootLayout() {
       <ErrorBoundary>
         <ThemePreferenceProvider>
         <AdaptivePerformanceProvider>
-          <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0D0018' }}>
+          <ThemedGestureRoot>
             <PrivateAccessProvider>
               <MusicPlayerProvider>
                 <LikesProvider>
@@ -286,7 +297,9 @@ export default function RootLayout() {
                             <VaultSyncProvider>
                               <KeyboardProvider>
                                 <GalleryViewProvider>
-                                  <RootLayoutNav />
+                                  <ErrorBoundary>
+                                    <RootLayoutNav />
+                                  </ErrorBoundary>
                                   <SharedMusicSyncCoordinator />
                                   <ProfileAvatarSyncCoordinator />
                                   <CarromInviteBanner />
@@ -305,7 +318,7 @@ export default function RootLayout() {
                 </LikesProvider>
               </MusicPlayerProvider>
             </PrivateAccessProvider>
-          </GestureHandlerRootView>
+          </ThemedGestureRoot>
         </AdaptivePerformanceProvider>
         </ThemePreferenceProvider>
       </ErrorBoundary>

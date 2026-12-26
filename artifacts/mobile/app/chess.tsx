@@ -26,6 +26,8 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
+import { useMatchPalette } from '@/services/games/gamePaletteStore';
+import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   isGameSfxMuted,
@@ -85,6 +87,7 @@ export default function ChessScreen() {
   const arcade = useCarrom();
   const privateSpace = useOptionalPrivateSpace();
   const { width: winW } = useWindowDimensions();
+  const { palette: matchPalette } = useMatchPalette();
 
   const [timeControl, setTimeControl] = useState<ChessTimeControlId>('rapid10');
   const [mode, setMode] = useState<'online' | 'ai' | 'local'>('ai');
@@ -625,6 +628,13 @@ export default function ChessScreen() {
   // =========================================================================
   const topColor: ChessColor = flipBoard ? 'w' : 'b';
   const bottomColor: ChessColor = flipBoard ? 'b' : 'w';
+  const topCoin = topColor === 'w' ? matchPalette.p1Color : matchPalette.p2Color;
+  const bottomCoin = bottomColor === 'w' ? matchPalette.p1Color : matchPalette.p2Color;
+  const useThemedRings = !matchPalette.chessUsesTraditionalPieces;
+  const turnAccent =
+    state.turn === 'w'
+      ? getReadablePaletteAccent(matchPalette.p1Color, 'dark')
+      : getReadablePaletteAccent(matchPalette.p2Color, 'dark');
   const topName = isOnline
     ? (topColor === 'w' ? activeRoom?.host_name ?? 'White' : activeRoom?.guest_name ?? 'Black')
     : mode === 'ai' ? 'Bot (Black)' : 'Black';
@@ -669,8 +679,28 @@ export default function ChessScreen() {
         )}
 
         {/* Top Player Bar */}
-        <View style={[styles.playerBar, state.turn === topColor && styles.playerBarActive]}>
-          <Text style={styles.playerName} numberOfLines={1}>{topName}</Text>
+        <View
+          style={[
+            styles.playerBar,
+            state.turn === topColor && [
+              styles.playerBarActive,
+              useThemedRings && { borderColor: getReadablePaletteAccent(topCoin, 'dark') },
+            ],
+          ]}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+            <View
+              style={{
+                width: 13,
+                height: 13,
+                borderRadius: 6.5,
+                backgroundColor: topCoin.primary,
+                borderWidth: 1.5,
+                borderColor: topCoin.hudBorder,
+              }}
+            />
+            <Text style={styles.playerName} numberOfLines={1}>{topName}</Text>
+          </View>
           <Text style={styles.clockVal}>{formatClock(state.clocksMs[topColor])}</Text>
         </View>
 
@@ -687,6 +717,10 @@ export default function ChessScreen() {
                     (state.lastMove?.from.r === r && state.lastMove?.from.c === c) ||
                     (state.lastMove?.to.r === r && state.lastMove?.to.c === c);
                   const isLegal = legalTargetSet.has(`${r},${c}`);
+                  const pieceBaseRing =
+                    useThemedRings && piece
+                      ? (piece.color === 'w' ? matchPalette.p1Color : matchPalette.p2Color).primary
+                      : null;
                   return (
                     <TouchableOpacity
                       key={c}
@@ -698,13 +732,27 @@ export default function ChessScreen() {
                           width: sqSize,
                           height: sqSize,
                           backgroundColor: isSel
-                            ? '#F59E0B'
+                            ? (useThemedRings ? turnAccent : '#F59E0B')
                             : isLast
                               ? isLight ? '#EED784' : '#B59B47'
                               : isLight ? boardTheme.lightSquare : boardTheme.darkSquare,
                         },
                       ]}
                     >
+                      {pieceBaseRing && (
+                        <View
+                          pointerEvents="none"
+                          style={{
+                            position: 'absolute',
+                            bottom: 2,
+                            width: sqSize * 0.62,
+                            height: 4,
+                            borderRadius: 2,
+                            backgroundColor: pieceBaseRing,
+                            opacity: 0.78,
+                          }}
+                        />
+                      )}
                       {piece && (
                         <ChessPieceSvg
                           type={piece.type}
@@ -733,8 +781,28 @@ export default function ChessScreen() {
         </View>
 
         {/* Bottom Player Bar */}
-        <View style={[styles.playerBar, state.turn === bottomColor && styles.playerBarActive]}>
-          <Text style={styles.playerName} numberOfLines={1}>{bottomName}</Text>
+        <View
+          style={[
+            styles.playerBar,
+            state.turn === bottomColor && [
+              styles.playerBarActive,
+              useThemedRings && { borderColor: getReadablePaletteAccent(bottomCoin, 'dark') },
+            ],
+          ]}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+            <View
+              style={{
+                width: 13,
+                height: 13,
+                borderRadius: 6.5,
+                backgroundColor: bottomCoin.primary,
+                borderWidth: 1.5,
+                borderColor: bottomCoin.hudBorder,
+              }}
+            />
+            <Text style={styles.playerName} numberOfLines={1}>{bottomName}</Text>
+          </View>
           <Text style={styles.clockVal}>{formatClock(state.clocksMs[bottomColor])}</Text>
         </View>
 

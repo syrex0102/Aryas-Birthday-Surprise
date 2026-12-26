@@ -25,6 +25,8 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
+import { useMatchPalette } from '@/services/games/gamePaletteStore';
+import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   isGameSfxMuted,
@@ -77,6 +79,7 @@ export default function AirHockeyScreen() {
   const arcade = useCarrom();
   const privateSpace = useOptionalPrivateSpace();
   const { width: winW, height: winH } = useWindowDimensions();
+  const { palette: matchPalette } = useMatchPalette();
 
   const [mode, setMode] = useState<AirHockeyMode>('ai');
   const [difficulty, setDifficulty] = useState<AirHockeyDifficulty>('medium');
@@ -119,7 +122,22 @@ export default function AirHockeyScreen() {
   const lastSyncSentRef = useRef(0);
   const lastGoalResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activePointersRef = useRef<Map<number, AirHockeySeat>>(new Map());
+  const remoteMalletTargetRef = useRef<{ seat: AirHockeySeat; x: number; y: number; at: number } | null>(null);
+  const lastMalletBroadcastRef = useRef(0);
+  const tableViewRef = useRef<View | null>(null);
+  const tableOriginRef = useRef<{ x: number; y: number } | null>(null);
   const tableLayoutRef = useRef<{ width: number; height: number }>({ width: 320, height: 512 });
+
+  const measureTableOrigin = useCallback(() => {
+    tableViewRef.current?.measureInWindow((wx, wy, w, h) => {
+      if (Number.isFinite(wx) && Number.isFinite(wy)) {
+        tableOriginRef.current = { x: wx, y: wy };
+      }
+      if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+        tableLayoutRef.current = { width: w, height: h };
+      }
+    });
+  }, []);
 
   const isOnline = Boolean(activeRoom);
   const isHost = !isOnline || localSeat === 0;
@@ -189,7 +207,16 @@ export default function AirHockeyScreen() {
       if (kind === 'mallet' && typeof ev.x === 'number' && typeof ev.y === 'number') {
         const remoteSeat: AirHockeySeat = ev.seat === 1 ? 1 : 0;
         if (remoteSeat === seatRef.current) return;
-        setState((prev) => (prev ? applyMalletTarget(prev, remoteSeat, ev.x as number, ev.y as number, 0.024) : prev));
+        const tx = ev.x as number;
+        const ty = ev.y as number;
+        remoteMalletTargetRef.current = { seat: remoteSeat, x: tx, y: ty, at: Date.now() };
+        if (stateRef.current) {
+          const updated = applyMalletTarget(stateRef.current, remoteSeat, tx, ty, 0.024);
+          stateRef.current = updated;
+          if (!isHost) setState(updated);
+        } else {
+          setState((prev) => (prev ? applyMalletTarget(prev, remoteSeat, tx, ty, 0.024) : prev));
+        }
         return;
       }
       if (kind === 'snapshot' && ev.snapshot && typeof ev.snapshot === 'object' && !isHost) {
@@ -216,6 +243,7 @@ export default function AirHockeyScreen() {
         .then((res) => {
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
+          roomRef.current = res.room;
           setActiveRoom(res.room);
         })
         .catch(() => setReconnecting(true));
@@ -251,6 +279,9 @@ export default function AirHockeyScreen() {
         if (modeRef.current === 'ai') {
           const botTarget = computeAirHockeyBotTarget(cur, difficulty, FIXED_DT);
           cur = applyMalletTarget(cur, 1, botTarget.x, botTarget.y, FIXED_DT);
+        } else if (isOnline && isHost && remoteMalletTargetRef.current && Date.now() - remoteMalletTargetRef.current.at < 140) {
+          const rt = remoteMalletTargetRef.current;
+          cur = applyMalletTarget(cur, rt.seat, rt.x, rt.y, FIXED_DT);
         }
         const stepped = stepAirHockey(cur, FIXED_DT);
         cur = stepped.state;
@@ -330,24 +361,39 @@ export default function AirHockeyScreen() {
     }
   }, [activeRoom, isOnline, state]);
 
-  const toTableCoords = (locX: number, locY: number) => {
-    const { width, height } = tableLayoutRef.current;
-    const rawX = (locX / Math.max(width, 1)) * TABLE_W;
-    const rawY = (locY / Math.max(height, 1)) * TABLE_H;
-    return flipTable ? { x: TABLE_W - rawX, y: TABLE_H - rawY } : { x: rawX, y: rawY };
-  };
+  const toTableCoords = useCallback(
+    (touch: { locationX: number; locationY: number; pageX?: number; pageY?: number }) => {
+      const { width, height } = tableLayoutRef.current;
+      const origin = tableOriginRef.current;
+      const locX =
+        origin && typeof touch.pageX === 'number' && Number.isFinite(touch.pageX)
+          ? touch.pageX - origin.x
+          : touch.locationX;
+      const locY =
+        origin && typeof touch.pageY === 'number' && Number.isFinite(touch.pageY)
+          ? touch.pageY - origin.y
+          : touch.locationY;
+      const rawX = (locX / Math.max(width, 1)) * TABLE_W;
+      const rawY = (locY / Math.max(height, 1)) * TABLE_H;
+      return flipTable ? { x: TABLE_W - rawX, y: TABLE_H - rawY } : { x: rawX, y: rawY };
+    },
+    [flipTable],
+  );
 
   const handleTouch = useCallback(
-    (evt: { nativeEvent: { changedTouches: ReadonlyArray<{ identifier: number | string; locationX: number; locationY: number }> } }, phase: 'start' | 'move' | 'end') => {
+    (evt: { nativeEvent: { changedTouches: ReadonlyArray<{ identifier: number | string; locationX: number; locationY: number; pageX?: number; pageY?: number }> } }, phase: 'start' | 'move' | 'end') => {
       const cur = stateRef.current;
       if (!cur || cur.phase !== 'playing') return;
+      if (phase === 'start' && !tableOriginRef.current) {
+        measureTableOrigin();
+      }
       for (const touch of evt.nativeEvent.changedTouches) {
         const id = Number(touch.identifier) || 0;
         if (phase === 'end') {
           activePointersRef.current.delete(id);
           continue;
         }
-        const pt = toTableCoords(touch.locationX, touch.locationY);
+        const pt = toTableCoords(touch);
         let owner: AirHockeySeat;
         if (phase === 'start') {
           if (modeRef.current === 'local') {
@@ -368,16 +414,20 @@ export default function AirHockeyScreen() {
         stateRef.current = updated;
         setState(updated);
         if (modeRef.current === 'online' && roomRef.current) {
-          arcade.broadcastGameState('airhockey', roomRef.current.id, {
-            kind: 'mallet',
-            seat: owner,
-            x: updated.mallets[owner].x,
-            y: updated.mallets[owner].y,
-          });
+          const now = Date.now();
+          if (phase === 'start' || now - lastMalletBroadcastRef.current >= 16) {
+            lastMalletBroadcastRef.current = now;
+            arcade.broadcastGameState('airhockey', roomRef.current.id, {
+              kind: 'mallet',
+              seat: owner,
+              x: updated.mallets[owner].x,
+              y: updated.mallets[owner].y,
+            });
+          }
         }
       }
     },
-    [arcade, flipTable],
+    [arcade, measureTableOrigin, toTableCoords],
   );
 
   const startLocalOrAi = (m: 'ai' | 'local') => {
@@ -561,10 +611,16 @@ export default function AirHockeyScreen() {
   const sy = tableDims.height / TABLE_H;
   const puckX = (flipTable ? TABLE_W - state.puck.x : state.puck.x) * sx;
   const puckY = (flipTable ? TABLE_H - state.puck.y : state.puck.y) * sy;
-  const m0 = state.mallets[flipTable ? 1 : 0];
-  const m1 = state.mallets[flipTable ? 0 : 1];
-  const botScore = state.scores[flipTable ? 1 : 0];
-  const topScore = state.scores[flipTable ? 0 : 1];
+  const botSeatIdx = flipTable ? 1 : 0;
+  const topSeatIdx = flipTable ? 0 : 1;
+  const m0 = state.mallets[botSeatIdx];
+  const m1 = state.mallets[topSeatIdx];
+  const botScore = state.scores[botSeatIdx];
+  const topScore = state.scores[topSeatIdx];
+  const botCoin = botSeatIdx === 0 ? matchPalette.p1Color : matchPalette.p2Color;
+  const topCoin = topSeatIdx === 0 ? matchPalette.p1Color : matchPalette.p2Color;
+  const botAccent = getReadablePaletteAccent(botCoin, 'dark');
+  const topAccent = getReadablePaletteAccent(topCoin, 'dark');
   const bottomName = isOnline
     ? (flipTable ? activeRoom?.guest_name ?? 'You' : activeRoom?.host_name ?? 'You')
     : 'Anup';
@@ -587,13 +643,15 @@ export default function AirHockeyScreen() {
           </TouchableOpacity>
 
           <View style={styles.scoreHud}>
-            <Text style={[styles.hudName, { color: '#FB7185' }]} numberOfLines={1}>{topName}</Text>
-            <Text style={[styles.hudScore, { color: '#FB7185' }]}>{topScore}</Text>
+            <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: topCoin.primary, borderWidth: 1, borderColor: topCoin.hudBorder }} />
+            <Text style={[styles.hudName, { color: topAccent }]} numberOfLines={1}>{topName}</Text>
+            <Text style={[styles.hudScore, { color: topAccent }]}>{topScore}</Text>
             <View style={styles.clockPill}>
               <Text style={styles.clockText}>{formatClock(state.remainingSec)}</Text>
             </View>
-            <Text style={[styles.hudScore, { color: '#38BDF8' }]}>{botScore}</Text>
-            <Text style={[styles.hudName, { color: '#38BDF8' }]} numberOfLines={1}>{bottomName}</Text>
+            <Text style={[styles.hudScore, { color: botAccent }]}>{botScore}</Text>
+            <Text style={[styles.hudName, { color: botAccent }]} numberOfLines={1}>{bottomName}</Text>
+            <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: botCoin.primary, borderWidth: 1, borderColor: botCoin.hudBorder }} />
           </View>
 
           <TouchableOpacity onPress={toggleMute} style={styles.iconBtn}>
@@ -610,22 +668,24 @@ export default function AirHockeyScreen() {
         )}
 
         <View
+          ref={tableViewRef}
+          onLayout={() => measureTableOrigin()}
           style={[styles.tableOuter, { width: tableDims.width, height: tableDims.height }]}
           onTouchStart={(e) => handleTouch(e, 'start')}
           onTouchMove={(e) => handleTouch(e, 'move')}
           onTouchEnd={(e) => handleTouch(e, 'end')}
           onTouchCancel={(e) => handleTouch(e, 'end')}
         >
-          <Svg width={tableDims.width} height={tableDims.height} viewBox={`0 0 ${TABLE_W} ${TABLE_H}`}>
+          <Svg pointerEvents="none" width={tableDims.width} height={tableDims.height} viewBox={`0 0 ${TABLE_W} ${TABLE_H}`}>
             <Rect x={0} y={0} width={TABLE_W} height={TABLE_H} rx={44} fill={rinkTheme.tableColors[0]} stroke="#38BDF8" strokeWidth={10} />
             <Line x1={12} y1={TABLE_H / 2} x2={TABLE_W - 12} y2={TABLE_H / 2} stroke="#38BDF8" strokeWidth={5} opacity={0.55} />
             <Circle cx={TABLE_W / 2} cy={TABLE_H / 2} r={140} fill="none" stroke="#38BDF8" strokeWidth={5} opacity={0.5} />
-            <Circle cx={TABLE_W / 2} cy={TABLE_H / 2} r={16} fill="#F472B6" />
+            <Circle cx={TABLE_W / 2} cy={TABLE_H / 2} r={16} fill={matchPalette.queen.outerGoldRing} />
             {/* Goal mouths */}
-            <Rect x={GOAL_LEFT} y={-8} width={GOAL_W} height={32} rx={10} fill="#FB7185" opacity={0.85} />
-            <Circle cx={TABLE_W / 2} cy={0} r={GOAL_W / 2} fill="none" stroke="#FB7185" strokeWidth={4} opacity={0.5} />
-            <Rect x={GOAL_LEFT} y={TABLE_H - 24} width={GOAL_W} height={32} rx={10} fill="#38BDF8" opacity={0.85} />
-            <Circle cx={TABLE_W / 2} cy={TABLE_H} r={GOAL_W / 2} fill="none" stroke="#38BDF8" strokeWidth={4} opacity={0.5} />
+            <Rect x={GOAL_LEFT} y={-8} width={GOAL_W} height={32} rx={10} fill={topAccent} opacity={0.85} />
+            <Circle cx={TABLE_W / 2} cy={0} r={GOAL_W / 2} fill="none" stroke={topAccent} strokeWidth={4} opacity={0.5} />
+            <Rect x={GOAL_LEFT} y={TABLE_H - 24} width={GOAL_W} height={32} rx={10} fill={botAccent} opacity={0.85} />
+            <Circle cx={TABLE_W / 2} cy={TABLE_H} r={GOAL_W / 2} fill="none" stroke={botAccent} strokeWidth={4} opacity={0.5} />
           </Svg>
 
           {/* Top mallet */}
@@ -637,8 +697,8 @@ export default function AirHockeyScreen() {
                 width: MALLET_R * 2 * sx,
                 height: MALLET_R * 2 * sy,
                 borderRadius: MALLET_R * sx,
-                backgroundColor: rinkTheme.malletArya,
-                borderColor: '#FFE4E6',
+                backgroundColor: topCoin.primary,
+                borderColor: topCoin.hudBorder,
                 transform: [
                   { translateX: (flipTable ? TABLE_W - m1.x : m1.x) * sx - MALLET_R * sx },
                   { translateY: (flipTable ? TABLE_H - m1.y : m1.y) * sy - MALLET_R * sy },
@@ -656,8 +716,8 @@ export default function AirHockeyScreen() {
                 width: MALLET_R * 2 * sx,
                 height: MALLET_R * 2 * sy,
                 borderRadius: MALLET_R * sx,
-                backgroundColor: rinkTheme.malletAnup,
-                borderColor: '#E0F2FE',
+                backgroundColor: botCoin.primary,
+                borderColor: botCoin.hudBorder,
                 transform: [
                   { translateX: (flipTable ? TABLE_W - m0.x : m0.x) * sx - MALLET_R * sx },
                   { translateY: (flipTable ? TABLE_H - m0.y : m0.y) * sy - MALLET_R * sy },

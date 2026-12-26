@@ -145,7 +145,7 @@ export default function SectionSoundtrackBar({
       floating
       tintColor={
         theme.isLight
-          ? 'rgba(255, 248, 252, 0.95)'
+          ? theme.miniPlayerTint
           : isEnding
             ? 'rgba(255, 112, 166, 0.16)'
             : isSlideshow
@@ -154,10 +154,13 @@ export default function SectionSoundtrackBar({
       }
       style={[
         styles.stripOuter,
-        { borderColor: isThisPlaying ? theme.borderStrong : theme.borderSubtle },
         isSlideshow && styles.slideshowOuter,
         isEnding && styles.endingOuter,
-        isThisPlaying && styles.stripOuterActive,
+        {
+          backgroundColor: theme.isLight ? theme.surfaceElevated : undefined,
+          borderColor: isThisPlaying ? theme.borderStrong : theme.borderSubtle,
+        },
+        isThisPlaying && !theme.isLight && styles.stripOuterActive,
       ]}
     >
       <LinearGradient

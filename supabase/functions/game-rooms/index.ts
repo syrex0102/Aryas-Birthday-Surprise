@@ -995,7 +995,9 @@ async function handleAction(
       if (dup) return { duplicate: true, room, action: dup };
 
       if (room.status !== 'playing') throw new RequestError('Match is not currently active.', 409);
-      if (expectedSeq !== null && expectedSeq !== room.seq) return { conflict: true, room };
+      if (expectedSeq !== null && expectedSeq !== room.seq && actionType !== 'pull' && actionType !== 'hockey') {
+        return { conflict: true, room };
+      }
       // Real-time simultaneous games ('pull' for rope, 'hockey' for air hockey) & Carrom settle bypass strict alternating turns
       if (actionType !== 'settle' && actionType !== 'pull' && actionType !== 'hockey' && actorSeat !== room.turn_seat) {
         throw new RequestError('It is not your turn.', 403);
@@ -1122,8 +1124,10 @@ async function handleAction(
         const prevScores = Array.isArray((room.state_json as Record<string, unknown>)?.scores)
           ? ((room.state_json as Record<string, unknown>).scores as number[])
           : [0, 0];
-        if (scores[0] < (prevScores[0] ?? 0) || scores[1] < (prevScores[1] ?? 0) ||
-            (scores[0] - (prevScores[0] ?? 0)) + (scores[1] - (prevScores[1] ?? 0)) > 2) {
+        if (scores[0] < (prevScores[0] ?? 0) || scores[1] < (prevScores[1] ?? 0)) {
+          return { duplicate: true, conflict: true, room };
+        }
+        if ((scores[0] - (prevScores[0] ?? 0)) + (scores[1] - (prevScores[1] ?? 0)) > 2) {
           throw new RequestError('Invalid Air Hockey score progression.', 400);
         }
         nextState = { ...cand, lastActionSeq: nextSeq, lastActorSeat: actorSeat };
@@ -1176,7 +1180,7 @@ async function handleAction(
       }
 
       const seenPatch = actorSeat === 0 ? { host_last_seen_at: nowIso } : { guest_last_seen_at: nowIso };
-      const { data: updated, error: updErr } = await admin
+      let updQuery = admin
         .from('game_rooms')
         .update({
           seq: nextSeq,
@@ -1191,9 +1195,11 @@ async function handleAction(
           ...seenPatch,
         })
         .eq('id', roomId)
-        .eq('seq', room.seq)
-        .select('*')
-        .maybeSingle();
+        .eq('status', 'playing');
+      if (actionType !== 'pull' && actionType !== 'hockey') {
+        updQuery = updQuery.eq('seq', room.seq);
+      }
+      const { data: updated, error: updErr } = await updQuery.select('*').maybeSingle();
       if (updErr) throwDatabaseError(updErr, 'Could not update room state.');
       if (!updated) {
         const { data: fresh } = await admin.from('game_rooms').select('*').eq('id', roomId).single();
@@ -1392,7 +1398,7 @@ async function handleAction(
       await authorizeDevice(admin, user, vaultId, deviceId);
 
       const gameType = requireString(body.gameType, 'Game type', 24);
-      if (gameType !== 'carrom' && gameType !== 'airhockey' && gameType !== 'chess') {
+      if (!(VALID_GAME_TYPES as readonly string[]).includes(gameType)) {
         throw new RequestError('Unsupported tournament game type.', 400);
       }
       const format = requireString(body.format, 'Format', 8);
@@ -1447,7 +1453,7 @@ async function handleAction(
         throw new RequestError('Outcome must be anup, arya, or draw.', 400);
       }
       const auth = await authorizeDevice(admin, user, vaultId, deviceId);
-      const recordedBy = auth.device?.role === 'paired' ? 'arya' : 'anup';
+      const recordedBy = auth.role === 'paired' ? 'arya' : 'anup';
 
       const { data: row, error } = await admin
         .from('game_tournaments')

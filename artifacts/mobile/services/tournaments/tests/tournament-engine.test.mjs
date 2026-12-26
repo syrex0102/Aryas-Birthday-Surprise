@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  TOURNAMENT_GAMES,
+  TOURNAMENT_GAME_IDS,
   cancelTournament,
   computeTournamentStandings,
   computeTournamentTrophies,
   createTournament,
   getUtcDailyKey,
   getUtcWeeklyKey,
+  isTournamentGameType,
+  recordOutcomeIntoActiveTournaments,
   recordTournamentMatch,
   sanitizeTournamentList,
 } from '../tournamentEngine.ts';
@@ -69,4 +73,53 @@ test('Standings, trophies, cancel, and sanitization behave safely', () => {
 
   // Corrupted entries are filtered safely
   assert.equal(sanitizeTournamentList([{ id: 'bad', gameType: 'poker' }, c]).length, 1);
+});
+
+test('All 10 playable games work across tournament creation, standings, and auto-recording', () => {
+  assert.equal(TOURNAMENT_GAME_IDS.length, 10);
+  assert.equal(TOURNAMENT_GAMES.length, 10);
+  for (const id of [
+    'carrom',
+    'airhockey',
+    'chess',
+    'ludo',
+    'snakes',
+    'connect4',
+    'cardmatch',
+    'tictactoe',
+    'rope',
+    'dots',
+  ]) {
+    assert.equal(isTournamentGameType(id), true);
+  }
+
+  const seriesList = TOURNAMENT_GAME_IDS.map((gameType, idx) =>
+    createTournament({
+      id: `all-${idx}`,
+      gameType,
+      format: 'bo3',
+      cadence: 'custom',
+    }),
+  );
+
+  // Record two Arya wins across dots and rope via recordOutcomeIntoActiveTournaments
+  const dotsR1 = recordOutcomeIntoActiveTournaments(seriesList, {
+    gameType: 'dots',
+    outcome: 'arya',
+    matchId: 'm-1',
+  });
+  assert.deepEqual(dotsR1.updatedIds, ['all-9']);
+
+  const dotsR2 = recordOutcomeIntoActiveTournaments(dotsR1.tournaments, {
+    gameType: 'dots',
+    outcome: 'arya',
+    matchId: 'm-2',
+  });
+  const completedDots = dotsR2.tournaments.find((t) => t.id === 'all-9');
+  assert.equal(completedDots?.status, 'completed');
+  assert.equal(completedDots?.winner, 'arya');
+
+  const standings = computeTournamentStandings(dotsR2.tournaments);
+  assert.equal(standings.byGame.dots.arya, 1);
+  assert.equal(standings.byGame.dots.played, 1);
 });

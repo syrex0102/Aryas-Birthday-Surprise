@@ -21,6 +21,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import AppIcon, { type AppIconName } from '@/components/AppIcon';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 
 export interface PillTabPalette {
   gradient: readonly [string, string];
@@ -178,7 +179,7 @@ interface PillSegmentedTabsProps<T extends string> {
 }
 
 const GUTTER = 4;
-const SETTLE_MS = 200;
+const SETTLE_MS = 160;
 
 /**
  * Old-Gallery-inspired capsule segmented switcher with smooth 120 FPS Reanimated
@@ -196,11 +197,13 @@ export function PillSegmentedTabs<T extends string>({
   accessibilityLabel,
 }: PillSegmentedTabsProps<T>) {
   const reduceMotion = useReducedMotion();
+  const theme = useSanctuaryTheme();
   const [trackWidth, setTrackWidth] = useState(0);
 
   const resolvedHeight = height ?? (variant === 'stacked' ? 56 : 44);
   const activeIdx = Math.max(0, items.findIndex((i) => i.id === value));
-  const innerWidth = Math.max(0, trackWidth - GUTTER * 2);
+  // Account for 1px shell border on left/right and top/bottom so the active capsule stays centered symmetrically.
+  const innerWidth = Math.max(0, trackWidth - 2 - GUTTER * 2);
   const segmentWidth = items.length > 0 ? innerWidth / items.length : 0;
 
   const pillX = useSharedValue(0);
@@ -232,11 +235,12 @@ export function PillSegmentedTabs<T extends string>({
     [onChange, value],
   );
 
-  const trackBg = palette.trackBg ?? 'rgba(24, 6, 40, 0.78)';
-  const trackBorder = palette.trackBorder ?? 'rgba(255, 255, 255, 0.18)';
-  const pillBorder = palette.pillBorder ?? 'rgba(255, 255, 255, 0.48)';
+  const useLightTrack = theme.isLight && palette !== SECTION_TAB_PALETTES.diaryLight;
+  const trackBg = useLightTrack ? theme.surfaceNav : (palette.trackBg ?? 'rgba(24, 6, 40, 0.78)');
+  const trackBorder = useLightTrack ? theme.surfaceNavBorder : (palette.trackBorder ?? 'rgba(255, 255, 255, 0.18)');
+  const pillBorder = useLightTrack ? theme.accentBorder : (palette.pillBorder ?? 'rgba(255, 255, 255, 0.48)');
   const activeText = palette.activeTextColor ?? '#FFFFFF';
-  const inactiveText = palette.inactiveTextColor ?? '#E8D0E2';
+  const inactiveText = useLightTrack ? theme.textPrimary : (palette.inactiveTextColor ?? '#E8D0E2');
 
   if (scrollable) {
     return (
@@ -267,7 +271,7 @@ export function PillSegmentedTabs<T extends string>({
                 style={({ pressed }) => [
                   styles.scrollItem,
                   active && [styles.scrollItemActive, { borderColor: pillBorder }],
-                  pressed && !active && { opacity: 0.78 },
+                  pressed && !active && styles.pressedTab,
                 ]}
               >
                 {active && (
@@ -349,7 +353,7 @@ export function PillSegmentedTabs<T extends string>({
               styles.activePill,
               {
                 width: segmentWidth,
-                height: resolvedHeight - GUTTER * 2,
+                height: Math.max(24, resolvedHeight - 2 - GUTTER * 2),
                 borderColor: pillBorder,
               },
               activePillStyle,
@@ -376,7 +380,7 @@ export function PillSegmentedTabs<T extends string>({
               accessibilityLabel={item.label}
               style={({ pressed }) => [
                 styles.equalButton,
-                pressed && !active && { opacity: 0.78 },
+                pressed && !active && styles.pressedTab,
               ]}
             >
               <View
@@ -531,6 +535,10 @@ const styles = StyleSheet.create({
   },
   scrollItemActive: {
     borderWidth: 0,
+  },
+  pressedTab: {
+    opacity: 0.82,
+    transform: [{ scale: 0.965 }],
   },
 });
 

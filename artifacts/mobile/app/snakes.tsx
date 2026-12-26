@@ -23,6 +23,8 @@ import { useAdaptivePerformance, useHighRefreshRateForGame } from '@/modules/ada
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
+import { useMatchPalette } from '@/services/games/gamePaletteStore';
+import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   isGameSfxMuted,
@@ -81,6 +83,7 @@ export default function SnakesScreen() {
   const { width: winW, height: winH } = useWindowDimensions();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
+  const { palette: matchPalette } = useMatchPalette();
   const { appForeground, tier } = useAdaptivePerformance();
   const privateSpace = useOptionalPrivateSpace();
   const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
@@ -113,6 +116,8 @@ export default function SnakesScreen() {
   const rollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordedWinRef = useRef(false);
   const lastRemoteSeqRef = useRef(0);
+  const activeRoomRef = useRef<GameRoomRow | null>(activeRoom);
+  activeRoomRef.current = activeRoom;
 
   const onlineMatchId = activeRoom?.id ?? inviteMatchId;
   const isOnline = Boolean(onlineMatchId);
@@ -267,6 +272,7 @@ export default function SnakesScreen() {
           if (!mountedRef.current) return;
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
+          activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.players)) {
             lastRemoteSeqRef.current = res.room.seq;
@@ -322,6 +328,7 @@ export default function SnakesScreen() {
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
+    activeRoomRef.current = room;
     setActiveRoom(room);
     setRoomSeat(seat);
     recordedWinRef.current = false;
@@ -361,28 +368,29 @@ export default function SnakesScreen() {
     }
 
     let serverRoll: number | null = null;
-    if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+    const rollRoom = activeRoomRef.current;
+    if (rollRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
       try {
         const res = await sendGameRoomAction({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
-          roomId: activeRoom.id,
+          roomId: rollRoom.id,
           actionType: 'roll',
-          expectedSeq: activeRoom.seq,
+          expectedSeq: rollRoom.seq,
           idempotencyKey: makeIdempotencyKey('snakes-roll'),
           payload: {},
         });
+        activeRoomRef.current = res.room;
+        setActiveRoom(res.room);
+        lastRemoteSeqRef.current = res.room.seq;
         if (res.conflict) {
           setRolling(false);
-          setActiveRoom(res.room);
           if (Array.isArray(res.room.state_json?.players)) {
             setGameState(res.room.state_json as unknown as SnakesGameState);
           }
           return;
         }
         if (typeof res.action?.diceValue === 'number') serverRoll = res.action.diceValue;
-        setActiveRoom(res.room);
-        lastRemoteSeqRef.current = res.room.seq;
       } catch {
         setReconnecting(true);
       }
@@ -406,13 +414,14 @@ export default function SnakesScreen() {
         const next = applySnakesRoll(latest, value);
         animateMove(latest.players, next, () => {
           setGameState(next);
-          if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+          const moveRoom = activeRoomRef.current;
+          if (moveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
             void sendGameRoomAction({
               vaultId: privateSpace.identity.vaultId,
               deviceId: privateSpace.identity.deviceId,
-              roomId: activeRoom.id,
+              roomId: moveRoom.id,
               actionType: 'move',
-              expectedSeq: activeRoom.seq,
+              expectedSeq: moveRoom.seq,
               idempotencyKey: makeIdempotencyKey('snakes-move'),
               payload: {
                 nextState: next,
@@ -423,6 +432,8 @@ export default function SnakesScreen() {
               },
             })
               .then((res) => {
+                if (!mountedRef.current) return;
+                activeRoomRef.current = res.room;
                 setActiveRoom(res.room);
                 lastRemoteSeqRef.current = res.room.seq;
                 broadcastState(next, res.room.seq);
@@ -549,6 +560,7 @@ export default function SnakesScreen() {
   // ACTIVE ARENA
   // =========================================================================
   const activePlayer = gameState.players[gameState.turnIndex];
+  const isTwoPlayerMode = gameState.players.length === 2;
   const isBotTurn = !isOnline && activePlayer.controller === 'bot';
   const isRemoteTurn = Boolean(isOnline && gameState.turnIndex !== localSeat);
   const canRoll = gameState.phase === 'roll' && !isBotTurn && !isRemoteTurn && !rolling && !isAnimatingRef.current;
@@ -580,9 +592,18 @@ export default function SnakesScreen() {
           {gameState.players.map((p, idx) => {
             const active = idx === gameState.turnIndex;
             const livePos = (displayPlayers ?? gameState.players).find((x) => x.id === p.id)?.position ?? p.position;
+            const paletteCoin = isTwoPlayerMode ? (idx === 0 ? matchPalette.p1Color : matchPalette.p2Color) : null;
+            const tokenColor = paletteCoin ? getReadablePaletteAccent(paletteCoin, 'dark') : p.color;
+            const tokenAccent = paletteCoin ? paletteCoin.highlight : p.accent;
             return (
-              <View key={p.id} style={[styles.miniScore, active && styles.miniScoreActive]}>
-                <PinTokenSvg color={p.color} darkColor="#0F172A" lightColor={p.accent} size={24} showBaseRing={false} />
+              <View
+                key={p.id}
+                style={[
+                  styles.miniScore,
+                  active && [styles.miniScoreActive, paletteCoin && { borderColor: tokenColor }],
+                ]}
+              >
+                <PinTokenSvg color={tokenColor} darkColor="#0F172A" lightColor={tokenAccent} size={24} showBaseRing={false} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.miniName} numberOfLines={1}>{p.name}</Text>
                   <Text style={styles.miniPos}>{livePos === 0 ? 'Start (6)' : `Sq ${livePos}`}</Text>

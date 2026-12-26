@@ -30,16 +30,21 @@ import {
 } from '@/modules/private-vault/VaultSyncService';
 import {
   INCOMING_CALL_VIBRATION_PATTERN,
+  buildCallEndedSignalPayload,
   buildCallSignalAad,
   buildRtcConfiguration,
+  buildVideoCaptureConstraints,
   classifyIceCandidateString,
   computeConnectedElapsedSec,
   createCallUuid,
   isTurnCredentialExpiringSoon,
+  orderPreferredVideoCodecs,
+  parseCallEndedSignalPayload,
   parseRtcStatsSummary,
   resolveCallParticipantName,
   selectAdaptiveCallMediaProfile,
   shouldAttemptIceRestart,
+  shouldIgnoreClosedCall,
   shouldPostJsIncomingCallNotification,
   shouldRingForCallPhase,
   summarizeIceCandidates,
@@ -152,6 +157,10 @@ async function applyAdaptiveSenderBitrate(
       if (kind !== 'video' && kind !== 'audio') continue;
       const params = sender.getParameters();
       if (!params || !Array.isArray(params.encodings) || params.encodings.length === 0) continue;
+      if (kind === 'video') {
+        (params as { degradationPreference?: string }).degradationPreference =
+          profile.degradationPreference;
+      }
       for (const enc of params.encodings) {
         enc.maxBitrate = kind === 'video' ? profile.maxVideoBitrateBps : profile.maxAudioBitrateBps;
         if (kind === 'video') {
@@ -162,6 +171,29 @@ async function applyAdaptiveSenderBitrate(
     }
   } catch {
     // Some Android OEM encoders reject dynamic RTCRtpSender caps
+  }
+}
+
+function preferHardwareVideoCodecs(
+  webrtc: WebRtcRuntime,
+  pc: InstanceType<WebRtcRuntime['RTCPeerConnection']>,
+) {
+  try {
+    const senderCls = webrtc.RTCRtpSender as unknown as {
+      getCapabilities?: (kind: 'video' | 'audio') => { codecs?: Array<{ mimeType?: string }> } | null;
+    };
+    const capabilities = senderCls?.getCapabilities?.('video');
+    const codecs = capabilities?.codecs;
+    if (!codecs || codecs.length === 0 || typeof pc.getTransceivers !== 'function') return;
+    const preferred = orderPreferredVideoCodecs(codecs);
+    for (const transceiver of pc.getTransceivers()) {
+      const kind = transceiver?.sender?.track?.kind ?? transceiver?.receiver?.track?.kind;
+      if (kind === 'video' && typeof transceiver.setCodecPreferences === 'function') {
+        transceiver.setCodecPreferences(preferred as never);
+      }
+    }
+  } catch {
+    // Codec preference selection is optional; keep default SDP codecs if unsupported
   }
 }
 
@@ -239,6 +271,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     refreshCallHistory,
     wrapSignalPayloadForDevices,
     registerCallSignalListener,
+    registerCallEndedListener,
+    broadcastInstantCallEnded,
   } = usePrivateSpace();
   const { pause: pauseBackgroundMusic } = useMusicPlayer();
   const callRingtonePrefs = useCallRingtonePrefs();
@@ -257,6 +291,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   const queuedLocalIceRef = useRef<Array<{ callId: string; payloadCiphertext: string }>>([]);
   const handledSignalIdsRef = useRef(new Set<string>());
   const ignoredCallIdsRef = useRef(new Set<string>());
+  const closedCallIdsRef = useRef(new Set<string>());
   const lastSignalCursorRef = useRef<string | null>(null);
   const notifiedCallIdRef = useRef<string | null>(null);
   const pendingCallActionRef = useRef<{
@@ -270,6 +305,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   const ringTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const disconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const detachedCloseTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const turnConfiguredRef = useRef(false);
   const turnExpiresAtRef = useRef<string | null>(null);
   const iceRestartAttemptsRef = useRef(0);
@@ -294,7 +330,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   callTypeRef.current = callState.callType;
   directionRef.current = callState.direction;
 
-  const stopHardwareAndConnection = useCallback(() => {
+  const stopHardwareAndConnection = useCallback((options?: { deferChannelCloseMs?: number }) => {
+    const deferMs = options?.deferChannelCloseMs ?? 0;
     if (ringTimeoutRef.current) {
       clearTimeout(ringTimeoutRef.current);
       ringTimeoutRef.current = null;
@@ -333,27 +370,46 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       }
       remoteStreamRef.current = null;
     }
-    if (dataChannelRef.current) {
-      try {
-        dataChannelRef.current.close?.();
-      } catch {
-        // Ignore data channel close error
-      }
-      dataChannelRef.current = null;
+    const dc = dataChannelRef.current;
+    dataChannelRef.current = null;
+    if (dc) {
+      dc.onopen = null;
+      dc.onmessage = null;
     }
-    if (pcRef.current) {
-      try {
-        pcRef.current.onicecandidate = null;
-        pcRef.current.onicecandidateerror = null;
-        pcRef.current.oniceconnectionstatechange = null;
-        pcRef.current.onconnectionstatechange = null;
-        pcRef.current.ontrack = null;
-        pcRef.current.ondatachannel = null;
-        pcRef.current.close();
-      } catch {
-        // Ignore peer close error
+    const pc = pcRef.current;
+    pcRef.current = null;
+    if (pc) {
+      pc.onicecandidate = null;
+      pc.onicecandidateerror = null;
+      pc.oniceconnectionstatechange = null;
+      pc.onconnectionstatechange = null;
+      pc.ontrack = null;
+      pc.ondatachannel = null;
+    }
+    const closeTransport = () => {
+      if (dc) {
+        try {
+          dc.close?.();
+        } catch {
+          // Ignore data channel close error
+        }
       }
-      pcRef.current = null;
+      if (pc) {
+        try {
+          pc.close();
+        } catch {
+          // Ignore peer close error
+        }
+      }
+    };
+    if (deferMs > 0 && (dc || pc)) {
+      const t = setTimeout(() => {
+        detachedCloseTimersRef.current = detachedCloseTimersRef.current.filter((id) => id !== t);
+        closeTransport();
+      }, deferMs);
+      detachedCloseTimersRef.current.push(t);
+    } else {
+      closeTransport();
     }
     pendingIceRef.current = [];
     remoteCallReadyRef.current = false;
@@ -524,6 +580,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   useEffect(() => {
     return () => {
       if (cleanupTimerRef.current) clearTimeout(cleanupTimerRef.current);
+      for (const t of detachedCloseTimersRef.current) clearTimeout(t);
+      detachedCloseTimersRef.current = [];
       stopHardwareAndConnection();
     };
   }, [stopHardwareAndConnection]);
@@ -660,27 +718,72 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     [runWithSystemPermissionPrompt],
   );
 
-  const finalizeCallUi = useCallback(
-    (terminalPhase: 'ended' | 'failed', message?: string | null) => {
-      stopHardwareAndConnection();
-      setCallState((prev) => ({
-        ...prev,
-        phase: terminalPhase,
-        localStreamUrl: null,
-        remoteStreamUrl: null,
-        errorMessage: message ?? prev.errorMessage,
-      }));
+  const cleanupCall = useCallback(
+    (
+      terminalPhase: 'ended' | 'failed',
+      message?: string | null,
+      expectedCallId?: string | null,
+      transportOpts?: { deferChannelCloseMs?: number },
+    ) => {
+      const targetCallId = expectedCallId ?? callIdRef.current;
+      // Ignore late termination events belonging to a different or already-dismissed call
+      if (expectedCallId && callIdRef.current && expectedCallId !== callIdRef.current) {
+        return;
+      }
+      if (targetCallId && closedCallIdsRef.current.has(targetCallId) && phaseRef.current === 'idle') {
+        return;
+      }
+      if (targetCallId) {
+        closedCallIdsRef.current.add(targetCallId);
+        ignoredCallIdsRef.current.add(targetCallId);
+      }
+
+      incomingActionTokenRef.current += 1;
+      callActionBusyRef.current = false;
+      pendingCallActionRef.current = null;
+      activeCallRowRef.current = null;
+
+      if (Platform.OS === 'android') {
+        void AaruAudioSystem.stopIncomingCallRing().catch(() => undefined);
+      }
+
+      if (cleanupTimerRef.current) {
+        clearTimeout(cleanupTimerRef.current);
+        cleanupTimerRef.current = null;
+      }
+
+      stopHardwareAndConnection(transportOpts);
+
+      if (terminalPhase === 'ended') {
+        // Transition out of call UI immediately without artificial multi-second delays.
+        setCallState((prev) => ({ ...INITIAL_CALL_STATE, pipSupported: prev.pipSupported }));
+      } else {
+        setCallState((prev) => ({
+          ...prev,
+          phase: 'failed',
+          localStreamUrl: null,
+          remoteStreamUrl: null,
+          errorMessage: message ?? prev.errorMessage,
+        }));
+        cleanupTimerRef.current = setTimeout(() => {
+          setCallState((prev) =>
+            prev.phase === 'failed' || prev.phase === 'ended'
+              ? { ...INITIAL_CALL_STATE, pipSupported: prev.pipSupported }
+              : prev,
+          );
+        }, 3500);
+      }
+
       void refreshCallHistory();
-      if (cleanupTimerRef.current) clearTimeout(cleanupTimerRef.current);
-      cleanupTimerRef.current = setTimeout(() => {
-        setCallState((prev) =>
-          prev.phase === 'ended' || prev.phase === 'failed'
-            ? { ...INITIAL_CALL_STATE, pipSupported: prev.pipSupported }
-            : prev,
-        );
-      }, terminalPhase === 'failed' ? 3500 : 1800);
     },
     [refreshCallHistory, stopHardwareAndConnection],
+  );
+
+  const finalizeCallUi = useCallback(
+    (terminalPhase: 'ended' | 'failed', message?: string | null) => {
+      cleanupCall(terminalPhase, message);
+    },
+    [cleanupCall],
   );
 
   const attemptIceRestart = useCallback(
@@ -812,6 +915,14 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       channel.onopen = sendLatest;
       channel.onmessage = (event: { data?: unknown }) => {
         try {
+          const endedSignal = parseCallEndedSignalPayload(event?.data);
+          if (endedSignal) {
+            if (shouldIgnoreClosedCall(endedSignal.callId, closedCallIdsRef.current)) return;
+            if (!callIdRef.current || endedSignal.callId === callIdRef.current) {
+              cleanupCall('ended', 'Partner ended the call.', endedSignal.callId);
+            }
+            return;
+          }
           const msg = JSON.parse(String(event?.data ?? '')) as {
             type?: string;
             prefs?: unknown;
@@ -826,7 +937,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       };
       sendLatest();
     },
-    [],
+    [cleanupCall],
   );
 
   const setupPeerConnection = useCallback(
@@ -1110,12 +1221,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           audio: true,
           video:
             callType === 'video'
-              ? {
-                  facingMode: 'user',
-                  frameRate: adaptiveProfile.frameRate,
-                  width: adaptiveProfile.width,
-                  height: adaptiveProfile.height,
-                }
+              ? (buildVideoCaptureConstraints(adaptiveProfile) as never)
               : false,
         });
 
@@ -1130,6 +1236,9 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         const pc = setupPeerConnection(webrtc, iceConfig.iceServers, callId, callType);
         for (const track of localStream.getTracks()) {
           pc.addTrack(track, localStream);
+        }
+        if (callType === 'video') {
+          preferHardwareVideoCodecs(webrtc, pc);
         }
         try {
           const controlChannel = pc.createDataChannel('arya-call-control', { ordered: true });
@@ -1291,12 +1400,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           audio: true,
           video:
             callType === 'video'
-              ? {
-                  facingMode: 'user',
-                  frameRate: adaptiveProfile.frameRate,
-                  width: adaptiveProfile.width,
-                  height: adaptiveProfile.height,
-                }
+              ? (buildVideoCaptureConstraints(adaptiveProfile) as never)
               : false,
         }),
       ]);
@@ -1354,6 +1458,9 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       const pc = setupPeerConnection(webrtc, iceConfig.iceServers, incomingRow.id, callType);
       for (const track of localStream.getTracks()) {
         pc.addTrack(track, localStream);
+      }
+      if (callType === 'video') {
+        preferHardwareVideoCodecs(webrtc, pc);
       }
 
       await pc.setRemoteDescription(new webrtc.RTCSessionDescription({ sdp: offerJson.sdp, type: offerJson.type } as never));
@@ -1435,27 +1542,19 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     const incomingRow = activeCallRowRef.current;
     const incomingId = incomingRow?.id ?? callIdRef.current;
     if (!incomingId) {
-      finalizeCallUi('ended');
+      cleanupCall('ended');
       return;
     }
-    // Stop the ring and close the incoming screen first. Then tell the server,
-    // so a slow network can never keep the call ringing on this phone.
-    incomingActionTokenRef.current += 1;
-    callActionBusyRef.current = false;
-    pendingCallActionRef.current = null;
-    ignoredCallIdsRef.current.add(incomingId);
-    activeCallRowRef.current = null;
-    if (Platform.OS === 'android') {
-      void AaruAudioSystem.stopIncomingCallRing().catch(() => undefined);
-    }
-    finalizeCallUi('ended', 'Call declined');
+    // Broadcast instant decline & close UI immediately so neither phone waits on Edge Functions.
+    broadcastInstantCallEnded({ callId: incomingId, reason: 'reject' });
+    cleanupCall('ended', 'Call declined', incomingId);
     if (identity) {
-      await answerRemoteCall(identity.vaultId, identity.deviceId, {
+      void answerRemoteCall(identity.vaultId, identity.deviceId, {
         callId: incomingId,
         decision: 'reject',
       }).catch(() => undefined);
     }
-  }, [finalizeCallUi, identity]);
+  }, [broadcastInstantCallEnded, cleanupCall, identity]);
 
   const endActiveCall = useCallback(
     async (reason = 'hangup') => {
@@ -1463,43 +1562,118 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       const phase = phaseRef.current;
       const dir = directionRef.current;
       const activeCallKey = callKeyRef.current;
-      if (identity && callId) {
+      const currentIdentity = identity;
+
+      if (!callId || phase === 'idle' || shouldIgnoreClosedCall(callId, closedCallIdsRef.current)) {
+        cleanupCall('ended');
+        return;
+      }
+
+      const hangupReason = phase === 'outgoing_ringing' && dir === 'outgoing' ? 'cancel' : reason;
+      const dc = dataChannelRef.current;
+      let sentViaDataChannel = false;
+
+      // Path 1: Instant P2P WebRTC DataChannel hangup signal (lowest latency)
+      if (dc && dc.readyState === 'open' && dc.send) {
         try {
-          const payloadCiphertext = activeCallKey
-            ? await PrivateVault.encryptTextWithKey(
-                JSON.stringify({ reason }),
-                activeCallKey,
-                buildCallSignalAad(identity.vaultId, callId, 'hangup'),
-              )
-            : '';
-          if (payloadCiphertext) {
-            await sendRemoteCallSignal(identity.vaultId, identity.deviceId, {
-              callId,
-              signalKind: 'hangup',
-              payloadCiphertext,
-            }).catch(() => undefined);
-          }
+          dc.send(
+            JSON.stringify(
+              buildCallEndedSignalPayload({
+                callId,
+                senderId: currentIdentity?.deviceId ?? '',
+                reason: hangupReason,
+              }),
+            ),
+          );
+          sentViaDataChannel = true;
         } catch {
-          // Ignore hangup cipher errors
-        }
-        if (phase === 'outgoing_ringing' && dir === 'outgoing') {
-          await answerRemoteCall(identity.vaultId, identity.deviceId, {
-            callId,
-            decision: 'cancel',
-          }).catch(() => undefined);
-        } else {
-          await updateRemoteCallState(identity.vaultId, identity.deviceId, {
-            callId,
-            status: 'ended',
-            endReason: reason,
-          }).catch(() => undefined);
+          // Channel closing; realtime broadcast still runs in parallel
         }
       }
-      activeCallRowRef.current = null;
-      finalizeCallUi('ended');
+
+      // Path 2: Instant Supabase Realtime broadcast (works even while ringing before WebRTC opens)
+      broadcastInstantCallEnded({ callId, reason: hangupReason });
+
+      // Dismiss UI and stop local mic/camera hardware immediately (0ms). Keep transport socket open
+      // for 120ms if SCTP flush is pending so peer receives DataChannel hangup cleanly.
+      cleanupCall('ended', undefined, callId, {
+        deferChannelCloseMs: sentViaDataChannel ? 120 : 0,
+      });
+
+      // Path 3: Background server persistence & encrypted signal fallback (non-blocking)
+      if (currentIdentity) {
+        void (async () => {
+          try {
+            const payloadCiphertext = activeCallKey
+              ? await PrivateVault.encryptTextWithKey(
+                  JSON.stringify({ reason: hangupReason }),
+                  activeCallKey,
+                  buildCallSignalAad(currentIdentity.vaultId, callId, 'hangup'),
+                )
+              : '';
+            if (payloadCiphertext) {
+              await sendRemoteCallSignal(currentIdentity.vaultId, currentIdentity.deviceId, {
+                callId,
+                signalKind: 'hangup',
+                payloadCiphertext,
+              }).catch(() => undefined);
+            }
+          } catch {
+            // Ignore hangup cipher errors
+          }
+          if (hangupReason === 'cancel') {
+            await answerRemoteCall(currentIdentity.vaultId, currentIdentity.deviceId, {
+              callId,
+              decision: 'cancel',
+            }).catch(() => undefined);
+          } else {
+            await updateRemoteCallState(currentIdentity.vaultId, currentIdentity.deviceId, {
+              callId,
+              status: 'ended',
+              endReason: hangupReason,
+            }).catch(() => undefined);
+          }
+        })();
+      }
     },
-    [finalizeCallUi, identity],
+    [broadcastInstantCallEnded, cleanupCall, identity],
   );
+
+  // Sudden tab/window unload hangup safety net (Web) so peer never waits on ICE timeout
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const handleUnloadHangup = () => {
+      const activeId = callIdRef.current;
+      const activePhase = phaseRef.current;
+      if (!activeId || activePhase === 'idle' || activePhase === 'ended' || activePhase === 'failed') {
+        return;
+      }
+      void endActiveCall('page_unload');
+    };
+    window.addEventListener('pagehide', handleUnloadHangup);
+    window.addEventListener('beforeunload', handleUnloadHangup);
+    return () => {
+      window.removeEventListener('pagehide', handleUnloadHangup);
+      window.removeEventListener('beforeunload', handleUnloadHangup);
+    };
+  }, [endActiveCall]);
+
+  // Immediate peer-initiated hangup dismissal from Supabase Realtime broadcast
+  useEffect(() => {
+    return registerCallEndedListener((payload) => {
+      if (!payload?.callId || shouldIgnoreClosedCall(payload.callId, closedCallIdsRef.current)) {
+        return;
+      }
+      const activeId = callIdRef.current ?? activeCallRowRef.current?.id;
+      if (activeId && payload.callId === activeId) {
+        cleanupCall(
+          'ended',
+          payload.reason === 'cancel' ? 'Caller cancelled' : 'Partner ended the call.',
+          payload.callId,
+        );
+      }
+    });
+  }, [cleanupCall, registerCallEndedListener]);
 
   // Unified incoming & active call signaling loop + immediate Realtime wakeups
   useEffect(() => {
@@ -1576,6 +1750,10 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
               if (handledSignalIdsRef.current.has(sig.id)) continue;
               handledSignalIdsRef.current.add(sig.id);
               lastSignalCursorRef.current = sig.created_at;
+
+              if (shouldIgnoreClosedCall(activeCallId, closedCallIdsRef.current)) {
+                return;
+              }
 
               if (sig.signal_kind === 'hangup') {
                 activeCallRowRef.current = null;
@@ -1680,7 +1858,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
             (c) =>
               c.status === 'ringing' &&
               c.caller_device_id !== identity.deviceId &&
-              !ignoredCallIdsRef.current.has(c.id),
+              !ignoredCallIdsRef.current.has(c.id) &&
+              !closedCallIdsRef.current.has(c.id),
           );
           if (incoming) {
             // Pause background music so the ringtone can be heard clearly.

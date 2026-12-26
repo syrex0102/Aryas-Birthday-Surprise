@@ -8,9 +8,11 @@ import {
   clampCanvasDimension,
   computeBrushStrokeWidth,
   createDocumentFromTemplate,
+  decimateLivePreviewPoints,
   deleteStudioLayer,
   duplicateStudioLayer,
   expandSymmetryPointLists,
+  exportDocumentToSvgMarkup,
   generateStippleDotsForPoints,
   hitTestLayerObject,
   hsvToHex,
@@ -20,6 +22,7 @@ import {
   rgbToHex,
   rgbToHsv,
   sampleCanvasColorAtPoint,
+  screenPointToCanvasPoint,
   transformSelectedObject,
   trySnapFreehandToShape,
   updateStudioLayerFlags,
@@ -168,4 +171,90 @@ test('timelapse replay rebuilds action history safely without mutating master do
   assert.equal(frame2.stickers.length, 1);
   assert.equal(clampCanvasDimension(4096), 2048);
   assert.equal(clampCanvasDimension(120), 256);
+
+  const densePts = Array.from({ length: 420 }, (_, i) => ({ x: i * 2, y: Math.sin(i * 0.1) * 40 + 100 }));
+  const decimated = decimateLivePreviewPoints(densePts, 175);
+  assert.equal(decimated.length, 175);
+  assert.deepEqual(decimated[0], densePts[0]);
+  assert.deepEqual(decimated[decimated.length - 1], densePts[densePts.length - 1]);
+
+  const cappedDots = generateStippleDotsForPoints(decimated, 'airbrush', 14, 0.7, 250);
+  assert.ok(cappedDots.length > 0 && cappedDots.length <= 250);
+});
+
+test('screenPointToCanvasPoint accurately inverts pan, zoom, and 90/180 rotation and clamps bounds', () => {
+  const center = screenPointToCanvasPoint({
+    pageX: 400,
+    pageY: 200,
+    stageCenterX: 400,
+    stageCenterY: 200,
+    boxWidth: 640,
+    boxHeight: 360,
+    canvasWidth: 1280,
+    canvasHeight: 720,
+    panX: 0,
+    panY: 0,
+    zoom: 2,
+    rotationDeg: 90,
+  });
+  assert.equal(Math.round(center.x), 640);
+  assert.equal(Math.round(center.y), 360);
+
+  // Moving +100px right with zoom=2, panX=+20, rotationDeg=90 => unrotated dy=-40 -> y shifts by -80 canvas px
+  const rotated = screenPointToCanvasPoint({
+    pageX: 500,
+    pageY: 200,
+    stageCenterX: 400,
+    stageCenterY: 200,
+    boxWidth: 640,
+    boxHeight: 360,
+    canvasWidth: 1280,
+    canvasHeight: 720,
+    panX: 20,
+    panY: 0,
+    zoom: 2,
+    rotationDeg: 90,
+  });
+  assert.equal(Math.round(rotated.x), 640);
+  assert.equal(Math.round(rotated.y), 280);
+
+  const clamped = screenPointToCanvasPoint({
+    pageX: -5000,
+    pageY: 5000,
+    stageCenterX: 400,
+    stageCenterY: 200,
+    boxWidth: 640,
+    boxHeight: 360,
+    canvasWidth: 1280,
+    canvasHeight: 720,
+    panX: 0,
+    panY: 0,
+    zoom: 1,
+    rotationDeg: 0,
+  });
+  assert.equal(clamped.x, 0);
+  assert.equal(clamped.y, 720);
+});
+
+test('exportDocumentToSvgMarkup includes escaped text, shapes, neon halos, and airbrush stipple dots', () => {
+  const doc = createDocumentFromTemplate('birthday-card', 1280, 720);
+  doc.layers[0].strokes.push({
+    id: 'air-1',
+    kind: 'stroke',
+    style: 'airbrush',
+    d: 'M10,10 L40,40',
+    color: '#38BDF8',
+    width: 12,
+    opacity: 0.7,
+    sprayDots: [{ cx: 20, cy: 20, r: 2 }],
+  });
+  doc.layers[0].textItems = [
+    ...(doc.layers[0].textItems ?? []),
+    { id: 'xml-1', text: 'Anup & Arya <3', x: 100, y: 100, fontSize: 28, color: '#FFFFFF' },
+  ];
+  const svg = exportDocumentToSvgMarkup(doc);
+  assert.ok(svg.startsWith('<?xml version="1.0"'));
+  assert.ok(svg.includes('<circle cx="20" cy="20" r="2" fill="#38BDF8"/>'));
+  assert.ok(svg.includes('Anup &amp; Arya &lt;3'));
+  assert.ok(svg.endsWith('</svg>'));
 });

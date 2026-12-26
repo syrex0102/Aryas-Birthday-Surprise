@@ -26,6 +26,7 @@ import LikeButton from '@/components/LikeButton';
 import DraggableScrollBar, { DraggableScrollBarHandle } from '@/components/DraggableScrollBar';
 import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
 import { getShayariSignature } from '@/services/letters/shayariSignatures';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import type { GalleryItem, LoveLetter, Shayari } from '@/modules/private-vault/types';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
 import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
@@ -51,47 +52,52 @@ const CATEGORY_COLORS: Record<string, [string, string]> = {
 // ── Shayari modal ────────────────────────────────────────────────────────────
 function ShayariModal({ item, onClose }: { item: Shayari; onClose: () => void }) {
   const insets = useSafeAreaInsets();
+  const theme = useSanctuaryTheme();
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
 
   return (
     <Modal visible animationType="fade" transparent statusBarTranslucent onRequestClose={onClose}>
-      <View style={styles.shayariOverlay}>
+      <View style={[styles.shayariOverlay, { backgroundColor: theme.surfaceModalBackdrop }]}>
         <LinearGradient
-          colors={['#1A0030', '#0D0018']}
+          colors={theme.isLight ? [theme.surfaceModalSheet, theme.bgPage] : ['#1A0030', '#0D0018']}
           style={[styles.shayariContainer, { paddingBottom: insets.bottom + 30 }]}
         >
-          <View style={styles.modalHeader}>
-            <View style={[styles.categoryBadge, { backgroundColor: colors[0] }]}>
-              <Text style={styles.categoryText}>{item.category}</Text>
+          <View style={[styles.modalHeader, { borderBottomColor: theme.borderSubtle }]}>
+            <View style={[styles.categoryBadge, { backgroundColor: theme.isLight ? theme.badgeBg : colors[0] }]}>
+              <Text style={[styles.categoryText, { color: theme.isLight ? theme.badgeText : '#FFD700' }]}>{item.category}</Text>
             </View>
             <BookmarkButton
               kind="shayari"
               id={item.id}
               title={item.title}
               iconSize={17}
-              buttonStyle={styles.bookmarkButton}
+              buttonStyle={[styles.bookmarkButton, { backgroundColor: theme.accentSoftBg }]}
+              inactiveColor={theme.isLight ? theme.textSecondary : '#FFE5F1'}
             />
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <AppIcon name="x" size={22} color="#FF1493" />
+            <TouchableOpacity onPress={onClose} style={[styles.closeBtn, { backgroundColor: theme.accentSoftBg }]}>
+              <AppIcon name="x" size={22} color={theme.accentPrimary} />
             </TouchableOpacity>
           </View>
           <ScrollView
             style={styles.readerScroll}
             contentContainerStyle={styles.readerScrollContent}
             showsVerticalScrollIndicator
-            indicatorStyle="white"
+            indicatorStyle={theme.isLight ? 'black' : 'white'}
             persistentScrollbar
           >
-            <Text style={styles.modalNum}>Shayari #{item.id}</Text>
-            <Text style={styles.modalTitle}>{item.title}</Text>
-            <LinearGradient colors={colors} style={styles.shayariBox}>
-              <Text style={styles.quoteTop}>"</Text>
+            <Text style={[styles.modalNum, { color: theme.accentPrimary }]}>Shayari #{item.id}</Text>
+            <Text style={[styles.modalTitle, { color: theme.isLight ? theme.textPrimary : '#FFD700' }]}>{item.title}</Text>
+            <LinearGradient
+              colors={theme.isLight ? theme.surfaceCardGradient : colors}
+              style={[styles.shayariBox, { borderColor: theme.borderSubtle }]}
+            >
+              <Text style={[styles.quoteTop, { color: theme.accentPrimary }]}>"</Text>
               {item.lines.map((line, i) => (
-                <Text key={i} style={styles.shayariLine}>{line}</Text>
+                <Text key={i} style={[styles.shayariLine, { color: theme.textPrimary }]}>{line}</Text>
               ))}
-              <Text style={styles.quoteBottom}>"</Text>
+              <Text style={[styles.quoteBottom, { color: theme.accentPrimary }]}>"</Text>
             </LinearGradient>
-            <Text style={styles.signature}>{getShayariSignature(item.id)}</Text>
+            <Text style={[styles.signature, { color: theme.accentSecondary }]}>{getShayariSignature(item.id)}</Text>
           </ScrollView>
         </LinearGradient>
       </View>
@@ -111,6 +117,7 @@ function LikedScreenContent() {
   const cardWidth = Math.max(132, Math.floor((winWidth - 56) / 2));
   const insets = useSafeAreaInsets();
   const isFocused = useScreenFocused();
+  const theme = useSanctuaryTheme();
   const { setActiveSection } = useMusicPlayer();
   const { likedIds, toggleLike } = useLikes();
   const { loveLetters, shayariList, galleryItems } = usePrivateContent();
@@ -189,19 +196,19 @@ function LikedScreenContent() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.mastheadEyebrow}>SAVED WITH LOVE</Text>
+          <Text style={[styles.mastheadEyebrow, { color: theme.accentSecondary }]}>SAVED WITH LOVE</Text>
           <View style={styles.titleRow}>
-            <Text style={styles.headerTitle}>
-              Liked <Text style={styles.headerTitleAccent}>by you</Text>
+            <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>
+              Liked <Text style={[styles.headerTitleAccent, { color: theme.accentPrimary }]}>by you</Text>
             </Text>
-            <View style={styles.countBadge}>
-              <Text style={styles.countBadgeText}>{totalCount}</Text>
+            <View style={[styles.countBadge, { backgroundColor: theme.accentPrimary }]}>
+              <Text style={[styles.countBadgeText, { color: theme.textOnAccent }]}>{totalCount}</Text>
             </View>
           </View>
-          <Text style={styles.headerSub}>
+          <Text style={[styles.headerSub, { color: theme.textSecondary }]}>
             {totalCount === 0 ? 'Keep your favorite letters, shayari, and photos close.' : `${totalCount} favorite${totalCount !== 1 ? 's' : ''} liked`}
           </Text>
-          <View style={styles.mastheadRule} />
+          <View style={[styles.mastheadRule, { backgroundColor: theme.divider }]} />
         </View>
 
         <View style={styles.soundtrackWrap}>
@@ -226,10 +233,10 @@ function LikedScreenContent() {
         {/* Empty state */}
         {visibleCount === 0 && (
           <View style={styles.emptyBox}>
-            <View style={styles.emptyIcon}>
-              <AppIcon name="heart-filled" size={24} color="#F4A8C3" />
+            <View style={[styles.emptyIcon, { backgroundColor: theme.accentSoftBg }]}>
+              <AppIcon name="heart-filled" size={24} color={theme.accentPrimary} />
             </View>
-            <Text style={styles.emptyText}>
+            <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
               {totalCount === 0
                 ? 'Tap the heart on any letter, shayari, or photo to add it to your liked collection. Bookmarks are saved separately.'
                 : 'Nothing saved in this view yet.'}
@@ -240,36 +247,37 @@ function LikedScreenContent() {
         {/* Liked Letters */}
         {showLetters && likedLetters.length > 0 && (
           <>
-            <Text style={styles.sectionTitle}>
-              Letters <Text style={styles.sectionCount}>({likedLetters.length})</Text>
+            <Text style={[styles.sectionTitle, { color: theme.isLight ? theme.textPrimary : '#FFD700' }]}>
+              Letters <Text style={[styles.sectionCount, { color: theme.accentPrimary }]}>({likedLetters.length})</Text>
             </Text>
             <View style={styles.grid}>
               {likedLetters.map(letter => (
                 <TouchableOpacity
                   key={letter.id}
-                  style={[styles.card, styles.bookmarkLetterCard]}
+                  style={[styles.card, styles.bookmarkLetterCard, { borderColor: theme.borderSubtle }]}
                   onPress={() => open({ kind: 'letter', item: letter })}
                   activeOpacity={0.85}
                 >
                   <GlassGradient
-                    colors={['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']}
+                    colors={theme.isLight ? theme.surfaceCardGradient : ['rgba(255,20,147,0.18)', 'rgba(60,0,80,0.6)']}
                     style={styles.cardGradient}
                   >
                     <View style={styles.cardTopRow}>
-                      <Text style={styles.cardNum}>#{letter.id}</Text>
+                      <Text style={[styles.cardNum, { color: theme.accentPrimary }]}>#{letter.id}</Text>
                       <LikeButton
                         kind="letter"
                         id={letter.id}
                         title={letter.title}
                         iconSize={13}
-                        buttonStyle={styles.cardBookmark}
+                        buttonStyle={[styles.cardBookmark, { backgroundColor: theme.accentSoftBg }]}
+                        inactiveColor={theme.isLight ? theme.textSecondary : '#FFE5F1'}
                       />
                     </View>
-                    <View style={styles.cardIcon}>
-                      <AppIcon name="mail" size={18} color="#F4A8C3" />
+                    <View style={[styles.cardIcon, { backgroundColor: theme.accentSoftBg }]}>
+                      <AppIcon name="mail" size={18} color={theme.accentPrimary} />
                     </View>
-                    <Text style={styles.cardTitle} numberOfLines={2}>{letter.title}</Text>
-                    <Text style={styles.cardPreview} numberOfLines={3}>
+                    <Text style={[styles.cardTitle, { color: theme.isLight ? theme.textPrimary : '#FFD700' }]} numberOfLines={2}>{letter.title}</Text>
+                    <Text style={[styles.cardPreview, { color: theme.textSecondary }]} numberOfLines={3}>
                       {letter.content.split('\n')[2] || letter.content.slice(0, 120) + '...'}
                     </Text>
                   </GlassGradient>
@@ -281,14 +289,14 @@ function LikedScreenContent() {
 
         {showPhotos && likedPhotos.length > 0 && (
           <>
-            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length > 0 ? 20 : 0 }]}>
-              Photos <Text style={styles.sectionCount}>({likedPhotos.length})</Text>
+            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length > 0 ? 20 : 0, color: theme.isLight ? theme.textPrimary : '#FFD700' }]}>
+              Photos <Text style={[styles.sectionCount, { color: theme.accentPrimary }]}>({likedPhotos.length})</Text>
             </Text>
             <View style={styles.grid}>
               {likedPhotos.map((photo, index) => (
                 <TouchableOpacity
                   key={photo.id}
-                  style={[styles.photoCard, { width: cardWidth }]}
+                  style={[styles.photoCard, { width: cardWidth, borderColor: theme.borderStrong }]}
                   activeOpacity={0.88}
                   onPress={() => setViewerIndex(index)}
                 >
@@ -314,7 +322,7 @@ function LikedScreenContent() {
                       accessibilityLabel={`Remove ${photo.title} from liked photos`}
                       hitSlop={8}
                     >
-                      <AppIcon name="heart-filled" size={16} color="#FF1493" />
+                      <AppIcon name="heart-filled" size={16} color={theme.accentPrimary} />
                     </TouchableOpacity>
                   </View>
                 </TouchableOpacity>
@@ -326,8 +334,8 @@ function LikedScreenContent() {
         {/* Liked Shayaris */}
         {showShayaris && likedShayaris.length > 0 && (
           <>
-            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length + likedPhotos.length > 0 ? 20 : 0 }]}>
-              Shayari <Text style={styles.sectionCount}>({likedShayaris.length})</Text>
+            <Text style={[styles.sectionTitle, { marginTop: likedLetters.length + likedPhotos.length > 0 ? 20 : 0, color: theme.isLight ? theme.textPrimary : '#FFD700' }]}>
+              Shayari <Text style={[styles.sectionCount, { color: theme.accentPrimary }]}>({likedShayaris.length})</Text>
             </Text>
             {likedShayaris.map(item => {
               const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
@@ -336,27 +344,28 @@ function LikedScreenContent() {
                   key={item.id}
                   onPress={() => open({ kind: 'shayari', item })}
                   activeOpacity={0.85}
-                  style={styles.shayariCard}
+                  style={[styles.shayariCard, { borderColor: theme.borderSubtle }]}
                 >
-                  <GlassGradient colors={colors} style={styles.shayariCardInner}>
+                  <GlassGradient colors={theme.isLight ? theme.surfaceCardGradient : colors} style={styles.shayariCardInner}>
                     <View style={styles.cardTopRow}>
-                      <Text style={styles.cardNum}>#{item.id}</Text>
+                      <Text style={[styles.cardNum, { color: theme.accentPrimary }]}>#{item.id}</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <View style={styles.catBadge}>
-                          <Text style={styles.catText}>{item.category}</Text>
+                        <View style={[styles.catBadge, theme.isLight && { backgroundColor: theme.badgeBg, borderColor: theme.badgeBorder }]}>
+                          <Text style={[styles.catText, { color: theme.isLight ? theme.badgeText : '#FFD700' }]}>{item.category}</Text>
                         </View>
                         <LikeButton
                           kind="shayari"
                           id={item.id}
                           title={item.title}
                           iconSize={13}
-                          buttonStyle={styles.cardBookmark}
+                          buttonStyle={[styles.cardBookmark, { backgroundColor: theme.accentSoftBg }]}
+                          inactiveColor={theme.isLight ? theme.textSecondary : '#FFE5F1'}
                         />
                       </View>
                     </View>
-                    <Text style={styles.shayariTitle}>{item.title}</Text>
+                    <Text style={[styles.shayariTitle, { color: theme.textPrimary }]}>{item.title}</Text>
                     {item.lines.slice(0, 3).map((line, index) => (
-                      <Text key={`${item.id}-preview-${index}`} style={styles.shayariPreviewLine} numberOfLines={1}>
+                      <Text key={`${item.id}-preview-${index}`} style={[styles.shayariPreviewLine, { color: theme.textSecondary }]} numberOfLines={1}>
                         {line}
                       </Text>
                     ))}
@@ -398,7 +407,7 @@ function LikedScreenContent() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0D0018' },
+  root: { flex: 1, backgroundColor: 'transparent' },
   scrollView: { flex: 1 },
   scroll: { paddingHorizontal: 16 },
   scrollbar: { top: 136, bottom: 104 },

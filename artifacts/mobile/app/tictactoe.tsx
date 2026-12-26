@@ -21,6 +21,8 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
+import { useMatchPalette } from '@/services/games/gamePaletteStore';
+import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
 import {
   makeIdempotencyKey,
   sendGameRoomAction,
@@ -74,6 +76,11 @@ export default function TicTacToeScreen() {
   useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { palette: matchPalette } = useMatchPalette();
+  const markColor = [
+    getReadablePaletteAccent(matchPalette.p1Color, 'dark'),
+    getReadablePaletteAccent(matchPalette.p2Color, 'dark'),
+  ] as const;
   const { width: winW, height: winH } = useWindowDimensions();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
@@ -100,6 +107,8 @@ export default function TicTacToeScreen() {
   const stateRef = useRef<TttState | null>(null);
   const mountedRef = useRef(true);
   const lastRemoteSeqRef = useRef(0);
+  const activeRoomRef = useRef<GameRoomRow | null>(activeRoom);
+  activeRoomRef.current = activeRoom;
   stateRef.current = state;
 
   useEffect(() => {
@@ -128,14 +137,15 @@ export default function TicTacToeScreen() {
       if (onlineMatchId) {
         arcade.broadcastGameState('tictactoe', onlineMatchId, next as unknown as Record<string, unknown>);
       }
-      if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+      const liveRoom = activeRoomRef.current;
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
         const winnerSeat = next.phase === 'gameover' && next.winner !== 'draw' ? next.winner : null;
         void sendGameRoomAction({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
-          roomId: activeRoom.id,
+          roomId: liveRoom.id,
           actionType: 'move',
-          expectedSeq: activeRoom.seq,
+          expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('ttt'),
           payload: {
             nextState: next as unknown as Record<string, unknown>,
@@ -148,6 +158,7 @@ export default function TicTacToeScreen() {
         })
           .then((res) => {
             if (!mountedRef.current) return;
+            activeRoomRef.current = res.room;
             if (res.conflict && res.room.state_json?.variant) {
               lastRemoteSeqRef.current = res.room.seq;
               setActiveRoom(res.room);
@@ -160,7 +171,7 @@ export default function TicTacToeScreen() {
           .catch(() => undefined);
       }
     },
-    [activeRoom, arcade, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
+    [arcade, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
   );
 
   useEffect(() => {
@@ -189,6 +200,7 @@ export default function TicTacToeScreen() {
           if (!mountedRef.current) return;
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
+          activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           if (res.room.seq > lastRemoteSeqRef.current && res.room.state_json?.variant) {
             lastRemoteSeqRef.current = res.room.seq;
@@ -206,6 +218,7 @@ export default function TicTacToeScreen() {
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
+    activeRoomRef.current = room;
     setActiveRoom(room);
     setRoomSeat(seat);
     setLobbyMode('online');
@@ -468,7 +481,7 @@ export default function TicTacToeScreen() {
             <Ionicons name="menu" size={20} color="#FFFFFF" />
           </TouchableOpacity>
           <View style={styles.turnPill}>
-            <Text style={[styles.turnMark, { color: MARK_COLOR[state.turn] }]}>
+            <Text style={[styles.turnMark, { color: markColor[state.turn] }]}>
               {state.turn === 0 ? 'X' : 'O'}
             </Text>
             <Text style={styles.turnTxt}>
@@ -491,13 +504,25 @@ export default function TicTacToeScreen() {
         </View>
 
         <View style={styles.playersBar}>
-          <View style={[styles.playerChip, state.turn === 0 && { borderColor: '#2DD4BF', backgroundColor: 'rgba(45,212,191,0.16)' }]}>
-            <Text style={[styles.chipMark, { color: '#2DD4BF' }]}>X</Text>
+          <View
+            style={[
+              styles.playerChip,
+              state.turn === 0 && { borderColor: markColor[0], backgroundColor: `${markColor[0]}26` },
+            ]}
+          >
+            <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: matchPalette.p1Color.primary, borderWidth: 1, borderColor: matchPalette.p1Color.hudBorder }} />
+            <Text style={[styles.chipMark, { color: markColor[0] }]}>X</Text>
             <Text style={styles.chipName} numberOfLines={1}>{p0Name}</Text>
           </View>
           {activeRoom && <Text style={styles.roomBadge}>{activeRoom.room_code}</Text>}
-          <View style={[styles.playerChip, state.turn === 1 && { borderColor: '#FB7185', backgroundColor: 'rgba(251,113,133,0.16)' }]}>
-            <Text style={[styles.chipMark, { color: '#FB7185' }]}>O</Text>
+          <View
+            style={[
+              styles.playerChip,
+              state.turn === 1 && { borderColor: markColor[1], backgroundColor: `${markColor[1]}26` },
+            ]}
+          >
+            <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: matchPalette.p2Color.primary, borderWidth: 1, borderColor: matchPalette.p2Color.hudBorder }} />
+            <Text style={[styles.chipMark, { color: markColor[1] }]}>O</Text>
             <Text style={styles.chipName} numberOfLines={1}>{p1Name}</Text>
           </View>
         </View>
@@ -514,7 +539,7 @@ export default function TicTacToeScreen() {
                   style={[
                     styles.classicCell,
                     isWin && {
-                      backgroundColor: cell === 0 ? 'rgba(45,212,191,0.28)' : 'rgba(251,113,133,0.28)',
+                      backgroundColor: cell === 0 ? `${markColor[0]}38` : `${markColor[1]}38`,
                       borderColor: '#FDE047',
                     },
                   ]}
@@ -522,7 +547,7 @@ export default function TicTacToeScreen() {
                   {cell !== null && (
                     <PopInMark
                       text={cell === 0 ? 'X' : 'O'}
-                      style={[styles.classicMark, { color: MARK_COLOR[cell] }]}
+                      style={[styles.classicMark, { color: markColor[cell] }]}
                     />
                   )}
                 </Pressable>
@@ -555,9 +580,9 @@ export default function TicTacToeScreen() {
                         {
                           backgroundColor:
                             metaOwner === 0
-                              ? 'rgba(45,212,191,0.24)'
+                              ? `${markColor[0]}38`
                               : metaOwner === 1
-                                ? 'rgba(251,113,133,0.24)'
+                                ? `${markColor[1]}38`
                                 : 'rgba(148,163,184,0.18)',
                         },
                       ]}
@@ -567,7 +592,7 @@ export default function TicTacToeScreen() {
                           styles.ultCapturedMark,
                           {
                             color:
-                              metaOwner === 0 ? '#2DD4BF' : metaOwner === 1 ? '#FB7185' : '#94A3B8',
+                              metaOwner === 0 ? markColor[0] : metaOwner === 1 ? markColor[1] : '#94A3B8',
                           },
                         ]}
                       >
@@ -589,7 +614,7 @@ export default function TicTacToeScreen() {
                           ]}
                         >
                           {cell !== null && (
-                            <Text style={[styles.ultMark, { color: MARK_COLOR[cell] }]}>
+                            <Text style={[styles.ultMark, { color: markColor[cell] }]}>
                               {cell === 0 ? 'X' : 'O'}
                             </Text>
                           )}

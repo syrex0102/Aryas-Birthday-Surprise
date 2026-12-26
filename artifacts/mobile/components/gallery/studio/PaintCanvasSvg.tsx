@@ -428,7 +428,7 @@ export const PaintCanvasSvg = React.memo(function PaintCanvasSvg({
   exportTransparent = false,
   patternIdSuffix = 'view',
 }: PaintCanvasSvgProps) {
-  const doc = normalizePaintDocument(data);
+  const doc = React.useMemo(() => normalizePaintDocument(data), [data]);
   const canvasW = doc.canvasWidth ?? 900;
   const canvasH = doc.canvasHeight ?? 1120;
   const isTransparent = Boolean(doc.transparentBg || doc.canvasBg === 'transparent');
@@ -441,36 +441,42 @@ export const PaintCanvasSvg = React.memo(function PaintCanvasSvg({
   const checkerId = `paint-check-${patternIdSuffix}`;
   const bgGradId = `paint-bggrad-${patternIdSuffix}`;
 
-  const collectGradientDefs: Array<{ id: string; start: string; end: string }> = [];
-  const layerEraserMasks: Array<{
-    maskId: string;
-    erasers: PaintStrokeItem[];
-  }> = [];
+  const { collectGradientDefs, layerEraserMasks } = React.useMemo(() => {
+    const grads: Array<{ id: string; start: string; end: string }> = [];
+    const masks: Array<{ maskId: string; erasers: PaintStrokeItem[] }> = [];
+    const liveIsEraserOn = (layerId: string) =>
+      Boolean(
+        liveStroke &&
+          normalizeLegacyBrush(liveStroke.style) === 'eraser' &&
+          doc.activeLayerId === layerId,
+      );
+
+    for (const lay of doc.layers ?? []) {
+      const erasers = lay.strokes.filter((s) => normalizeLegacyBrush(s.style) === 'eraser');
+      if (liveIsEraserOn(lay.id) && liveStroke) {
+        erasers.push(liveStroke);
+      }
+      if (erasers.length > 0) {
+        masks.push({
+          maskId: `erase-mask-${patternIdSuffix}-${lay.id}`,
+          erasers,
+        });
+      }
+      for (const s of lay.strokes) {
+        if (s.gradient?.enabled) {
+          grads.push({
+            id: `${patternIdSuffix}-${s.id}`,
+            start: s.gradient.startColor,
+            end: s.gradient.endColor,
+          });
+        }
+      }
+    }
+    return { collectGradientDefs: grads, layerEraserMasks: masks };
+  }, [doc.activeLayerId, doc.layers, liveStroke, patternIdSuffix]);
 
   const liveIsEraserOnLayer = (layerId: string) =>
     Boolean(liveStroke && normalizeLegacyBrush(liveStroke.style) === 'eraser' && doc.activeLayerId === layerId);
-
-  for (const lay of doc.layers ?? []) {
-    const erasers = lay.strokes.filter((s) => normalizeLegacyBrush(s.style) === 'eraser');
-    if (liveIsEraserOnLayer(lay.id) && liveStroke) {
-      erasers.push(liveStroke);
-    }
-    if (erasers.length > 0) {
-      layerEraserMasks.push({
-        maskId: `erase-mask-${patternIdSuffix}-${lay.id}`,
-        erasers,
-      });
-    }
-    for (const s of lay.strokes) {
-      if (s.gradient?.enabled) {
-        collectGradientDefs.push({
-          id: `${patternIdSuffix}-${s.id}`,
-          start: s.gradient.startColor,
-          end: s.gradient.endColor,
-        });
-      }
-    }
-  }
 
   return (
     <View
@@ -783,3 +789,158 @@ export const PaintCanvasSvg = React.memo(function PaintCanvasSvg({
     </View>
   );
 });
+
+export interface LiveBrushCursorSpec {
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+  isEraser?: boolean;
+}
+
+export interface LiveStrokeOverlayPayload {
+  liveStroke?: PaintStrokeItem | null;
+  liveSymmetryStrokes?: PaintStrokeItem[];
+  liveShape?: PaintShapeItem | null;
+  cursor?: LiveBrushCursorSpec | null;
+}
+
+export interface LiveStrokeOverlayHandle {
+  update: (payload: LiveStrokeOverlayPayload) => void;
+  clear: () => void;
+}
+
+interface LiveStrokeOverlaySvgProps {
+  canvasW: number;
+  canvasH: number;
+  liveStroke?: PaintStrokeItem | null;
+  liveSymmetryStrokes?: PaintStrokeItem[];
+  liveShape?: PaintShapeItem | null;
+  cursor?: LiveBrushCursorSpec | null;
+  eraserColor?: string;
+}
+
+/**
+ * Isolated 60fps overlay SVG for in-flight strokes and shapes so dragging a brush
+ * never forces a full reconciliation of committed layers, masks, and background grids.
+ */
+export const LiveStrokeOverlaySvg = React.memo(function LiveStrokeOverlaySvg({
+  canvasW,
+  canvasH,
+  liveStroke,
+  liveSymmetryStrokes = [],
+  liveShape,
+  cursor = null,
+  eraserColor = '#120521',
+}: LiveStrokeOverlaySvgProps) {
+  const hasStroke = Boolean(liveStroke && normalizeLegacyBrush(liveStroke.style) !== 'eraser');
+  const hasSym = liveSymmetryStrokes.length > 0;
+  if (!hasStroke && !hasSym && !liveShape && !cursor) {
+    return null;
+  }
+
+  const gradientDefs: Array<{ id: string; start: string; end: string }> = [];
+  if (hasStroke && liveStroke?.gradient?.enabled) {
+    gradientDefs.push({
+      id: 'live',
+      start: liveStroke.gradient.startColor,
+      end: liveStroke.gradient.endColor,
+    });
+  }
+  liveSymmetryStrokes.forEach((st, idx) => {
+    if (st.gradient?.enabled && normalizeLegacyBrush(st.style) !== 'eraser') {
+      gradientDefs.push({
+        id: `sym-${idx}`,
+        start: st.gradient.startColor,
+        end: st.gradient.endColor,
+      });
+    }
+  });
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Svg
+        width="100%"
+        height="100%"
+        viewBox={`0 0 ${canvasW} ${canvasH}`}
+        preserveAspectRatio="xMidYMid meet"
+      >
+        {gradientDefs.length > 0 && (
+          <Defs>
+            {gradientDefs.map((gd) => (
+              <SvgLinearGradient key={gd.id} id={`sg-${gd.id}`} x1="0" y1="0" x2="1" y2="1">
+                <Stop offset="0" stopColor={gd.start} />
+                <Stop offset="1" stopColor={gd.end} />
+              </SvgLinearGradient>
+            ))}
+          </Defs>
+        )}
+        {hasStroke &&
+          liveStroke &&
+          renderStrokeNode(liveStroke, 'live-stroke', canvasW, canvasH, false, eraserColor, 'live')}
+        {liveSymmetryStrokes.map((st, idx) =>
+          normalizeLegacyBrush(st.style) !== 'eraser'
+            ? renderStrokeNode(st, `live-sym-${idx}`, canvasW, canvasH, false, eraserColor, `sym-${idx}`)
+            : null,
+        )}
+        {liveShape && renderShapeNode(liveShape, 'live-shape', false)}
+        {cursor && (
+          <G>
+            <SvgCircle
+              cx={cursor.x}
+              cy={cursor.y}
+              r={Math.max(4, cursor.radius)}
+              stroke={cursor.isEraser ? '#FFFFFF' : cursor.color}
+              strokeWidth={2}
+              strokeDasharray={cursor.isEraser ? '5 4' : undefined}
+              fill={cursor.isEraser ? 'rgba(255,255,255,0.12)' : 'none'}
+            />
+            <SvgCircle
+              cx={cursor.x}
+              cy={cursor.y}
+              r={Math.max(5.5, cursor.radius + 1.5)}
+              stroke="rgba(0,0,0,0.45)"
+              strokeWidth={1}
+              fill="none"
+            />
+          </G>
+        )}
+      </Svg>
+    </View>
+  );
+});
+
+/**
+ * Self-contained imperative host so dragging a stylus or finger updates ONLY this
+ * tiny overlay SVG — zero re-renders of RealPaintStudioModal or committed layers!
+ */
+export const LiveStrokeOverlayHost = React.memo(
+  React.forwardRef<LiveStrokeOverlayHandle, { canvasW: number; canvasH: number; eraserColor?: string }>(
+    function LiveStrokeOverlayHost({ canvasW, canvasH, eraserColor }, ref) {
+      const [payload, setPayload] = React.useState<LiveStrokeOverlayPayload>({});
+      React.useImperativeHandle(
+        ref,
+        () => ({
+          update(next) {
+            setPayload(next);
+          },
+          clear() {
+            setPayload({});
+          },
+        }),
+        [],
+      );
+      return (
+        <LiveStrokeOverlaySvg
+          canvasW={canvasW}
+          canvasH={canvasH}
+          liveStroke={payload.liveStroke}
+          liveSymmetryStrokes={payload.liveSymmetryStrokes}
+          liveShape={payload.liveShape}
+          cursor={payload.cursor}
+          eraserColor={eraserColor}
+        />
+      );
+    },
+  ),
+);

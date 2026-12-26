@@ -296,7 +296,7 @@ export default function TabLayout() {
         screenOptions={{
           headerShown: false,
           sceneStyle: { backgroundColor: 'transparent' },
-          lazy: true,
+          lazy: false,
           freezeOnBlur: true,
           animation: 'none',
         }}
@@ -372,7 +372,7 @@ export default function TabLayout() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#0D0018',
+    backgroundColor: 'transparent',
   },
   tabDockColumn: {
     backgroundColor: 'transparent',

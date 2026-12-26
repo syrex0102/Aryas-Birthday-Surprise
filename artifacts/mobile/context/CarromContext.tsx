@@ -32,6 +32,11 @@ import {
   shouldEnterGameScreen,
   type MatchLifecycleState,
 } from '@/services/games/matchStateMachine';
+import { saveMatchPalettePrefs } from '@/services/games/gamePaletteStore';
+import {
+  parseMatchPalettePayload,
+  type TunedPuckPaletteId,
+} from '@/services/games/gamePuckPalettes';
 import {
   CARROM_MODES,
   type CarromGameState,
@@ -153,6 +158,24 @@ export interface CarromStrikerMoveEvent {
   strikerX: number;
 }
 
+export interface CarromAimPreviewEvent {
+  matchId: string;
+  seat: CarromSeat;
+  aimDx: number;
+  aimDy: number;
+  powerRatio: number;
+  active: boolean;
+}
+
+export interface CarromPaletteEvent {
+  type: 'palette_changed';
+  paletteId: TunedPuckPaletteId;
+  swapped: boolean;
+  matchId?: string;
+  roomId?: string;
+  rev?: number;
+}
+
 const INVITE_PREFIX = '[CARROM_INVITE:';
 
 export function formatCarromInviteMessage(
@@ -199,9 +222,11 @@ export function parseCarromInviteMessage(
 
 interface CarromMatchHandlers {
   onRemoteStrikerMove?: (ev: CarromStrikerMoveEvent) => void;
+  onRemoteAimPreview?: (ev: CarromAimPreviewEvent) => void;
   onRemoteShot?: (ev: CarromShotEvent) => void;
   onRemoteBoardSync?: (ev: CarromBoardSyncEvent) => void;
   onRemoteCosmetics?: (ev: CarromCosmeticsEvent) => void;
+  onRemotePaletteChange?: (ev: CarromPaletteEvent) => void;
   onRemoteEmote?: (ev: CarromEmoteEvent) => void;
   onRemoteRematch?: (matchId: string, mode: CarromMode) => void;
   onRemoteLeave?: (matchId: string, fromName: string) => void;
@@ -227,9 +252,11 @@ interface CarromContextValue {
   declineIncomingInvite: () => void;
   clearActiveOnlineMatch: (notifyPartner?: boolean) => void;
   sendStrikerMove: (matchId: string, seat: CarromSeat, strikerX: number) => void;
+  sendAimPreview: (ev: CarromAimPreviewEvent) => void;
   sendShot: (ev: CarromShotEvent) => void;
   sendBoardSync: (ev: CarromBoardSyncEvent) => void;
   sendCosmetics: (ev: CarromCosmeticsEvent) => void;
+  sendPaletteChange: (ev: Omit<CarromPaletteEvent, 'type'> & { type?: 'palette_changed' }) => void;
   sendEmote: (matchId: string, seat: CarromSeat, emoji: string) => void;
   sendRematch: (matchId: string, mode: CarromMode) => void;
   registerMatchHandlers: (handlers: CarromMatchHandlers) => () => void;
@@ -740,6 +767,23 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      if (raw.type === 'palette_changed' || kind === 'palette_changed') {
+        const parsed = parseMatchPalettePayload(raw);
+        if (parsed) {
+          void saveMatchPalettePrefs(parsed);
+          const ev: CarromPaletteEvent = {
+            type: 'palette_changed',
+            paletteId: parsed.paletteId,
+            swapped: parsed.swapped,
+            matchId: matchId || undefined,
+            roomId: typeof raw.roomId === 'string' ? raw.roomId : undefined,
+            rev: typeof raw.rev === 'number' ? raw.rev : undefined,
+          };
+          handlersRef.current.forEach((h) => h.onRemotePaletteChange?.(ev));
+        }
+        return;
+      }
+
       if (kind === 'striker_move' && matchId) {
         const ev: CarromStrikerMoveEvent = {
           matchId,
@@ -747,6 +791,19 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
           strikerX: typeof raw.strikerX === 'number' ? raw.strikerX : 500,
         };
         handlersRef.current.forEach((h) => h.onRemoteStrikerMove?.(ev));
+        return;
+      }
+
+      if (kind === 'aim_preview' && matchId) {
+        const ev: CarromAimPreviewEvent = {
+          matchId,
+          seat: raw.seat === 1 ? 1 : 0,
+          aimDx: typeof raw.aimDx === 'number' ? raw.aimDx : 0,
+          aimDy: typeof raw.aimDy === 'number' ? raw.aimDy : 0,
+          powerRatio: typeof raw.powerRatio === 'number' ? raw.powerRatio : 0,
+          active: raw.active === true,
+        };
+        handlersRef.current.forEach((h) => h.onRemoteAimPreview?.(ev));
         return;
       }
 
@@ -1083,6 +1140,18 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
     [privateSpace],
   );
 
+  const sendAimPreview = useCallback(
+    (ev: CarromAimPreviewEvent) => {
+      void privateSpace
+        ?.broadcastCarromEvent({
+          kind: 'aim_preview',
+          ...ev,
+        })
+        .catch(() => undefined);
+    },
+    [privateSpace],
+  );
+
   const sendBoardSync = useCallback(
     (ev: CarromBoardSyncEvent) => {
       void privateSpace
@@ -1101,6 +1170,23 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
         ?.broadcastCarromEvent({
           kind: 'board_cosmetics',
           ...ev,
+        })
+        .catch(() => undefined);
+    },
+    [privateSpace],
+  );
+
+  const sendPaletteChange = useCallback(
+    (ev: Omit<CarromPaletteEvent, 'type'> & { type?: 'palette_changed' }) => {
+      void privateSpace
+        ?.broadcastCarromEvent({
+          kind: 'palette_changed',
+          type: 'palette_changed',
+          paletteId: ev.paletteId,
+          swapped: ev.swapped,
+          matchId: ev.matchId,
+          roomId: ev.roomId,
+          rev: ev.rev ?? Date.now(),
         })
         .catch(() => undefined);
     },
@@ -1163,9 +1249,11 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       declineIncomingInvite,
       clearActiveOnlineMatch,
       sendStrikerMove,
+      sendAimPreview,
       sendShot,
       sendBoardSync,
       sendCosmetics,
+      sendPaletteChange,
       sendEmote,
       sendRematch,
       registerMatchHandlers,
@@ -1185,11 +1273,13 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       refreshAuthoritativeInvites,
       registerGameStateListener,
       registerMatchHandlers,
+      sendAimPreview,
       sendBoardSync,
       sendCosmetics,
       sendEmote,
       sendGameInvite,
       sendInvite,
+      sendPaletteChange,
       sendRematch,
       sendShot,
       sendStrikerMove,

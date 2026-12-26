@@ -23,6 +23,8 @@ import { useAdaptivePerformance, useHighRefreshRateForGame } from '@/modules/ada
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
+import { useMatchPalette } from '@/services/games/gamePaletteStore';
+import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   isGameSfxMuted,
@@ -100,6 +102,7 @@ export default function LudoScreen() {
   const { width: winW, height: winH } = useWindowDimensions();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
+  const { palette: matchPalette } = useMatchPalette();
   const { appForeground, tier } = useAdaptivePerformance();
   const privateSpace = useOptionalPrivateSpace();
   const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
@@ -142,6 +145,8 @@ export default function LudoScreen() {
   const recordedWinRef = useRef(false);
   const lastRemoteSeqRef = useRef(0);
   const fxCounterRef = useRef(0);
+  const activeRoomRef = useRef<GameRoomRow | null>(activeRoom);
+  activeRoomRef.current = activeRoom;
 
   const onlineMatchId = activeRoom?.id ?? inviteMatchId;
   const isOnline = Boolean(onlineMatchId);
@@ -317,6 +322,7 @@ export default function LudoScreen() {
           if (!mountedRef.current) return;
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
+          activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           if (res.room.seq > lastRemoteSeqRef.current && res.room.state_json?.tokens) {
             lastRemoteSeqRef.current = res.room.seq;
@@ -403,6 +409,7 @@ export default function LudoScreen() {
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
+    activeRoomRef.current = room;
     setActiveRoom(room);
     setRoomSeat(seat);
     recordedWinRef.current = false;
@@ -430,20 +437,23 @@ export default function LudoScreen() {
 
     // Request server-authoritative CSPRNG dice value when in a persisted room
     let serverRoll: number | null = null;
-    if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+    const rollRoom = activeRoomRef.current;
+    if (rollRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
       try {
         const res = await sendGameRoomAction({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
-          roomId: activeRoom.id,
+          roomId: rollRoom.id,
           actionType: 'roll',
-          expectedSeq: activeRoom.seq,
+          expectedSeq: rollRoom.seq,
           idempotencyKey: makeIdempotencyKey('ludo-roll'),
           payload: {},
         });
+        activeRoomRef.current = res.room;
+        setActiveRoom(res.room);
+        lastRemoteSeqRef.current = res.room.seq;
         if (res.conflict) {
           setRolling(false);
-          setActiveRoom(res.room);
           if (res.room.state_json?.tokens) {
             setGameState(res.room.state_json as unknown as LudoGameState);
           }
@@ -452,8 +462,6 @@ export default function LudoScreen() {
         if (typeof res.action?.diceValue === 'number') {
           serverRoll = res.action.diceValue;
         }
-        setActiveRoom(res.room);
-        lastRemoteSeqRef.current = res.room.seq;
       } catch {
         setReconnecting(true);
       }
@@ -472,15 +480,49 @@ export default function LudoScreen() {
         const finalDice = serverRoll ?? Math.floor(Math.random() * 6) + 1;
         setDiceFace(finalDice);
         setRolling(false);
-        setGameState((prev) => {
-          if (!prev || prev.phase !== 'roll') return prev;
-          const next = applyLudoRoll(prev, finalDice);
-          if (onlineMatchId) broadcastState(next, activeRoom?.seq);
-          return next;
-        });
+        const prev = stateRef.current;
+        if (!prev || prev.phase !== 'roll') return;
+        const next = applyLudoRoll(prev, finalDice);
+        stateRef.current = next;
+        setGameState(next);
+        const liveRoom = activeRoomRef.current;
+        if (onlineMatchId) broadcastState(next, liveRoom?.seq);
+        if (
+          next.phase === 'roll' &&
+          liveRoom &&
+          privateSpace?.identity?.vaultId &&
+          privateSpace.identity.deviceId
+        ) {
+          const activeList = next.seats.filter((s) => s.controller !== 'off');
+          const nextSeatIdx = Math.max(
+            0,
+            activeList.findIndex((s) => s.color === next.turnColor),
+          ) as 0 | 1;
+          void sendGameRoomAction({
+            vaultId: privateSpace.identity.vaultId,
+            deviceId: privateSpace.identity.deviceId,
+            roomId: liveRoom.id,
+            actionType: 'move',
+            expectedSeq: liveRoom.seq,
+            idempotencyKey: makeIdempotencyKey('ludo-skip'),
+            payload: {
+              nextState: next,
+              nextTurnSeat: nextSeatIdx === 1 ? 1 : 0,
+              finished: false,
+            },
+          })
+            .then((skipRes) => {
+              if (!mountedRef.current) return;
+              activeRoomRef.current = skipRes.room;
+              setActiveRoom(skipRes.room);
+              lastRemoteSeqRef.current = skipRes.room.seq;
+              broadcastState(next, skipRes.room.seq);
+            })
+            .catch(() => undefined);
+        }
       }
     }, 62);
-  }, [activeRoom, broadcastState, isOnline, myOnlineColor, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, rolling]);
+  }, [broadcastState, isOnline, myOnlineColor, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, rolling]);
 
   const handleTokenPress = useCallback(
     (tokenId: string) => {
@@ -497,25 +539,39 @@ export default function LudoScreen() {
 
       playMoveAnimation(cur.tokens, events, () => {
         setGameState(events.nextState);
-        if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        const moveRoom = activeRoomRef.current;
+        if (moveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
           const activeList = events.nextState.seats.filter((s) => s.controller !== 'off');
           const nextSeatIdx = Math.max(0, activeList.findIndex((s) => s.color === events.nextState.turnColor)) as 0 | 1;
+          const winnerColor = events.nextState.finishOrder[0];
+          const winnerIdx =
+            events.nextState.phase === 'gameover'
+              ? events.nextState.winningTeam
+                ? activeList.findIndex((s) => s.team === events.nextState.winningTeam)
+                : winnerColor
+                  ? activeList.findIndex((s) => s.color === winnerColor)
+                  : -1
+              : -1;
+          const winnerSeat = winnerIdx === 0 || winnerIdx === 1 ? winnerIdx : undefined;
           void sendGameRoomAction({
             vaultId: privateSpace.identity.vaultId,
             deviceId: privateSpace.identity.deviceId,
-            roomId: activeRoom.id,
+            roomId: moveRoom.id,
             actionType: 'move',
-            expectedSeq: activeRoom.seq,
+            expectedSeq: moveRoom.seq,
             idempotencyKey: makeIdempotencyKey('ludo-move'),
             payload: {
               tokenId,
               nextState: events.nextState,
               nextTurnSeat: nextSeatIdx === 1 ? 1 : 0,
               finished: events.nextState.phase === 'gameover',
+              winnerSeat,
               winnerLabel: events.winnerText,
             },
           })
             .then((res) => {
+              if (!mountedRef.current) return;
+              activeRoomRef.current = res.room;
               setActiveRoom(res.room);
               lastRemoteSeqRef.current = res.room.seq;
               broadcastState(events.nextState, res.room.seq);
@@ -745,6 +801,9 @@ export default function LudoScreen() {
   const renderPlayerDiceBadge = (seat: LudoSeatConfig) => {
     const isMyTurn = gameState.turnColor === seat.color;
     const pal = LUDO_CLASSIC_HEX[seat.color];
+    const seatIdx = activeColors.findIndex((s) => s.color === seat.color);
+    const paletteCoin = seatIdx === 0 ? matchPalette.p1Color : seatIdx === 1 ? matchPalette.p2Color : null;
+    const turnRingColor = paletteCoin ? getReadablePaletteAccent(paletteCoin, 'dark') : '#FDE047';
     const showRoll = isMyTurn && canRollNow;
     const diceVal = isMyTurn ? (gameState.diceValue ?? diceFace) : 1;
     const seatTokens = gameState.tokens.filter((t) => t.color === seat.color);
@@ -758,7 +817,7 @@ export default function LudoScreen() {
           onPress={() => void handleRoll()}
           style={[
             styles.playerDiceCard,
-            { borderColor: isMyTurn ? '#FDE047' : pal.main },
+            { borderColor: isMyTurn ? turnRingColor : pal.main },
             isMyTurn && styles.playerDiceCardActive,
           ]}
         >
@@ -774,7 +833,12 @@ export default function LudoScreen() {
             />
           </View>
           <View style={{ maxWidth: 74, gap: 2 }}>
-            <Text style={styles.badgePlayerName} numberOfLines={1}>{seat.name}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {paletteCoin && (
+                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: paletteCoin.primary, borderWidth: 1, borderColor: paletteCoin.hudBorder }} />
+              )}
+              <Text style={styles.badgePlayerName} numberOfLines={1}>{seat.name}</Text>
+            </View>
             <View style={styles.homeDotsRow}>
               {seatTokens.map((t) => (
                 <View

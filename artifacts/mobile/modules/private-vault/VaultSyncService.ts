@@ -1051,6 +1051,7 @@ export async function subscribePrivateSpaceChannel(
     onPresence?: (deviceId: string, online: boolean, lastSeenAt: string) => void;
     onListenSync?: (payloadCiphertext: string) => void;
     onCarromEvent?: (payloadCiphertext: string) => void;
+    onCallEnded?: (payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => void;
     onConnected?: () => void;
   },
 ): Promise<{
@@ -1058,6 +1059,7 @@ export async function subscribePrivateSpaceChannel(
   sendPresence: (deviceId: string, online: boolean) => void;
   sendListenSync: (payloadCiphertext: string) => void;
   sendCarromEvent: (payloadCiphertext: string) => void;
+  sendCallEnded: (payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => void;
   unsubscribe: () => void;
 } | null> {
   if (!isVaultSyncConfigured()) return null;
@@ -1114,6 +1116,20 @@ export async function subscribePrivateSpaceChannel(
     }
   });
 
+  channel.on('broadcast', { event: 'call_ended' }, (msg) => {
+    const payload = msg?.payload as Record<string, unknown> | undefined;
+    const callId = typeof payload?.callId === 'string' ? payload.callId : '';
+    const senderId = typeof payload?.senderId === 'string' ? payload.senderId : '';
+    if (callId && handlers.onCallEnded) {
+      handlers.onCallEnded({
+        callId,
+        senderId,
+        reason: typeof payload?.reason === 'string' ? payload.reason : undefined,
+        timestamp: typeof payload?.timestamp === 'number' ? payload.timestamp : undefined,
+      });
+    }
+  });
+
   let subscribedOnce = false;
   channel.subscribe((status) => {
     if (status === 'SUBSCRIBED') {
@@ -1159,6 +1175,15 @@ export async function subscribePrivateSpaceChannel(
           type: 'broadcast',
           event: 'carrom_event',
           payload: { c: payloadCiphertext },
+        })
+        .catch(() => undefined);
+    },
+    sendCallEnded: (payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => {
+      void channel
+        .send({
+          type: 'broadcast',
+          event: 'call_ended',
+          payload,
         })
         .catch(() => undefined);
     },

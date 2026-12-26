@@ -27,6 +27,8 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
+import { useMatchPalette } from '@/services/games/gamePaletteStore';
+import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
 import {
   makeIdempotencyKey,
   sendGameRoomAction,
@@ -67,6 +69,8 @@ const MemoryTile = React.memo(function MemoryTile({
   size,
   glyphSize,
   disabled,
+  seatColors,
+  seatBgs,
   onFlip,
 }: {
   index: number;
@@ -75,6 +79,8 @@ const MemoryTile = React.memo(function MemoryTile({
   size: number;
   glyphSize: number;
   disabled: boolean;
+  seatColors: readonly [string, string];
+  seatBgs: readonly [string, string];
   onFlip: (idx: number) => void;
 }) {
   const sym = MEMORY_SYMBOLS[card.pairId % MEMORY_SYMBOLS.length];
@@ -123,8 +129,8 @@ const MemoryTile = React.memo(function MemoryTile({
             borderRadius: size < 48 ? 10 : 13,
           },
           matched && {
-            backgroundColor: SEAT_BG[card.matchedBy!],
-            borderColor: SEAT_COLOR[card.matchedBy!],
+            backgroundColor: seatBgs[card.matchedBy!],
+            borderColor: seatColors[card.matchedBy!],
             borderWidth: 2,
           },
           revealed && !matched && {
@@ -153,6 +159,7 @@ export default function CardMatchScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
+  const { palette: matchPalette } = useMatchPalette();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
   const privateSpace = useOptionalPrivateSpace();
@@ -180,6 +187,8 @@ export default function CardMatchScreen() {
   const mountedRef = useRef(true);
   const lastRemoteSeqRef = useRef(0);
   const mismatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeRoomRef = useRef<GameRoomRow | null>(activeRoom);
+  activeRoomRef.current = activeRoom;
   stateRef.current = state;
 
   useEffect(() => {
@@ -212,14 +221,15 @@ export default function CardMatchScreen() {
       if (onlineMatchId) {
         arcade.broadcastGameState('cardmatch', onlineMatchId, next as unknown as Record<string, unknown>);
       }
-      if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+      const liveRoom = activeRoomRef.current;
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
         const winnerSeat = next.phase === 'gameover' && next.winner !== 'draw' ? next.winner : null;
         void sendGameRoomAction({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
-          roomId: activeRoom.id,
+          roomId: liveRoom.id,
           actionType: 'move',
-          expectedSeq: activeRoom.seq,
+          expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('mem'),
           payload: {
             nextState: next as unknown as Record<string, unknown>,
@@ -232,6 +242,7 @@ export default function CardMatchScreen() {
         })
           .then((res) => {
             if (!mountedRef.current) return;
+            activeRoomRef.current = res.room;
             if (res.conflict && Array.isArray(res.room.state_json?.cards)) {
               lastRemoteSeqRef.current = res.room.seq;
               setActiveRoom(res.room);
@@ -244,7 +255,7 @@ export default function CardMatchScreen() {
           .catch(() => undefined);
       }
     },
-    [activeRoom, arcade, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
+    [arcade, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
   );
 
   useEffect(() => {
@@ -273,6 +284,7 @@ export default function CardMatchScreen() {
           if (!mountedRef.current) return;
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
+          activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.cards)) {
             lastRemoteSeqRef.current = res.room.seq;
@@ -310,6 +322,7 @@ export default function CardMatchScreen() {
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
+    activeRoomRef.current = room;
     setActiveRoom(room);
     setRoomSeat(seat);
     setLobbyMode('online');
@@ -582,6 +595,10 @@ export default function CardMatchScreen() {
   const isHumanTurn = onlineMatchId ? state.turn === localSeat : state.mode === 'local' || state.turn === 0;
   const boardDisabled = state.phase !== 'playing' || !isHumanTurn || state.flipped.length >= 2;
 
+  const p0Accent = getReadablePaletteAccent(matchPalette.p1Color, 'dark');
+  const p1Accent = getReadablePaletteAccent(matchPalette.p2Color, 'dark');
+  const seatColor = [p0Accent, p1Accent] as const;
+  const seatBg = [`${p0Accent}36`, `${p1Accent}36`] as const;
   return (
     <View style={styles.root}>
       <LinearGradient colors={['#210A42', '#171038', '#090B1A']} style={StyleSheet.absoluteFill} />
@@ -615,16 +632,22 @@ export default function CardMatchScreen() {
 
         {/* Score Cards */}
         <View style={styles.scoreRow}>
-          <View style={[styles.scoreCard, state.turn === 0 && { borderColor: SEAT_COLOR[0], backgroundColor: SEAT_BG[0] }]}>
-            <Text style={styles.scoreName} numberOfLines={1}>{state.playerNames[0]}</Text>
-            <Text style={[styles.scoreNum, { color: SEAT_COLOR[0] }]}>{state.scores[0]}</Text>
+          <View style={[styles.scoreCard, state.turn === 0 && { borderColor: seatColor[0], backgroundColor: seatBg[0] }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: matchPalette.p1Color.primary, borderWidth: 1, borderColor: matchPalette.p1Color.hudBorder }} />
+              <Text style={styles.scoreName} numberOfLines={1}>{state.playerNames[0]}</Text>
+            </View>
+            <Text style={[styles.scoreNum, { color: seatColor[0] }]}>{state.scores[0]}</Text>
           </View>
           <View style={styles.turnCenter}>
             <Text style={styles.turnCenterTxt}>{isHumanTurn ? 'YOUR TURN' : 'WAITING'}</Text>
           </View>
-          <View style={[styles.scoreCard, state.turn === 1 && { borderColor: SEAT_COLOR[1], backgroundColor: SEAT_BG[1] }]}>
-            <Text style={styles.scoreName} numberOfLines={1}>{state.playerNames[1]}</Text>
-            <Text style={[styles.scoreNum, { color: SEAT_COLOR[1] }]}>{state.scores[1]}</Text>
+          <View style={[styles.scoreCard, state.turn === 1 && { borderColor: seatColor[1], backgroundColor: seatBg[1] }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <Text style={styles.scoreName} numberOfLines={1}>{state.playerNames[1]}</Text>
+              <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: matchPalette.p2Color.primary, borderWidth: 1, borderColor: matchPalette.p2Color.hudBorder }} />
+            </View>
+            <Text style={[styles.scoreNum, { color: seatColor[1] }]}>{state.scores[1]}</Text>
           </View>
         </View>
 
@@ -640,6 +663,8 @@ export default function CardMatchScreen() {
                 size={tileSize}
                 glyphSize={glyphSize}
                 disabled={boardDisabled}
+                seatColors={seatColor}
+                seatBgs={seatBg}
                 onFlip={handleFlip}
               />
             ))}
@@ -665,9 +690,9 @@ export default function CardMatchScreen() {
                 : `${state.playerNames[state.winner ?? 0]} Wins!`}
             </Text>
             <Text style={styles.modalScore}>
-              <Text style={{ color: SEAT_COLOR[0] }}>{state.scores[0]}</Text>
+              <Text style={{ color: seatColor[0] }}>{state.scores[0]}</Text>
               {'  –  '}
-              <Text style={{ color: SEAT_COLOR[1] }}>{state.scores[1]}</Text>
+              <Text style={{ color: seatColor[1] }}>{state.scores[1]}</Text>
             </Text>
             <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
               <TouchableOpacity

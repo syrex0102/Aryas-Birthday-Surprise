@@ -71,6 +71,8 @@ import {
   type TrailDef,
 } from '@/services/carrom/carromEquipment';
 import { PowerRingSvg, StrikerDiscSvg } from '@/components/carrom/CarromArtwork';
+import { useMatchPalette } from '@/services/games/gamePaletteStore';
+import type { ResolvedMatchPalette } from '@/services/games/gamePuckPalettes';
 
 export type CarromBoardThemeId = 'classic' | 'royal' | 'walnut' | 'midnight';
 
@@ -170,11 +172,15 @@ interface CarromBoardViewProps {
   /** Optional per-color authoritative puck IDs for 1v1 online sync (Seat 0 = white, Seat 1 = black). */
   whitePuckId?: string;
   blackPuckId?: string;
+  /** Single authoritative synced P1/P2/Queen palette across board and HUD. */
+  matchPalette?: ResolvedMatchPalette;
   trailId?: string;
   pocketId?: string;
   boardTheme?: CarromBoardThemeId;
   forceStat?: number;
   aimStat?: number;
+  remoteAimPreview?: { active: boolean; aimDx: number; aimDy: number; powerRatio: number } | null;
+  onAimPreview?: (preview: { active: boolean; aimDx: number; aimDy: number; powerRatio: number }) => void;
   onShoot: (strikerX: number, vx: number, vy: number) => void;
   size: number;
 }
@@ -191,6 +197,7 @@ interface SimPiece {
   sinkAnim: number; // 0 = alive, 0..1 = shrinking into pocket, 1 = gone
   pocketX: number;
   pocketY: number;
+  spinDeg: number;
 }
 
 const FRAME_PADDING = 34;
@@ -441,36 +448,42 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
   kind,
   diameter,
   puck,
+  matchPalette,
 }: {
   kind: 'white' | 'black' | 'queen';
   diameter: number;
   puck: PuckDef;
+  matchPalette?: ResolvedMatchPalette;
 }) {
   const appearance = resolvePuckAppearance(puck.id);
+  const coinSpec =
+    matchPalette && kind !== 'queen'
+      ? kind === 'white'
+        ? matchPalette.p1Color
+        : matchPalette.p2Color
+      : null;
+  const queenSpec = matchPalette?.queen;
+
   const baseColor =
-    kind === 'white'
-      ? appearance.whiteBase
-      : kind === 'black'
-        ? appearance.blackBase
-        : '#DC1D38';
+    kind === 'queen'
+      ? queenSpec?.primary ?? '#C81E3A'
+      : coinSpec?.primary ?? (kind === 'white' ? appearance.whiteBase : appearance.blackBase);
   const borderColor =
-    kind === 'white'
-      ? appearance.whiteBorder
-      : kind === 'black'
-        ? appearance.blackBorder
-        : '#FEF08A';
+    kind === 'queen'
+      ? queenSpec?.outerGoldRing ?? '#F5C542'
+      : coinSpec?.rim ?? (kind === 'white' ? appearance.whiteBorder : appearance.blackBorder);
   const ridgeColor =
-    kind === 'white'
-      ? appearance.whiteRidge
-      : kind === 'black'
-        ? appearance.blackRidge
-        : '#FACC15';
+    kind === 'queen'
+      ? queenSpec?.innerGoldRing ?? '#F5C542'
+      : coinSpec?.innerRing ?? (kind === 'white' ? appearance.whiteRidge : appearance.blackRidge);
   const centerColor =
-    kind === 'white'
-      ? appearance.whiteCenter
-      : kind === 'black'
-        ? appearance.blackCenter
-        : '#FFFBEB';
+    kind === 'queen'
+      ? queenSpec?.centerFill ?? '#FFFBEB'
+      : coinSpec?.centerFill ?? (kind === 'white' ? appearance.whiteCenter : appearance.blackCenter);
+  const specularColor =
+    kind === 'queen'
+      ? queenSpec?.highlight ?? '#FB7185'
+      : coinSpec?.highlight ?? '#FFFFFF';
 
   return (
     <View
@@ -480,15 +493,19 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
         height: diameter,
         borderRadius: diameter / 2,
         backgroundColor: baseColor,
-        borderWidth: 2,
+        borderWidth: kind === 'queen' ? 2.2 : 2,
         borderColor,
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'hidden',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 1.5 },
+        shadowOpacity: 0.35,
+        shadowRadius: 2.5,
       }}
     >
-      {/* Signature cosmetic stripe (e.g. Swathe green stripe) so board matches preview 1:1 */}
-      {kind === 'white' && appearance.stripeColor ? (
+      {/* Signature cosmetic stripe only when no unified matchPalette overrides classic cosmetic skin */}
+      {!coinSpec && kind === 'white' && appearance.stripeColor ? (
         <View
           style={{
             position: 'absolute',
@@ -505,7 +522,7 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
           width: diameter * 0.74,
           height: diameter * 0.74,
           borderRadius: (diameter * 0.74) / 2,
-          borderWidth: kind === 'queen' ? 1.8 : 1.5,
+          borderWidth: kind === 'queen' ? 1.8 : 1.4,
           borderColor: ridgeColor,
           alignItems: 'center',
           justifyContent: 'center',
@@ -518,8 +535,8 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
             borderRadius: (diameter * 0.42) / 2,
             backgroundColor: centerColor,
             borderWidth: kind === 'queen' ? 1.5 : 1,
-            borderColor: kind === 'queen' ? '#991B1B' : ridgeColor,
-            opacity: kind === 'queen' ? 1 : kind === 'black' ? 0.72 : 0.92,
+            borderColor: kind === 'queen' ? queenSpec?.rim ?? '#7F1224' : ridgeColor,
+            opacity: kind === 'queen' ? 1 : coinSpec?.isLightSurface || kind === 'white' ? 0.92 : 0.78,
             alignItems: 'center',
             justifyContent: 'center',
           }}
@@ -530,7 +547,7 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
                 width: diameter * 0.18,
                 height: diameter * 0.18,
                 borderRadius: (diameter * 0.18) / 2,
-                backgroundColor: '#B91C1C',
+                backgroundColor: queenSpec?.rim ?? '#7F1224',
               }}
             />
           ) : null}
@@ -539,13 +556,13 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
       <View
         style={{
           position: 'absolute',
-          top: diameter * 0.13,
-          left: diameter * 0.19,
-          width: diameter * 0.3,
+          top: diameter * 0.12,
+          left: diameter * 0.18,
+          width: diameter * 0.32,
           height: diameter * 0.15,
           borderRadius: diameter * 0.1,
-          backgroundColor: '#FFFFFF',
-          opacity: kind === 'black' ? 0.32 : 0.62,
+          backgroundColor: specularColor,
+          opacity: kind === 'queen' ? 0.56 : coinSpec?.isLightSurface || kind === 'white' ? 0.68 : 0.38,
           transform: [{ rotate: '-22deg' }],
         }}
       />
@@ -566,7 +583,12 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
   flipSV,
   sizeSV,
   turnPulseSV,
+  remoteStrikerXSV,
+  useSmoothRemoteSV,
+  simActiveSV,
   puck,
+  matchPalette,
+  activeTurnAccent,
   strikerId,
   power,
   canShoot,
@@ -581,7 +603,12 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
   flipSV: SharedValue<number>;
   sizeSV: SharedValue<number>;
   turnPulseSV: SharedValue<number>;
+  remoteStrikerXSV: SharedValue<number>;
+  useSmoothRemoteSV: SharedValue<number>;
+  simActiveSV: SharedValue<boolean>;
   puck: PuckDef;
+  matchPalette?: ResolvedMatchPalette;
+  activeTurnAccent: string;
   strikerId: string;
   power: PowerDef | null;
   canShoot: boolean;
@@ -592,7 +619,9 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
   const animatedStyle = useAnimatedStyle(() => {
     const arr = coordsSV.value;
     const base = slotIndex * 5;
-    const x = arr[base] ?? -500;
+    const rawX = arr[base] ?? -500;
+    // Never clamp or override striker X with baseline remoteStrikerXSV while 2D physics simulation is active!
+    const x = isStriker && !simActiveSV.value && useSmoothRemoteSV.value === 1 ? remoteStrikerXSV.value : rawX;
     const y = arr[base + 1] ?? -500;
     const opacity = arr[base + 2] ?? 0;
     const scale = arr[base + 3] ?? 1;
@@ -612,10 +641,10 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
   });
 
   const turnHaloStyle = useAnimatedStyle(() => {
-    if (!isStriker) return { opacity: 0 };
+    if (!isStriker) return { opacity: 0, transform: [{ scale: 1 }] };
     const p = turnPulseSV.value;
     return {
-      opacity: p > 0 ? 0.25 + (1 - p) * 0.45 : 0,
+      opacity: p > 0 ? 0.25 + (1 - p) * 0.48 : 0,
       transform: [{ scale: 1.05 + p * 0.28 }],
     };
   });
@@ -641,12 +670,12 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
               style={[
                 {
                   position: 'absolute',
-                  width: diameter * 1.42,
-                  height: diameter * 1.42,
-                  borderRadius: diameter * 0.71,
-                  borderWidth: 2.2,
-                  borderColor: '#FEF08A',
-                  backgroundColor: 'rgba(250, 204, 21, 0.14)',
+                  width: diameter * 1.44,
+                  height: diameter * 1.44,
+                  borderRadius: diameter * 0.72,
+                  borderWidth: 2.5,
+                  borderColor: activeTurnAccent,
+                  backgroundColor: `${activeTurnAccent}24`,
                 },
                 turnHaloStyle,
               ]}
@@ -675,7 +704,12 @@ const AnimatedCarromPiece = React.memo(function AnimatedCarromPiece({
           )}
         </View>
       ) : (
-        <CoinDiscSprite kind={kind as 'white' | 'black' | 'queen'} diameter={diameter} puck={puck} />
+        <CoinDiscSprite
+          kind={kind as 'white' | 'black' | 'queen'}
+          diameter={diameter}
+          puck={puck}
+          matchPalette={matchPalette}
+        />
       )}
     </Animated.View>
   );
@@ -751,16 +785,21 @@ export const CarromBoardView = React.memo(
       puckId = 'white',
       whitePuckId,
       blackPuckId,
+      matchPalette: matchPaletteProp,
       trailId = 'none',
       pocketId = 'none',
       boardTheme = 'classic',
       forceStat = 8,
       aimStat = 8,
+      remoteAimPreview = null,
+      onAimPreview,
       onShoot,
       size,
     },
     ref,
   ) {
+    const { palette: storePalette } = useMatchPalette();
+    const resolvedPalette = matchPaletteProp ?? storePalette;
     const [dragState, setDragState] = useState<{
       pullDx: number;
       pullDy: number;
@@ -787,6 +826,26 @@ export const CarromBoardView = React.memo(
     const trailSV = useSharedValue<number[]>(new Array(TRAIL_SLOT_COUNT * 4).fill(0));
     const trailEnabledSV = useSharedValue(trailId !== 'none' ? 1 : 0);
     const turnPulseSV = useSharedValue(0);
+    const remoteStrikerXSV = useSharedValue(strikerX);
+    const useSmoothRemoteSV = useSharedValue(!canShoot ? 1 : 0);
+    // UI-thread physics state
+    const simActiveSV = useSharedValue(false);
+    const simPiecesSV = useSharedValue<SimPiece[]>([]);
+    const simPocketedIdsSV = useSharedValue<string[]>([]);
+    const simTrailPtsSV = useSharedValue<number[]>([]); // flat [x0,y0,x1,y1,...]
+    const simMetaSV = useSharedValue({
+      elapsed: 0,
+      accumulator: 0,
+      lastHitMs: 0,
+      lastWallMs: 0,
+      strikerIdx: -1,
+    });
+
+    useEffect(() => {
+      if (simActiveSV.value) return;
+      useSmoothRemoteSV.value = !canShoot ? 1 : 0;
+      remoteStrikerXSV.value = strikerX;
+    }, [canShoot, remoteStrikerXSV, simActiveSV, strikerX, useSmoothRemoteSV]);
 
     useEffect(() => {
       if (canShoot && !dragState.active) {
@@ -806,19 +865,6 @@ export const CarromBoardView = React.memo(
         cancelAnimation(turnPulseSV);
       };
     }, [canShoot, dragState.active, turnPulseSV]);
-
-    // UI-thread physics state
-    const simActiveSV = useSharedValue(false);
-    const simPiecesSV = useSharedValue<SimPiece[]>([]);
-    const simPocketedIdsSV = useSharedValue<string[]>([]);
-    const simTrailPtsSV = useSharedValue<number[]>([]); // flat [x0,y0,x1,y1,...]
-    const simMetaSV = useSharedValue({
-      elapsed: 0,
-      accumulator: 0,
-      lastHitMs: 0,
-      lastWallMs: 0,
-      strikerIdx: -1,
-    });
 
     // GPU impact shockwave & pocket burst rings
     const impactXSV = useSharedValue(-200);
@@ -899,6 +945,7 @@ export const CarromBoardView = React.memo(
 
     const handleWorkletSettled = useCallback((finalPieces: SimPiece[], pocketedIds: string[]) => {
       frameCallbackRef.current?.setActive(false);
+      useSmoothRemoteSV.value = 0;
       const cb = shotCallbacksRef.current;
       shotCallbacksRef.current = null;
       const converted: CarromPiece[] = finalPieces.map((p) => ({
@@ -913,7 +960,7 @@ export const CarromBoardView = React.memo(
         sinkProgress: p.pocketed ? 1 : 0,
       }));
       cb?.onSettled(converted, pocketedIds);
-    }, []);
+    }, [useSmoothRemoteSV]);
 
     /**
      * FULL CARROM PHYSICS + SINK ANIMATION + TRAIL RUNNING ON UI THREAD (60/90/120 Hz!)
@@ -934,12 +981,12 @@ export const CarromBoardView = React.memo(
       const FIXED_DT = 1 / 120; // Perfect 1:1 lock with 120 Hz displays!
       const SUBSTEPS = 3;
       const MAX_FRAME_DT = 0.085;
-      const MAX_SIM_SEC = 4.2;
-      const linearDragPerSec = 1.45;
-      const minStopSpeed = 28;
-      const restitutionCoin = 0.93;
+      const MAX_SIM_SEC = 4.5;
+      const linearDragPerSec = 1.42;
+      const minStopSpeed = 12;
+      const restitutionCoin = 0.935;
       const restitutionWall = 0.86;
-      const coulombRate = 260;
+      const coulombRate = 240;
 
       const rawMs = frameInfo.timeSincePreviousFrame ?? 8.333;
       const realDt = Math.min(MAX_FRAME_DT, Math.max(0.001, rawMs / 1000));
@@ -961,7 +1008,7 @@ export const CarromBoardView = React.memo(
         const coulombDecel = coulombRate * h;
 
         for (let step = 0; step < SUBSTEPS; step += 1) {
-          // 1. Integrate & friction
+          // 1. Integrate & smooth sliding friction (progressive low-speed settling)
           for (let i = 0; i < n; i += 1) {
             const p = list[i];
             if (p.pocketed) continue;
@@ -969,7 +1016,9 @@ export const CarromBoardView = React.memo(
             if (speed > 0.01) {
               p.x += p.vx * h;
               p.y += p.vy * h;
-              const nextSpeed = Math.max(0, speed * expFactor - coulombDecel);
+              p.spinDeg = (p.spinDeg + (p.vx - p.vy * 0.55) * h * 0.22) % 360;
+              const glideEase = speed < 90 ? 1.18 : 1.0;
+              const nextSpeed = Math.max(0, speed * expFactor - coulombDecel * glideEase);
               if (nextSpeed < minStopSpeed) {
                 p.vx = 0;
                 p.vy = 0;
@@ -1145,7 +1194,7 @@ export const CarromBoardView = React.memo(
           coords[base + 1] = p.y;
           coords[base + 2] = 1;
           coords[base + 3] = 1;
-          coords[base + 4] = 0;
+          coords[base + 4] = p.spinDeg;
           if (Math.abs(p.vx) > 0.5 || Math.abs(p.vy) > 0.5) anyMoving = true;
         }
       }
@@ -1226,12 +1275,13 @@ export const CarromBoardView = React.memo(
       };
     }, [frameCallback, simActiveSV]);
 
-    const propsRef = useRef({ canShoot, strikerX, activeSeat, flipBoard, onShoot, forceStat });
-    propsRef.current = { canShoot, strikerX, activeSeat, flipBoard, onShoot, forceStat };
+    const propsRef = useRef({ canShoot, strikerX, activeSeat, flipBoard, onShoot, onAimPreview, forceStat });
+    propsRef.current = { canShoot, strikerX, activeSeat, flipBoard, onShoot, onAimPreview, forceStat };
     const currentAimRef = useRef({ aimDx: 0, aimDy: 0, powerRatio: 0 });
     const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
     const moveRafRef = useRef<number | null>(null);
     const pendingDragRef = useRef<typeof dragState | null>(null);
+    const lastAimBroadcastMsRef = useRef(0);
 
     useEffect(() => {
       if (canShoot) return;
@@ -1283,12 +1333,29 @@ export const CarromBoardView = React.memo(
         packPieces(livePieces);
       },
       syncStrikerXDirect(nextStrikerX, seat, _isFlipped) {
+        if (simActiveSV.value) return;
+        const baselineY = getBaselineY(seat);
         const idx = pieceSlotMapRef.current.get('striker');
+        if (!canShoot) {
+          useSmoothRemoteSV.value = 1;
+          if (idx !== undefined) {
+            const arr = coordsSV.value.slice();
+            arr[idx * 5 + 1] = baselineY;
+            coordsSV.value = arr;
+          }
+          remoteStrikerXSV.value = withTiming(nextStrikerX, {
+            duration: 95,
+            easing: Easing.out(Easing.cubic),
+          });
+          return;
+        }
+        useSmoothRemoteSV.value = 0;
+        remoteStrikerXSV.value = nextStrikerX;
         if (idx === undefined) return;
         const arr = coordsSV.value.slice();
         const base = idx * 5;
         arr[base] = nextStrikerX;
-        arr[base + 1] = getBaselineY(seat);
+        arr[base + 1] = baselineY;
         arr[base + 2] = 1;
         arr[base + 3] = 1;
         arr[base + 4] = 0;
@@ -1297,6 +1364,9 @@ export const CarromBoardView = React.memo(
       startShotSimulation(livePieces, sx, seat, vx, vy, isFlipped, callbacks) {
         shotCallbacksRef.current = callbacks;
         flipSV.value = isFlipped ? 1 : 0;
+        const clampedStartX = Math.max(BASELINE_MIN_X, Math.min(BASELINE_MAX_X, sx));
+        remoteStrikerXSV.value = clampedStartX;
+        useSmoothRemoteSV.value = 0;
         const m = new Map<string, number>();
         let strikerIdx = -1;
         const simList: SimPiece[] = livePieces.map((p, i) => {
@@ -1315,6 +1385,7 @@ export const CarromBoardView = React.memo(
               sinkAnim: 0,
               pocketX: 0,
               pocketY: 0,
+              spinDeg: 0,
             };
           }
           return {
@@ -1329,6 +1400,7 @@ export const CarromBoardView = React.memo(
             sinkAnim: p.pocketed ? 1 : 0,
             pocketX: p.x,
             pocketY: p.y,
+            spinDeg: 0,
           };
         });
         pieceSlotMapRef.current = m;
@@ -1406,6 +1478,16 @@ export const CarromBoardView = React.memo(
             const ux = pullDist > 1 ? -pullDx / pullDist : 0;
             const uy = pullDist > 1 ? -pullDy / pullDist : 0;
             currentAimRef.current = { aimDx: ux, aimDy: uy, powerRatio: ratio };
+            const nowMs = Date.now();
+            if (propsRef.current.onAimPreview && nowMs - lastAimBroadcastMsRef.current > 55) {
+              lastAimBroadcastMsRef.current = nowMs;
+              propsRef.current.onAimPreview({
+                active: true,
+                aimDx: ux,
+                aimDy: uy,
+                powerRatio: ratio,
+              });
+            }
             scheduleDragUpdate({
               pullDx: pullDist > 1 ? (pullDx / pullDist) * clampedDist : 0,
               pullDy: pullDist > 1 ? (pullDy / pullDist) * clampedDist : 0,
@@ -1425,6 +1507,7 @@ export const CarromBoardView = React.memo(
             const { aimDx, aimDy, powerRatio } = currentAimRef.current;
             const { canShoot: allowed, strikerX: sx, onShoot: fire, forceStat: fStat } = propsRef.current;
             currentAimRef.current = { aimDx: 0, aimDy: 0, powerRatio: 0 };
+            propsRef.current.onAimPreview?.({ active: false, aimDx: 0, aimDy: 0, powerRatio: 0 });
             setDragState({ pullDx: 0, pullDy: 0, aimDx: 0, aimDy: 0, powerRatio: 0, active: false });
             if (!hadOrigin || !allowed || powerRatio < 0.085) return;
             const forceScale = 0.96 + (fStat / 15) * 0.24;
@@ -1441,6 +1524,7 @@ export const CarromBoardView = React.memo(
             }
             dragOriginRef.current = null;
             currentAimRef.current = { aimDx: 0, aimDy: 0, powerRatio: 0 };
+            propsRef.current.onAimPreview?.({ active: false, aimDx: 0, aimDy: 0, powerRatio: 0 });
             setDragState({ pullDx: 0, pullDy: 0, aimDx: 0, aimDy: 0, powerRatio: 0, active: false });
           },
         }),
@@ -1551,6 +1635,19 @@ export const CarromBoardView = React.memo(
     const coinDiameter = COIN_RADIUS * 2 * pxPerUnit;
     const strikerDiameter = STRIKER_RADIUS * 2 * pxPerUnit;
     const trailDotBase = Math.max(12, Math.round(strikerDiameter * 0.72));
+    const activeTurnAccent =
+      activeSeat === 0 ? resolvedPalette.p1Color.primary : resolvedPalette.p2Color.primary;
+    const remoteAimLine =
+      !canShoot && remoteAimPreview?.active && remoteAimPreview.powerRatio >= 0.085
+        ? computeAimPreview(
+            pieces,
+            strikerX,
+            activeSeat,
+            remoteAimPreview.aimDx,
+            remoteAimPreview.aimDy,
+            remoteAimPreview.powerRatio,
+          )
+        : null;
 
     return (
       <View
@@ -1592,6 +1689,9 @@ export const CarromBoardView = React.memo(
             flipSV={flipSV}
             sizeSV={sizeSV}
             turnPulseSV={turnPulseSV}
+            remoteStrikerXSV={remoteStrikerXSV}
+            useSmoothRemoteSV={useSmoothRemoteSV}
+            simActiveSV={simActiveSV}
             puck={
               p.kind === 'white'
                 ? whitePuck
@@ -1599,6 +1699,8 @@ export const CarromBoardView = React.memo(
                   ? blackPuck
                   : puck
             }
+            matchPalette={resolvedPalette}
+            activeTurnAccent={activeTurnAccent}
             strikerId={strikerId}
             power={power}
             canShoot={canShoot}
@@ -1606,6 +1708,36 @@ export const CarromBoardView = React.memo(
             dragActive={dragState.active}
           />
         ))}
+
+        {/* Remote live aim guide when watching opponent prepare a shot */}
+        {remoteAimLine?.hitPoint && (
+          <Svg
+            width={size}
+            height={size}
+            viewBox={`${VIEW_MIN} ${VIEW_MIN} ${VIEW_SIZE} ${VIEW_SIZE}`}
+            style={[StyleSheet.absoluteFill, { zIndex: 19, opacity: 0.72 }]}
+            pointerEvents="none"
+          >
+            <Circle
+              cx={svx}
+              cy={svy}
+              r={36 + (remoteAimPreview?.powerRatio ?? 0) * 68}
+              fill="rgba(255,255,255,0.04)"
+              stroke={activeTurnAccent}
+              strokeWidth={4}
+            />
+            <Line
+              x1={svx}
+              y1={svy}
+              x2={toViewX(remoteAimLine.hitPoint.x)}
+              y2={toViewY(remoteAimLine.hitPoint.y)}
+              stroke="#FFFFFF"
+              strokeWidth={4.5}
+              strokeDasharray="11 9"
+              strokeLinecap="round"
+            />
+          </Svg>
+        )}
 
         {/* Layer 4: Aiming Sling & Guideline */}
         {dragState.active && canShoot && (

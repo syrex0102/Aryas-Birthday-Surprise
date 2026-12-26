@@ -1,4 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  isTournamentGameType,
+  recordActiveTournamentAutoResult,
+} from '../tournaments/tournamentEngine.ts';
 
 export type ArcadeGameId =
   | 'carrom'
@@ -149,6 +153,9 @@ export async function recordArcadeMatchWin(
   const current = await loadArcadeStats();
   const next = applyMatchResult(current, game, winner);
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
+  if ((winner === 'anup' || winner === 'arya' || winner === 'draw') && isTournamentGameType(game)) {
+    void recordActiveTournamentAutoResult(game, winner).catch(() => undefined);
+  }
   return next;
 }
 

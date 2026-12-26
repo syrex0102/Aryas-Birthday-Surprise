@@ -5,9 +5,11 @@ import crypto from 'node:crypto';
 import {
   DEFAULT_STUN_URLS,
   INCOMING_CALL_VIBRATION_PATTERN,
+  buildCallEndedSignalPayload,
   buildCallSignalAad,
   buildCoturnTimeLimitedUsername,
   buildRtcConfiguration,
+  buildVideoCaptureConstraints,
   classifyIceCandidateString,
   computeConnectedElapsedSec,
   constantTimeBase64Equal,
@@ -15,11 +17,14 @@ import {
   formatCallTotalSummary,
   isTurnCredentialExpiringSoon,
   isTurnUsernameExpired,
+  orderPreferredVideoCodecs,
+  parseCallEndedSignalPayload,
   parseRtcStatsSummary,
   parseTurnCredentialUsername,
   resolveCallParticipantName,
   selectAdaptiveCallMediaProfile,
   shouldAttemptIceRestart,
+  shouldIgnoreClosedCall,
   shouldPostJsIncomingCallNotification,
   shouldRingForCallPhase,
   summarizeIceCandidates,
@@ -407,4 +412,45 @@ test('adaptive RAM profiles and ICE restart fallback policy respect 3GB-8GB cons
   assert.equal(secondRestart.allow, true);
   assert.equal(secondRestart.sendOffer, true);
   assert.equal(secondRestart.preferRelayFallback, true);
+});
+
+test('instant call_ended payload building, parsing, and stale callId guard are idempotent', () => {
+  const payload = buildCallEndedSignalPayload({
+    callId: 'call-999',
+    senderId: 'dev-anup',
+    reason: 'hangup',
+    timestamp: 1700000000,
+  });
+  assert.equal(payload.type, 'call_ended');
+  const parsed = parseCallEndedSignalPayload(JSON.stringify(payload));
+  assert.deepEqual(parsed, payload);
+  assert.equal(parseCallEndedSignalPayload(JSON.stringify({ type: 'video_filter' })), null);
+
+  const closed = new Set(['call-999']);
+  assert.equal(shouldIgnoreClosedCall('call-999', closed), true);
+  assert.equal(shouldIgnoreClosedCall('call-1000', closed), false);
+});
+
+test('60fps video capture constraints, maintain-framerate profile, and codec preference ordering', () => {
+  const ram8 = selectAdaptiveCallMediaProfile({ totalRamMb: 8192 });
+  assert.equal(ram8.frameRate, 60);
+  assert.equal(ram8.idealFrameRate, 60);
+  assert.equal(ram8.minFrameRate, 30);
+  assert.equal(ram8.degradationPreference, 'maintain-framerate');
+
+  const constraints = buildVideoCaptureConstraints(ram8);
+  assert.deepEqual(constraints.frameRate, { ideal: 60, min: 30 });
+  assert.deepEqual(constraints.width, { ideal: 1280 });
+  assert.deepEqual(constraints.height, { ideal: 720 });
+
+  const ordered = orderPreferredVideoCodecs([
+    { mimeType: 'video/AV1' },
+    { mimeType: 'video/VP9' },
+    { mimeType: 'video/H264' },
+    { mimeType: 'video/VP8' },
+  ]);
+  assert.deepEqual(
+    ordered.map((c) => c.mimeType),
+    ['video/H264', 'video/VP8', 'video/VP9', 'video/AV1'],
+  );
 });

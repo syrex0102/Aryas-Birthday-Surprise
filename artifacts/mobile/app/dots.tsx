@@ -23,6 +23,8 @@ import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { playGameSfx } from '@/services/games/gameSfx';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
+import { useMatchPalette } from '@/services/games/gamePaletteStore';
+import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
 import {
   makeIdempotencyKey,
   sendGameRoomAction,
@@ -88,11 +90,24 @@ export default function DotsScreen() {
 
   const onlineMatchId = activeRoom?.id ?? inviteMatchId;
   const localSeat: 0 | 1 = activeRoom ? roomSeat : inviteSeat;
+  const { palette: matchPalette } = useMatchPalette();
+  const lineColors = [
+    getReadablePaletteAccent(matchPalette.p1Color, 'light'),
+    getReadablePaletteAccent(matchPalette.p2Color, 'light'),
+  ] as const;
+  const scoreColors = [
+    getReadablePaletteAccent(matchPalette.p1Color, 'dark'),
+    getReadablePaletteAccent(matchPalette.p2Color, 'dark'),
+  ] as const;
+  const boxFills = [`${lineColors[0]}36`, `${lineColors[1]}36`] as const;
+  const boxInnerBorders = [`${lineColors[0]}99`, `${lineColors[1]}99`] as const;
 
   const recordedRef = useRef(false);
   const stateRef = useRef<DotsGameState | null>(null);
   const mountedRef = useRef(true);
   const lastRemoteSeqRef = useRef(0);
+  const activeRoomRef = useRef<GameRoomRow | null>(activeRoom);
+  activeRoomRef.current = activeRoom;
   stateRef.current = state;
 
   useEffect(() => {
@@ -176,6 +191,7 @@ export default function DotsScreen() {
           if (!mountedRef.current) return;
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
+          activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.hEdges)) {
             lastRemoteSeqRef.current = res.room.seq;
@@ -193,6 +209,7 @@ export default function DotsScreen() {
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
+    activeRoomRef.current = room;
     setActiveRoom(room);
     setRoomSeat(seat);
     setLobbyMode('online');
@@ -286,14 +303,15 @@ export default function DotsScreen() {
         arcade.broadcastGameState('dots', onlineMatchId, next as unknown as Record<string, unknown>);
       }
 
-      if (activeRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+      const liveRoom = activeRoomRef.current;
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
         const winnerSeat = next.phase === 'gameover' && next.winner !== 'draw' ? next.winner : null;
         void sendGameRoomAction({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
-          roomId: activeRoom.id,
+          roomId: liveRoom.id,
           actionType: 'move',
-          expectedSeq: activeRoom.seq,
+          expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('dots'),
           payload: {
             nextState: next as unknown as Record<string, unknown>,
@@ -306,6 +324,7 @@ export default function DotsScreen() {
         })
           .then((res) => {
             if (!mountedRef.current) return;
+            activeRoomRef.current = res.room;
             if (res.conflict && Array.isArray(res.room.state_json?.hEdges)) {
               lastRemoteSeqRef.current = res.room.seq;
               setActiveRoom(res.room);
@@ -320,7 +339,7 @@ export default function DotsScreen() {
           .catch(() => undefined);
       }
     },
-    [activeRoom, arcade, localSeat, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, showToast],
+    [arcade, localSeat, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, showToast],
   );
 
   // Bot turn automation
@@ -602,8 +621,8 @@ export default function DotsScreen() {
   const margin = Math.abs(state.scores[0] - state.scores[1]);
 
   return (
-    <View style={[styles.root, { backgroundColor: TURN_BG[state.turn] }]}>
-      {/* Top-Left Black Rounded Score Pill (Blue / Seat 0) */}
+    <View style={[styles.root, { backgroundColor: lineColors[state.turn] }]}>
+      {/* Top-Left Black Rounded Score Pill (Seat 0) */}
       <Animated.View
         style={[
           styles.topScorePill,
@@ -614,7 +633,7 @@ export default function DotsScreen() {
           },
         ]}
       >
-        <Text style={[styles.pillScoreNum, { color: SCORE_NUM[0] }]}>{state.scores[0]}</Text>
+        <Text style={[styles.pillScoreNum, { color: scoreColors[0] }]}>{state.scores[0]}</Text>
         <Text style={styles.pillPlayerTag}>{p0Label}</Text>
       </Animated.View>
 
@@ -675,7 +694,7 @@ export default function DotsScreen() {
                 const y = pad + r * step;
                 return (
                   <G key={`bx-${r}-${c}`}>
-                    <Rect x={x} y={y} width={step} height={step} fill={BOX_FILL[owner]} />
+                    <Rect x={x} y={y} width={step} height={step} fill={boxFills[owner]} />
                     <Rect
                       x={x + 5}
                       y={y + 5}
@@ -683,7 +702,7 @@ export default function DotsScreen() {
                       height={step - 10}
                       rx={8}
                       fill="none"
-                      stroke={BOX_INNER_BORDER[owner]}
+                      stroke={boxInnerBorders[owner]}
                       strokeWidth={2}
                       opacity={0.75}
                     />
@@ -710,7 +729,7 @@ export default function DotsScreen() {
                       y1={y1}
                       x2={x2}
                       y2={y1}
-                      stroke={owner === null ? '#FFFFFF' : LINE_COLOR[owner]}
+                      stroke={owner === null ? '#FFFFFF' : lineColors[owner]}
                       strokeWidth={isLast ? trackWidth + 3.5 : trackWidth}
                       strokeLinecap="round"
                     />
@@ -749,7 +768,7 @@ export default function DotsScreen() {
                       y1={y1}
                       x2={x1}
                       y2={y2}
-                      stroke={owner === null ? '#FFFFFF' : LINE_COLOR[owner]}
+                      stroke={owner === null ? '#FFFFFF' : lineColors[owner]}
                       strokeWidth={isLast ? trackWidth + 3.5 : trackWidth}
                       strokeLinecap="round"
                     />
@@ -810,11 +829,11 @@ export default function DotsScreen() {
                   >
                     <Text
                       style={{
-                        color: owner === 0 ? '#0284C7' : '#DC2626',
+                        color: lineColors[owner],
                         fontSize: badgeSize,
                         fontWeight: '900',
                         letterSpacing: badgeChar.length > 1 ? -0.5 : 0,
-                        opacity: 0.82,
+                        opacity: 0.9,
                       }}
                     >
                       {badgeChar}
@@ -846,7 +865,7 @@ export default function DotsScreen() {
                       width: Math.max(18, step - dotRadius * 1.2),
                       height: hitThick,
                       borderRadius: hitThick / 2,
-                      backgroundColor: pressed && !disabled ? `${LINE_COLOR[state.turn]}66` : 'transparent',
+                      backgroundColor: pressed && !disabled ? `${lineColors[state.turn]}66` : 'transparent',
                     })}
                   />
                 );
@@ -871,7 +890,7 @@ export default function DotsScreen() {
                       width: hitThick,
                       height: Math.max(18, step - dotRadius * 1.2),
                       borderRadius: hitThick / 2,
-                      backgroundColor: pressed && !disabled ? `${LINE_COLOR[state.turn]}66` : 'transparent',
+                      backgroundColor: pressed && !disabled ? `${lineColors[state.turn]}66` : 'transparent',
                     })}
                   />
                 );
@@ -882,7 +901,7 @@ export default function DotsScreen() {
 
         {/* Subtle Board Completion Progress Bar */}
         <View style={[styles.progressTrack, { width: boardSize * 0.72 }]}>
-          <View style={[styles.progressFill, { width: `${progressPct}%`, backgroundColor: LINE_COLOR[state.turn === 0 ? 0 : 1] }]} />
+          <View style={[styles.progressFill, { width: `${progressPct}%`, backgroundColor: lineColors[state.turn === 0 ? 0 : 1] }]} />
         </View>
       </View>
 
@@ -895,7 +914,7 @@ export default function DotsScreen() {
         <Ionicons name="close" size={26} color="#8FAEC9" />
       </TouchableOpacity>
 
-      {/* Bottom-Right Black Rounded Score Pill (Coral / Seat 1) */}
+      {/* Bottom-Right Black Rounded Score Pill (Seat 1) */}
       <Animated.View
         style={[
           styles.bottomScorePill,
@@ -907,7 +926,7 @@ export default function DotsScreen() {
         ]}
       >
         <Text style={styles.pillPlayerTag}>{p1Label}</Text>
-        <Text style={[styles.pillScoreNum, { color: SCORE_NUM[1] }]}>{state.scores[1]}</Text>
+        <Text style={[styles.pillScoreNum, { color: scoreColors[1] }]}>{state.scores[1]}</Text>
       </Animated.View>
 
       {/* Pause / Menu Modal */}
@@ -954,20 +973,20 @@ export default function DotsScreen() {
                 : `All boxes filled · Won by ${margin} ${margin === 1 ? 'point' : 'points'}!`}
             </Text>
             <View style={{ flexDirection: 'row', gap: 12, width: '100%', justifyContent: 'center', marginVertical: 4 }}>
-              <View style={{ alignItems: 'center', flex: 1, paddingVertical: 10, borderRadius: 14, backgroundColor: state.winner === 0 ? '#E0F2FE' : '#FFFFFF', borderWidth: 2, borderColor: state.winner === 0 ? '#00A8FF' : 'transparent' }}>
+              <View style={{ alignItems: 'center', flex: 1, paddingVertical: 10, borderRadius: 14, backgroundColor: state.winner === 0 ? '#E0F2FE' : '#FFFFFF', borderWidth: 2, borderColor: state.winner === 0 ? lineColors[0] : 'transparent' }}>
                 <Text style={{ fontSize: 11, fontWeight: '900', color: '#475569' }}>{state.playerNames[0].toUpperCase()}</Text>
-                <Text style={{ fontSize: 28, fontWeight: '900', color: SCORE_NUM[0] }}>{state.scores[0]}</Text>
+                <Text style={{ fontSize: 28, fontWeight: '900', color: lineColors[0] }}>{state.scores[0]}</Text>
                 {state.winner !== 'draw' && (
-                  <Text style={{ fontSize: 9.5, fontWeight: '900', color: state.winner === 0 ? '#0284C7' : '#94A3B8' }}>
+                  <Text style={{ fontSize: 9.5, fontWeight: '900', color: state.winner === 0 ? lineColors[0] : '#94A3B8' }}>
                     {state.winner === 0 ? 'WINNER' : '2ND PLACE'}
                   </Text>
                 )}
               </View>
-              <View style={{ alignItems: 'center', flex: 1, paddingVertical: 10, borderRadius: 14, backgroundColor: state.winner === 1 ? '#FEE2E2' : '#FFFFFF', borderWidth: 2, borderColor: state.winner === 1 ? '#FF4540' : 'transparent' }}>
+              <View style={{ alignItems: 'center', flex: 1, paddingVertical: 10, borderRadius: 14, backgroundColor: state.winner === 1 ? '#FEE2E2' : '#FFFFFF', borderWidth: 2, borderColor: state.winner === 1 ? lineColors[1] : 'transparent' }}>
                 <Text style={{ fontSize: 11, fontWeight: '900', color: '#475569' }}>{state.playerNames[1].toUpperCase()}</Text>
-                <Text style={{ fontSize: 28, fontWeight: '900', color: SCORE_NUM[1] }}>{state.scores[1]}</Text>
+                <Text style={{ fontSize: 28, fontWeight: '900', color: lineColors[1] }}>{state.scores[1]}</Text>
                 {state.winner !== 'draw' && (
-                  <Text style={{ fontSize: 9.5, fontWeight: '900', color: state.winner === 1 ? '#DC2626' : '#94A3B8' }}>
+                  <Text style={{ fontSize: 9.5, fontWeight: '900', color: state.winner === 1 ? lineColors[1] : '#94A3B8' }}>
                     {state.winner === 1 ? 'WINNER' : '2ND PLACE'}
                   </Text>
                 )}

@@ -5,10 +5,12 @@ import {
   Easing,
   Image,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
   type ViewStyle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -37,6 +39,8 @@ const { existing: HOME_SONG, additional: HOME_EXTRA_SONG } = getHomeRecommendati
 
 export default function MusicPlayer({ active = true }: { active?: boolean }) {
   const router = useRouter();
+  const { width: viewportWidth } = useWindowDimensions();
+  const isNarrowCard = viewportWidth < 430;
   const { appForeground, tier } = useAdaptivePerformance();
   const theme = useSanctuaryTheme();
   const {
@@ -199,34 +203,54 @@ export default function MusicPlayer({ active = true }: { active?: boolean }) {
         <View pointerEvents="none" style={[styles.topCrystalHighlight, { backgroundColor: theme.isLight ? 'rgba(255,255,255,0.9)' : 'rgba(255, 232, 246, 0.45)' }]} />
 
         {/* Card Header Bar */}
-        <View style={styles.headerBar}>
+        <View style={[styles.headerBar, isNarrowCard && styles.headerBarStacked]}>
           <View style={styles.eyebrowGroup}>
             <MusicEqualizer active={active && appForeground && isPlaying} size="sm" color={theme.accentPrimary} />
-            <Text style={[styles.headerEyebrow, { color: theme.accentPrimary }]}>HOME SOUNDTRACK</Text>
+            <Text style={[styles.headerEyebrow, { color: theme.accentPrimary }]} numberOfLines={1}>
+              HOME SOUNDTRACK
+            </Text>
           </View>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <TouchableOpacity
+          <View style={[styles.headerActionsRow, isNarrowCard && styles.headerActionsRowFull]}>
+            <Pressable
               onPress={() => openFullPlayer({ showQueue: false })}
-              activeOpacity={0.82}
-              style={[styles.melodyChip, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
+              style={({ pressed }) => [
+                styles.melodyChip,
+                isNarrowCard && styles.melodyChipFluid,
+                {
+                  backgroundColor: theme.isLight ? 'rgba(255, 255, 255, 0.88)' : theme.accentSoftBg,
+                  borderColor: theme.isLight ? theme.borderStrong : theme.accentBorder,
+                },
+                pressed && styles.melodyChipPressed,
+              ]}
               accessibilityRole="button"
               accessibilityLabel="Open Full Screen Music Player"
             >
-              <AppIcon name="maximize" size={12} color={theme.accentPrimary} />
-              <Text style={[styles.melodyChipText, { color: theme.textPrimary }]}>Full Player</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
+              <AppIcon name="maximize" size={14} color={theme.accentPrimary} />
+              <Text style={[styles.melodyChipText, { color: theme.textPrimary }]} numberOfLines={1}>
+                Full Player
+              </Text>
+            </Pressable>
+            <Pressable
               onPress={() => router.push('/(tabs)/melody')}
-              activeOpacity={0.82}
-              style={[styles.melodyChip, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
+              style={({ pressed }) => [
+                styles.melodyChip,
+                isNarrowCard && styles.melodyChipFluid,
+                {
+                  backgroundColor: theme.accentSoftBg,
+                  borderColor: theme.accentBorder,
+                },
+                pressed && styles.melodyChipPressed,
+              ]}
               accessibilityRole="button"
               accessibilityLabel="Open Aaru's Melody full music player"
             >
-              <AppIcon name="music" size={12} color={theme.goldAccent} />
-              <Text style={[styles.melodyChipText, { color: theme.textPrimary }]}>Melody</Text>
-              <AppIcon name="chevron-right" size={13} color={theme.accentPrimary} />
-            </TouchableOpacity>
+              <AppIcon name="music" size={14} color={theme.goldAccent} />
+              <Text style={[styles.melodyChipText, { color: theme.textPrimary }]} numberOfLines={1}>
+                Melody
+              </Text>
+              <AppIcon name="chevron-right" size={14} color={theme.accentPrimary} />
+            </Pressable>
           </View>
         </View>
 
@@ -496,33 +520,62 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 13,
+    gap: 10,
+    marginBottom: 14,
+  },
+  headerBarStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 10,
   },
   eyebrowGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  headerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
+  headerActionsRowFull: {
+    width: '100%',
   },
   headerEyebrow: {
     color: '#FFE599',
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 1.35,
+    flexShrink: 1,
   },
   melodyChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 5.5,
-    borderRadius: 15,
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 38,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 19,
     backgroundColor: 'rgba(255, 20, 147, 0.22)',
     borderWidth: 1,
     borderColor: 'rgba(255, 180, 222, 0.42)',
   },
+  melodyChipFluid: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 10,
+  },
+  melodyChipPressed: {
+    transform: [{ scale: 0.965 }],
+    opacity: 0.88,
+  },
   melodyChipText: {
     color: '#FFF0F8',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   featuredRow: {
@@ -583,6 +636,7 @@ const styles = StyleSheet.create({
     fontSize: 18.5,
     fontWeight: '800',
     letterSpacing: 0.2,
+    flexShrink: 1,
   },
   homeTag: {
     paddingHorizontal: 7,
@@ -666,9 +720,9 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   miniDeckBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     backgroundColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',

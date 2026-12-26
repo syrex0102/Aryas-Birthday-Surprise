@@ -21,6 +21,7 @@ export type SymmetryMode = 'none' | 'horizontal' | 'vertical' | 'quad';
 export type StudioToolMode =
   | BrushStyle
   | DrawShapeKind
+  | 'fill'
   | 'sticker'
   | 'text'
   | 'select'

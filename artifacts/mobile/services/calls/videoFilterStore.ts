@@ -13,12 +13,15 @@ const listeners = new Set<(prefs: VideoFilterPrefs) => void>();
 export {
   DEFAULT_VIDEO_FILTER_PREFS,
   VIDEO_FILTERS,
+  applyBeautyPreset,
   computeBeautyOverlay,
   computePreviewLayers,
   describeFilterIntensity,
   getVideoFilter,
   isLowPowerDevice,
   type BeautyOverlayPlan,
+  type BeautyPresetId,
+  type BeautyShaderParams,
   type PreviewLayer,
   type VideoFilterPrefs,
 } from './videoFilterModel';
