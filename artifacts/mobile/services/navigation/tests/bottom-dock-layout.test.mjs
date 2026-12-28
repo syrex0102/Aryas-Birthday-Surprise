@@ -20,6 +20,10 @@ test('bottom dock uses fixed grid >= 400px and horizontal scrollable snap bar < 
   assert.equal(edge400.itemWidth, undefined);
   assert.equal(edge400.showEdgeFades, false);
 
+  const scaled412 = resolveBottomDockLayout(412, 8, 1.25);
+  assert.equal(scaled412.mode, 'scrollable');
+  assert.ok((scaled412.itemWidth ?? 0) >= MIN_SCROLL_TAB_WIDTH);
+
   const tablet = resolveBottomDockLayout(768, 8);
   assert.equal(tablet.mode, 'fixed');
 });

@@ -87,7 +87,7 @@ class AaruAudioSystemModule : Module() {
   private val lockScreenTransportReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       val cmd = intent?.getStringExtra("command") ?: return
-      if (cmd == "next" || cmd == "previous") {
+      if (cmd == "next" || cmd == "previous" || cmd == "stop") {
         sendEvent("onLockScreenTrackCommand", mapOf("action" to cmd))
       }
     }
@@ -428,6 +428,32 @@ class AaruAudioSystemModule : Module() {
       updateWakeLock(active)
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("clearLockScreenMusicSession") {
+      updateWakeLock(false)
+      val ctx = appContext.reactContext ?: return@AsyncFunction true
+      try {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        if (nm != null) {
+          nm.cancel("expo_audio_channel".hashCode())
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            nm.activeNotifications
+              ?.filter { it.notification?.channelId == "expo_audio_channel" }
+              ?.forEach { nm.cancel(it.tag, it.id) }
+          }
+        }
+      } catch (_: Exception) {
+      }
+      try {
+        val stopIntent = Intent().apply {
+          setClassName(ctx, "expo.modules.audio.service.AudioControlsService")
+          action = "expo.modules.audio.action.STOP_TRACK"
+        }
+        ctx.stopService(stopIntent)
+      } catch (_: Exception) {
+      }
+      true
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("ensurePrivateAudioSandbox") {
       val sandboxDir = ensureSandboxDir()
       mapOf(
@@ -547,6 +573,18 @@ class AaruAudioSystemModule : Module() {
     AsyncFunction("stopIncomingCallRing") {
       val context = appContext.reactContext ?: return@AsyncFunction false
       IncomingCallNotifier.stop(context)
+      true
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("startOngoingCallService") {
+      callType: String, callId: String, includeCamera: Boolean ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      OngoingCallService.start(context, callType, callId, includeCamera)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("stopOngoingCallService") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      OngoingCallService.stop(context)
       true
     }.runOnQueue(Queues.MAIN)
 

@@ -12,11 +12,11 @@
   "private": true,
   "packageManager": "pnpm@10.26.1",
   "dependencies": {
-    "@replit/connectors-sdk": "^0.4.1"
+    "@replit/connectors-sdk": "^0.9.0"
   },
   "devDependencies": {
-    "prettier": "^3.8.4",
-    "typescript": "~5.9.3"
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3"
   },
   "engines": {
     "node": "22.x"

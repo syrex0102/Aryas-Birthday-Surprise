@@ -30,6 +30,7 @@ import {
   type SignalRecipientTarget,
   type SignalSafetyNumber,
 } from '@/modules/private-vault/src';
+import type { ListenSyncKind } from '@/services/audio/sharedMusicModel';
 import {
   acknowledgeChatMessages,
   checkDeviceAccessStatus,
@@ -153,6 +154,8 @@ export interface DecryptedSharedFeatureRecord<T = Record<string, unknown>> {
 export interface LiveListenSyncPayload {
   sessionId: string;
   seq: number;
+  /** Unique command identifier for idempotent deduplication across retries/echoes. */
+  actionId?: string;
   /** Lamport monotonic command epoch shared across both paired devices (supersedes stale track pulses). */
   epoch?: number;
   trackId: string;
@@ -163,9 +166,15 @@ export interface LiveListenSyncPayload {
   senderDeviceId: string;
   senderRole: PairRole;
   sentAtMs: number;
+  /** Optional scheduled execution timestamp (ms in sender's clock). */
+  executeAtMs?: number;
+  /** NTP clock-offset calibration ping/pong fields. */
+  pingId?: string;
+  t0Ms?: number;
+  t1Ms?: number;
   active: boolean;
-  /** 'seek' jumps immediately; 'stop' resets both devices to 0:00 and pauses. Defaults to 'state'. */
-  kind?: 'state' | 'seek' | 'stop';
+  /** 'seek' jumps cleanly; 'stop' resets both devices to 0:00 and pauses; 'ping'/'pong' calibrate clock offset. Defaults to 'state'. */
+  kind?: ListenSyncKind;
   /** Set by the receive layer. Live messages come from the realtime socket. */
   origin?: 'live' | 'persisted';
 }
@@ -1998,10 +2007,14 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           if (remoteListen?.data) {
             const payload = remoteListen.data as unknown as Partial<LiveListenSyncPayload>;
             if (typeof payload.trackId === 'string' && typeof payload.sentAtMs === 'number') {
+              const kind: ListenSyncKind =
+                payload.kind === 'stop' || payload.kind === 'seek' ? payload.kind : 'state';
               listenSyncListenersRef.current.forEach((cb) => {
                 cb({
                   sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : remoteListen.id,
                   seq: typeof payload.seq === 'number' ? payload.seq : 0,
+                  actionId: typeof payload.actionId === 'string' ? payload.actionId : undefined,
+                  epoch: typeof payload.epoch === 'number' ? payload.epoch : undefined,
                   trackId: payload.trackId!,
                   trackTitle: typeof payload.trackTitle === 'string' ? payload.trackTitle : '',
                   isPlaying: Boolean(payload.isPlaying),
@@ -2011,7 +2024,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                   senderRole: remoteListen.ownerRole,
                   sentAtMs: payload.sentAtMs!,
                   active: payload.active !== false,
-                  kind: payload.kind === 'stop' ? 'stop' : 'state',
+                  kind,
                   origin: 'persisted',
                 });
               });
@@ -2182,10 +2195,19 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                 typeof parsed.sentAtMs === 'number' &&
                 parsed.senderDeviceId?.toLowerCase() !== devIdentity.deviceId.toLowerCase()
               ) {
+                const kind: ListenSyncKind =
+                  parsed.kind === 'stop' ||
+                  parsed.kind === 'seek' ||
+                  parsed.kind === 'ping' ||
+                  parsed.kind === 'pong'
+                    ? parsed.kind
+                    : 'state';
                 listenSyncListenersRef.current.forEach((cb) => {
                   cb({
                     sessionId: parsed.sessionId || 'live',
                     seq: typeof parsed.seq === 'number' ? parsed.seq : 0,
+                    actionId: typeof parsed.actionId === 'string' ? parsed.actionId : undefined,
+                    epoch: typeof parsed.epoch === 'number' ? parsed.epoch : undefined,
                     trackId: parsed.trackId!,
                     trackTitle: parsed.trackTitle || '',
                     isPlaying: Boolean(parsed.isPlaying),
@@ -2194,8 +2216,12 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                     senderDeviceId: parsed.senderDeviceId || '',
                     senderRole: parsed.senderRole === 'primary' ? 'primary' : 'paired',
                     sentAtMs: parsed.sentAtMs!,
+                    executeAtMs: typeof parsed.executeAtMs === 'number' ? parsed.executeAtMs : undefined,
+                    pingId: typeof parsed.pingId === 'string' ? parsed.pingId : undefined,
+                    t0Ms: typeof parsed.t0Ms === 'number' ? parsed.t0Ms : undefined,
+                    t1Ms: typeof parsed.t1Ms === 'number' ? parsed.t1Ms : undefined,
                     active: parsed.active !== false,
-                    kind: parsed.kind === 'stop' ? 'stop' : 'state',
+                    kind,
                     origin: 'live',
                   });
                 });

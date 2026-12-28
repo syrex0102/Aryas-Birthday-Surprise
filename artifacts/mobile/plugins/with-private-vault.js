@@ -1,4 +1,46 @@
-const { withAndroidManifest, withAppBuildGradle, withMainActivity } = require('expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
+const {
+  withAndroidManifest,
+  withAppBuildGradle,
+  withDangerousMod,
+  withMainActivity,
+} = require('expo/config-plugins');
+
+const DATA_EXTRACTION_RULES_XML = `<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+  <cloud-backup>
+    <exclude domain="root" />
+    <exclude domain="file" />
+    <exclude domain="database" />
+    <exclude domain="sharedpref" />
+    <exclude domain="external" />
+  </cloud-backup>
+  <device-transfer>
+    <exclude domain="root" />
+    <exclude domain="file" />
+    <exclude domain="database" />
+    <exclude domain="sharedpref" />
+    <exclude domain="external" />
+  </device-transfer>
+</data-extraction-rules>
+`;
+
+const NETWORK_SECURITY_CONFIG_XML = `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+  <debug-overrides>
+    <trust-anchors>
+      <certificates src="system" />
+      <certificates src="user" />
+    </trust-anchors>
+  </debug-overrides>
+</network-security-config>
+`;
 
 function patchAppBuildGradle(contents) {
   let updated = contents;
@@ -27,7 +69,7 @@ function patchAppBuildGradle(contents) {
   if (!updated.includes('desugar_jdk_libs')) {
     updated = updated.replace(
       /dependencies\s*\{/,
-      "dependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'",
+      "dependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'",
     );
   }
 
@@ -65,6 +107,10 @@ module.exports = function withPrivateVault(config) {
     const application = manifest.manifest.application?.[0];
     if (application) {
       application.$['android:allowBackup'] = 'false';
+      application.$['android:fullBackupContent'] = 'false';
+      application.$['android:dataExtractionRules'] = '@xml/data_extraction_rules';
+      application.$['android:usesCleartextTraffic'] = 'false';
+      application.$['android:networkSecurityConfig'] = '@xml/network_security_config';
       application.$['android:largeHeap'] = 'true';
       const activities = application.activity ?? [];
       for (const act of activities) {
@@ -119,6 +165,28 @@ module.exports = function withPrivateVault(config) {
     }
     return modConfig;
   });
+
+  next = withDangerousMod(next, [
+    'android',
+    async (modConfig) => {
+      const xmlDir = path.join(
+        modConfig.modRequest.platformProjectRoot,
+        'app',
+        'src',
+        'main',
+        'res',
+        'xml',
+      );
+      fs.mkdirSync(xmlDir, { recursive: true });
+      fs.writeFileSync(path.join(xmlDir, 'data_extraction_rules.xml'), DATA_EXTRACTION_RULES_XML, 'utf8');
+      fs.writeFileSync(
+        path.join(xmlDir, 'network_security_config.xml'),
+        NETWORK_SECURITY_CONFIG_XML,
+        'utf8',
+      );
+      return modConfig;
+    },
+  ]);
 
   return next;
 };

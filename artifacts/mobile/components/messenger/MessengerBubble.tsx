@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter, type Href } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -194,6 +195,7 @@ function MessengerBubbleInner({
   const carrom = useOptionalCarrom();
   const [downloadingMedia, setDownloadingMedia] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const router = useRouter();
   const lastTapRef = useRef(0);
   const heartBurst = useRef(new Animated.Value(0)).current;
   const [showHeartBurst, setShowHeartBurst] = useState(false);
@@ -473,20 +475,43 @@ function MessengerBubbleInner({
           ) : null}
 
           {message.postcard ? (
-            <LinearGradient
-              colors={
-                message.postcard.templateId === 'velvet-gold'
-                  ? ['#3B1B10', '#6B3410']
-                  : message.postcard.templateId === 'lavender-mist'
-                    ? ['#241447', '#3E1C6A']
-                    : ['#460B2F', '#7E1752']
-              }
-              style={styles.postcardBox}
-            >
-              <Text style={styles.postcardEyebrow}>DIGITAL POSTCARD</Text>
-              <Text style={styles.postcardTitle}>{message.postcard.title}</Text>
-              <Text style={styles.postcardBody}>{message.postcard.body}</Text>
-            </LinearGradient>
+            message.postcard.templateId?.startsWith('flower-gift:') ? (
+              <TouchableOpacity
+                activeOpacity={0.86}
+                onPress={() => {
+                  const giftId = message.postcard?.templateId.slice('flower-gift:'.length);
+                  if (giftId && /^[a-zA-Z0-9_-]{3,40}$/.test(giftId)) {
+                    router.push({ pathname: '/flower-studio', params: { giftId } } as unknown as Href);
+                  } else {
+                    router.push('/flower-studio' as Href);
+                  }
+                }}
+              >
+                <LinearGradient colors={['#391538', '#7E1752']} style={styles.postcardBox}>
+                  <Text style={styles.postcardEyebrow}>🌸 BLOOMING BOUQUET GIFT</Text>
+                  <Text style={styles.postcardTitle}>{message.postcard.title}</Text>
+                  <Text style={styles.postcardBody}>{message.postcard.body}</Text>
+                  <Text style={[styles.postcardEyebrow, { marginTop: 6, color: '#FFD6EB' }]}>
+                    Tap to Watch Bloom & Save →
+                  </Text>
+                </LinearGradient>
+              </TouchableOpacity>
+            ) : (
+              <LinearGradient
+                colors={
+                  message.postcard.templateId === 'velvet-gold'
+                    ? ['#3B1B10', '#6B3410']
+                    : message.postcard.templateId === 'lavender-mist'
+                      ? ['#241447', '#3E1C6A']
+                      : ['#460B2F', '#7E1752']
+                }
+                style={styles.postcardBox}
+              >
+                <Text style={styles.postcardEyebrow}>DIGITAL POSTCARD</Text>
+                <Text style={styles.postcardTitle}>{message.postcard.title}</Text>
+                <Text style={styles.postcardBody}>{message.postcard.body}</Text>
+              </LinearGradient>
+            )
           ) : null}
 
           {carromInvite ? (

@@ -22,6 +22,7 @@ import {
   declineGameInvite,
   listGameInvites,
   makeIdempotencyKey,
+  syncGameRoom,
   type GameInviteRow,
   type GameRoomRow,
 } from '@/services/games/gameRoomService';
@@ -32,7 +33,7 @@ import {
   shouldEnterGameScreen,
   type MatchLifecycleState,
 } from '@/services/games/matchStateMachine';
-import { saveMatchPalettePrefs } from '@/services/games/gamePaletteStore';
+import { applyRoomPaletteIfNewer } from '@/services/games/gamePaletteStore';
 import {
   parseMatchPalettePayload,
   type TunedPuckPaletteId,
@@ -165,6 +166,7 @@ export interface CarromAimPreviewEvent {
   aimDy: number;
   powerRatio: number;
   active: boolean;
+  strikerX?: number;
 }
 
 export interface CarromPaletteEvent {
@@ -236,6 +238,7 @@ interface CarromContextValue {
   incomingInvite: CarromInvite | null;
   outgoingInvite: CarromInvite | null;
   activeOnlineMatch: CarromOnlineMatch | null;
+  getEnteredRoom: (roomId: string) => GameRoomRow | null;
   matchStage: MatchLifecycleState;
   inviteBusy: boolean;
   inviteFeedback: string | null;
@@ -313,6 +316,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
 
   // Deduplication guards so both devices enter each match_id EXACTLY ONCE
   const enteredRoomIdsRef = useRef<Set<string>>(new Set());
+  const enteredRoomsByIdRef = useRef<Map<string, GameRoomRow>>(new Map());
   const ackedInviteIdsRef = useRef<Set<string>>(new Set());
   const readiedRoomAtRef = useRef<Map<string, number>>(new Map());
   const seenEventFpRef = useRef<Set<string>>(new Set());
@@ -335,6 +339,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
 
   const enterAuthoritativeMatch = useCallback(
     (room: GameRoomRow, myId: string) => {
+      enteredRoomsByIdRef.current.set(room.id, room);
       if (enteredRoomIdsRef.current.has(room.id)) return;
       enteredRoomIdsRef.current.add(room.id);
 
@@ -473,6 +478,29 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
           }
           await confirmReadyForRoom(room, vId, dId);
           return;
+        }
+        // Room was missing from listGameInvites room map -> pull room directly so Host never misses match start
+        if (!enteredRoomIdsRef.current.has(inv.match_id)) {
+          try {
+            const pulled = await syncGameRoom({ vaultId: vId, deviceId: dId, roomId: inv.match_id });
+            if (
+              pulled?.room &&
+              (pulled.room.status === 'playing' || pulled.room.status === 'waiting') &&
+              shouldEnterGameScreen({
+                roomStatus: pulled.room.status,
+                matchStage: pulled.room.match_stage,
+                hostReady: pulled.room.host_ready,
+                guestReady: pulled.room.guest_ready,
+                hostDeviceId: pulled.room.host_device_id,
+                guestDeviceId: pulled.room.guest_device_id,
+              })
+            ) {
+              enterAuthoritativeMatch(pulled.room, dId);
+              return;
+            }
+          } catch {
+            // Fall through cleanly
+          }
         }
       }
 
@@ -629,17 +657,19 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
     });
   }, [privateSpace?.registerSpaceTableListener, refreshAuthoritativeInvites]);
 
-  // Safety-net active handshake polling ONLY while an invite/handshake is in progress
+  // Safety-net polling: rapid 900ms while a handshake/invite is open, plus gentle 10s
+  // background check while paired so Host still auto-enters if Partner accepts late in Chat.
   useEffect(() => {
-    const needsPoll = Boolean(
+    if (!vaultId || !deviceId) return;
+    const needsRapidPoll = Boolean(
       outgoingInvite ||
       incomingInvite ||
       isActiveMatchHandshake(matchStage),
     );
-    if (!needsPoll || !vaultId || !deviceId) return;
+    const intervalMs = needsRapidPoll ? HANDSHAKE_POLL_MS : 10_000;
     const t = setInterval(() => {
       void refreshAuthoritativeInvites();
-    }, HANDSHAKE_POLL_MS);
+    }, intervalMs);
     return () => clearInterval(t);
   }, [deviceId, incomingInvite, matchStage, outgoingInvite, refreshAuthoritativeInvites, vaultId]);
 
@@ -770,14 +800,16 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
       if (raw.type === 'palette_changed' || kind === 'palette_changed') {
         const parsed = parseMatchPalettePayload(raw);
         if (parsed) {
-          void saveMatchPalettePrefs(parsed);
+          const rev = typeof raw.rev === 'number' && Number.isFinite(raw.rev) ? raw.rev : undefined;
+          const evRoomId = typeof raw.roomId === 'string' ? raw.roomId : matchId || undefined;
+          applyRoomPaletteIfNewer({ ...parsed, rev }, evRoomId ? { roomId: evRoomId } : undefined);
           const ev: CarromPaletteEvent = {
             type: 'palette_changed',
             paletteId: parsed.paletteId,
             swapped: parsed.swapped,
             matchId: matchId || undefined,
             roomId: typeof raw.roomId === 'string' ? raw.roomId : undefined,
-            rev: typeof raw.rev === 'number' ? raw.rev : undefined,
+            rev,
           };
           handlersRef.current.forEach((h) => h.onRemotePaletteChange?.(ev));
         }
@@ -802,6 +834,10 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
           aimDy: typeof raw.aimDy === 'number' ? raw.aimDy : 0,
           powerRatio: typeof raw.powerRatio === 'number' ? raw.powerRatio : 0,
           active: raw.active === true,
+          strikerX:
+            typeof raw.strikerX === 'number' && Number.isFinite(raw.strikerX)
+              ? raw.strikerX
+              : undefined,
         };
         handlersRef.current.forEach((h) => h.onRemoteAimPreview?.(ev));
         return;
@@ -1231,11 +1267,17 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
 
   void makeLegacyMatchId;
 
+  const getEnteredRoom = useCallback(
+    (roomId: string): GameRoomRow | null => enteredRoomsByIdRef.current.get(roomId) ?? null,
+    [],
+  );
+
   const value = useMemo<CarromContextValue>(
     () => ({
       incomingInvite,
       outgoingInvite,
       activeOnlineMatch,
+      getEnteredRoom,
       matchStage,
       inviteBusy,
       inviteFeedback,
@@ -1261,6 +1303,7 @@ export function CarromProvider({ children }: { children: React.ReactNode }) {
     [
       acceptIncomingInvite,
       activeOnlineMatch,
+      getEnteredRoom,
       broadcastGameState,
       cancelOutgoingInvite,
       clearActiveOnlineMatch,

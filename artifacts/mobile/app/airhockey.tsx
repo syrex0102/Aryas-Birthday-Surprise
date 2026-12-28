@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
+  AppState,
   Modal,
   Platform,
   ScrollView,
@@ -8,10 +10,11 @@ import {
   TouchableOpacity,
   View,
   useWindowDimensions,
+  type ViewInstance,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Line, Rect } from 'react-native-svg';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   AIR_HOCKEY_THEMES,
   loadCollectionState,
@@ -25,8 +28,21 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
-import { useMatchPalette } from '@/services/games/gamePaletteStore';
-import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
+import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
+import {
+  applyRoomPaletteIfNewer,
+  getMatchPalettePrefsSync,
+  saveMatchPalettePrefs,
+  useMatchPalette,
+} from '@/services/games/gamePaletteStore';
+import {
+  getReadablePaletteAccent,
+  type TunedPuckPaletteId,
+} from '@/services/games/gamePuckPalettes';
+import {
+  attachMatchPalette,
+  extractRoomMatchPalette,
+} from '@/services/games/gameSyncGuards';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   isGameSfxMuted,
@@ -37,8 +53,10 @@ import {
 import {
   leaveGameRoom,
   makeIdempotencyKey,
-  sendGameRoomAction,
+  sendGameRoomActionWithRetry,
   sendGameRoomHeartbeat,
+  syncGameRoom,
+  updateGameRoomPalette,
   type GameRoomRow,
 } from '@/services/games/gameRoomService';
 import {
@@ -72,14 +90,22 @@ function formatClock(sec: number): string {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-export default function AirHockeyScreen() {
+function AirHockeyScreenContent() {
   useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
+  const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
+  const inviteSeat: AirHockeySeat = params.seat === '1' ? 1 : 0;
   const arcade = useCarrom();
   const privateSpace = useOptionalPrivateSpace();
   const { width: winW, height: winH } = useWindowDimensions();
-  const { palette: matchPalette } = useMatchPalette();
+  const {
+    palette: matchPalette,
+    paletteId: matchPaletteId,
+    swapped: matchPaletteSwapped,
+    setPalette: setLocalMatchPalette,
+  } = useMatchPalette();
 
   const [mode, setMode] = useState<AirHockeyMode>('ai');
   const [difficulty, setDifficulty] = useState<AirHockeyDifficulty>('medium');
@@ -119,12 +145,14 @@ export default function AirHockeyScreen() {
   const seatRef = useRef<AirHockeySeat>(localSeat);
   seatRef.current = localSeat;
   const recordedWinRef = useRef(false);
+  const lastRoomSeqRef = useRef(0);
+  const hydratedInviteRef = useRef<string | null>(null);
   const lastSyncSentRef = useRef(0);
   const lastGoalResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activePointersRef = useRef<Map<number, AirHockeySeat>>(new Map());
   const remoteMalletTargetRef = useRef<{ seat: AirHockeySeat; x: number; y: number; at: number } | null>(null);
   const lastMalletBroadcastRef = useRef(0);
-  const tableViewRef = useRef<View | null>(null);
+  const tableViewRef = useRef<ViewInstance | null>(null);
   const tableOriginRef = useRef<{ x: number; y: number } | null>(null);
   const tableLayoutRef = useRef<{ width: number; height: number }>({ width: 320, height: 512 });
 
@@ -169,15 +197,17 @@ export default function AirHockeyScreen() {
       const liveRoom = roomRef.current;
       const id = privateSpace?.identity;
       if (!liveRoom || !id?.vaultId || !id.deviceId) return;
-      void sendGameRoomAction({
+      const curPal = getMatchPalettePrefsSync();
+      const stateWithPal = attachMatchPalette(next as unknown as Record<string, unknown>, curPal);
+      void sendGameRoomActionWithRetry({
         vaultId: id.vaultId,
         deviceId: id.deviceId,
         roomId: liveRoom.id,
         actionType: 'hockey',
         expectedSeq: liveRoom.seq,
-        idempotencyKey: makeIdempotencyKey('hockey'),
+        idempotencyKey: makeIdempotencyKey(`hockey-${next.seq}`),
         payload: {
-          nextState: next as unknown as Record<string, unknown>,
+          nextState: stateWithPal,
           finished,
           winnerSeat: next.winner === 0 || next.winner === 1 ? next.winner : undefined,
           winnerLabel:
@@ -195,6 +225,56 @@ export default function AirHockeyScreen() {
         .catch(() => undefined);
     },
     [privateSpace?.identity],
+  );
+
+  const resyncOnlineRoom = useCallback(async () => {
+    const liveRoom = roomRef.current;
+    const id = privateSpace?.identity;
+    if (!liveRoom || !id?.vaultId || !id.deviceId) return;
+    try {
+      const res = await syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: liveRoom.id });
+      setReconnecting(false);
+      roomRef.current = res.room;
+      setActiveRoom(res.room);
+      const roomPal = extractRoomMatchPalette(res.room);
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      const remote = res.room.state_json as unknown as AirHockeyState | undefined;
+      if (remote && remote.puck && Array.isArray(remote.scores)) {
+        const safeRemote: AirHockeyState =
+          remote.phase === 'goal' ? resetAfterGoal(remote, remote.lastScorer === 0 ? 1 : 0) : remote;
+        stateRef.current = safeRemote;
+        setState(safeRemote);
+      }
+    } catch {
+      setReconnecting(true);
+    }
+  }, [privateSpace?.identity]);
+
+  const handleSelectPalette = useCallback(
+    (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      const rev = Date.now();
+      setLocalMatchPalette(nextId, nextSwapped);
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      const liveRoom = roomRef.current;
+      arcade.sendPaletteChange({
+        type: 'palette_changed',
+        paletteId: nextId,
+        swapped: nextSwapped,
+        roomId: liveRoom?.id,
+        rev,
+      });
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        void updateGameRoomPalette({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: liveRoom.id,
+          paletteId: nextId,
+          swapped: nextSwapped,
+          rev,
+        }).catch(() => undefined);
+      }
+    },
+    [arcade, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, setLocalMatchPalette],
   );
 
   // Realtime listener for online 1v1 synchronization
@@ -232,7 +312,7 @@ export default function AirHockeyScreen() {
     });
   }, [activeRoom?.id, arcade, isHost, targetGoals]);
 
-  // Heartbeat for reconnects & opponent presence
+  // Heartbeat for reconnects, palette sync, AppState resume & opponent presence
   useEffect(() => {
     if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
     const vaultId = privateSpace.identity.vaultId;
@@ -245,13 +325,49 @@ export default function AirHockeyScreen() {
           setOpponentOfflineSec(res.opponentOfflineSec);
           roomRef.current = res.room;
           setActiveRoom(res.room);
+          const roomPal = extractRoomMatchPalette(res.room);
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          const rs = res.room.state_json as unknown as AirHockeyState | undefined;
+          if (
+            seatRef.current === 1 &&
+            res.room.seq > lastRoomSeqRef.current &&
+            rs &&
+            rs.puck &&
+            Array.isArray(rs.scores)
+          ) {
+            lastRoomSeqRef.current = res.room.seq;
+            setState(rs);
+          }
         })
         .catch(() => setReconnecting(true));
     };
     tick();
     const t = setInterval(tick, 4500);
-    return () => clearInterval(t);
-  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') void resyncOnlineRoom();
+    });
+    return () => {
+      clearInterval(t);
+      appSub.remove();
+    };
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, resyncOnlineRoom]);
+
+  // Goal-phase watchdog: never freeze on GOAL! overlay after interrupted timers/backgrounding
+  useEffect(() => {
+    if (!state || state.phase !== 'goal') return;
+    const t = setTimeout(() => {
+      const latest = stateRef.current;
+      if (!latest || latest.phase !== 'goal') return;
+      const concededBy: AirHockeySeat = latest.lastScorer === 0 ? 1 : 0;
+      const resumed = resetAfterGoal(latest, concededBy);
+      stateRef.current = resumed;
+      setState(resumed);
+      if (isOnline && roomRef.current && isHost) {
+        arcade.broadcastGameState('airhockey', roomRef.current.id, { kind: 'snapshot', snapshot: resumed });
+      }
+    }, 2400);
+    return () => clearTimeout(t);
+  }, [arcade, isHost, isOnline, state?.phase, state?.seq]);
 
   // Refresh-rate-independent fixed-timestep physics loop (host runs authoritative loop online)
   useEffect(() => {
@@ -277,8 +393,12 @@ export default function AirHockeyScreen() {
 
       while (accumulator >= FIXED_DT) {
         if (modeRef.current === 'ai') {
-          const botTarget = computeAirHockeyBotTarget(cur, difficulty, FIXED_DT);
-          cur = applyMalletTarget(cur, 1, botTarget.x, botTarget.y, FIXED_DT);
+          try {
+            const botTarget = computeAirHockeyBotTarget(cur, difficulty, FIXED_DT);
+            cur = applyMalletTarget(cur, 1, botTarget.x, botTarget.y, FIXED_DT);
+          } catch {
+            cur = applyMalletTarget(cur, 1, TABLE_W / 2, 220, FIXED_DT);
+          }
         } else if (isOnline && isHost && remoteMalletTargetRef.current && Date.now() - remoteMalletTargetRef.current.at < 140) {
           const rt = remoteMalletTargetRef.current;
           cur = applyMalletTarget(cur, rt.seat, rt.x, rt.y, FIXED_DT);
@@ -449,6 +569,9 @@ export default function AirHockeyScreen() {
     seatRef.current = seat;
     setMode('online');
     recordedWinRef.current = false;
+    lastRoomSeqRef.current = room.seq;
+    const roomPal = extractRoomMatchPalette(room);
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
     const rs = room.state_json as unknown as AirHockeyState;
     if (rs && rs.puck && Array.isArray(rs.scores)) {
       setState(rs);
@@ -456,6 +579,29 @@ export default function AirHockeyScreen() {
       setState(createInitialAirHockeyState(targetGoals, DEFAULT_MATCH_SECONDS));
     }
   }, [targetGoals]);
+
+  useEffect(() => {
+    if (!inviteMatchId || activeRoom) return;
+    if (hydratedInviteRef.current === inviteMatchId) return;
+    const preloaded = arcade.getEnteredRoom(inviteMatchId);
+    if (preloaded) {
+      hydratedInviteRef.current = inviteMatchId;
+      const myDev = privateSpace?.identity?.deviceId?.toLowerCase();
+      const seat: 0 | 1 =
+        myDev && preloaded.host_device_id.toLowerCase() === myDev ? 0 : inviteSeat;
+      handleEnterRoom(preloaded, seat);
+      return;
+    }
+    const id = privateSpace?.identity;
+    if (id?.vaultId && id.deviceId) {
+      hydratedInviteRef.current = inviteMatchId;
+      void syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: inviteMatchId })
+        .then((res) => {
+          handleEnterRoom(res.room, res.seat);
+        })
+        .catch(() => undefined);
+    }
+  }, [activeRoom, arcade, handleEnterRoom, inviteMatchId, inviteSeat, privateSpace?.identity]);
 
   const handleExit = () => {
     if (lastGoalResetRef.current) clearTimeout(lastGoalResetRef.current);
@@ -755,8 +901,28 @@ export default function AirHockeyScreen() {
       {/* Menu Modal */}
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#0F172A', '#1E1B4B']} style={styles.modalCard}>
+          <LinearGradient colors={['#0F172A', '#1E1B4B']} style={[styles.modalCard, { maxWidth: 348 }]}>
             <Text style={styles.modalTitle}>Air Hockey</Text>
+            <MatchPalettePicker
+              compact
+              gameType="airhockey"
+              paletteId={matchPaletteId}
+              swapped={matchPaletteSwapped}
+              p1Label={bottomName}
+              p2Label={topName}
+              onSelectPalette={handleSelectPalette}
+            />
+            {isOnline && activeRoom && (
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  void resyncOnlineRoom();
+                }}
+                style={[styles.modalBtnPrimary, { backgroundColor: '#0369A1' }]}
+              >
+                <Text style={styles.modalBtnTxt}>Resync Match</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.modalBtnPrimary}>
               <Text style={styles.modalBtnTxt}>Resume</Text>
             </TouchableOpacity>
@@ -796,6 +962,14 @@ export default function AirHockeyScreen() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+export default function AirHockeyScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Air Hockey">
+      <AirHockeyScreenContent />
+    </PrivateContentGate>
   );
 }
 
@@ -870,7 +1044,7 @@ const styles = StyleSheet.create({
     borderColor: '#FEF9C3',
   },
   goalOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.3)',

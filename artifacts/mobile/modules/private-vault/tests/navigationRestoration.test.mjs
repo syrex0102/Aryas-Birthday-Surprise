@@ -7,6 +7,7 @@ import { evaluateBackgroundTransition } from '../callBiometricPolicy.ts';
 import {
   evaluateSevenTapProgress,
   resolvePostUnlockTabRoute,
+  sanitizeAppStackRoute,
   sanitizeTabRouteName,
   VALID_TAB_ROUTES,
 } from '../../../services/navigation/lastSectionNavigation.ts';
@@ -137,10 +138,13 @@ test('7-tap Arya gesture triggers auth only on 7th timely tap and ignores duplic
   assert.equal(timedOutGap.shouldTriggerAuth, false);
 });
 
-test('TabLayout uses initialRouteName restoration and PrivateAccessContext guards background timeout and concurrent unlock', () => {
+test('TabLayout uses post-unlock router.replace restoration and PrivateAccessContext guards background timeout and concurrent unlock', () => {
   const layoutSrc = fs.readFileSync(path.join(mobileRoot, 'app/(tabs)/_layout.tsx'), 'utf8');
-  assert.ok(layoutSrc.includes('initialRouteName={initialTabRoute}'));
+  assert.ok(layoutSrc.includes('resolvePostUnlockTabRoute'));
+  assert.ok(layoutSrc.includes('pendingRestoreTabRef'));
+  assert.ok(layoutSrc.includes('router.replace(`/(tabs)/${target}`'));
   assert.ok(layoutSrc.includes('ActiveTabPersistence'));
+  assert.ok(layoutSrc.includes('suppressPersist'));
   assert.ok(layoutSrc.includes('evaluateSevenTapProgress'));
 
   const ctxSrc = fs.readFileSync(
@@ -156,4 +160,9 @@ test('TabLayout uses initialRouteName restoration and PrivateAccessContext guard
   );
   assert.ok(manifestPluginSrc.includes("android:alwaysRetainTaskState"));
   assert.ok(manifestPluginSrc.includes("android:launchMode"));
+
+  assert.equal(sanitizeAppStackRoute('/messenger'), '/messenger');
+  assert.equal(sanitizeAppStackRoute('/games?tab=all'), '/games');
+  assert.equal(sanitizeAppStackRoute('/(tabs)/gallery'), null);
+  assert.equal(sanitizeAppStackRoute('/unknown-route'), null);
 });

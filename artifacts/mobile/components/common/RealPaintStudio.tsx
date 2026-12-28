@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
   useWindowDimensions,
+  type ViewInstance,
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -243,7 +244,7 @@ export function RealPaintStudioModal({
   // Live eraser preview only (non-eraser live strokes/shapes/cursor live inside LiveStrokeOverlayHost!)
   const [eraserLiveStroke, setEraserLiveStroke] = useState<PaintStrokeItem | null>(null);
   const liveOverlayRef = useRef<LiveStrokeOverlayHandle | null>(null);
-  const stageViewRef = useRef<View | null>(null);
+  const stageViewRef = useRef<ViewInstance | null>(null);
   const stageCenterRef = useRef<{ x: number; y: number } | null>(null);
   const dirtyRef = useRef(false);
   const selectStartDocRef = useRef<PaintDocumentData | null>(null);

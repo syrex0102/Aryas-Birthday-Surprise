@@ -1697,7 +1697,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       callBackgroundedAtRef.current = null;
       if (!hadActiveCall) return;
 
-      if (shouldLockImmediatelyWhenCallEnds(appStateRef.current)) {
+      if (shouldLockImmediatelyWhenCallEnds(appStateRef.current ?? 'unknown')) {
         lockPrivateSession();
         void PrivateVault.lock().catch((error) => {
           console.warn('Private session could not be locked after call ended in background:', error);
@@ -2927,7 +2927,7 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   scannerMask: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   maskBand: {
     flex: 1,
@@ -2947,7 +2947,7 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   reticleInnerBorder: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: 'rgba(255, 224, 242, 0.22)',
@@ -3080,7 +3080,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   cameraLoadingOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,

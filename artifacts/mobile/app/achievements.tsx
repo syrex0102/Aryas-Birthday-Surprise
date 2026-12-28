@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -12,7 +13,7 @@ import { loadTournaments, type TournamentRecord } from '@/services/tournaments/t
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
-export default function AchievementsScreen() {
+function AchievementsScreenContent() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { listeningStats } = useMusicPlayer();
@@ -99,6 +100,14 @@ export default function AchievementsScreen() {
         </View>
       </ScrollView>
     </LinearGradient>
+  );
+}
+
+export default function AchievementsScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Achievements">
+      <AchievementsScreenContent />
+    </PrivateContentGate>
   );
 }
 

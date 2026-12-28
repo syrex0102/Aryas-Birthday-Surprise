@@ -10,12 +10,13 @@ import { LettersExperienceProvider } from '@/context/LettersExperienceContext';
 import { PrivateSpaceProvider } from '@/context/PrivateSpaceContext';
 import { GalleryViewProvider } from '@/components/gallery/GalleryViewContext';
 import { AdaptivePerformanceProvider } from '@/modules/adaptive-performance';
-import { router, Stack, useRootNavigationState } from 'expo-router';
+import { router, Stack, usePathname, useRootNavigationState } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { setAudioModeAsync } from 'expo-audio';
-import { PrivateAccessProvider } from '@/modules/private-vault/PrivateAccessContext';
+import { PrivateAccessProvider, usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
+import { loadLastAppRoute, saveLastAppRoute } from '@/services/navigation/lastSectionNavigation';
 import { VaultSyncProvider } from '@/modules/private-vault/VaultSyncContext';
 import { AppDisguise } from '@/modules/app-disguise';
 import { MusicPlayerProvider } from '@/context/MusicPlayerContext';
@@ -76,9 +77,38 @@ function ThemedGestureRoot({ children }: { children: React.ReactNode }) {
 
 function RootLayoutNav() {
   const theme = useSanctuaryTheme();
+  const pathname = usePathname();
+  const { unlocked } = usePrivateAccess();
+  const restoredStackRef = React.useRef(false);
+
+  // Preserve open non-tab stack routes (e.g. /messenger, /games, /tournaments)
+  // across Android activity recreation / timeout re-unlock while keeping locked launch strict.
+  useEffect(() => {
+    if (!unlocked) {
+      restoredStackRef.current = false;
+      return;
+    }
+    if (!restoredStackRef.current) {
+      restoredStackRef.current = true;
+      void loadLastAppRoute().then((savedRoute) => {
+        if (savedRoute && (pathname === '/' || pathname === '/(tabs)' || pathname === '/index')) {
+          try {
+            router.navigate(savedRoute as never);
+          } catch {
+            // Safe ignore if navigator not mounted
+          }
+        }
+      });
+      return;
+    }
+    if (pathname) {
+      void saveLastAppRoute(pathname);
+    }
+  }, [pathname, unlocked]);
+
   return (
     <>
-      <StatusBar style={theme.isLight ? 'dark' : 'light'} backgroundColor={theme.bgPage} />
+      <StatusBar style={theme.isLight ? 'dark' : 'light'} />
       <Stack screenOptions={{ headerShown: false, freezeOnBlur: true, contentStyle: { backgroundColor: theme.bgPage } }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen
@@ -147,6 +177,10 @@ function RootLayoutNav() {
         />
         <Stack.Screen
           name="surprises"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="flower-studio"
           options={{ headerShown: false, animation: 'slide_from_right' }}
         />
         <Stack.Screen

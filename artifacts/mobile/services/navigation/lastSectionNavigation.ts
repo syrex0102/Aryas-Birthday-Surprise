@@ -20,8 +20,41 @@ export const VALID_TAB_ROUTES = [
 export type TabRouteName = (typeof VALID_TAB_ROUTES)[number];
 
 export const LAST_SECTION_STORAGE_KEY = 'arya_last_valid_tab_section_v1';
+export const LAST_APP_ROUTE_STORAGE_KEY = 'arya_last_valid_app_route_v1';
 
 const VALID_TAB_SET = new Set<string>(VALID_TAB_ROUTES);
+
+const VALID_STACK_ROUTES = [
+  '/messenger',
+  '/games',
+  '/tournaments',
+  '/journey',
+  '/surprises',
+  '/bucket-list',
+  '/achievements',
+  '/player-profile',
+  '/carrom',
+  '/chess',
+  '/airhockey',
+  '/rope',
+  '/ludo',
+  '/snakes',
+  '/dots',
+  '/connect4',
+  '/cardmatch',
+  '/tictactoe',
+] as const;
+
+const VALID_STACK_SET = new Set<string>(VALID_STACK_ROUTES);
+
+export function sanitizeAppStackRoute(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().split('?')[0];
+  if (VALID_STACK_SET.has(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
 
 export function sanitizeTabRouteName(value: unknown): TabRouteName {
   if (typeof value === 'string') {
@@ -117,4 +150,31 @@ export async function saveLastTabRoute(routeName: string): Promise<TabRouteName>
   loadedOnce = true;
   await AsyncStorage.setItem(LAST_SECTION_STORAGE_KEY, normalized).catch(() => undefined);
   return normalized;
+}
+
+let memoryCachedAppRoute: string | null = null;
+
+export function getCachedLastAppRoute(): string | null {
+  return memoryCachedAppRoute;
+}
+
+export async function loadLastAppRoute(): Promise<string | null> {
+  try {
+    const raw = await AsyncStorage.getItem(LAST_APP_ROUTE_STORAGE_KEY);
+    memoryCachedAppRoute = sanitizeAppStackRoute(raw);
+    return memoryCachedAppRoute;
+  } catch {
+    return memoryCachedAppRoute;
+  }
+}
+
+export async function saveLastAppRoute(pathname: string): Promise<string | null> {
+  const stackRoute = sanitizeAppStackRoute(pathname);
+  memoryCachedAppRoute = stackRoute;
+  if (!stackRoute) {
+    await AsyncStorage.removeItem(LAST_APP_ROUTE_STORAGE_KEY).catch(() => undefined);
+    return null;
+  }
+  await AsyncStorage.setItem(LAST_APP_ROUTE_STORAGE_KEY, stackRoute).catch(() => undefined);
+  return stackRoute;
 }

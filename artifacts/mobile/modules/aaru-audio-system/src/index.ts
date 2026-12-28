@@ -48,6 +48,7 @@ interface NativeAaruAudioSystem {
   startSystemAudioMonitoring(): Promise<SystemAudioCapabilities>;
   stopSystemAudioMonitoring(): Promise<void>;
   setPlaybackWakeLock(active: boolean): Promise<boolean>;
+  clearLockScreenMusicSession?: () => Promise<boolean>;
   ensurePrivateAudioSandbox(): Promise<{ directoryUri: string; noMediaExists: boolean }>;
   probeAudioFile(fileUri: string): Promise<AudioFileProbeResult>;
   extractAudioWaveform?: (fileUri: string, bins: number) => Promise<AudioWaveformResult>;
@@ -63,6 +64,8 @@ interface NativeAaruAudioSystem {
     vibrate: boolean,
   ) => Promise<boolean>;
   stopIncomingCallRing?: () => Promise<boolean>;
+  startOngoingCallService?: (callType: 'voice' | 'video', callId: string, includeCamera: boolean) => Promise<boolean>;
+  stopOngoingCallService?: () => Promise<boolean>;
   consumePendingCallAction?: () => Promise<{ action?: string; callId?: string } | null>;
   canUseFullScreenIntent?: () => Promise<boolean>;
   openFullScreenIntentSettings?: () => Promise<boolean>;
@@ -133,10 +136,20 @@ export const AaruAudioSystem = {
     }
   },
 
+  async clearLockScreenMusicSession(): Promise<void> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.clearLockScreenMusicSession !== 'function') return;
+    try {
+      await mod.clearLockScreenMusicSession();
+    } catch {
+      // Safe fallback when native module is unavailable on web
+    }
+  },
+
   async startMonitoring(handlers: {
     onBecomingNoisy: () => void;
     onCallInterruptionChange: (active: boolean) => void;
-    onLockScreenTrackCommand?: (action: 'next' | 'previous') => void;
+    onLockScreenTrackCommand?: (action: 'next' | 'previous' | 'stop') => void;
   }): Promise<() => void> {
     const mod = getNativeModule();
     if (!mod) return () => {};
@@ -158,7 +171,7 @@ export const AaruAudioSystem = {
         subscriptions.push(
           mod.addListener('onLockScreenTrackCommand', (event) => {
             const action = event?.action;
-            if (action === 'next' || action === 'previous') {
+            if (action === 'next' || action === 'previous' || action === 'stop') {
               cb(action);
             }
           }),
@@ -248,6 +261,30 @@ export const AaruAudioSystem = {
     if (!mod || typeof mod.stopIncomingCallRing !== 'function') return false;
     try {
       return Boolean(await mod.stopIncomingCallRing());
+    } catch {
+      return false;
+    }
+  },
+
+  async startOngoingCallService(
+    callType: 'voice' | 'video',
+    callId: string,
+    includeCamera = false,
+  ): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.startOngoingCallService !== 'function') return false;
+    try {
+      return Boolean(await mod.startOngoingCallService(callType, callId, includeCamera));
+    } catch {
+      return false;
+    }
+  },
+
+  async stopOngoingCallService(): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.stopOngoingCallService !== 'function') return false;
+    try {
+      return Boolean(await mod.stopOngoingCallService());
     } catch {
       return false;
     }

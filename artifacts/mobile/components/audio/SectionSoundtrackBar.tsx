@@ -11,6 +11,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { GlassView } from '@/components/Glass';
 import AppIcon from '@/components/AppIcon';
+import AudioSeekBar from '@/components/audio/AudioSeekBar';
 import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
@@ -42,6 +43,7 @@ export default function SectionSoundtrackBar({
     trackSources,
     playTrack,
     next,
+    seekTo,
     togglePlayPause,
     openFullPlayer,
   } = useMusicPlayer();
@@ -224,13 +226,15 @@ export default function SectionSoundtrackBar({
             {statusLine}
           </Text>
 
-          <View style={styles.infoProgress}>
-            <MiniProgressHairline
-              durationFallbackSec={sourceState?.durationSec ?? recommendedTrack.expectedDurationSec}
-              visible={isThisTrackSelected && !isMissingOrBroken}
-              accentColor={theme.accentPrimary}
-            />
-          </View>
+          {!isEnding && (
+            <View style={styles.infoProgress}>
+              <MiniProgressHairline
+                durationFallbackSec={sourceState?.durationSec ?? recommendedTrack.expectedDurationSec}
+                visible={isThisTrackSelected && !isMissingOrBroken}
+                accentColor={theme.accentPrimary}
+              />
+            </View>
+          )}
         </View>
 
         <View style={styles.actionsCol}>
@@ -303,12 +307,26 @@ export default function SectionSoundtrackBar({
           </View>
         </View>
       </View>
+
+      {isEnding && (
+        <View style={styles.endingScrubberWrap}>
+          <AudioSeekBar
+            compact
+            durationFallbackSec={sourceState?.durationSec ?? recommendedTrack.expectedDurationSec}
+            disabled={!isThisTrackSelected || isMissingOrBroken}
+            accentColor={theme.accentPrimary}
+            onSeek={(sec) => seekTo(sec)}
+          />
+        </View>
+      )}
     </GlassView>
   );
 }
 
 const styles = StyleSheet.create({
   stripOuter: {
+    width: '100%',
+    alignSelf: 'stretch',
     borderWidth: 1,
     borderColor: 'rgba(255, 178, 224, 0.34)',
     overflow: 'hidden',
@@ -339,6 +357,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   artworkHalo: {
+    flexShrink: 0,
     padding: 2.5,
     borderRadius: 19,
     borderWidth: 1.5,
@@ -356,7 +375,7 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   thumbEqOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(18, 2, 24, 0.42)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -386,6 +405,7 @@ const styles = StyleSheet.create({
     color: '#FFE87A',
   },
   liveTag: {
+    flexShrink: 0,
     paddingHorizontal: 6,
     paddingVertical: 1.5,
     borderRadius: 7,
@@ -418,8 +438,14 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
   actionsCol: {
+    flexShrink: 0,
     alignItems: 'center',
     gap: 8,
+  },
+  endingScrubberWrap: {
+    width: '100%',
+    paddingHorizontal: 14,
+    paddingBottom: 11,
   },
   transportRow: {
     flexDirection: 'row',

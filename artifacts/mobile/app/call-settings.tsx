@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
   ActivityIndicator,
   Alert,
@@ -43,7 +44,7 @@ import {
 
 const PREVIEW_MAX_MS = 8000;
 
-export default function CallSettingsScreen() {
+function CallSettingsScreenContent() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const prefs = useCallRingtonePrefs();
@@ -503,6 +504,14 @@ export default function CallSettingsScreen() {
   );
 }
 
+export default function CallSettingsScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Call & Notification Settings">
+      <CallSettingsScreenContent />
+    </PrivateContentGate>
+  );
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { paddingHorizontal: 16 },
@@ -652,7 +661,7 @@ const styles = StyleSheet.create({
   fullScreenBtnTxt: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
   hint: { color: '#9E86A8', fontSize: 11.5, lineHeight: 17, marginTop: 12 },
   renameOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(5,1,10,0.75)',
     alignItems: 'center',
     justifyContent: 'center',

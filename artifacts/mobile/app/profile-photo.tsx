@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
   ActivityIndicator,
   Alert,
@@ -21,7 +22,7 @@ import {
 } from '@/services/profile/profilePhotoStore';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 
-export default function ProfilePhotoScreen() {
+function ProfilePhotoScreenContent() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { runWithExternalActivity } = usePrivateAccess();
@@ -148,6 +149,14 @@ export default function ProfilePhotoScreen() {
         </View>
       </View>
     </LinearGradient>
+  );
+}
+
+export default function ProfilePhotoScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Profile Photo">
+      <ProfilePhotoScreenContent />
+    </PrivateContentGate>
   );
 }
 

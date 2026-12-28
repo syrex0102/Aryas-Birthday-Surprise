@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import { Alert, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, G, Line, Path, Polygon, Rect } from 'react-native-svg';
@@ -310,7 +311,7 @@ const ALL_GAMES: ReadonlyArray<{
   },
 ];
 
-export default function GamesHubScreen() {
+function GamesHubScreenContent() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { mode: appThemeMode } = useAppThemeMode();
@@ -543,6 +544,14 @@ export default function GamesHubScreen() {
         })}
       </ScrollView>
     </View>
+  );
+}
+
+export default function GamesHubScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Couple Games">
+      <GamesHubScreenContent />
+    </PrivateContentGate>
   );
 }
 

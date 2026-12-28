@@ -9,6 +9,7 @@ import {
   useWindowDimensions,
   type AccessibilityActionEvent,
   type LayoutChangeEvent,
+  type ScrollViewInstance,
 } from 'react-native';
 import { Tabs } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -120,6 +121,8 @@ const BottomTabItem = React.memo(
           <View style={styles.iconSlot}>{iconElement}</View>
           <Text
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.78}
             maxFontSizeMultiplier={1.06}
             style={[
               styles.label,
@@ -172,23 +175,30 @@ const WEB_SCROLL_BAR_STYLE: any = Platform.OS === 'web'
     }
   : null;
 
-export default function BottomNavigation({ state, descriptors, navigation }: TabBarProps) {
+export default function BottomNavigation({
+  state,
+  descriptors,
+  emitter,
+  navigateToTab,
+}: TabBarProps) {
   const insets = useSafeAreaInsets();
-  const { width: viewportWidth } = useWindowDimensions();
+  const { width: viewportWidth, fontScale } = useWindowDimensions();
   const { tier } = useAdaptivePerformance();
   const theme = useSanctuaryTheme();
   const isLowTier = Platform.OS === 'android' && tier === 'low';
-  const dockLayout = resolveBottomDockLayout(viewportWidth, state.routes.length);
-  const scrollRef = useRef<ScrollView | null>(null);
+  const dockLayout = resolveBottomDockLayout(viewportWidth, state.routes.length, fontScale);
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
   const [scrollContainerWidth, setScrollContainerWidth] = useState(
     Math.max(240, viewportWidth - dockLayout.horizontalGutter * 2),
   );
 
   const stateRef = useRef(state);
-  const navigationRef = useRef(navigation);
+  const emitterRef = useRef(emitter);
+  const navigateToTabRef = useRef(navigateToTab);
   const lastHapticAt = useRef(0);
   stateRef.current = state;
-  navigationRef.current = navigation;
+  emitterRef.current = emitter;
+  navigateToTabRef.current = navigateToTab;
 
   useEffect(() => {
     if (dockLayout.mode !== 'scrollable' || !dockLayout.itemWidth) return;
@@ -230,11 +240,10 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
   const handleSelectIndex = useCallback(
     (index: number) => {
       const currentState = stateRef.current;
-      const nav = navigationRef.current;
       const route = currentState.routes[index];
       if (!route) return;
 
-      const event = nav.emit({
+      const event = emitterRef.current.emit({
         type: 'tabPress',
         target: route.key,
         canPreventDefault: true,
@@ -245,13 +254,13 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
         return;
       }
 
-      nav.navigate(route.name, route.params);
+      navigateToTabRef.current(route.key);
     },
     [triggerTabHaptic],
   );
 
   const handleLongPressRoute = useCallback((routeKey: string) => {
-    navigationRef.current.emit({ type: 'tabLongPress', target: routeKey });
+    emitterRef.current.emit({ type: 'tabLongPress', target: routeKey });
   }, []);
 
   const dockPaddingBottom = Math.max(insets.bottom, 8);
@@ -260,7 +269,9 @@ export default function BottomNavigation({ state, descriptors, navigation }: Tab
   const pillActiveBorder = theme.isLight ? theme.accentSecondary : theme.bottomNavActivePillBorder;
   const activeColor = theme.isLight ? theme.textOnAccent : theme.bottomNavActiveText;
   const inactiveColor = theme.bottomNavInactiveText;
-  const edgeFadeSolid = theme.isLight ? theme.surfaceNav : theme.bottomDockGradient[0];
+  const edgeFadeSolid = theme.isLight
+    ? 'rgba(255, 255, 255, 0.55)'
+    : 'rgba(18, 4, 32, 0.55)';
   const edgeFadeTransparent = theme.isLight ? 'rgba(255, 255, 255, 0)' : 'rgba(18, 4, 32, 0)';
 
   const items = state.routes.map((route, index) => {
@@ -440,7 +451,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 2,
     bottom: 2,
-    width: 18,
+    width: 10,
     zIndex: 4,
   },
   edgeFadeLeft: {
@@ -453,7 +464,7 @@ const styles = StyleSheet.create({
     minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 5,
+    paddingHorizontal: 3,
     paddingVertical: 4,
   },
   tab: {
@@ -477,7 +488,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
-    paddingHorizontal: 2,
+    paddingHorizontal: 1,
     borderWidth: 1,
     borderColor: 'transparent',
   },

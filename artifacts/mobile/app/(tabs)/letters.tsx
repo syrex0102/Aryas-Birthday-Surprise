@@ -18,7 +18,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import AppIcon from '@/components/AppIcon';
@@ -36,6 +36,7 @@ import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import { useBookmarks } from '@/context/BookmarksContext';
 import { useLikes } from '@/context/LikesContext';
 import { useLettersExperience } from '@/context/LettersExperienceContext';
+import { useFlowerGifts } from '@/hooks/useFlowerGifts';
 import {
   getSanctuaryPillPalette,
   useSanctuaryTheme,
@@ -272,6 +273,8 @@ const LettersListHeader = React.memo(function LettersListHeader({
   onClearSearch,
   onSurprise,
   openedLettersCount,
+  receivedBouquetsCount,
+  onOpenFlowerStudio,
   theme,
 }: {
   totalCount: number;
@@ -288,6 +291,8 @@ const LettersListHeader = React.memo(function LettersListHeader({
   onClearSearch: () => void;
   onSurprise: () => void;
   openedLettersCount: number;
+  receivedBouquetsCount: number;
+  onOpenFlowerStudio: () => void;
   theme: SanctuaryThemeTokens;
 }) {
   const progressSummary = useMemo(
@@ -453,6 +458,45 @@ const LettersListHeader = React.memo(function LettersListHeader({
         </LinearGradient>
       </TouchableOpacity>
 
+      {/* Animated Flower Studio — Digital Bouquet Gifts */}
+      <TouchableOpacity
+        onPress={onOpenFlowerStudio}
+        activeOpacity={0.86}
+        accessibilityRole="button"
+        accessibilityLabel="Open Animated Flower Studio"
+        style={[
+          styles.surpriseButtonWrap,
+          {
+            marginTop: 10,
+            borderColor: theme.isLight ? theme.accentBorder : 'rgba(255, 198, 224, 0.34)',
+          },
+        ]}
+      >
+        <LinearGradient
+          colors={theme.isLight ? ['#FDF2F8', '#FCE7F3'] : ['#3B123C', '#5C1B4E']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.surpriseButton}
+        >
+          <AppIcon name="gift" size={14} color={theme.isLight ? theme.accentSecondary : '#FFD6EB'} />
+          <Text
+            style={[
+              styles.surpriseButtonText,
+              { color: theme.isLight ? theme.textPrimary : '#FFF5FA' },
+            ]}
+          >
+            {receivedBouquetsCount > 0
+              ? `Flower Studio · ${receivedBouquetsCount} Gift${receivedBouquetsCount === 1 ? '' : 's'} Received`
+              : 'Flower Studio · Craft a Blooming Bouquet'}
+          </Text>
+          <AppIcon
+            name="chevron-right"
+            size={15}
+            color={theme.isLight ? theme.accentSecondary : '#FFD6EB'}
+          />
+        </LinearGradient>
+      </TouchableOpacity>
+
       {/* Recently Opened Keepsake Rail */}
       {filterMode === 'all' && search.trim().length === 0 && recentLetters.length > 0 && (
         <View style={styles.recentSection}>
@@ -520,6 +564,7 @@ function LettersScreenContent() {
   const cardWidth = Math.max(140, Math.floor((screenWidth - GRID_PADDING * 2 - GRID_GAP) / 2));
 
   const { loveLetters } = usePrivateContent();
+  const router = useRouter();
   const theme = useSanctuaryTheme();
   const { setActiveSection } = useMusicPlayer();
   const { tier } = useAdaptivePerformance();
@@ -527,6 +572,7 @@ function LettersScreenContent() {
   const { likedIds } = useLikes();
   const { recentlyOpened, themesByLetterId, readingProgress, openedLetterIds } =
     useLettersExperience();
+  const { receivedGifts } = useFlowerGifts();
   const isFocused = useScreenFocused();
 
   useEffect(() => {
@@ -774,6 +820,8 @@ function LettersScreenContent() {
         onOpenLetter={handleCardPress}
         readingProgress={readingProgress}
         openedLettersCount={openedLetterIds.length}
+        receivedBouquetsCount={receivedGifts.length}
+        onOpenFlowerStudio={() => router.push('/flower-studio' as Href)}
         search={search}
         onChangeSearch={setSearch}
         onClearSearch={handleClearSearch}
@@ -792,7 +840,9 @@ function LettersScreenContent() {
       openRandomLetter,
       openedLetterIds.length,
       readingProgress,
+      receivedGifts.length,
       recentLetters,
+      router,
       search,
       theme,
     ],

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
+  AppState,
   Modal,
   Platform,
   Pressable,
@@ -27,12 +29,28 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
-import { useMatchPalette } from '@/services/games/gamePaletteStore';
-import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
+import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
 import {
+  applyRoomPaletteIfNewer,
+  getMatchPalettePrefsSync,
+  saveMatchPalettePrefs,
+  useMatchPalette,
+} from '@/services/games/gamePaletteStore';
+import {
+  getReadablePaletteAccent,
+  type TunedPuckPaletteId,
+} from '@/services/games/gamePuckPalettes';
+import {
+  attachMatchPalette,
+  extractRoomMatchPalette,
+} from '@/services/games/gameSyncGuards';
+import {
+  leaveGameRoom,
   makeIdempotencyKey,
-  sendGameRoomAction,
+  sendGameRoomActionWithRetry,
   sendGameRoomHeartbeat,
+  syncGameRoom,
+  updateGameRoomPalette,
   type GameRoomRow,
 } from '@/services/games/gameRoomService';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
@@ -154,12 +172,17 @@ const MemoryTile = React.memo(function MemoryTile({
   );
 });
 
-export default function CardMatchScreen() {
+function CardMatchScreenContent() {
   useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
-  const { palette: matchPalette } = useMatchPalette();
+  const {
+    palette: matchPalette,
+    paletteId: matchPaletteId,
+    swapped: matchPaletteSwapped,
+    setPalette: setLocalMatchPalette,
+  } = useMatchPalette();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
   const privateSpace = useOptionalPrivateSpace();
@@ -206,6 +229,25 @@ export default function CardMatchScreen() {
       params.mode === '4x4' || params.mode === '6x4' || params.mode === '6x6' || params.mode === '8x6'
         ? params.mode
         : '6x6';
+    const preloaded = arcade.getEnteredRoom(inviteMatchId);
+    if (preloaded) {
+      const myDev = privateSpace?.identity?.deviceId?.toLowerCase();
+      const seat: 0 | 1 = myDev && preloaded.host_device_id.toLowerCase() === myDev ? 0 : inviteSeat;
+      handleEnterRoom(preloaded, seat);
+      return;
+    }
+    const id = privateSpace?.identity;
+    if (id?.vaultId && id.deviceId) {
+      void syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: inviteMatchId })
+        .then((res) => handleEnterRoom(res.room, res.seat))
+        .catch(() => {
+          setGridId(validGrid);
+          setLobbyMode('online');
+          recordedRef.current = false;
+          setState(createInitialCardMatchState('local', 'medium', undefined, validGrid));
+        });
+      return;
+    }
     setGridId(validGrid);
     setLobbyMode('online');
     recordedRef.current = false;
@@ -224,7 +266,7 @@ export default function CardMatchScreen() {
       const liveRoom = activeRoomRef.current;
       if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
         const winnerSeat = next.phase === 'gameover' && next.winner !== 'draw' ? next.winner : null;
-        void sendGameRoomAction({
+        void sendGameRoomActionWithRetry({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
           roomId: liveRoom.id,
@@ -232,7 +274,7 @@ export default function CardMatchScreen() {
           expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('mem'),
           payload: {
-            nextState: next as unknown as Record<string, unknown>,
+            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
             nextTurnSeat: next.turn,
             finished: next.phase === 'gameover',
             winnerSeat,
@@ -272,6 +314,54 @@ export default function CardMatchScreen() {
     });
   }, [arcade, onlineMatchId]);
 
+  const resyncOnlineRoom = useCallback(async () => {
+    const liveRoom = activeRoomRef.current;
+    const id = privateSpace?.identity;
+    if (!liveRoom || !id?.vaultId || !id.deviceId) return;
+    try {
+      const res = await syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: liveRoom.id });
+      if (!mountedRef.current) return;
+      setReconnecting(false);
+      activeRoomRef.current = res.room;
+      setActiveRoom(res.room);
+      const roomPal = extractRoomMatchPalette(res.room);
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (Array.isArray(res.room.state_json?.cards)) {
+        lastRemoteSeqRef.current = res.room.seq;
+        setState(res.room.state_json as unknown as MemoryGameState);
+      }
+    } catch {
+      if (mountedRef.current) setReconnecting(true);
+    }
+  }, [privateSpace?.identity]);
+
+  const handleSelectPalette = useCallback(
+    (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      const rev = Date.now();
+      setLocalMatchPalette(nextId, nextSwapped);
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      const liveRoom = activeRoomRef.current;
+      arcade.sendPaletteChange({
+        type: 'palette_changed',
+        paletteId: nextId,
+        swapped: nextSwapped,
+        roomId: liveRoom?.id,
+        rev,
+      });
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        void updateGameRoomPalette({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: liveRoom.id,
+          paletteId: nextId,
+          swapped: nextSwapped,
+          rev,
+        }).catch(() => undefined);
+      }
+    },
+    [arcade, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, setLocalMatchPalette],
+  );
+
   useEffect(() => {
     if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
     const vaultId = privateSpace.identity.vaultId;
@@ -286,6 +376,8 @@ export default function CardMatchScreen() {
           setOpponentOfflineSec(res.opponentOfflineSec);
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
+          const roomPal = extractRoomMatchPalette(res.room);
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
           if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.cards)) {
             lastRemoteSeqRef.current = res.room.seq;
             setState(res.room.state_json as unknown as MemoryGameState);
@@ -297,28 +389,38 @@ export default function CardMatchScreen() {
     };
     tick();
     const interval = setInterval(tick, 4500);
-    return () => clearInterval(interval);
-  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+    const appSub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void resyncOnlineRoom();
+    });
+    return () => {
+      clearInterval(interval);
+      appSub.remove();
+    };
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, resyncOnlineRoom]);
 
-  // Automatically flip back mismatched pair after 820ms
+  // Automatically flip back mismatched pair after 820ms (with 3.5s deadlock fallback for either player online)
   useEffect(() => {
     if (!state || state.phase !== 'playing' || state.flipped.length !== 2) return;
-    // In online mode, the player whose turn it is resolves & broadcasts the flip-back
-    if (onlineMatchId && state.turn !== localSeat) return;
+    const isOwner = !onlineMatchId || state.turn === localSeat;
+    const delayMs = isOwner ? 820 : 3500;
 
     if (mismatchTimerRef.current) clearTimeout(mismatchTimerRef.current);
     mismatchTimerRef.current = setTimeout(() => {
       const cur = stateRef.current;
       if (!cur || cur.flipped.length !== 2) return;
-      syncAfterAction(resolveMemoryMismatch(cur));
-    }, 820);
+      if (isOwner) {
+        syncAfterAction(resolveMemoryMismatch(cur));
+      } else {
+        void resyncOnlineRoom();
+      }
+    }, delayMs);
     return () => {
       if (mismatchTimerRef.current) {
         clearTimeout(mismatchTimerRef.current);
         mismatchTimerRef.current = null;
       }
     };
-  }, [localSeat, onlineMatchId, state, syncAfterAction]);
+  }, [localSeat, onlineMatchId, resyncOnlineRoom, state?.flipped.length, state?.phase, state?.turn, syncAfterAction]);
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
@@ -333,6 +435,8 @@ export default function CardMatchScreen() {
         ? room.mode
         : '6x6';
     setGridId(validGrid);
+    const roomPal = extractRoomMatchPalette(room);
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
     const rs = room.state_json as unknown as MemoryGameState;
     if (rs && Array.isArray(rs.cards) && rs.cards.length >= 16) {
       setState(rs);
@@ -377,18 +481,33 @@ export default function CardMatchScreen() {
     [localSeat, onlineMatchId, syncAfterAction],
   );
 
-  // Bot turn
+  // Bot turn with fallback watchdog
   useEffect(() => {
     if (!state || state.phase !== 'playing' || state.mode !== 'bot' || state.turn !== 1) return;
     if (state.flipped.length >= 2) return;
+    const runFallback = () => {
+      const cur = stateRef.current;
+      if (!cur || cur.phase !== 'playing' || cur.turn !== 1 || cur.flipped.length >= 2) return;
+      const idx = cur.cards.findIndex((c, i) => c.matchedBy === null && !cur.flipped.includes(i));
+      if (idx >= 0) handleFlip(idx, true);
+    };
     const t = setTimeout(() => {
       const cur = stateRef.current;
       if (!cur || cur.phase !== 'playing' || cur.turn !== 1 || cur.flipped.length >= 2) return;
-      const pick = chooseBotMemoryFlip(cur);
-      if (pick !== null) handleFlip(pick, true);
+      try {
+        const pick = chooseBotMemoryFlip(cur);
+        if (pick !== null) handleFlip(pick, true);
+        else runFallback();
+      } catch {
+        runFallback();
+      }
     }, state.flipped.length === 0 ? 480 : 560);
-    return () => clearTimeout(t);
-  }, [handleFlip, state]);
+    const wd = setTimeout(runFallback, 3000);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(wd);
+    };
+  }, [handleFlip, state?.phase, state?.turn, state?.flipped.length, state?.movesCount]);
 
   useEffect(() => {
     if (!state || state.phase !== 'gameover' || recordedRef.current || !onlineMatchId) return;
@@ -715,8 +834,28 @@ export default function CardMatchScreen() {
       {/* Menu Modal */}
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#2E1065', '#0F172A']} style={styles.modalCard}>
+          <LinearGradient colors={['#2E1065', '#0F172A']} style={[styles.modalCard, { maxWidth: 348 }]}>
             <Text style={styles.modalTitle}>Memory Cards</Text>
+            <MatchPalettePicker
+              compact
+              gameType="cardmatch"
+              paletteId={matchPaletteId}
+              swapped={matchPaletteSwapped}
+              p1Label={state.playerNames[0]}
+              p2Label={state.playerNames[1]}
+              onSelectPalette={handleSelectPalette}
+            />
+            {onlineMatchId && activeRoom && (
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  void resyncOnlineRoom();
+                }}
+                style={[styles.modalBtnPrimary, { backgroundColor: '#0284C7' }]}
+              >
+                <Text style={styles.modalBtnTxt}>Resync Match</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.modalBtnPrimary}>
               <Text style={styles.modalBtnTxt}>Resume</Text>
             </TouchableOpacity>
@@ -726,6 +865,15 @@ export default function CardMatchScreen() {
             <TouchableOpacity
               onPress={() => {
                 setMenuOpen(false);
+                const liveRoom = activeRoomRef.current;
+                if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+                  void leaveGameRoom({
+                    vaultId: privateSpace.identity.vaultId,
+                    deviceId: privateSpace.identity.deviceId,
+                    roomId: liveRoom.id,
+                  }).catch(() => undefined);
+                }
+                activeRoomRef.current = null;
                 setActiveRoom(null);
                 setState(null);
               }}
@@ -737,6 +885,14 @@ export default function CardMatchScreen() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+export default function CardMatchScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Memory Cards">
+      <CardMatchScreenContent />
+    </PrivateContentGate>
   );
 }
 

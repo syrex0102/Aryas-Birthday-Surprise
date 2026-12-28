@@ -14,6 +14,7 @@ import {
   TouchableOpacity,
   View,
   useWindowDimensions,
+  type ScrollViewInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -132,7 +133,7 @@ function LikedScreenContent() {
   }, [isFocused, setActiveSection]);
   const [scrollContentHeight, setScrollContentHeight] = useState(0);
   const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
-  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
   const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
   const scrollToOffset = useCallback((offset: number) => {
     scrollRef.current?.scrollTo({ y: offset, animated: false });

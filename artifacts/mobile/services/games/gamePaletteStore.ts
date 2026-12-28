@@ -13,11 +13,13 @@ const STORAGE_KEY = '@arya_match_palette_v1';
 export interface StoredMatchPalettePrefs {
   paletteId: TunedPuckPaletteId;
   swapped: boolean;
+  rev?: number;
 }
 
 let cachedPrefs: StoredMatchPalettePrefs = {
   paletteId: DEFAULT_MATCH_PALETTE_ID,
   swapped: false,
+  rev: 0,
 };
 let loaded = false;
 const listeners = new Set<(prefs: StoredMatchPalettePrefs) => void>();
@@ -32,6 +34,7 @@ function readWebLocalStorage(): StoredMatchPalettePrefs | null {
     return {
       paletteId: normalizePuckPaletteId(parsed.paletteId),
       swapped: parsed.swapped === true,
+      rev: typeof parsed.rev === 'number' && Number.isFinite(parsed.rev) ? parsed.rev : 0,
     };
   } catch {
     return null;
@@ -71,6 +74,7 @@ export async function loadMatchPalettePrefs(): Promise<StoredMatchPalettePrefs> 
       cachedPrefs = {
         paletteId: normalizePuckPaletteId(parsed.paletteId),
         swapped: parsed.swapped === true,
+        rev: typeof parsed.rev === 'number' && Number.isFinite(parsed.rev) ? parsed.rev : 0,
       };
       listeners.forEach((fn) => fn(cachedPrefs));
     }
@@ -84,12 +88,15 @@ export async function saveMatchPalettePrefs(
   next: Partial<StoredMatchPalettePrefs>,
 ): Promise<StoredMatchPalettePrefs> {
   loaded = true;
+  const incomingRev =
+    typeof next.rev === 'number' && Number.isFinite(next.rev) ? next.rev : Date.now();
   const merged: StoredMatchPalettePrefs = {
     paletteId:
       next.paletteId !== undefined
         ? normalizePuckPaletteId(next.paletteId)
         : cachedPrefs.paletteId,
     swapped: next.swapped !== undefined ? Boolean(next.swapped) : cachedPrefs.swapped,
+    rev: Math.max(incomingRev, cachedPrefs.rev ?? 0),
   };
   cachedPrefs = merged;
   writeWebLocalStorage(merged);
@@ -100,6 +107,64 @@ export async function saveMatchPalettePrefs(
     // Ignore non-critical storage write failure
   }
   return merged;
+}
+
+/**
+ * Applies a room-synced palette ONLY if it is newer (or has a different value
+ * when no revision is attached yet), preventing stale heartbeats from reverting
+ * a player's freshly selected palette.
+ */
+const roomPaletteRevByRoom = new Map<string, number>();
+
+/**
+ * Applies an incoming room/match palette if its revision is >= the last committed
+ * revision for that room (or unconditionally when joining a room before any local
+ * in-room revision has been sent, preventing stale standalone prefs from overriding
+ * an active match's palette).
+ */
+export function applyRoomPaletteIfNewer(
+  incoming: {
+    paletteId: TunedPuckPaletteId;
+    swapped: boolean;
+    rev?: number;
+  } | null | undefined,
+  options?: { roomId?: string },
+): void {
+  if (!incoming) return;
+  const incomingRev =
+    typeof incoming.rev === 'number' && Number.isFinite(incoming.rev) ? incoming.rev : 0;
+  if (options?.roomId) {
+    const roomLastRev = roomPaletteRevByRoom.get(options.roomId) ?? -1;
+    if (roomLastRev >= 0 && incomingRev < roomLastRev) return;
+    roomPaletteRevByRoom.set(options.roomId, Math.max(0, incomingRev));
+    if (
+      cachedPrefs.paletteId === incoming.paletteId &&
+      cachedPrefs.swapped === incoming.swapped &&
+      incomingRev <= roomLastRev
+    ) {
+      return;
+    }
+    void saveMatchPalettePrefs({
+      paletteId: incoming.paletteId,
+      swapped: incoming.swapped,
+      rev: incomingRev > 0 ? incomingRev : Date.now(),
+    });
+    return;
+  }
+  const localRev = cachedPrefs.rev ?? 0;
+  if (incomingRev > 0 && localRev > 0 && incomingRev < localRev) return;
+  if (
+    cachedPrefs.paletteId === incoming.paletteId &&
+    cachedPrefs.swapped === incoming.swapped &&
+    incomingRev <= localRev
+  ) {
+    return;
+  }
+  void saveMatchPalettePrefs({
+    paletteId: incoming.paletteId,
+    swapped: incoming.swapped,
+    rev: incomingRev > 0 ? incomingRev : localRev,
+  });
 }
 
 export function subscribeMatchPalettePrefs(

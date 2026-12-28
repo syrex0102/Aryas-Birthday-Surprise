@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
   Animated,
   AppState,
@@ -14,7 +15,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import Reanimated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Reanimated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -29,11 +30,19 @@ import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSeg
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
 import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
-import { saveMatchPalettePrefs, useMatchPalette } from '@/services/games/gamePaletteStore';
 import {
-  parseMatchPalettePayload,
-  type TunedPuckPaletteId,
-} from '@/services/games/gamePuckPalettes';
+  applyRoomPaletteIfNewer,
+  getMatchPalettePrefsSync,
+  saveMatchPalettePrefs,
+  useMatchPalette,
+} from '@/services/games/gamePaletteStore';
+import type { TunedPuckPaletteId } from '@/services/games/gamePuckPalettes';
+import {
+  attachMatchPalette,
+  createActionWatchdog,
+  extractRoomMatchPalette,
+  shouldAcceptRoomSnapshot,
+} from '@/services/games/gameSyncGuards';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   isGameSfxMuted,
@@ -44,8 +53,10 @@ import {
 import {
   leaveGameRoom,
   makeIdempotencyKey,
-  sendGameRoomAction,
+  sendGameRoomActionWithRetry,
   sendGameRoomHeartbeat,
+  syncGameRoom,
+  updateGameRoomPalette,
   type GameRoomRow,
 } from '@/services/games/gameRoomService';
 import {
@@ -138,14 +149,17 @@ const CarromWoodenSlider = React.memo(function CarromWoodenSlider({
 
   const valToLeft = (v: number) => {
     const r = (clampStrikerX(v) - BASELINE_MIN_X) / (BASELINE_MAX_X - BASELINE_MIN_X);
-    return pad + r * innerW - 20;
+    return pad + r * innerW - 19;
   };
   const knobXSV = useSharedValue(valToLeft(value));
 
   useEffect(() => {
     if (dragStartRef.current.dragging) return;
     const r = (clampStrikerX(value) - BASELINE_MIN_X) / (BASELINE_MAX_X - BASELINE_MIN_X);
-    knobXSV.value = pad + r * innerW - 20;
+    knobXSV.value = withTiming(pad + r * innerW - 19, {
+      duration: 95,
+      easing: Easing.out(Easing.cubic),
+    });
   }, [innerW, knobXSV, value]);
 
   const knobAnimStyle = useAnimatedStyle(() => ({
@@ -196,7 +210,7 @@ const CarromWoodenSlider = React.memo(function CarromWoodenSlider({
           );
           currentValRef.current = nextVisualX;
           const ratio = (nextVisualX - BASELINE_MIN_X) / range;
-          knobXSV.value = 20 + ratio * propsRef.current.innerW - 20;
+          knobXSV.value = 20 + ratio * propsRef.current.innerW - 19;
           propsRef.current.onSlideLive?.(propsRef.current.ownerSeat, nextVisualX);
         },
         onPanResponderRelease: () => {
@@ -240,7 +254,7 @@ const CarromWoodenSlider = React.memo(function CarromWoodenSlider({
   );
 });
 
-export default function CarromScreen() {
+function CarromScreenContent() {
   useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -290,6 +304,7 @@ export default function CarromScreen() {
     aimDx: number;
     aimDy: number;
     powerRatio: number;
+    strikerX?: number;
   } | null>(null);
   const aimPreviewThrottleRef = useRef(0);
   const cosmeticRevRef = useRef(0);
@@ -306,7 +321,14 @@ export default function CarromScreen() {
 
   const boardRef = useRef<CarromBoardViewHandle | null>(null);
   const isSimulatingRef = useRef(false);
+  const shotWatchdogRef = useRef(createActionWatchdog());
+  const botWatchdogRef = useRef(createActionWatchdog());
+  const stallRecoveryRef = useRef(createActionWatchdog());
+  const shootingStartedAtRef = useRef(0);
+  const settledShotIdsRef = useRef<Set<number>>(new Set());
   const pendingBoardSyncRef = useRef<CarromGameState | null>(null);
+  const pendingSettleStateRef = useRef<CarromGameState | null>(null);
+  const settleRetryInFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const appActiveRef = useRef(true);
   const strikerSyncThrottleRef = useRef(0);
@@ -347,6 +369,9 @@ export default function CarromScreen() {
     return () => {
       mountedRef.current = false;
       sub.remove();
+      shotWatchdogRef.current.disarm();
+      botWatchdogRef.current.disarm();
+      stallRecoveryRef.current.disarm();
       isSimulatingRef.current = false;
       boardRef.current?.cancelShotSimulation();
     };
@@ -452,16 +477,36 @@ export default function CarromScreen() {
   const handleSelectPalette = useCallback(
     (nextPaletteId: TunedPuckPaletteId, nextSwapped: boolean) => {
       playGameSfx('ui_tap', 0.38, 30);
+      const rev = Date.now();
       setLocalMatchPalette(nextPaletteId, nextSwapped);
+      void saveMatchPalettePrefs({ paletteId: nextPaletteId, swapped: nextSwapped, rev });
       carrom.sendPaletteChange({
         type: 'palette_changed',
         paletteId: nextPaletteId,
         swapped: nextSwapped,
         matchId: activeOnlineMatchId ?? undefined,
         roomId: activeRoomRef.current?.id,
+        rev,
       });
+      const liveRoom = activeRoomRef.current;
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        void updateGameRoomPalette({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: liveRoom.id,
+          paletteId: nextPaletteId,
+          swapped: nextSwapped,
+          rev,
+        })
+          .then((res) => {
+            if (!mountedRef.current) return;
+            activeRoomRef.current = res.room;
+            setActiveRoom(res.room);
+          })
+          .catch(() => undefined);
+      }
     },
-    [activeOnlineMatchId, carrom, setLocalMatchPalette],
+    [activeOnlineMatchId, carrom, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, setLocalMatchPalette],
   );
 
   // Large, prominent portrait Carrom board sizing
@@ -532,12 +577,8 @@ export default function CarromScreen() {
       activeRoomRef.current = online.authoritativeRoom;
       setActiveRoom(online.authoritativeRoom);
       lastRemoteSeqRef.current = online.authoritativeRoom.seq;
-      const roomPal =
-        parseMatchPalettePayload(online.authoritativeRoom.state_json?.matchPalette) ??
-        parseMatchPalettePayload(online.authoritativeRoom.rules_json?.matchPalette);
-      if (roomPal) {
-        void saveMatchPalettePrefs(roomPal);
-      }
+      const roomPal = extractRoomMatchPalette(online.authoritativeRoom);
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: online.authoritativeRoom.id });
     } else {
       activeRoomRef.current = null;
       setActiveRoom(null);
@@ -552,7 +593,61 @@ export default function CarromScreen() {
     showToast(`${online.hostName} vs ${online.guestName} · Live!`);
   }, [carrom.activeOnlineMatch, showToast]);
 
-  // Heartbeat & reconnection for persisted room matches
+  // Manual & automatic snapshot resync helper for long-distance recovery
+  const resyncOnlineRoom = useCallback(
+    async (force = false) => {
+      const liveRoom = activeRoomRef.current;
+      const vId = privateSpace?.identity?.vaultId;
+      const dId = privateSpace?.identity?.deviceId;
+      if (!liveRoom || !vId || !dId) return;
+      try {
+        const res = await syncGameRoom({ vaultId: vId, deviceId: dId, roomId: liveRoom.id });
+        if (!mountedRef.current) return;
+        setReconnecting(false);
+        activeRoomRef.current = res.room;
+        setActiveRoom(res.room);
+        const roomPal = extractRoomMatchPalette(res.room);
+        if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+        const remoteState = res.room.state_json as unknown as CarromGameState | undefined;
+        if (remoteState && Array.isArray(remoteState.pieces) && remoteState.pieces.length > 0) {
+          const localCur = activeStateRef.current;
+          const canAccept = shouldAcceptRoomSnapshot({
+            localSeq: lastRemoteSeqRef.current,
+            remoteSeq: res.room.seq,
+            localPhase: localCur?.phase,
+            remotePhase: remoteState.phase,
+            localShotSeq: localCur?.shotSeq,
+            remoteShotSeq: remoteState.shotSeq,
+            isSimulating: !force && isSimulatingRef.current,
+            force,
+          });
+          if (canAccept) {
+            shotWatchdogRef.current.disarm();
+            stallRecoveryRef.current.disarm();
+            isSimulatingRef.current = false;
+            pendingBoardSyncRef.current = null;
+            boardRef.current?.cancelShotSimulation();
+            lastRemoteSeqRef.current = res.room.seq;
+            // Never trap players on a stale server 'shooting' snapshot after a manual/auto resync.
+            const safeState: CarromGameState =
+              remoteState.phase === 'shooting'
+                ? { ...remoteState, phase: 'aiming' }
+                : remoteState;
+            setGameState(safeState);
+            if (force) showToast('Synced with partner!');
+          }
+        }
+      } catch {
+        if (mountedRef.current) {
+          setReconnecting(true);
+          if (force) showToast('Could not reach server — retrying…');
+        }
+      }
+    },
+    [privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, showToast],
+  );
+
+  // Heartbeat, reconnect & AppState resume recovery for persisted room matches
   useEffect(() => {
     if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
     const vaultId = privateSpace.identity.vaultId;
@@ -565,20 +660,76 @@ export default function CarromScreen() {
           if (!mountedRef.current) return;
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
+          activeRoomRef.current = res.room;
           setActiveRoom(res.room);
-          const roomPal =
-            parseMatchPalettePayload(res.room.state_json?.matchPalette) ??
-            parseMatchPalettePayload(res.room.rules_json?.matchPalette);
-          if (roomPal) {
-            void saveMatchPalettePrefs(roomPal);
-          }
+          const roomPal = extractRoomMatchPalette(res.room);
+          if (roomPal) applyRoomPaletteIfNewer(roomPal);
+          const remoteState = res.room.state_json as unknown as CarromGameState | undefined;
+          const pendingSettle = pendingSettleStateRef.current;
           if (
-            res.room.seq > lastRemoteSeqRef.current &&
-            Array.isArray(res.room.state_json?.pieces) &&
-            !isSimulatingRef.current
+            pendingSettle &&
+            !settleRetryInFlightRef.current &&
+            remoteState &&
+            (remoteState.phase === 'shooting' || (remoteState.shotSeq ?? 0) < pendingSettle.shotSeq)
+          ) {
+            settleRetryInFlightRef.current = true;
+            const retryPal = attachMatchPalette(
+              pendingSettle as unknown as Record<string, unknown>,
+              getMatchPalettePrefsSync(),
+            );
+            void sendGameRoomActionWithRetry({
+              vaultId,
+              deviceId,
+              roomId,
+              actionType: 'settle',
+              expectedSeq: res.room.seq,
+              idempotencyKey: makeIdempotencyKey(`carrom-settle-${pendingSettle.shotSeq}`),
+              payload: {
+                nextState: retryPal,
+                winnerLabel:
+                  pendingSettle.winner === 'draw'
+                    ? 'Draw'
+                    : playerNames[pendingSettle.winner ?? 0],
+              },
+            })
+              .then((retryRes) => {
+                if (!mountedRef.current) return;
+                pendingSettleStateRef.current = null;
+                activeRoomRef.current = retryRes.room;
+                setActiveRoom(retryRes.room);
+                lastRemoteSeqRef.current = retryRes.room.seq;
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                settleRetryInFlightRef.current = false;
+              });
+          }
+          const localCur = activeStateRef.current;
+          if (
+            remoteState &&
+            Array.isArray(remoteState.pieces) &&
+            shouldAcceptRoomSnapshot({
+              localSeq: lastRemoteSeqRef.current,
+              remoteSeq: res.room.seq,
+              localPhase: localCur?.phase,
+              remotePhase: remoteState.phase,
+              localShotSeq: localCur?.shotSeq,
+              remoteShotSeq: remoteState.shotSeq,
+              isSimulating: isSimulatingRef.current,
+            })
           ) {
             lastRemoteSeqRef.current = res.room.seq;
-            setGameState(res.room.state_json as unknown as CarromGameState);
+            if (remoteState.phase !== 'shooting') {
+              shotWatchdogRef.current.disarm();
+              stallRecoveryRef.current.disarm();
+              isSimulatingRef.current = false;
+              pendingBoardSyncRef.current = null;
+              boardRef.current?.cancelShotSimulation();
+              if (pendingSettle && remoteState.shotSeq >= pendingSettle.shotSeq) {
+                pendingSettleStateRef.current = null;
+              }
+            }
+            setGameState(remoteState);
           }
         })
         .catch(() => {
@@ -586,12 +737,41 @@ export default function CarromScreen() {
         });
     };
     tick();
-    const interval = setInterval(tick, 4500);
-    return () => clearInterval(interval);
-  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+    const interval = setInterval(tick, 4000);
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void resyncOnlineRoom(false);
+      }
+    });
+    return () => {
+      clearInterval(interval);
+      appSub.remove();
+    };
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, resyncOnlineRoom]);
+
+  // Stall recovery watchdog: if stuck in 'shooting' ('Rolling...') without an active
+  // simulation for >3s, auto-resync or deterministically unlock back to 'aiming'.
+  useEffect(() => {
+    if (!gameState || gameState.phase !== 'shooting') {
+      stallRecoveryRef.current.disarm();
+      return;
+    }
+    stallRecoveryRef.current.arm(3200, () => {
+      if (!mountedRef.current || isSimulatingRef.current) return;
+      if (playTypeRef.current === 'online' && activeRoomRef.current) {
+        void resyncOnlineRoom(true);
+      } else {
+        setGameState((prev) => (prev && prev.phase === 'shooting' ? { ...prev, phase: 'aiming' } : prev));
+      }
+    });
+    return () => {
+      stallRecoveryRef.current.disarm();
+    };
+  }, [gameState?.phase, gameState?.shotSeq, resyncOnlineRoom]);
 
   const runShotSimulation = useCallback(
     (initialState: CarromGameState, strikerX: number, vx: number, vy: number, isLocalShooter: boolean) => {
+      shotWatchdogRef.current.disarm();
       boardRef.current?.cancelShotSimulation();
       const clampedX = clampStrikerX(strikerX);
       const shootingState: CarromGameState = {
@@ -599,6 +779,9 @@ export default function CarromScreen() {
         strikerX: clampedX,
         phase: 'shooting',
       };
+      const targetShotSeq = initialState.shotSeq;
+      let didSettle = false;
+      shootingStartedAtRef.current = Date.now();
       isSimulatingRef.current = true;
       pendingBoardSyncRef.current = null;
       setRemoteAimPreview(null);
@@ -608,6 +791,116 @@ export default function CarromScreen() {
       if (Platform.OS !== 'web') {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
       }
+
+      const finalizeShot = (settledPieces: typeof initialState.pieces, pocketedIds: string[], fromWatchdog = false) => {
+        if (didSettle || !mountedRef.current) return;
+        didSettle = true;
+        shotWatchdogRef.current.disarm();
+        if (fromWatchdog) {
+          boardRef.current?.cancelShotSimulation();
+        }
+        isSimulatingRef.current = false;
+        settledShotIdsRef.current.add(targetShotSeq);
+
+        const deferredSync = pendingBoardSyncRef.current;
+        pendingBoardSyncRef.current = null;
+        const localResolved = resolveCarromTurn(
+          shootingState,
+          settledPieces,
+          pocketedIds,
+        );
+        const nextState =
+          !isLocalShooter && deferredSync && deferredSync.shotSeq >= localResolved.nextState.shotSeq
+            ? deferredSync
+            : localResolved.nextState;
+        const banner = nextState.lastBanner ?? localResolved.summary.banner;
+        setGameState(nextState);
+        if (banner) showToast(banner);
+        else if (fromWatchdog) showToast('Turn settled');
+
+        if (nextState.phase === 'gameover' && !recordedWinRef.current) {
+          recordedWinRef.current = true;
+          playGameSfx('victory', 0.9, 20);
+          if (playTypeRef.current === 'online') {
+            if (nextState.winner === 'draw') {
+              void recordArcadeMatchWin('carrom', 'draw');
+            } else {
+              const winName = (playerNames[nextState.winner ?? 0] ?? '').toLowerCase();
+              const key = winName.includes('arya') ? 'arya' : 'anup';
+              void recordArcadeMatchWin('carrom', key);
+            }
+          }
+        }
+
+        if (isLocalShooter && playTypeRef.current === 'online') {
+          const liveRoom = activeRoomRef.current;
+          const curPal = getMatchPalettePrefsSync();
+          const stateWithPalette = attachMatchPalette(
+            nextState as unknown as Record<string, unknown>,
+            curPal,
+          );
+          if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+            void sendGameRoomActionWithRetry({
+              vaultId: privateSpace.identity.vaultId,
+              deviceId: privateSpace.identity.deviceId,
+              roomId: liveRoom.id,
+              actionType: 'settle',
+              expectedSeq: liveRoom.seq,
+              idempotencyKey: makeIdempotencyKey(`carrom-settle-${nextState.shotSeq}`),
+              payload: {
+                nextState: stateWithPalette,
+                winnerLabel: nextState.winner === 'draw' ? 'Draw' : playerNames[nextState.winner ?? 0],
+              },
+            })
+              .then((res) => {
+                if (!mountedRef.current) return;
+                pendingSettleStateRef.current = null;
+                activeRoomRef.current = res.room;
+                setActiveRoom(res.room);
+                lastRemoteSeqRef.current = res.room.seq;
+                if (res.conflict && Array.isArray(res.room.state_json?.pieces)) {
+                  const srv = res.room.state_json as unknown as CarromGameState;
+                  if (srv.phase !== 'shooting') {
+                    setGameState(srv);
+                  }
+                }
+              })
+              .catch(() => {
+                // Retain pending settled state so the next heartbeat finishes committing to server.
+                pendingSettleStateRef.current = nextState;
+              });
+          }
+          const liveSyncId = activeMatchRef.current?.matchId ?? activeRoomRef.current?.id;
+          if (liveSyncId) {
+            carrom.sendBoardSync({
+              matchId: liveSyncId,
+              state: nextState,
+            });
+          }
+        }
+      };
+
+      // Hard settlement watchdog (6.5s max): guarantees neither phone can ever freeze on `Rolling...`
+      shotWatchdogRef.current.arm(6500, () => {
+        if (didSettle || !mountedRef.current) return;
+        const liveCaptured = boardRef.current?.getCurrentPieces();
+        const basePieces = liveCaptured && liveCaptured.length > 0 ? liveCaptured : initialState.pieces;
+        const safePieces = basePieces.map((p) =>
+          p.kind === 'striker'
+            ? { ...p, x: clampedX, y: getBaselineY(initialState.turn), vx: 0, vy: 0 }
+            : { ...p, vx: 0, vy: 0 },
+        );
+        const alreadyPocketedIds = new Set(
+          initialState.pieces.filter((p) => p.pocketed).map((p) => p.id),
+        );
+        const newlyPocketedIds = safePieces
+          .filter((p) => p.pocketed && !alreadyPocketedIds.has(p.id))
+          .map((p) => p.id);
+        if (!isLocalShooter && playTypeRef.current === 'online' && activeRoomRef.current) {
+          void resyncOnlineRoom(true);
+        }
+        finalizeShot(safePieces, newlyPocketedIds, true);
+      });
 
       boardRef.current?.startShotSimulation(
         initialState.pieces,
@@ -631,75 +924,12 @@ export default function CarromScreen() {
             }
           },
           onSettled: (settledPieces, pocketedIds) => {
-            if (!mountedRef.current) return;
-            isSimulatingRef.current = false;
-            const deferredSync = pendingBoardSyncRef.current;
-            pendingBoardSyncRef.current = null;
-            const localResolved = resolveCarromTurn(
-              shootingState,
-              settledPieces,
-              pocketedIds,
-            );
-            const nextState =
-              !isLocalShooter && deferredSync && deferredSync.shotSeq >= localResolved.nextState.shotSeq
-                ? deferredSync
-                : localResolved.nextState;
-            const banner = nextState.lastBanner ?? localResolved.summary.banner;
-            setGameState(nextState);
-            if (banner) showToast(banner);
-
-            if (nextState.phase === 'gameover' && !recordedWinRef.current) {
-              recordedWinRef.current = true;
-              playGameSfx('victory', 0.9, 20);
-              if (playTypeRef.current === 'online') {
-                if (nextState.winner === 'draw') {
-                  void recordArcadeMatchWin('carrom', 'draw');
-                } else {
-                  const winName = (playerNames[nextState.winner ?? 0] ?? '').toLowerCase();
-                  const key = winName.includes('arya') ? 'arya' : 'anup';
-                  void recordArcadeMatchWin('carrom', key);
-                }
-              }
-            }
-
-            if (isLocalShooter && playTypeRef.current === 'online') {
-              const liveRoom = activeRoomRef.current;
-              if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
-                void sendGameRoomAction({
-                  vaultId: privateSpace.identity.vaultId,
-                  deviceId: privateSpace.identity.deviceId,
-                  roomId: liveRoom.id,
-                  actionType: 'settle',
-                  expectedSeq: liveRoom.seq,
-                  idempotencyKey: makeIdempotencyKey('carrom-settle'),
-                  payload: {
-                    nextState,
-                    winnerLabel: nextState.winner === 'draw' ? 'Draw' : playerNames[nextState.winner ?? 0],
-                  },
-                })
-                  .then((res) => {
-                    activeRoomRef.current = res.room;
-                    setActiveRoom(res.room);
-                    lastRemoteSeqRef.current = res.room.seq;
-                    if (res.conflict && Array.isArray(res.room.state_json?.pieces)) {
-                      setGameState(res.room.state_json as unknown as CarromGameState);
-                    }
-                  })
-                  .catch(() => undefined);
-              }
-              const liveSyncId = activeMatchRef.current?.matchId ?? activeRoomRef.current?.id;
-              if (liveSyncId) {
-                carrom.sendBoardSync({
-                  matchId: liveSyncId,
-                  state: nextState,
-                });
-              }
-            }
+            finalizeShot(settledPieces, pocketedIds, false);
           },
         },
       );
     },
-    [carrom, flipBoard, playerNames, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, showToast],
+    [carrom, flipBoard, playerNames, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, resyncOnlineRoom, showToast],
   );
 
   // Register realtime online handlers
@@ -728,9 +958,19 @@ export default function CarromScreen() {
         const room = activeRoomRef.current;
         const idOk = (match && ev.matchId === match.matchId) || (room && ev.matchId === room.id);
         if (!idOk || ev.seat === localSeat) return;
+        const liveX = ev.strikerX !== undefined ? clampStrikerX(ev.strikerX) : undefined;
+        if (liveX !== undefined) {
+          boardRef.current?.syncStrikerXDirect(liveX, ev.seat, flipBoardRef.current);
+        }
         setRemoteAimPreview(
           ev.active
-            ? { active: true, aimDx: ev.aimDx, aimDy: ev.aimDy, powerRatio: ev.powerRatio }
+            ? {
+                active: true,
+                aimDx: ev.aimDx,
+                aimDy: ev.aimDy,
+                powerRatio: ev.powerRatio,
+                strikerX: liveX,
+              }
             : null,
         );
       },
@@ -742,7 +982,10 @@ export default function CarromScreen() {
           (curRoom && ev.roomId === curRoom.id) ||
           (curMatch && ev.matchId === curMatch.matchId);
         if (!matchesRoom) return;
-        void saveMatchPalettePrefs({ paletteId: ev.paletteId, swapped: ev.swapped });
+        applyRoomPaletteIfNewer(
+          { paletteId: ev.paletteId, swapped: ev.swapped, rev: ev.rev },
+          { roomId: ev.roomId ?? curRoom?.id ?? curMatch?.matchId },
+        );
       },
       onRemoteShot: (ev) => {
         const match = activeMatchRef.current;
@@ -836,35 +1079,76 @@ export default function CarromScreen() {
     });
   }, [carrom, runShotSimulation, showEmote, showToast]);
 
-  // Bot turn execution (strictly seat 1, never accepts human input)
+  // Bot turn execution — single source of truth for strikerX, slider thumb, and aim vector + watchdog fallback
   useEffect(() => {
-    if (playType !== 'ai' || !gameState || gameState.phase !== 'aiming' || gameState.turn !== 1) return;
-    const plannedAi = computeAiShot(gameState, 1, aiDifficulty);
+    if (playType !== 'ai' || !gameState || gameState.phase !== 'aiming' || gameState.turn !== 1) {
+      botWatchdogRef.current.disarm();
+      return;
+    }
+    let plannedAi: { strikerX: number; vx: number; vy: number };
+    try {
+      plannedAi = computeAiShot(gameState, 1, aiDifficulty);
+    } catch {
+      const safeX = findNearestValidStrikerX(gameState.pieces, 500, 1);
+      plannedAi = { strikerX: safeX, vx: 0, vy: 920 };
+    }
+    const legalX = findNearestValidStrikerX(gameState.pieces, plannedAi.strikerX, 1);
     const shotSpeed = Math.hypot(plannedAi.vx, plannedAi.vy) || 1;
     const aimDx = plannedAi.vx / shotSpeed;
     const aimDy = plannedAi.vy / shotSpeed;
     const aimPower = Math.min(0.95, Math.max(0.28, shotSpeed / MAX_LAUNCH_SPEED));
+
+    // Hide aim overlay while repositioning striker so it never floats detached at center.
+    setRemoteAimPreview(null);
+
     const tSlide = setTimeout(() => {
-      if (!appActiveRef.current) return;
-      boardRef.current?.syncStrikerXDirect(plannedAi.strikerX, 1, flipBoardRef.current);
+      if (!appActiveRef.current || !mountedRef.current) return;
+      boardRef.current?.syncStrikerXDirect(legalX, 1, flipBoardRef.current);
+      setGameState((prev) => {
+        if (!prev || prev.phase !== 'aiming' || prev.turn !== 1) return prev;
+        return {
+          ...prev,
+          strikerX: legalX,
+          pieces: prev.pieces.map((p) =>
+            p.kind === 'striker' ? { ...p, x: legalX, y: getBaselineY(1) } : p,
+          ),
+        };
+      });
     }, 140);
     const tAim = setTimeout(() => {
-      if (!appActiveRef.current) return;
-      setRemoteAimPreview({ active: true, aimDx, aimDy, powerRatio: aimPower });
-    }, 250);
+      if (!appActiveRef.current || !mountedRef.current) return;
+      setRemoteAimPreview({
+        active: true,
+        aimDx,
+        aimDy,
+        powerRatio: aimPower,
+        strikerX: legalX,
+      });
+    }, 320);
     const tShoot = setTimeout(() => {
-      if (!appActiveRef.current) return;
+      if (!appActiveRef.current || !mountedRef.current) return;
       const cur = activeStateRef.current;
       if (!cur || cur.phase !== 'aiming' || cur.turn !== 1) return;
-      runShotSimulation(cur, plannedAi.strikerX, plannedAi.vx, plannedAi.vy, true);
-    }, 520);
+      botWatchdogRef.current.disarm();
+      runShotSimulation(cur, legalX, plannedAi.vx, plannedAi.vy, true);
+    }, 640);
+
+    // Watchdog: if timers/appState paused during bot turn, execute safe fallback shot.
+    botWatchdogRef.current.arm(4500, () => {
+      const cur = activeStateRef.current;
+      if (!mountedRef.current || !cur || cur.phase !== 'aiming' || cur.turn !== 1) return;
+      const fallbackX = findNearestValidStrikerX(cur.pieces, legalX, 1);
+      runShotSimulation(cur, fallbackX, plannedAi.vx, plannedAi.vy, true);
+    });
+
     return () => {
       clearTimeout(tSlide);
       clearTimeout(tAim);
       clearTimeout(tShoot);
+      botWatchdogRef.current.disarm();
       setRemoteAimPreview(null);
     };
-  }, [aiDifficulty, gameState, playType, runShotSimulation]);
+  }, [aiDifficulty, gameState?.phase, gameState?.turn, gameState?.shotSeq, playType, runShotSimulation]);
 
   useEffect(() => {
     if (!gameState || gameState.phase === 'shooting') return;
@@ -911,7 +1195,7 @@ export default function CarromScreen() {
   );
 
   const handleAimPreview = useCallback(
-    (preview: { active: boolean; aimDx: number; aimDy: number; powerRatio: number }) => {
+    (preview: { active: boolean; aimDx: number; aimDy: number; powerRatio: number; strikerX?: number }) => {
       if (playTypeRef.current !== 'online') return;
       const targetId = activeRoomRef.current?.id ?? carrom.activeOnlineMatch?.matchId;
       if (!targetId) return;
@@ -947,16 +1231,17 @@ export default function CarromScreen() {
       if (playTypeRef.current === 'online') {
         if (activeRoomRef.current && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
           const liveRoom = activeRoomRef.current;
-          void sendGameRoomAction({
+          void sendGameRoomActionWithRetry({
             vaultId: privateSpace.identity.vaultId,
             deviceId: privateSpace.identity.deviceId,
             roomId: liveRoom.id,
             actionType: 'shot',
             expectedSeq: liveRoom.seq,
-            idempotencyKey: makeIdempotencyKey('carrom-shot'),
+            idempotencyKey: makeIdempotencyKey(`carrom-shot-${cur.shotSeq}`),
             payload: { strikerX: sx, vx, vy },
           })
             .then((res) => {
+              if (!mountedRef.current) return;
               activeRoomRef.current = res.room;
               setActiveRoom(res.room);
               lastRemoteSeqRef.current = res.room.seq;
@@ -1015,12 +1300,8 @@ export default function CarromScreen() {
     recordedWinRef.current = false;
     seenShotSeqRef.current.clear();
     lastRemoteSeqRef.current = room.seq;
-    const roomPal =
-      parseMatchPalettePayload(room.state_json?.matchPalette) ??
-      parseMatchPalettePayload(room.rules_json?.matchPalette);
-    if (roomPal) {
-      void saveMatchPalettePrefs(roomPal);
-    }
+    const roomPal = extractRoomMatchPalette(room);
+    if (roomPal) applyRoomPaletteIfNewer(roomPal);
     const mode = (room.mode as CarromMode) || 'carrom';
     const rs = room.state_json as unknown as CarromGameState;
     if (rs && Array.isArray(rs.pieces) && rs.pieces.length > 0) {
@@ -1199,6 +1480,7 @@ export default function CarromScreen() {
               </View>
 
               <MatchPalettePicker
+                gameType="carrom"
                 paletteId={matchPaletteId}
                 swapped={matchPaletteSwapped}
                 p1Label="P1"
@@ -1658,12 +1940,24 @@ export default function CarromScreen() {
             <Text style={styles.menuModalTitle}>Carrom Menu</Text>
             <MatchPalettePicker
               compact
+              gameType="carrom"
               paletteId={matchPaletteId}
               swapped={matchPaletteSwapped}
               p1Label="P1"
               p2Label="P2"
               onSelectPalette={handleSelectPalette}
             />
+            {playType === 'online' && activeRoom && (
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  void resyncOnlineRoom(true);
+                }}
+                style={[styles.menuOptGold, { backgroundColor: '#0284C7' }]}
+              >
+                <Text style={styles.menuOptTxt}>Resync Match</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.menuOptGreen}>
               <Text style={styles.menuOptTxt}>Resume Match</Text>
             </TouchableOpacity>
@@ -1699,6 +1993,14 @@ export default function CarromScreen() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+export default function CarromScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Carrom">
+      <CarromScreenContent />
+    </PrivateContentGate>
   );
 }
 

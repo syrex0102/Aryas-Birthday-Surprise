@@ -214,8 +214,10 @@ export function shouldShowMiniPlayer(params: {
   hasCurrentTrack: boolean;
   playbackStatus: 'idle' | 'loading' | 'playing' | 'paused' | 'error' | 'missing';
   isPlaying: boolean;
+  finalePlayerVisible?: boolean;
 }): boolean {
   if (params.activeRouteName === 'melody') return false;
+  if (params.finalePlayerVisible) return false;
   if (!params.hasCurrentTrack) return false;
   return params.playbackStatus === 'playing' && params.isPlaying;
 }

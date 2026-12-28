@@ -332,11 +332,18 @@ function Firework({ progress, x, y, color }: { progress: Animated.Value; x: numb
   );
 }
 
-export default function CakeAnimation({ active = true }: { active?: boolean }) {
+export default function CakeAnimation({
+  active = true,
+  onPhaseChange,
+}: {
+  active?: boolean;
+  onPhaseChange?: (phase: Phase) => void;
+}) {
   const { width: viewportWidth } = useWindowDimensions();
   const { animationDurationScale, appForeground, confettiStaggerScale, effectMultiplier, heartDelayScale } = useAdaptivePerformance();
   const stageScale = Math.min(1, (viewportWidth - 24) / STAGE_W);
   const [phase, setPhase] = useState<Phase>('idle');
+  const celebratedRef = useRef(false);
   const [showSlices, setShowSlices] = useState(false);
   const [particles, setParticles] = useState<Particle[]>([]);
   const [hearts, setHearts] = useState<RisingHeart[]>([]);
@@ -658,7 +665,10 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
     ]));
 
     later(() => {
+      if (celebratedRef.current) return;
+      celebratedRef.current = true;
       setPhase('done');
+      onPhaseChange?.('done');
       startRisingHearts();
       runAnimation(Animated.sequence([
         Animated.stagger(
@@ -668,7 +678,7 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
         timing(subMessage, 1, 600, Easing.out(Easing.cubic)),
       ]));
     }, 650);
-  }, [burstConfetti, ring, fireworks, separate, slice, flash, later, startRisingHearts, words, subMessage, runAnimation]);
+  }, [burstConfetti, ring, fireworks, separate, slice, flash, later, startRisingHearts, words, subMessage, runAnimation, onPhaseChange]);
 
   const handleCut = useCallback(() => {
     if (!active || !appForeground || phase !== 'idle') return;
@@ -789,7 +799,9 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
       knifeRot.setValue(1);
       knifeOpacity.setValue(0);
       flameOuts.forEach((f) => f.setValue(0));
+      celebratedRef.current = false;
       setPhase('idle');
+      onPhaseChange?.('idle');
       startFloat();
       runAnimation(Animated.parallel([
         timing(candlesOpacity, 1, 450),
@@ -1091,15 +1103,23 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
             </View>
             <Animated.View
               style={{
+                width: '100%',
+                alignSelf: 'stretch',
+                alignItems: 'center',
                 opacity: subMessage,
                 transform: [{ translateY: subMessage.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
-                alignItems: 'center',
               }}
             >
               <Text style={styles.messageSubText}>
                 May every wish you just made come true. This first slice is yours, just like my heart.
               </Text>
-              <View style={{ width: '100%' }}>
+              <View style={styles.finaleCardWrap}>
+                <Text style={styles.finaleHeading} numberOfLines={2}>
+                  Birthday Finale
+                </Text>
+                <Text style={styles.finaleSubheading}>
+                  &quot;Our love, our memories, our forever.&quot;
+                </Text>
                 <SectionSoundtrackBar
                   section="ending"
                   variant="ending"
@@ -1119,6 +1139,7 @@ export default function CakeAnimation({ active = true }: { active?: boolean }) {
 
 const styles = StyleSheet.create({
   container: {
+    width: '100%',
     alignItems: 'center',
     paddingVertical: 8,
   },
@@ -1207,7 +1228,7 @@ const styles = StyleSheet.create({
     transformOrigin: 'bottom',
   },
   flameFill: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   flameCore: {
     width: 5,
@@ -1466,6 +1487,7 @@ const styles = StyleSheet.create({
     top: CAKE_TOP,
   },
   actionArea: {
+    width: '100%',
     minHeight: 150,
     alignItems: 'center',
     justifyContent: 'flex-start',
@@ -1488,8 +1510,31 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   messageBox: {
+    width: '100%',
+    alignSelf: 'stretch',
     alignItems: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 18,
+  },
+  finaleCardWrap: {
+    width: '100%',
+    alignSelf: 'stretch',
+    marginTop: 14,
+  },
+  finaleHeading: {
+    color: '#FFF8FB',
+    fontSize: 20,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    textAlign: 'center',
+    paddingHorizontal: 8,
+  },
+  finaleSubheading: {
+    color: 'rgba(255, 236, 246, 0.72)',
+    fontSize: 12.5,
+    fontStyle: 'italic',
+    textAlign: 'center',
+    marginTop: 3,
+    paddingHorizontal: 8,
   },
   wordsRow: {
     flexDirection: 'row',

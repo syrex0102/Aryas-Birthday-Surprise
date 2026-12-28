@@ -13,6 +13,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -69,7 +70,7 @@ export default function LetterReaderModal({
   const displayedRecordedForRef = useRef<number | null>(null);
   const sheetScale = useRef(new Animated.Value(0.985)).current;
   const closingRef = useRef(false);
-  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
   const contentHeightRef = useRef(0);
   const viewportHeightRef = useRef(0);
   const restoredForLetterRef = useRef<number | null>(null);
@@ -523,7 +524,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   openingStage: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     justifyContent: 'center',
     alignItems: 'center',
   },

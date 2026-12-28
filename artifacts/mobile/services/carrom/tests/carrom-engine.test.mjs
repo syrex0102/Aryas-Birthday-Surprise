@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 
 import {
   BOARD_CENTER,
+  BOARD_SIZE,
   COIN_RADIUS,
   POCKETS,
+  STRIKER_RADIUS,
   arePiecesSettled,
+  clipSegmentToBoard,
   computeAiShot,
   computeAimPreview,
   countRemainingByKind,
@@ -237,4 +240,16 @@ test('fast Miniclip Carrom physics breaks powerfully and settles promptly withou
   }
   assert.ok(hitTick > 0 && hitTick <= 16, `Break should hit cluster fast (got tick ${hitTick})`);
   assert.ok(settleTick > hitTick && settleTick <= 240, `Pieces should settle crisply within 4s (got tick ${settleTick})`);
+});
+
+test('clipSegmentToBoard and computeAimPreview stay strictly inside board boundaries', () => {
+  const clipped = clipSegmentToBoard(BOARD_SIZE - 40, 120, 1, -1, 300, STRIKER_RADIUS);
+  assert.ok(clipped.x >= STRIKER_RADIUS && clipped.x <= BOARD_SIZE - STRIKER_RADIUS);
+  assert.ok(clipped.y >= STRIKER_RADIUS && clipped.y <= BOARD_SIZE - STRIKER_RADIUS);
+
+  const state = createInitialGameState('carrom', 0);
+  const preview = computeAimPreview(state.pieces, 500, 0, 0.9, -0.45, 0.8);
+  assert.ok(preview.hitPoint);
+  assert.ok(preview.hitPoint.x >= STRIKER_RADIUS && preview.hitPoint.x <= BOARD_SIZE - STRIKER_RADIUS);
+  assert.ok(preview.hitPoint.y >= STRIKER_RADIUS && preview.hitPoint.y <= BOARD_SIZE - STRIKER_RADIUS);
 });

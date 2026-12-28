@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
   ActivityIndicator,
   Image,
@@ -221,7 +222,7 @@ const MelodyTrackRow = React.memo(function MelodyTrackRow({
  * opens the redesigned FullScreenPlayerModal + Together Room cleanly without
  * duplicating audio playback logic or competing player controls.
  */
-export default function AarusMelodyScreen() {
+function AarusMelodyScreenContent() {
   const insets = useSafeAreaInsets();
   const isFocused = useScreenFocused();
   const { appForeground } = useAdaptivePerformance();
@@ -255,6 +256,7 @@ export default function AarusMelodyScreen() {
     openFullPlayer,
     listeningTogetherOn,
     syncingTogether,
+    syncDriftMs,
     listenTogetherPartner,
     toggleListeningTogether,
   } = useMusicPlayer();
@@ -485,8 +487,6 @@ export default function AarusMelodyScreen() {
       <View style={styles.root}>
         <StatusBar
           barStyle={theme.isDark ? 'light-content' : 'dark-content'}
-          backgroundColor="transparent"
-          translucent
         />
         {insets.top > 0 && (
           <View
@@ -837,6 +837,7 @@ export default function AarusMelodyScreen() {
             isSyncing={syncingTogether}
             isPlaying={isPlaying}
             currentTrackId={currentTrackId}
+            driftMs={syncDriftMs}
             partner={partnerListening}
             sharedPlaylist={sharedPlaylist}
             favoriteCount={favoriteTrackIds.length}
@@ -955,6 +956,14 @@ export default function AarusMelodyScreen() {
         </Modal>
       </View>
     </TabScene>
+  );
+}
+
+export default function AarusMelodyScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Aaru's Melody">
+      <AarusMelodyScreenContent />
+    </PrivateContentGate>
   );
 }
 
@@ -1190,7 +1199,7 @@ const styles = StyleSheet.create({
   },
   trackThumb: { width: '100%', height: '100%' },
   thumbPlayingMask: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(13,0,24,0.65)',
     alignItems: 'center',
     justifyContent: 'center',

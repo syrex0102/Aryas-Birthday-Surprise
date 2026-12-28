@@ -66,7 +66,7 @@ function HomeScreenContent() {
     privacyHideHomePreview,
     diaryEntries,
   } = usePrivateSpace();
-  const { setActiveSection } = useMusicPlayer();
+  const { setActiveSection, setFinalePlayerVisible } = useMusicPlayer();
   const theme = useSanctuaryTheme();
 
   const latestVisibleChat = useMemo(() => {
@@ -79,6 +79,10 @@ function HomeScreenContent() {
   }, [chatMessages]);
   const [cakeReady, setCakeReady] = useState(false);
   const [cakeTop, setCakeTop] = useState<number | null>(null);
+  const [cakePhase, setCakePhase] = useState<'idle' | 'wishing' | 'cutting' | 'done'>('idle');
+  const [endingLayout, setEndingLayout] = useState<{ y: number; height: number } | null>(null);
+  const [cakeSectionLayout, setCakeSectionLayout] = useState<{ y: number; height: number } | null>(null);
+  const currentScrollYRef = useRef(0);
   const [activeDisguiseId, setActiveDisguiseId] = useState<AppDisguiseId>('default');
   const [disguiseModalVisible, setDisguiseModalVisible] = useState(false);
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
@@ -137,12 +141,52 @@ function HomeScreenContent() {
     void activateHiddenAccess();
   }, [activateHiddenAccess]);
 
+  const updateFinaleVisibility = useCallback(
+    (scrollYOffset: number) => {
+      if (!isFocused) {
+        setFinalePlayerVisible(false);
+        return;
+      }
+      const targetBox =
+        cakePhase === 'done' && cakeSectionLayout
+          ? {
+              y: cakeSectionLayout.y + Math.max(0, cakeSectionLayout.height - 230),
+              height: 220,
+            }
+          : endingLayout;
+      if (!targetBox) {
+        setFinalePlayerVisible(false);
+        return;
+      }
+      const viewTop = scrollYOffset;
+      const viewBottom = scrollYOffset + screenHeight - 90;
+      const boxTop = targetBox.y + 30;
+      const boxBottom = targetBox.y + Math.max(80, targetBox.height);
+      const isVisible = boxBottom > viewTop && boxTop < viewBottom;
+      setFinalePlayerVisible(isVisible);
+    },
+    [cakePhase, cakeSectionLayout, endingLayout, isFocused, screenHeight, setFinalePlayerVisible],
+  );
+
+  useEffect(() => {
+    updateFinaleVisibility(currentScrollYRef.current);
+  }, [updateFinaleVisibility]);
+
+  useEffect(() => {
+    if (!isFocused) {
+      setFinalePlayerVisible(false);
+    }
+  }, [isFocused, setFinalePlayerVisible]);
+
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const y = event.nativeEvent.contentOffset.y;
+    currentScrollYRef.current = y;
+    updateFinaleVisibility(y);
     if (cakeReady || cakeTop === null) return;
-    if (event.nativeEvent.contentOffset.y + screenHeight * 1.2 >= cakeTop) {
+    if (y + screenHeight * 1.2 >= cakeTop) {
       setCakeReady(true);
     }
-  }, [cakeReady, cakeTop, screenHeight]);
+  }, [cakeReady, cakeTop, screenHeight, updateFinaleVisibility]);
 
   useEffect(() => {
     if (cakeReady || cakeTop === null) return;
@@ -176,8 +220,6 @@ function HomeScreenContent() {
     <View style={styles.root}>
       <StatusBar
         barStyle={theme.isDark ? 'light-content' : 'dark-content'}
-        backgroundColor="transparent"
-        translucent
       />
       <FloatingHearts count={Math.max(2, Math.round(4 * effectMultiplier))} active={isFocused && appForeground} />
       {insets.top > 0 && (
@@ -530,26 +572,43 @@ function HomeScreenContent() {
         </View>
 
         {/* Cake Section */}
-        <View style={styles.section} onLayout={(event) => setCakeTop(event.nativeEvent.layout.y)}>
+        <View
+          style={styles.section}
+          onLayout={(event) => {
+            const { y, height } = event.nativeEvent.layout;
+            setCakeTop(y);
+            setCakeSectionLayout({ y, height });
+          }}
+        >
           <View style={styles.cakeTitleRow}>
             <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>Cut the Birthday Cake</Text>
           </View>
           <Text style={[styles.sectionSubtitle, { color: theme.textMuted }]}>Tap below to celebrate your special day</Text>
-          {cakeReady && <CakeAnimation active={isFocused} />}
+          {cakeReady && <CakeAnimation active={isFocused} onPhaseChange={setCakePhase} />}
         </View>
 
-        {/* Special Birthday Ending Soundtrack */}
-        <View style={styles.endingSection}>
-          <Text style={[styles.endingTitle, { color: theme.textPrimary }]}>Birthday Finale</Text>
-          <Text style={[styles.endingSubtitle, { color: theme.textMuted }]}>
-            &quot;Our love, our memories, our forever.&quot; Tap play for your finale song
-          </Text>
-          <SectionSoundtrackBar
-            section="ending"
-            variant="ending"
-            subtitleOverride="For the final wish of your special day"
-          />
-        </View>
+        {/* Special Birthday Ending Soundtrack (hidden when CakeAnimation Finale is active to avoid duplicate players) */}
+        {cakePhase !== 'done' && (
+          <View
+            style={styles.endingSection}
+            onLayout={(event) => {
+              const { y, height } = event.nativeEvent.layout;
+              setEndingLayout({ y, height });
+            }}
+          >
+            <Text style={[styles.endingTitle, { color: theme.textPrimary }]} numberOfLines={2}>
+              Birthday Finale
+            </Text>
+            <Text style={[styles.endingSubtitle, { color: theme.textMuted }]}>
+              &quot;Our love, our memories, our forever.&quot; Tap play for your finale song
+            </Text>
+            <SectionSoundtrackBar
+              section="ending"
+              variant="ending"
+              subtitleOverride="For the final wish of your special day"
+            />
+          </View>
+        )}
 
         {unlocked && (
           <TouchableOpacity
@@ -750,6 +809,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
     textAlign: 'center',
+    paddingHorizontal: 8,
   },
   endingSubtitle: {
     color: 'rgba(255, 236, 246, 0.68)',

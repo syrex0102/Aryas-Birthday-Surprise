@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
+  AppState,
   Modal,
   Platform,
   Pressable,
@@ -25,11 +27,25 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
-import { useMatchPalette } from '@/services/games/gamePaletteStore';
+import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
 import {
+  applyRoomPaletteIfNewer,
+  getMatchPalettePrefsSync,
+  saveMatchPalettePrefs,
+  useMatchPalette,
+} from '@/services/games/gamePaletteStore';
+import type { TunedPuckPaletteId } from '@/services/games/gamePuckPalettes';
+import {
+  attachMatchPalette,
+  extractRoomMatchPalette,
+} from '@/services/games/gameSyncGuards';
+import {
+  leaveGameRoom,
   makeIdempotencyKey,
-  sendGameRoomAction,
+  sendGameRoomActionWithRetry,
   sendGameRoomHeartbeat,
+  syncGameRoom,
+  updateGameRoomPalette,
   type GameRoomRow,
 } from '@/services/games/gameRoomService';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
@@ -54,12 +70,17 @@ const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 const DISC_COLORS = ['#FB7185', '#FACC15'] as const;
 const DISC_BORDERS = ['#FFE4E6', '#FEF9C3'] as const;
 
-export default function Connect4Screen() {
+function Connect4ScreenContent() {
   useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
-  const { palette: matchPalette } = useMatchPalette();
+  const {
+    palette: matchPalette,
+    paletteId: matchPaletteId,
+    swapped: matchPaletteSwapped,
+    setPalette: setLocalMatchPalette,
+  } = useMatchPalette();
   const discColors = [matchPalette.p1Color.primary, matchPalette.p2Color.primary] as const;
   const discBorders = [matchPalette.p1Color.hudBorder, matchPalette.p2Color.hudBorder] as const;
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
@@ -116,9 +137,31 @@ export default function Connect4Screen() {
 
   useEffect(() => {
     if (!inviteMatchId || activeRoom) return;
+    const preloaded = arcade.getEnteredRoom(inviteMatchId);
+    if (preloaded) {
+      const myDev = privateSpace?.identity?.deviceId?.toLowerCase();
+      const seat: 0 | 1 = myDev && preloaded.host_device_id.toLowerCase() === myDev ? 0 : inviteSeat;
+      handleEnterRoom(preloaded, seat);
+      return;
+    }
+    const id = privateSpace?.identity;
+    if (id?.vaultId && id.deviceId) {
+      void syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: inviteMatchId })
+        .then((res) => {
+          if (mountedRef.current) handleEnterRoom(res.room, res.seat);
+        })
+        .catch(() => {
+          if (!mountedRef.current) return;
+          recordedRef.current = false;
+          setLobbyMode('online');
+          setState(createInitialC4State('local', 'medium'));
+        });
+      return;
+    }
     recordedRef.current = false;
     setLobbyMode('online');
     setState(createInitialC4State('local', 'medium'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRoom, inviteMatchId]);
 
   useEffect(() => {
@@ -136,7 +179,55 @@ export default function Connect4Screen() {
     });
   }, [animateDrop, arcade, onlineMatchId]);
 
-  // Heartbeat & reconnection sync for private rooms
+  const resyncOnlineRoom = useCallback(async () => {
+    const liveRoom = activeRoomRef.current;
+    const id = privateSpace?.identity;
+    if (!liveRoom || !id?.vaultId || !id.deviceId) return;
+    try {
+      const res = await syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: liveRoom.id });
+      if (!mountedRef.current) return;
+      setReconnecting(false);
+      activeRoomRef.current = res.room;
+      setActiveRoom(res.room);
+      const roomPal = extractRoomMatchPalette(res.room);
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (Array.isArray(res.room.state_json?.board)) {
+        lastRemoteSeqRef.current = res.room.seq;
+        setState(res.room.state_json as unknown as C4GameState);
+      }
+    } catch {
+      if (mountedRef.current) setReconnecting(true);
+    }
+  }, [privateSpace?.identity]);
+
+  const handleSelectPalette = useCallback(
+    (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      const rev = Date.now();
+      setLocalMatchPalette(nextId, nextSwapped);
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      const liveRoom = activeRoomRef.current;
+      arcade.sendPaletteChange({
+        type: 'palette_changed',
+        paletteId: nextId,
+        swapped: nextSwapped,
+        roomId: liveRoom?.id,
+        rev,
+      });
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        void updateGameRoomPalette({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: liveRoom.id,
+          paletteId: nextId,
+          swapped: nextSwapped,
+          rev,
+        }).catch(() => undefined);
+      }
+    },
+    [arcade, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, setLocalMatchPalette],
+  );
+
+  // Heartbeat, palette sync, AppState resume & reconnection sync for private rooms
   useEffect(() => {
     if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
     const vaultId = privateSpace.identity.vaultId;
@@ -151,6 +242,8 @@ export default function Connect4Screen() {
           setOpponentOfflineSec(res.opponentOfflineSec);
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
+          const roomPal = extractRoomMatchPalette(res.room);
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
           if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.board)) {
             lastRemoteSeqRef.current = res.room.seq;
             setState(res.room.state_json as unknown as C4GameState);
@@ -162,8 +255,14 @@ export default function Connect4Screen() {
     };
     tick();
     const interval = setInterval(tick, 4500);
-    return () => clearInterval(interval);
-  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+    const appSub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void resyncOnlineRoom();
+    });
+    return () => {
+      clearInterval(interval);
+      appSub.remove();
+    };
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, resyncOnlineRoom]);
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
@@ -173,6 +272,8 @@ export default function Connect4Screen() {
     setLobbyMode('online');
     recordedRef.current = false;
     lastRemoteSeqRef.current = room.seq;
+    const roomPal = extractRoomMatchPalette(room);
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
     const rs = room.state_json as unknown as C4GameState;
     if (rs && Array.isArray(rs.board) && rs.board.length === C4_ROWS) {
       setState(rs);
@@ -209,7 +310,7 @@ export default function Connect4Screen() {
       const liveRoom = activeRoomRef.current;
       if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
         const winnerSeat = next.phase === 'gameover' && next.winner !== 'draw' ? next.winner : null;
-        void sendGameRoomAction({
+        void sendGameRoomActionWithRetry({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
           roomId: liveRoom.id,
@@ -217,7 +318,7 @@ export default function Connect4Screen() {
           expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('c4'),
           payload: {
-            nextState: next as unknown as Record<string, unknown>,
+            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
             nextTurnSeat: next.turn,
             finished: next.phase === 'gameover',
             winnerSeat,
@@ -243,17 +344,33 @@ export default function Connect4Screen() {
     [animateDrop, arcade, localSeat, onlineMatchId, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
   );
 
-  // Bot turn
+  // Bot turn with fallback watchdog
   useEffect(() => {
     if (!state || state.phase !== 'playing' || state.mode !== 'bot' || state.turn !== 1) return;
+    const runFallback = () => {
+      const cur = stateRef.current;
+      if (!cur || cur.phase !== 'playing' || cur.turn !== 1) return;
+      for (let c = 0; c < C4_COLS; c += 1) {
+        if (cur.board[0][c] === null) { commitCol(c, true); return; }
+      }
+    };
     const t = setTimeout(() => {
       const cur = stateRef.current;
       if (!cur || cur.phase !== 'playing' || cur.turn !== 1) return;
-      const col = chooseBestC4Col(cur);
-      if (col !== null) commitCol(col, true);
+      try {
+        const col = chooseBestC4Col(cur);
+        if (col !== null) commitCol(col, true);
+        else runFallback();
+      } catch {
+        runFallback();
+      }
     }, 380);
-    return () => clearTimeout(t);
-  }, [commitCol, state]);
+    const wd = setTimeout(runFallback, 2800);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(wd);
+    };
+  }, [commitCol, state?.phase, state?.turn, state?.movesCount]);
 
   useEffect(() => {
     if (!state || state.phase !== 'gameover' || recordedRef.current || !onlineMatchId) return;
@@ -608,8 +725,28 @@ export default function Connect4Screen() {
       {/* Menu Modal */}
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#1E293B', '#0F172A']} style={styles.modalCard}>
+          <LinearGradient colors={['#1E293B', '#0F172A']} style={[styles.modalCard, { maxWidth: 348 }]}>
             <Text style={styles.modalTitle}>Connect 4</Text>
+            <MatchPalettePicker
+              compact
+              gameType="connect4"
+              paletteId={matchPaletteId}
+              swapped={matchPaletteSwapped}
+              p1Label={p0Name}
+              p2Label={p1Name}
+              onSelectPalette={handleSelectPalette}
+            />
+            {onlineMatchId && activeRoom && (
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  void resyncOnlineRoom();
+                }}
+                style={[styles.modalBtnPrimary, { backgroundColor: '#0284C7' }]}
+              >
+                <Text style={styles.modalBtnTxt}>Resync Match</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.modalBtnPrimary}>
               <Text style={styles.modalBtnTxt}>Resume</Text>
             </TouchableOpacity>
@@ -619,6 +756,15 @@ export default function Connect4Screen() {
             <TouchableOpacity
               onPress={() => {
                 setMenuOpen(false);
+                const liveRoom = activeRoomRef.current;
+                if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+                  void leaveGameRoom({
+                    vaultId: privateSpace.identity.vaultId,
+                    deviceId: privateSpace.identity.deviceId,
+                    roomId: liveRoom.id,
+                  }).catch(() => undefined);
+                }
+                activeRoomRef.current = null;
                 setActiveRoom(null);
                 setState(null);
               }}
@@ -630,6 +776,14 @@ export default function Connect4Screen() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+export default function Connect4Screen() {
+  return (
+    <PrivateContentGate sectionLabel="Connect 4">
+      <Connect4ScreenContent />
+    </PrivateContentGate>
   );
 }
 

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
+  AppState,
   Modal,
   Platform,
   Pressable,
@@ -40,12 +42,28 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
-import { useMatchPalette } from '@/services/games/gamePaletteStore';
-import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
+import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
 import {
+  applyRoomPaletteIfNewer,
+  getMatchPalettePrefsSync,
+  saveMatchPalettePrefs,
+  useMatchPalette,
+} from '@/services/games/gamePaletteStore';
+import {
+  getReadablePaletteAccent,
+  type TunedPuckPaletteId,
+} from '@/services/games/gamePuckPalettes';
+import {
+  attachMatchPalette,
+  extractRoomMatchPalette,
+} from '@/services/games/gameSyncGuards';
+import {
+  leaveGameRoom,
   makeIdempotencyKey,
-  sendGameRoomAction,
+  sendGameRoomActionWithRetry,
   sendGameRoomHeartbeat,
+  syncGameRoom,
+  updateGameRoomPalette,
   type GameRoomRow,
 } from '@/services/games/gameRoomService';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
@@ -56,6 +74,7 @@ import {
   setGameSfxMuted,
 } from '@/services/games/gameSfx';
 import {
+  ROPE_BASE_TAP,
   ROPE_DIFFICULTIES,
   ROPE_WIN_THRESHOLD,
   ROPE_WINS_TO_MATCH,
@@ -137,9 +156,17 @@ const StadiumBackdrop = React.memo(function StadiumBackdrop({
 const TugAssemblySvg = React.memo(function TugAssemblySvg({
   assemblyWidth,
   height,
+  leftColor = '#FB7185',
+  leftAccent = '#FFE4E6',
+  rightColor = '#38BDF8',
+  rightAccent = '#E0F2FE',
 }: {
   assemblyWidth: number;
   height: number;
+  leftColor?: string;
+  leftAccent?: string;
+  rightColor?: string;
+  rightAccent?: string;
 }) {
   const cy = height * 0.58;
   const cx = assemblyWidth / 2;
@@ -194,12 +221,12 @@ const TugAssemblySvg = React.memo(function TugAssemblySvg({
     <Svg width={assemblyWidth} height={height}>
       <Defs>
         <SvgLinearGradient id="athLeftGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <Stop offset="0%" stopColor="#FF7BA8" />
-          <Stop offset="100%" stopColor="#BE123C" />
+          <Stop offset="0%" stopColor={leftAccent} />
+          <Stop offset="100%" stopColor={leftColor} />
         </SvgLinearGradient>
         <SvgLinearGradient id="athRightGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <Stop offset="0%" stopColor="#5EEAD4" />
-          <Stop offset="100%" stopColor="#0284C7" />
+          <Stop offset="0%" stopColor={rightAccent} />
+          <Stop offset="100%" stopColor={rightColor} />
         </SvgLinearGradient>
       </Defs>
 
@@ -230,8 +257,8 @@ const TugAssemblySvg = React.memo(function TugAssemblySvg({
         <Circle cx={0} cy={0} r={7.5} fill="#FDE047" stroke="#0F172A" strokeWidth={2.5} />
       </G>
 
-      {renderAthlete(leftX, true, '#FB7185', '#FFE4E6', 'athLeftGrad')}
-      {renderAthlete(rightX, false, '#38BDF8', '#E0F2FE', 'athRightGrad')}
+      {renderAthlete(leftX, true, leftColor, leftAccent, 'athLeftGrad')}
+      {renderAthlete(rightX, false, rightColor, rightAccent, 'athRightGrad')}
     </Svg>
   );
 });
@@ -263,7 +290,7 @@ const WinPips = React.memo(function WinPips({
   );
 });
 
-export default function RopeScreen() {
+function RopeScreenContent() {
   useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -288,7 +315,12 @@ export default function RopeScreen() {
 
   const onlineMatchId = activeRoom?.id ?? inviteMatchId;
   const localSeat: RopePlayerIdx = activeRoom ? roomSeat : inviteSeat;
-  const { palette: matchPalette } = useMatchPalette();
+  const {
+    palette: matchPalette,
+    paletteId: matchPaletteId,
+    swapped: matchPaletteSwapped,
+    setPalette: setLocalMatchPalette,
+  } = useMatchPalette();
 
   // True 120 FPS UI-thread Reanimated springs for zero-latency rapid tapping!
   const ropeXSV = useSharedValue(0);
@@ -310,6 +342,8 @@ export default function RopeScreen() {
   const mountedRef = useRef(true);
   const lastRemoteSeqRef = useRef(0);
   const lastRoomSyncAtRef = useRef(0);
+  const pendingTapDeltaRef = useRef(0);
+  const hydratedInviteRef = useRef<string | null>(null);
   const tapTimesRef = useRef<number[]>([]);
   const activeRoomRef = useRef<GameRoomRow | null>(activeRoom);
   activeRoomRef.current = activeRoom;
@@ -357,26 +391,18 @@ export default function RopeScreen() {
     setTapBurst(recent.length);
   }, [btnScaleSV, stageBumpSV]);
 
-  useEffect(() => {
-    if (!inviteMatchId || activeRoom) return;
-    recordedRef.current = false;
-    setMode('online');
-    const initial = createInitialRopeState('local', 'pro', ROPE_WINS_TO_MATCH);
-    initial.players[0].name = 'Anup';
-    initial.players[1].name = 'Arya';
-    setState(initial);
-  }, [activeRoom, inviteMatchId]);
-
   const persistRopeState = useCallback(
     (next: RopeGameState, force = false) => {
       const liveRoom = activeRoomRef.current;
       if (!liveRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
       const now = Date.now();
       const isPhaseTransition = next.phase !== 'playing';
-      if (!force && !isPhaseTransition && now - lastRoomSyncAtRef.current < 1200) return;
+      if (!force && !isPhaseTransition && now - lastRoomSyncAtRef.current < 420) return;
       lastRoomSyncAtRef.current = now;
+      const flushedDelta = pendingTapDeltaRef.current;
+      pendingTapDeltaRef.current = 0;
       const winnerIdx = next.phase === 'gameover' ? (next.matchWinner ?? 0) : null;
-      void sendGameRoomAction({
+      void sendGameRoomActionWithRetry({
         vaultId: privateSpace.identity.vaultId,
         deviceId: privateSpace.identity.deviceId,
         roomId: liveRoom.id,
@@ -384,7 +410,8 @@ export default function RopeScreen() {
         expectedSeq: liveRoom.seq,
         idempotencyKey: makeIdempotencyKey('rope'),
         payload: {
-          nextState: next as unknown as Record<string, unknown>,
+          nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
+          tapDelta: !isPhaseTransition && flushedDelta > 0 ? flushedDelta : undefined,
           finished: next.phase === 'gameover',
           winnerSeat: winnerIdx,
           winnerLabel: winnerIdx !== null ? next.players[winnerIdx]?.name : undefined,
@@ -398,9 +425,60 @@ export default function RopeScreen() {
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (flushedDelta > 0) pendingTapDeltaRef.current += flushedDelta;
+        });
     },
     [privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId],
+  );
+
+  const resyncOnlineRoom = useCallback(async () => {
+    const liveRoom = activeRoomRef.current;
+    const id = privateSpace?.identity;
+    if (!liveRoom || !id?.vaultId || !id.deviceId) return;
+    try {
+      const res = await syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: liveRoom.id });
+      if (!mountedRef.current) return;
+      setReconnecting(false);
+      activeRoomRef.current = res.room;
+      setActiveRoom(res.room);
+      const roomPal = extractRoomMatchPalette(res.room);
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      const remoteRope = res.room.state_json as unknown as RopeGameState | undefined;
+      if (remoteRope && Array.isArray(remoteRope.players)) {
+        lastRemoteSeqRef.current = res.room.seq;
+        setState(remoteRope);
+      }
+    } catch {
+      if (mountedRef.current) setReconnecting(true);
+    }
+  }, [privateSpace?.identity]);
+
+  const handleSelectPalette = useCallback(
+    (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      const rev = Date.now();
+      setLocalMatchPalette(nextId, nextSwapped);
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      const liveRoom = activeRoomRef.current;
+      arcade.sendPaletteChange({
+        type: 'palette_changed',
+        paletteId: nextId,
+        swapped: nextSwapped,
+        roomId: liveRoom?.id,
+        rev,
+      });
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        void updateGameRoomPalette({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: liveRoom.id,
+          paletteId: nextId,
+          swapped: nextSwapped,
+          rev,
+        }).catch(() => undefined);
+      }
+    },
+    [arcade, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, setLocalMatchPalette],
   );
 
   useEffect(() => {
@@ -417,6 +495,8 @@ export default function RopeScreen() {
           setOpponentOfflineSec(res.opponentOfflineSec);
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
+          const roomPal = extractRoomMatchPalette(res.room);
+          if (roomPal) applyRoomPaletteIfNewer(roomPal);
           const remoteRope = res.room.state_json as unknown as RopeGameState | undefined;
           const curRound = stateRef.current?.round ?? 1;
           if (
@@ -439,8 +519,14 @@ export default function RopeScreen() {
     };
     tick();
     const interval = setInterval(tick, 4500);
-    return () => clearInterval(interval);
-  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+    const appSub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void resyncOnlineRoom();
+    });
+    return () => {
+      clearInterval(interval);
+      appSub.remove();
+    };
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, resyncOnlineRoom]);
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
@@ -450,6 +536,8 @@ export default function RopeScreen() {
     setMode('online');
     recordedRef.current = false;
     lastRemoteSeqRef.current = room.seq;
+    const roomPal = extractRoomMatchPalette(room);
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
     const rs = room.state_json as unknown as RopeGameState;
     if (rs && Array.isArray(rs.players) && rs.players.length === 2) {
       setState(rs);
@@ -460,6 +548,45 @@ export default function RopeScreen() {
       setState(fresh);
     }
   }, []);
+
+  useEffect(() => {
+    if (!inviteMatchId || activeRoom) return;
+    if (hydratedInviteRef.current === inviteMatchId) return;
+    const preloaded = arcade.getEnteredRoom(inviteMatchId);
+    if (preloaded) {
+      hydratedInviteRef.current = inviteMatchId;
+      const myDev = privateSpace?.identity?.deviceId?.toLowerCase();
+      const seat: 0 | 1 =
+        myDev && preloaded.host_device_id.toLowerCase() === myDev ? 0 : inviteSeat;
+      handleEnterRoom(preloaded, seat);
+      return;
+    }
+    const id = privateSpace?.identity;
+    if (id?.vaultId && id.deviceId) {
+      hydratedInviteRef.current = inviteMatchId;
+      void syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: inviteMatchId })
+        .then((res) => {
+          if (!mountedRef.current) return;
+          handleEnterRoom(res.room, res.seat);
+        })
+        .catch(() => {
+          if (!mountedRef.current) return;
+          recordedRef.current = false;
+          setMode('online');
+          const initial = createInitialRopeState('local', 'pro', ROPE_WINS_TO_MATCH);
+          initial.players[0].name = 'Anup';
+          initial.players[1].name = 'Arya';
+          setState(initial);
+        });
+      return;
+    }
+    recordedRef.current = false;
+    setMode('online');
+    const initial = createInitialRopeState('local', 'pro', ROPE_WINS_TO_MATCH);
+    initial.players[0].name = 'Anup';
+    initial.players[1].name = 'Arya';
+    setState(initial);
+  }, [activeRoom, arcade, handleEnterRoom, inviteMatchId, inviteSeat, privateSpace?.identity]);
 
   useEffect(() => {
     if (!onlineMatchId) return;
@@ -568,6 +695,7 @@ export default function RopeScreen() {
       stateRef.current = next;
       setState(next);
       if (onlineMatchId) {
+        pendingTapDeltaRef.current += ROPE_BASE_TAP;
         arcade.broadcastGameState('rope', onlineMatchId, { type: 'tap', seat: p });
         const phaseEnded = next.phase === 'round_over' || next.phase === 'gameover';
         persistRopeState(next, phaseEnded);
@@ -619,7 +747,14 @@ export default function RopeScreen() {
           <View style={styles.heroCard}>
             <StadiumBackdrop width={Math.min(screenW - 36, 390)} height={148} />
             <View style={styles.heroAssembly}>
-              <TugAssemblySvg assemblyWidth={Math.round(Math.min(screenW - 36, 390) * 1.1)} height={148} />
+              <TugAssemblySvg
+                assemblyWidth={Math.round(Math.min(screenW - 36, 390) * 1.1)}
+                height={148}
+                leftColor={matchPalette.p1Color.primary}
+                leftAccent={matchPalette.p1Color.highlight}
+                rightColor={matchPalette.p2Color.primary}
+                rightAccent={matchPalette.p2Color.highlight}
+              />
             </View>
             <View style={styles.heroCaptionBar}>
               <Text style={styles.heroTag}>⚡ 60FPS TAP ARENA</Text>
@@ -860,7 +995,14 @@ export default function RopeScreen() {
               ropeAnimStyle,
             ]}
           >
-            <TugAssemblySvg assemblyWidth={assemblyW} height={stageH} />
+            <TugAssemblySvg
+              assemblyWidth={assemblyW}
+              height={stageH}
+              leftColor={matchPalette.p1Color.primary}
+              leftAccent={matchPalette.p1Color.highlight}
+              rightColor={matchPalette.p2Color.primary}
+              rightAccent={matchPalette.p2Color.highlight}
+            />
           </Animated.View>
 
           {/* Corner Zone Labels */}
@@ -909,9 +1051,9 @@ export default function RopeScreen() {
             <Text style={styles.eyebrow}>ROUND {state.round} COMPLETE</Text>
             <Text style={styles.modalTitle}>{state.players[state.roundWinner ?? 0].name} Won!</Text>
             <Text style={styles.modalScore}>
-              <Text style={{ color: '#FB7185' }}>{myP.roundsWon}</Text>
+              <Text style={{ color: myIdx === 0 ? matchPalette.p1Color.highlight : matchPalette.p2Color.highlight }}>{myP.roundsWon}</Text>
               {'  –  '}
-              <Text style={{ color: '#38BDF8' }}>{oppP.roundsWon}</Text>
+              <Text style={{ color: myIdx === 0 ? matchPalette.p2Color.highlight : matchPalette.p1Color.highlight }}>{oppP.roundsWon}</Text>
             </Text>
             <TouchableOpacity
               onPress={() => {
@@ -943,9 +1085,9 @@ export default function RopeScreen() {
             <Text style={styles.eyebrow}>CHAMPION · FIRST TO {state.winsRequired}</Text>
             <Text style={styles.modalTitle}>{state.players[state.matchWinner ?? 0].name} Wins!</Text>
             <Text style={styles.modalScore}>
-              <Text style={{ color: '#FB7185' }}>{myP.roundsWon}</Text>
+              <Text style={{ color: myIdx === 0 ? matchPalette.p1Color.highlight : matchPalette.p2Color.highlight }}>{myP.roundsWon}</Text>
               {'  –  '}
-              <Text style={{ color: '#38BDF8' }}>{oppP.roundsWon}</Text>
+              <Text style={{ color: myIdx === 0 ? matchPalette.p2Color.highlight : matchPalette.p1Color.highlight }}>{oppP.roundsWon}</Text>
             </Text>
             <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
               <TouchableOpacity
@@ -968,8 +1110,28 @@ export default function RopeScreen() {
       {/* Menu Modal */}
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#1E293B', '#0B1120']} style={styles.modalCard}>
+          <LinearGradient colors={['#1E293B', '#0B1120']} style={[styles.modalCard, { maxWidth: 348 }]}>
             <Text style={styles.modalTitle}>Pull the Rope</Text>
+            <MatchPalettePicker
+              compact
+              gameType="rope"
+              paletteId={matchPaletteId}
+              swapped={matchPaletteSwapped}
+              p1Label={myP.name}
+              p2Label={oppP.name}
+              onSelectPalette={handleSelectPalette}
+            />
+            {onlineMatchId && activeRoom && (
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  void resyncOnlineRoom();
+                }}
+                style={[styles.modalBtnPrimary, { backgroundColor: '#0284C7' }]}
+              >
+                <Text style={styles.modalBtnTxt}>Resync Match</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.modalBtnPrimary}>
               <Text style={styles.modalBtnTxt}>Resume</Text>
             </TouchableOpacity>
@@ -979,6 +1141,15 @@ export default function RopeScreen() {
             <TouchableOpacity
               onPress={() => {
                 setMenuOpen(false);
+                const liveRoom = activeRoomRef.current;
+                if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+                  void leaveGameRoom({
+                    vaultId: privateSpace.identity.vaultId,
+                    deviceId: privateSpace.identity.deviceId,
+                    roomId: liveRoom.id,
+                  }).catch(() => undefined);
+                }
+                activeRoomRef.current = null;
                 setActiveRoom(null);
                 setState(null);
               }}
@@ -990,6 +1161,14 @@ export default function RopeScreen() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+export default function RopeScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Pull the Rope">
+      <RopeScreenContent />
+    </PrivateContentGate>
   );
 }
 

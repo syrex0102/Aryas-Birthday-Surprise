@@ -37,9 +37,18 @@ import {
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useLikes } from '@/context/LikesContext';
 import { useTwoPersonFeatures } from '@/hooks/useTwoPersonFeatures';
+import { useFlowerGifts } from '@/hooks/useFlowerGifts';
 import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import type { GalleryItem } from '@/modules/private-vault/types';
 import { usePrivateAccess, usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
+import {
+  filterGalleryFlowerGifts,
+  type GalleryBouquetFilter,
+} from '@/services/flowers/flowerBouquetStore';
+import { summarizeBouquetLabel, type FlowerGiftRecord } from '@/services/flowers/flowerBouquetModel';
+import { getFlowerTheme } from '@/services/flowers/flowerCatalog';
+import { FlowerThumbSvg } from '@/components/flowers/FlowerSpeciesSvg';
+import { BouquetStageCanvas } from '@/components/flowers/BouquetStageCanvas';
 import EmotionalLines from '@/components/gallery/EmotionalLines';
 import Collage from '@/components/gallery/Collage';
 import Masonry from '@/components/gallery/Masonry';
@@ -54,7 +63,7 @@ import {
   selectionFeedback,
 } from '@/components/gallery/shared';
 
-type GalleryFilter = 'All' | GalleryItem['category'] | 'Loved' | 'Memories';
+type GalleryFilter = 'All' | GalleryItem['category'] | 'Loved' | 'Memories' | 'Bouquets';
 
 const MODES: { value: GalleryViewMode; label: string; icon: AppIconName }[] = [
   { value: 'slideshow', label: 'Slideshow', icon: 'play' },
@@ -75,6 +84,7 @@ const FILTERS: { value: GalleryFilter; label: string }[] = [
   { value: 'Keepsakes', label: 'Keepsakes' },
   { value: 'Loved', label: 'Loved' },
   { value: 'Memories', label: 'Notes' },
+  { value: 'Bouquets', label: 'Bouquets' },
 ];
 
 const SECTION_COPY: Record<GalleryViewMode, { eyebrow: string; title: string; accent: string; note: string }> = {
@@ -114,6 +124,15 @@ export default function GalleryExperience() {
   const { setActiveSection } = useMusicPlayer();
   const isFocused = useScreenFocused();
   const { galleryMemories, saveGalleryMemoryMeta } = useTwoPersonFeatures();
+  const {
+    myRole: flowerRole,
+    gallerySavedGifts,
+    deleteSavedBouquet,
+  } = useFlowerGifts();
+  const [bouquetFilter, setBouquetFilter] = useState<GalleryBouquetFilter>('all');
+  const [activeBouquetGift, setActiveBouquetGift] = useState<FlowerGiftRecord | null>(null);
+  const [bouquetReplayKey, setBouquetReplayKey] = useState(1);
+  const [bouquetPaused, setBouquetPaused] = useState(false);
 
   const [filter, setFilter] = useState<GalleryFilter>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -244,8 +263,14 @@ export default function GalleryExperience() {
       Keepsakes: galleryItems.filter((item) => item.category === 'Keepsakes').length,
       Loved: likedIds.photo.length,
       Memories: Object.values(galleryMemories).filter((m) => Boolean(m.captionNote)).length,
+      Bouquets: gallerySavedGifts.length,
     }),
-    [galleryItems, galleryMemories, likedIds.photo],
+    [galleryItems, galleryMemories, gallerySavedGifts.length, likedIds.photo],
+  );
+
+  const filteredSavedBouquets = useMemo(
+    () => filterGalleryFlowerGifts(gallerySavedGifts, flowerRole, bouquetFilter),
+    [bouquetFilter, flowerRole, gallerySavedGifts],
   );
 
   const checkLiked = useCallback((id: number) => isLiked('photo', id), [isLiked]);
@@ -735,7 +760,128 @@ export default function GalleryExperience() {
           />
         </View>
 
-        {items.length === 0 ? (
+        {filter === 'Bouquets' ? (
+          <View style={[styles.page, { width: pageWidth, gap: 12 }]}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {(
+                [
+                  { id: 'all', label: 'All Saved' },
+                  { id: 'created', label: 'Created' },
+                  { id: 'received', label: 'Received' },
+                ] as const
+              ).map((bf) => {
+                const selected = bouquetFilter === bf.id;
+                return (
+                  <Pressable
+                    key={bf.id}
+                    onPress={() => setBouquetFilter(bf.id)}
+                    style={[
+                      styles.sortPill,
+                      { backgroundColor: actionPillBg, borderColor: actionPillBorder },
+                      selected && {
+                        backgroundColor: isLight ? theme.accentPrimary : '#F472B6',
+                        borderColor: isLight ? theme.accentSecondary : '#FBCFE8',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sortPillText,
+                        { color: selected ? (isLight ? theme.textOnAccent : '#1A0420') : actionPillText },
+                      ]}
+                    >
+                      {bf.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {filteredSavedBouquets.length === 0 ? (
+              <GlassView radius={26} intensity={40} style={styles.empty}>
+                <AppIcon name="gift" size={28} color={theme.accentPrimary} />
+                <Text style={[styles.emptyTitle, { color: headingPrimaryColor }]}>
+                  No saved flower bouquets yet
+                </Text>
+                <Text style={[styles.emptyCopy, { color: quoteColor }]}>
+                  Create or receive a bouquet in Flower Studio and tap Save to Gallery to replay it here anytime.
+                </Text>
+              </GlassView>
+            ) : (
+              filteredSavedBouquets.map((gift) => {
+                const gTheme = getFlowerTheme(gift.bouquet.themeId);
+                const isCreatedByMe = gift.senderRole === flowerRole;
+                return (
+                  <GlassView key={gift.id} radius={22} intensity={38} style={{ padding: 14, gap: 10 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      <LinearGradient
+                        colors={gTheme.gradientColors}
+                        style={{
+                          width: 58,
+                          height: 58,
+                          borderRadius: 16,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <FlowerThumbSvg
+                          speciesId={gift.bouquet.flowers[0]?.speciesId ?? 'chafa'}
+                          colorId={gift.bouquet.flowers[0]?.colorId ?? 'white-gold'}
+                          size={44}
+                          uidPrefix={`gal-${gift.id}`}
+                        />
+                      </LinearGradient>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={[styles.emptyTitle, { fontSize: 15, textAlign: 'left', color: headingPrimaryColor }]}>
+                          {summarizeBouquetLabel(gift.bouquet)}
+                        </Text>
+                        <Text style={[styles.emptyCopy, { textAlign: 'left', color: quoteColor }]} numberOfLines={2}>
+                          {gift.bouquet.message.message || 'Saved blooming bouquet gift'}
+                        </Text>
+                        <Text style={{ fontSize: 11.5, fontWeight: '700', color: eyebrowColor }}>
+                          {isCreatedByMe ? 'Created' : 'Received'} · {new Date(gift.createdAtIso).toLocaleDateString()}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setActiveBouquetGift(gift);
+                          setBouquetReplayKey((k) => k + 1);
+                          setBouquetPaused(false);
+                        }}
+                        style={[styles.modalPrimaryBtn, { flex: 1, backgroundColor: theme.accentPrimary }]}
+                      >
+                        <Text style={[styles.modalPrimaryTxt, { color: theme.textOnAccent }]}>
+                          Watch Bloom
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => {
+                          Alert.alert(
+                            'Remove Saved Bouquet?',
+                            'Remove this flower bouquet from your Gallery keepsakes?',
+                            [
+                              { text: 'Cancel', style: 'cancel' },
+                              {
+                                text: 'Delete',
+                                style: 'destructive',
+                                onPress: () => void deleteSavedBouquet(gift.id),
+                              },
+                            ],
+                          );
+                        }}
+                        style={[styles.modalGhostBtn, { backgroundColor: theme.surfaceCard }]}
+                      >
+                        <AppIcon name="trash-2" size={16} color={isLight ? theme.dangerText : '#FCA5A5'} />
+                      </TouchableOpacity>
+                    </View>
+                  </GlassView>
+                );
+              })
+            )}
+          </View>
+        ) : items.length === 0 ? (
           <View style={[styles.page, { width: pageWidth }]}>
             <GlassView radius={26} intensity={40} style={styles.empty}>
               <AppIcon name="heart" size={28} color={theme.accentPrimary} />
@@ -1082,6 +1228,83 @@ export default function GalleryExperience() {
           initialPlaying={mode === 'slideshow'}
         />
       )}
+
+      {/* Saved Flower Bouquet Replay Theater Modal inside existing Gallery */}
+      <Modal
+        visible={Boolean(activeBouquetGift)}
+        animationType="fade"
+        transparent={false}
+        onRequestClose={() => setActiveBouquetGift(null)}
+      >
+        {activeBouquetGift && (
+          <View
+            style={{
+              flex: 1,
+              backgroundColor: getFlowerTheme(activeBouquetGift.bouquet.themeId).gradientColors[0],
+            }}
+          >
+            <ScrollView
+              contentContainerStyle={{
+                paddingTop: insets.top + 12,
+                paddingBottom: insets.bottom + 24,
+                paddingHorizontal: 14,
+                gap: 14,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <TouchableOpacity
+                  onPress={() => setActiveBouquetGift(null)}
+                  style={[styles.modalGhostBtn, { borderRadius: 20 }]}
+                >
+                  <AppIcon name="x" size={18} color="#FFFFFF" />
+                </TouchableOpacity>
+                <Text style={{ color: '#FFFFFF', fontSize: 17, fontFamily: SERIF, fontWeight: '700' }}>
+                  Saved Bouquet Keepsake
+                </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    setBouquetPaused(false);
+                    setBouquetReplayKey((k) => k + 1);
+                  }}
+                  style={[styles.modalGhostBtn, { borderRadius: 20 }]}
+                >
+                  <AppIcon name="refresh-cw" size={16} color="#FFFFFF" />
+                </TouchableOpacity>
+              </View>
+
+              <BouquetStageCanvas
+                bouquet={activeBouquetGift.bouquet}
+                stageWidth={Math.min(400, Math.max(280, screenWidth - 28))}
+                stageHeight={372}
+                replayKey={bouquetReplayKey}
+                paused={bouquetPaused}
+                reducedMotionOverride={reduceMotion}
+                showMessageCard
+              />
+
+              <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12 }}>
+                <TouchableOpacity
+                  onPress={() => setBouquetPaused((p) => !p)}
+                  style={[styles.modalGhostBtn, { paddingHorizontal: 18 }]}
+                >
+                  <Text style={styles.modalPrimaryTxt}>
+                    {bouquetPaused ? 'Resume Bloom' : 'Pause'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    setBouquetPaused(false);
+                    setBouquetReplayKey((k) => k + 1);
+                  }}
+                  style={[styles.modalPrimaryBtn, { paddingHorizontal: 22 }]}
+                >
+                  <Text style={styles.modalPrimaryTxt}>Replay Bloom</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        )}
+      </Modal>
     </View>
   );
 }

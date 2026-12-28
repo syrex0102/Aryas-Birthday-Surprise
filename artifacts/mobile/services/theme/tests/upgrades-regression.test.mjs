@@ -106,10 +106,9 @@ test('Track #12 keeps id romantic_mashup with updated title Ik Vaari Aa and all 
 
 test('Lockscreen Next/Previous config plugin patches real expo-audio Kotlin service and callback cleanly', () => {
   const plugin = require(path.join(mobileRoot, 'plugins', 'with-lockscreen-controls.js'));
+  const expoAudioPkg = require.resolve('expo-audio/package.json', { paths: [mobileRoot, repoRoot] });
   const serviceDir = path.join(
-    repoRoot,
-    'node_modules',
-    'expo-audio',
+    path.dirname(expoAudioPkg),
     'android',
     'src',
     'main',
@@ -127,15 +126,26 @@ test('Lockscreen Next/Previous config plugin patches real expo-audio Kotlin serv
 
   assert.ok(patchedService.includes('ACTION_NEXT_TRACK'));
   assert.ok(patchedService.includes('ACTION_PREVIOUS_TRACK'));
-  assert.ok(patchedService.includes('ForwardingPlayer(player.ref)'));
+  assert.ok(patchedService.includes('ACTION_STOP_TRACK'));
+  assert.ok(patchedService.includes('stopPlaybackSession()'));
+  assert.ok(patchedService.includes('CommandButton.ICON_STOP'));
+  assert.ok(patchedService.includes('setDisplayName("End")'));
+  assert.ok(patchedService.includes('setDeleteIntent(buildActionPendingIntent(ACTION_STOP_TRACK))'));
+  assert.ok(patchedService.includes('removeSession(session)'));
+  assert.ok(patchedService.includes('stopForeground(STOP_FOREGROUND_REMOVE)'));
+  assert.ok(patchedService.includes('stopSelf()'));
+  assert.ok(!patchedService.includes('assignBasicMediaSession()'));
+  assert.ok(patchedService.includes('seekToNext() { dispatchTrackTransport("next") }'));
+  assert.ok(patchedService.includes('seekToPrevious() { dispatchTrackTransport("previous") }'));
+  assert.ok(patchedService.includes('override fun stop() { stopPlaybackSession() }'));
   assert.ok(patchedService.includes('BROADCAST_LOCKSCREEN_TRANSPORT'));
-  assert.ok(!patchedService.includes('setDisplayName("Seek Forward")'));
-  assert.ok(!patchedService.includes('setDisplayName("Seek Backward")'));
 
-  assert.ok(patchedCallback.includes('.add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)'));
+  assert.ok(patchedCallback.includes('Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM'));
+  assert.ok(patchedCallback.includes('Player.COMMAND_STOP'));
   assert.ok(!patchedCallback.includes('.remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)'));
   assert.ok(patchedCallback.includes('AudioControlsService.ACTION_NEXT_TRACK'));
   assert.ok(patchedCallback.includes('AudioControlsService.ACTION_PREVIOUS_TRACK'));
+  assert.ok(patchedCallback.includes('AudioControlsService.ACTION_STOP_TRACK'));
 });
 
 test('Regenerated artwork covers #15-#21 match 192x192 PNG standard and non-truncating footer labels stay compact', () => {

@@ -200,11 +200,18 @@ export interface MusicPlayerContextValue {
   fullPlayerShowQueue: boolean;
   openFullPlayer: (options?: { showQueue?: boolean }) => void;
   closeFullPlayer: () => void;
+  finalePlayerVisible: boolean;
+  setFinalePlayerVisible: (visible: boolean) => void;
   seekRevision: number;
   listeningTogetherOn: boolean;
   setListeningTogetherOn: (on: boolean) => void;
   syncingTogether: boolean;
   setSyncingTogether: (syncing: boolean) => void;
+  syncDriftMs: number | null;
+  setSyncDriftMs: (driftMs: number | null) => void;
+  syncRttMs: number | null;
+  setSyncRttMs: (rttMs: number | null) => void;
+  applySyncRateMultiplier: (multiplier: number) => void;
   listenTogetherPartner: ListenTogetherPartnerState | null;
   setListenTogetherPartner: (partner: ListenTogetherPartnerState | null) => void;
   registerListenTogetherToggleHandler: (handler: (() => Promise<void>) | null) => void;
@@ -260,10 +267,14 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const [waveformLoading, setWaveformLoading] = useState<boolean>(false);
   const [isFullPlayerOpen, setIsFullPlayerOpen] = useState<boolean>(false);
   const [fullPlayerShowQueue, setFullPlayerShowQueue] = useState<boolean>(false);
+  const [finalePlayerVisible, setFinalePlayerVisible] = useState<boolean>(false);
   const [seekRevision, setSeekRevision] = useState<number>(0);
   const [stopRevision, setStopRevision] = useState<number>(0);
   const [listeningTogetherOn, setListeningTogetherOn] = useState<boolean>(false);
   const [syncingTogether, setSyncingTogether] = useState<boolean>(false);
+  const [syncDriftMs, setSyncDriftMs] = useState<number | null>(null);
+  const [syncRttMs, setSyncRttMs] = useState<number | null>(null);
+  const syncRateMultiplierRef = useRef<number>(1);
   const [listenTogetherPartner, setListenTogetherPartner] = useState<ListenTogetherPartnerState | null>(null);
   const listenTogetherToggleHandlerRef = useRef<(() => Promise<void>) | null>(null);
 
@@ -281,6 +292,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
   const handleStatusRef = useRef<((status: AudioStatus) => void) | null>(null);
   const nextRef = useRef<(() => Promise<void>) | null>(null);
   const previousRef = useRef<(() => Promise<void>) | null>(null);
+  const stopRef = useRef<(() => Promise<void>) | null>(null);
   const loadedSourceUriRef = useRef<string | null>(null);
   const loadedTrackIdRef = useRef<TrackId | null>(null);
   const loadGenerationRef = useRef<number>(0);
@@ -514,6 +526,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         player.setActiveForLockScreen(true, metadata, {
           showSeekBackward: true,
           showSeekForward: true,
+          showPreviousTrack: true,
+          showNextTrack: true,
         });
         if (lockScreenRetryTimerRef.current !== null) {
           clearTimeout(lockScreenRetryTimerRef.current);
@@ -540,6 +554,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
             player.setActiveForLockScreen(true, baseMetadata, {
               showSeekBackward: true,
               showSeekForward: true,
+              showPreviousTrack: true,
+              showNextTrack: true,
             });
             return;
           } catch {
@@ -917,7 +933,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         existingPlayer.muted = stateRef.current.muted;
         existingPlayer.loop = stateRef.current.repeatMode === 'one';
         try {
-          existingPlayer.setPlaybackRate(stateRef.current.playbackRate, 'medium');
+          const effRate = Math.max(0.5, Math.min(2.0, stateRef.current.playbackRate * syncRateMultiplierRef.current));
+          existingPlayer.setPlaybackRate(effRate, 'medium');
         } catch {
           // Ignore rate error
         }
@@ -987,7 +1004,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       player.muted = stateRef.current.muted;
       player.loop = stateRef.current.repeatMode === 'one';
       try {
-        player.setPlaybackRate(stateRef.current.playbackRate, 'medium');
+        const effRate = Math.max(0.5, Math.min(2.0, stateRef.current.playbackRate * syncRateMultiplierRef.current));
+        player.setPlaybackRate(effRate, 'medium');
       } catch {
         // Ignore rate error before source ready
       }
@@ -1072,7 +1090,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
           freshPlayer.muted = stateRef.current.muted;
           freshPlayer.loop = stateRef.current.repeatMode === 'one';
           try {
-            freshPlayer.setPlaybackRate(stateRef.current.playbackRate, 'medium');
+            const effRate = Math.max(0.5, Math.min(2.0, stateRef.current.playbackRate * syncRateMultiplierRef.current));
+            freshPlayer.setPlaybackRate(effRate, 'medium');
           } catch {
             // Ignore rate error
           }
@@ -1422,6 +1441,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
           void nextRef.current?.();
         } else if (action === 'previous') {
           void previousRef.current?.();
+        } else if (action === 'stop') {
+          void stopRef.current?.();
         }
       },
     }).then((dispose) => {
@@ -1473,6 +1494,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
             }
             lockScreenAttachedPlayerRef.current = null;
           }
+          void AaruAudioSystem.clearLockScreenMusicSession();
         }
         if (wasPlayingOrLoading) {
           commitPlaybackStatus('paused');
@@ -1524,6 +1546,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
             }
             lockScreenAttachedPlayerRef.current = null;
           }
+          void AaruAudioSystem.clearLockScreenMusicSession();
         }
         commitPlaybackStatus('paused');
         persistCurrentState();
@@ -1728,7 +1751,10 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     PlaybackProgressStore.update(0, duration, true);
     setStopRevision((prev) => prev + 1);
     persistCurrentState({ positionSec: 0 });
+    void AaruAudioSystem.clearLockScreenMusicSession();
   }, [persistCurrentState, releaseSinglePlayer]);
+
+  stopRef.current = stop;
 
   const getLivePositionSec = useCallback(() => {
     const player = playerRef.current;
@@ -1970,6 +1996,29 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
     persistCurrentState({ allowQueueDuplicates: nextVal });
   }, [persistCurrentState]);
 
+  const applySyncRateMultiplier = useCallback((multiplier: number) => {
+    const clamped = Number.isFinite(multiplier) ? Math.max(0.95, Math.min(1.05, multiplier)) : 1;
+    const snapped = Math.abs(clamped - 1) < 0.002 ? 1 : Math.round(clamped * 1000) / 1000;
+    if (Math.abs(syncRateMultiplierRef.current - snapped) < 0.001) return;
+    syncRateMultiplierRef.current = snapped;
+    if (playerRef.current) {
+      try {
+        const effRate = Math.max(0.5, Math.min(2.0, stateRef.current.playbackRate * snapped));
+        playerRef.current.setPlaybackRate(effRate, 'medium');
+      } catch {
+        // Ignore rate update error
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!listeningTogetherOn) {
+      applySyncRateMultiplier(1);
+      setSyncDriftMs(null);
+      setSyncRttMs(null);
+    }
+  }, [applySyncRateMultiplier, listeningTogetherOn]);
+
   const setPlaybackRate = useCallback(
     (rate: PlaybackSpeedOption) => {
       const normalized = normalizePlaybackRate(rate);
@@ -1977,7 +2026,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       setPlaybackRateState(normalized);
       if (playerRef.current) {
         try {
-          playerRef.current.setPlaybackRate(normalized, 'medium');
+          const effRate = Math.max(0.5, Math.min(2.0, normalized * syncRateMultiplierRef.current));
+          playerRef.current.setPlaybackRate(effRate, 'medium');
         } catch {
           // Ignore rate update error
         }
@@ -2107,6 +2157,7 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
             // Ignore MediaSession cleanup errors
           }
           lockScreenAttachedPlayerRef.current = null;
+          void AaruAudioSystem.clearLockScreenMusicSession();
         } else if (player.isLoaded && AppState.currentState === 'active') {
           void syncLockScreen(player, stateRef.current.currentTrackId);
         }
@@ -2234,11 +2285,18 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       fullPlayerShowQueue,
       openFullPlayer,
       closeFullPlayer,
+      finalePlayerVisible,
+      setFinalePlayerVisible,
       seekRevision,
       listeningTogetherOn,
       setListeningTogetherOn,
       syncingTogether,
       setSyncingTogether,
+      syncDriftMs,
+      setSyncDriftMs,
+      syncRttMs,
+      setSyncRttMs,
+      applySyncRateMultiplier,
       listenTogetherPartner,
       setListenTogetherPartner,
       registerListenTogetherToggleHandler,
@@ -2309,9 +2367,13 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       fullPlayerShowQueue,
       openFullPlayer,
       closeFullPlayer,
+      finalePlayerVisible,
       seekRevision,
       listeningTogetherOn,
       syncingTogether,
+      syncDriftMs,
+      syncRttMs,
+      applySyncRateMultiplier,
       listenTogetherPartner,
       registerListenTogetherToggleHandler,
       toggleListeningTogether,

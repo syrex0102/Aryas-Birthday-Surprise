@@ -46,6 +46,7 @@ export default React.memo(function PersistentMiniPlayer({
     togglePlayPause,
     next,
     openFullPlayer,
+    finalePlayerVisible,
     listeningTogetherOn,
     toggleListeningTogether,
   } = useMusicPlayer();
@@ -67,6 +68,7 @@ export default React.memo(function PersistentMiniPlayer({
       hasCurrentTrack: Boolean(currentTrack),
       playbackStatus,
       isPlaying,
+      finalePlayerVisible,
     })
   ) {
     return null;

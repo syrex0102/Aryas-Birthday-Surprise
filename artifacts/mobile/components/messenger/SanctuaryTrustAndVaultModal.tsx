@@ -834,7 +834,7 @@ export function SanctuaryTrustAndVaultModal({
           {previewItem ? (
             <View
               style={{
-                ...StyleSheet.absoluteFillObject,
+                ...StyleSheet.absoluteFill,
                 backgroundColor: theme.surfaceModalSheet,
                 padding: 16,
                 justifyContent: 'center',

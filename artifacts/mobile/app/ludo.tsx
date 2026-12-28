@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
   Animated,
   AppState,
@@ -23,8 +24,21 @@ import { useAdaptivePerformance, useHighRefreshRateForGame } from '@/modules/ada
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
-import { useMatchPalette } from '@/services/games/gamePaletteStore';
-import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
+import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
+import {
+  applyRoomPaletteIfNewer,
+  getMatchPalettePrefsSync,
+  saveMatchPalettePrefs,
+  useMatchPalette,
+} from '@/services/games/gamePaletteStore';
+import {
+  getReadablePaletteAccent,
+  type TunedPuckPaletteId,
+} from '@/services/games/gamePuckPalettes';
+import {
+  attachMatchPalette,
+  extractRoomMatchPalette,
+} from '@/services/games/gameSyncGuards';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   isGameSfxMuted,
@@ -35,9 +49,10 @@ import {
 import {
   leaveGameRoom,
   makeIdempotencyKey,
-  sendGameRoomAction,
+  sendGameRoomActionWithRetry,
   sendGameRoomHeartbeat,
   syncGameRoom,
+  updateGameRoomPalette,
   type GameRoomRow,
 } from '@/services/games/gameRoomService';
 import { LUDO_CLASSIC_HEX, LudoBoardView } from '@/components/ludo/LudoBoardView';
@@ -95,14 +110,19 @@ const LudoPatternBg = React.memo(function LudoPatternBg() {
   );
 });
 
-export default function LudoScreen() {
+function LudoScreenContent() {
   useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
-  const { palette: matchPalette } = useMatchPalette();
+  const {
+    palette: matchPalette,
+    paletteId: matchPaletteId,
+    swapped: matchPaletteSwapped,
+    setPalette: setLocalMatchPalette,
+  } = useMatchPalette();
   const { appForeground, tier } = useAdaptivePerformance();
   const privateSpace = useOptionalPrivateSpace();
   const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
@@ -283,9 +303,33 @@ export default function LudoScreen() {
     [triggerFx],
   );
 
-  // Enter match from invite link
+  // Enter match from invite link -> hydrate authoritative room row so both players share room/state/palette
   useEffect(() => {
     if (!inviteMatchId || activeRoom) return;
+    const preloaded = arcade.getEnteredRoom(inviteMatchId);
+    if (preloaded) {
+      const myDev = privateSpace?.identity?.deviceId?.toLowerCase();
+      const seat: 0 | 1 = myDev && preloaded.host_device_id.toLowerCase() === myDev ? 0 : inviteSeat;
+      handleEnterRoom(preloaded, seat);
+      return;
+    }
+    const id = privateSpace?.identity;
+    if (id?.vaultId && id.deviceId) {
+      void syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: inviteMatchId })
+        .then((res) => {
+          if (mountedRef.current) handleEnterRoom(res.room, res.seat);
+        })
+        .catch(() => {
+          if (!mountedRef.current) return;
+          const modeParam = (params.mode as LudoPresetId) || 'duel';
+          const seatList = buildSeatsForPreset(modeParam);
+          setPreset(modeParam);
+          setSeats(seatList);
+          recordedWinRef.current = false;
+          setGameState(createInitialLudoState(seatList, rules, modeParam));
+        });
+      return;
+    }
     const modeParam = (params.mode as LudoPresetId) || 'duel';
     const seatList = buildSeatsForPreset(modeParam);
     setPreset(modeParam);
@@ -293,7 +337,7 @@ export default function LudoScreen() {
     recordedWinRef.current = false;
     setGameState(createInitialLudoState(seatList, rules, modeParam));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inviteMatchId]);
+  }, [activeRoom, inviteMatchId]);
 
   // Listen to live E2EE realtime updates (both invite & room modes)
   useEffect(() => {
@@ -309,7 +353,61 @@ export default function LudoScreen() {
     });
   }, [arcade, onlineMatchId]);
 
-  // Heartbeat & reconnection polling when inside a server-persisted room
+  const resyncOnlineRoom = useCallback(async () => {
+    const liveRoom = activeRoomRef.current;
+    const id = privateSpace?.identity;
+    if (!liveRoom || !id?.vaultId || !id.deviceId) return;
+    try {
+      const res = await syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: liveRoom.id });
+      if (!mountedRef.current) return;
+      setReconnecting(false);
+      activeRoomRef.current = res.room;
+      setActiveRoom(res.room);
+      const roomPal = extractRoomMatchPalette(res.room);
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (res.room.state_json?.tokens) {
+        clearTimers();
+        isAnimatingRef.current = false;
+        setRolling(false);
+        setDisplayTokens(null);
+        setHoppingTokenId(null);
+        setSelectedTokenId(null);
+        lastRemoteSeqRef.current = res.room.seq;
+        setGameState(res.room.state_json as unknown as LudoGameState);
+      }
+    } catch {
+      if (mountedRef.current) setReconnecting(true);
+    }
+  }, [clearTimers, privateSpace?.identity]);
+
+  const handleSelectPalette = useCallback(
+    (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      const rev = Date.now();
+      setLocalMatchPalette(nextId, nextSwapped);
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      const liveRoom = activeRoomRef.current;
+      arcade.sendPaletteChange({
+        type: 'palette_changed',
+        paletteId: nextId,
+        swapped: nextSwapped,
+        roomId: liveRoom?.id,
+        rev,
+      });
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        void updateGameRoomPalette({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: liveRoom.id,
+          paletteId: nextId,
+          swapped: nextSwapped,
+          rev,
+        }).catch(() => undefined);
+      }
+    },
+    [arcade, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, setLocalMatchPalette],
+  );
+
+  // Heartbeat, palette sync, AppState resume & reconnection polling when inside a server-persisted room
   useEffect(() => {
     if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
     const vaultId = privateSpace.identity.vaultId;
@@ -324,7 +422,9 @@ export default function LudoScreen() {
           setOpponentOfflineSec(res.opponentOfflineSec);
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
-          if (res.room.seq > lastRemoteSeqRef.current && res.room.state_json?.tokens) {
+          const roomPal = extractRoomMatchPalette(res.room);
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          if (res.room.seq > lastRemoteSeqRef.current && res.room.state_json?.tokens && !isAnimatingRef.current) {
             lastRemoteSeqRef.current = res.room.seq;
             setGameState(res.room.state_json as unknown as LudoGameState);
           }
@@ -335,8 +435,40 @@ export default function LudoScreen() {
     };
     tick();
     const interval = setInterval(tick, 4500);
-    return () => clearInterval(interval);
-  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+    const appSub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void resyncOnlineRoom();
+    });
+    return () => {
+      clearInterval(interval);
+      appSub.remove();
+    };
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, resyncOnlineRoom]);
+
+  // Safety watchdog: never leave dice stuck on `Rolling…`
+  useEffect(() => {
+    if (!rolling) return;
+    const t = setTimeout(() => {
+      if (!mountedRef.current) return;
+      if (rollIntervalRef.current) {
+        clearInterval(rollIntervalRef.current);
+        rollIntervalRef.current = null;
+      }
+      setRolling(false);
+    }, 3500);
+    return () => clearTimeout(t);
+  }, [rolling]);
+
+  // Safety watchdog: never leave token hop animation locked
+  useEffect(() => {
+    if (!hoppingTokenId) return;
+    const t = setTimeout(() => {
+      if (!mountedRef.current) return;
+      isAnimatingRef.current = false;
+      setHoppingTokenId(null);
+      setDisplayTokens(null);
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [hoppingTokenId]);
 
   // Record head-to-head win stats once (online partner matches only)
   useEffect(() => {
@@ -414,6 +546,8 @@ export default function LudoScreen() {
     setRoomSeat(seat);
     recordedWinRef.current = false;
     lastRemoteSeqRef.current = room.seq;
+    const roomPal = extractRoomMatchPalette(room);
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
     const roomState = room.state_json as unknown as LudoGameState;
     if (roomState && Array.isArray(roomState.tokens) && roomState.tokens.length > 0) {
       setGameState(roomState);
@@ -440,7 +574,7 @@ export default function LudoScreen() {
     const rollRoom = activeRoomRef.current;
     if (rollRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
       try {
-        const res = await sendGameRoomAction({
+        const res = await sendGameRoomActionWithRetry({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
           roomId: rollRoom.id,
@@ -498,7 +632,7 @@ export default function LudoScreen() {
             0,
             activeList.findIndex((s) => s.color === next.turnColor),
           ) as 0 | 1;
-          void sendGameRoomAction({
+          void sendGameRoomActionWithRetry({
             vaultId: privateSpace.identity.vaultId,
             deviceId: privateSpace.identity.deviceId,
             roomId: liveRoom.id,
@@ -506,7 +640,7 @@ export default function LudoScreen() {
             expectedSeq: liveRoom.seq,
             idempotencyKey: makeIdempotencyKey('ludo-skip'),
             payload: {
-              nextState: next,
+              nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
               nextTurnSeat: nextSeatIdx === 1 ? 1 : 0,
               finished: false,
             },
@@ -553,7 +687,7 @@ export default function LudoScreen() {
                   : -1
               : -1;
           const winnerSeat = winnerIdx === 0 || winnerIdx === 1 ? winnerIdx : undefined;
-          void sendGameRoomAction({
+          void sendGameRoomActionWithRetry({
             vaultId: privateSpace.identity.vaultId,
             deviceId: privateSpace.identity.deviceId,
             roomId: moveRoom.id,
@@ -562,7 +696,7 @@ export default function LudoScreen() {
             idempotencyKey: makeIdempotencyKey('ludo-move'),
             payload: {
               tokenId,
-              nextState: events.nextState,
+              nextState: attachMatchPalette(events.nextState as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
               nextTurnSeat: nextSeatIdx === 1 ? 1 : 0,
               finished: events.nextState.phase === 'gameover',
               winnerSeat,
@@ -960,8 +1094,28 @@ export default function LudoScreen() {
 
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#1E4E8C', '#0F294E']} style={styles.menuCard}>
+          <LinearGradient colors={['#1E4E8C', '#0F294E']} style={[styles.menuCard, { maxWidth: 348 }]}>
             <Text style={styles.menuTitle}>Ludo Menu</Text>
+            <MatchPalettePicker
+              compact
+              gameType="ludo"
+              paletteId={matchPaletteId}
+              swapped={matchPaletteSwapped}
+              p1Label="P1"
+              p2Label="P2"
+              onSelectPalette={handleSelectPalette}
+            />
+            {isOnline && activeRoom && (
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  void resyncOnlineRoom();
+                }}
+                style={[styles.menuOptGold, { backgroundColor: '#0284C7' }]}
+              >
+                <Text style={styles.menuOptText}>Resync Match</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.menuOptGreen}>
               <Text style={styles.menuOptText}>Resume</Text>
             </TouchableOpacity>
@@ -995,6 +1149,14 @@ export default function LudoScreen() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+export default function LudoScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Ludo">
+      <LudoScreenContent />
+    </PrivateContentGate>
   );
 }
 

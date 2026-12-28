@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
   Animated,
   AppState,
@@ -23,8 +24,21 @@ import { useAdaptivePerformance, useHighRefreshRateForGame } from '@/modules/ada
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
-import { useMatchPalette } from '@/services/games/gamePaletteStore';
-import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
+import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
+import {
+  applyRoomPaletteIfNewer,
+  getMatchPalettePrefsSync,
+  saveMatchPalettePrefs,
+  useMatchPalette,
+} from '@/services/games/gamePaletteStore';
+import {
+  getReadablePaletteAccent,
+  type TunedPuckPaletteId,
+} from '@/services/games/gamePuckPalettes';
+import {
+  attachMatchPalette,
+  extractRoomMatchPalette,
+} from '@/services/games/gameSyncGuards';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   isGameSfxMuted,
@@ -35,8 +49,10 @@ import {
 import {
   leaveGameRoom,
   makeIdempotencyKey,
-  sendGameRoomAction,
+  sendGameRoomActionWithRetry,
   sendGameRoomHeartbeat,
+  syncGameRoom,
+  updateGameRoomPalette,
   type GameRoomRow,
 } from '@/services/games/gameRoomService';
 import { SnakesBoardView } from '@/components/snakes/SnakesBoardView';
@@ -76,14 +92,19 @@ const SnakesPatternBg = React.memo(function SnakesPatternBg() {
   );
 });
 
-export default function SnakesScreen() {
+function SnakesScreenContent() {
   useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
-  const { palette: matchPalette } = useMatchPalette();
+  const {
+    palette: matchPalette,
+    paletteId: matchPaletteId,
+    swapped: matchPaletteSwapped,
+    setPalette: setLocalMatchPalette,
+  } = useMatchPalette();
   const { appForeground, tier } = useAdaptivePerformance();
   const privateSpace = useOptionalPrivateSpace();
   const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
@@ -239,12 +260,34 @@ export default function SnakesScreen() {
 
   useEffect(() => {
     if (!inviteMatchId || activeRoom) return;
+    const preloaded = arcade.getEnteredRoom(inviteMatchId);
+    if (preloaded) {
+      const myDev = privateSpace?.identity?.deviceId?.toLowerCase();
+      const seat: 0 | 1 = myDev && preloaded.host_device_id.toLowerCase() === myDev ? 0 : inviteSeat;
+      handleEnterRoom(preloaded, seat);
+      return;
+    }
+    const id = privateSpace?.identity;
+    if (id?.vaultId && id.deviceId) {
+      void syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: inviteMatchId })
+        .then((res) => {
+          if (mountedRef.current) handleEnterRoom(res.room, res.seat);
+        })
+        .catch(() => {
+          if (!mountedRef.current) return;
+          const modeParam = (params.mode as SnakesPresetId) || 'duel';
+          setPreset(modeParam);
+          recordedWinRef.current = false;
+          setGameState(createInitialSnakesState(modeParam, exactFinish, sixToStart));
+        });
+      return;
+    }
     const modeParam = (params.mode as SnakesPresetId) || 'duel';
     setPreset(modeParam);
     recordedWinRef.current = false;
     setGameState(createInitialSnakesState(modeParam, exactFinish, sixToStart));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inviteMatchId]);
+  }, [activeRoom, inviteMatchId]);
 
   useEffect(() => {
     if (!onlineMatchId) return;
@@ -259,7 +302,61 @@ export default function SnakesScreen() {
     });
   }, [arcade, onlineMatchId]);
 
-  // Heartbeat for persisted rooms
+  const resyncOnlineRoom = useCallback(async () => {
+    const liveRoom = activeRoomRef.current;
+    const id = privateSpace?.identity;
+    if (!liveRoom || !id?.vaultId || !id.deviceId) return;
+    try {
+      const res = await syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: liveRoom.id });
+      if (!mountedRef.current) return;
+      setReconnecting(false);
+      activeRoomRef.current = res.room;
+      setActiveRoom(res.room);
+      const roomPal = extractRoomMatchPalette(res.room);
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (Array.isArray(res.room.state_json?.players)) {
+        clearTimers();
+        isAnimatingRef.current = false;
+        setRolling(false);
+        setDisplayPlayers(null);
+        setMovingPlayerId(null);
+        setSlideKind(null);
+        lastRemoteSeqRef.current = res.room.seq;
+        setGameState(res.room.state_json as unknown as SnakesGameState);
+      }
+    } catch {
+      if (mountedRef.current) setReconnecting(true);
+    }
+  }, [clearTimers, privateSpace?.identity]);
+
+  const handleSelectPalette = useCallback(
+    (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      const rev = Date.now();
+      setLocalMatchPalette(nextId, nextSwapped);
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      const liveRoom = activeRoomRef.current;
+      arcade.sendPaletteChange({
+        type: 'palette_changed',
+        paletteId: nextId,
+        swapped: nextSwapped,
+        roomId: liveRoom?.id,
+        rev,
+      });
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        void updateGameRoomPalette({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: liveRoom.id,
+          paletteId: nextId,
+          swapped: nextSwapped,
+          rev,
+        }).catch(() => undefined);
+      }
+    },
+    [arcade, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, setLocalMatchPalette],
+  );
+
+  // Heartbeat, palette sync & AppState resume for persisted rooms
   useEffect(() => {
     if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
     const vaultId = privateSpace.identity.vaultId;
@@ -274,7 +371,9 @@ export default function SnakesScreen() {
           setOpponentOfflineSec(res.opponentOfflineSec);
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
-          if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.players)) {
+          const roomPal = extractRoomMatchPalette(res.room);
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.players) && !isAnimatingRef.current) {
             lastRemoteSeqRef.current = res.room.seq;
             setGameState(res.room.state_json as unknown as SnakesGameState);
           }
@@ -285,8 +384,40 @@ export default function SnakesScreen() {
     };
     tick();
     const interval = setInterval(tick, 4500);
-    return () => clearInterval(interval);
-  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+    const appSub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void resyncOnlineRoom();
+    });
+    return () => {
+      clearInterval(interval);
+      appSub.remove();
+    };
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, resyncOnlineRoom]);
+
+  // Safety watchdogs: never leave dice rolling or token slide animation permanently locked
+  useEffect(() => {
+    if (!rolling) return;
+    const t = setTimeout(() => {
+      if (!mountedRef.current) return;
+      if (rollIntervalRef.current) {
+        clearInterval(rollIntervalRef.current);
+        rollIntervalRef.current = null;
+      }
+      setRolling(false);
+    }, 3500);
+    return () => clearTimeout(t);
+  }, [rolling]);
+
+  useEffect(() => {
+    if (!movingPlayerId) return;
+    const t = setTimeout(() => {
+      if (!mountedRef.current) return;
+      isAnimatingRef.current = false;
+      setMovingPlayerId(null);
+      setSlideKind(null);
+      setDisplayPlayers(null);
+    }, 4500);
+    return () => clearTimeout(t);
+  }, [movingPlayerId]);
 
   useEffect(() => {
     if (!gameState || gameState.phase !== 'gameover' || !gameState.winner || recordedWinRef.current || !onlineMatchId) return;
@@ -333,6 +464,8 @@ export default function SnakesScreen() {
     setRoomSeat(seat);
     recordedWinRef.current = false;
     lastRemoteSeqRef.current = room.seq;
+    const roomPal = extractRoomMatchPalette(room);
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
     const rs = room.state_json as unknown as SnakesGameState;
     if (rs && Array.isArray(rs.players) && rs.players.length > 0) {
       setGameState(rs);
@@ -371,7 +504,7 @@ export default function SnakesScreen() {
     const rollRoom = activeRoomRef.current;
     if (rollRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
       try {
-        const res = await sendGameRoomAction({
+        const res = await sendGameRoomActionWithRetry({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
           roomId: rollRoom.id,
@@ -416,7 +549,7 @@ export default function SnakesScreen() {
           setGameState(next);
           const moveRoom = activeRoomRef.current;
           if (moveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
-            void sendGameRoomAction({
+            void sendGameRoomActionWithRetry({
               vaultId: privateSpace.identity.vaultId,
               deviceId: privateSpace.identity.deviceId,
               roomId: moveRoom.id,
@@ -424,7 +557,7 @@ export default function SnakesScreen() {
               expectedSeq: moveRoom.seq,
               idempotencyKey: makeIdempotencyKey('snakes-move'),
               payload: {
-                nextState: next,
+                nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
                 nextTurnSeat: next.turnIndex === 1 ? 1 : 0,
                 finished: next.phase === 'gameover',
                 winnerSeat: next.phase === 'gameover' ? (next.winner?.id === 'p1' ? 1 : 0) : null,
@@ -676,8 +809,28 @@ export default function SnakesScreen() {
 
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#14532D', '#052E16']} style={styles.menuCard}>
+          <LinearGradient colors={['#14532D', '#052E16']} style={[styles.menuCard, { maxWidth: 348 }]}>
             <Text style={styles.menuTitle}>Snakes Menu</Text>
+            <MatchPalettePicker
+              compact
+              gameType="snakes"
+              paletteId={matchPaletteId}
+              swapped={matchPaletteSwapped}
+              p1Label="P1"
+              p2Label="P2"
+              onSelectPalette={handleSelectPalette}
+            />
+            {isOnline && activeRoom && (
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  void resyncOnlineRoom();
+                }}
+                style={[styles.menuOptGold, { backgroundColor: '#0284C7' }]}
+              >
+                <Text style={styles.menuOptText}>Resync Match</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.menuOptGreen}>
               <Text style={styles.menuOptText}>Resume</Text>
             </TouchableOpacity>
@@ -711,6 +864,14 @@ export default function SnakesScreen() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+export default function SnakesScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Snakes & Ladders">
+      <SnakesScreenContent />
+    </PrivateContentGate>
   );
 }
 

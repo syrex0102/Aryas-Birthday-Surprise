@@ -53,6 +53,7 @@ import {
   POCKET_PULL_RADIUS,
   POCKET_RADIUS,
   STRIKER_RADIUS,
+  clipSegmentToBoard,
   computeAimPreview,
   getBaselineY,
   isStrikerPlacementValid,
@@ -152,6 +153,8 @@ export interface CarromBoardViewHandle {
   ) => void;
   /** Stop any running UI-thread shot simulation immediately. */
   cancelShotSimulation: () => void;
+  /** Snapshot current UI-thread simulated piece positions safely clamped to the board. */
+  getCurrentPieces: () => CarromPiece[];
   /** Trigger crisp GPU shockwave ring at board coordinates. */
   triggerImpact: (boardX: number, boardY: number, strength: number) => void;
   /** Trigger corner pocket burst ring at board coordinates. */
@@ -179,8 +182,14 @@ interface CarromBoardViewProps {
   boardTheme?: CarromBoardThemeId;
   forceStat?: number;
   aimStat?: number;
-  remoteAimPreview?: { active: boolean; aimDx: number; aimDy: number; powerRatio: number } | null;
-  onAimPreview?: (preview: { active: boolean; aimDx: number; aimDy: number; powerRatio: number }) => void;
+  remoteAimPreview?: {
+    active: boolean;
+    aimDx: number;
+    aimDy: number;
+    powerRatio: number;
+    strikerX?: number;
+  } | null;
+  onAimPreview?: (preview: { active: boolean; aimDx: number; aimDy: number; powerRatio: number; strikerX?: number }) => void;
   onShoot: (strikerX: number, vx: number, vy: number) => void;
   size: number;
 }
@@ -544,12 +553,50 @@ const CoinDiscSprite = React.memo(function CoinDiscSprite({
           {kind === 'queen' ? (
             <View
               style={{
-                width: diameter * 0.18,
-                height: diameter * 0.18,
-                borderRadius: (diameter * 0.18) / 2,
-                backgroundColor: queenSpec?.rim ?? '#7F1224',
+                width: diameter * 0.34,
+                height: diameter * 0.34,
+                alignItems: 'center',
+                justifyContent: 'center',
               }}
-            />
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 1 }}>
+                <View
+                  style={{
+                    width: Math.max(1.5, diameter * 0.065),
+                    height: Math.max(2.5, diameter * 0.12),
+                    borderRadius: 1,
+                    backgroundColor: '#7F1224',
+                    transform: [{ rotate: '-18deg' }],
+                  }}
+                />
+                <View
+                  style={{
+                    width: Math.max(2, diameter * 0.085),
+                    height: Math.max(3.5, diameter * 0.18),
+                    borderRadius: 1.5,
+                    backgroundColor: '#7F1224',
+                  }}
+                />
+                <View
+                  style={{
+                    width: Math.max(1.5, diameter * 0.065),
+                    height: Math.max(2.5, diameter * 0.12),
+                    borderRadius: 1,
+                    backgroundColor: '#7F1224',
+                    transform: [{ rotate: '18deg' }],
+                  }}
+                />
+              </View>
+              <View
+                style={{
+                  width: Math.max(4, diameter * 0.24),
+                  height: Math.max(1.5, diameter * 0.055),
+                  borderRadius: 1,
+                  backgroundColor: '#7F1224',
+                  marginTop: 0.5,
+                }}
+              />
+            </View>
           ) : null}
         </View>
       </View>
@@ -828,6 +875,8 @@ export const CarromBoardView = React.memo(
     const turnPulseSV = useSharedValue(0);
     const remoteStrikerXSV = useSharedValue(strikerX);
     const useSmoothRemoteSV = useSharedValue(!canShoot ? 1 : 0);
+    const liveStrikerXRef = useRef(Math.max(BASELINE_MIN_X, Math.min(BASELINE_MAX_X, strikerX)));
+    const smoothTargetXRef = useRef(strikerX);
     // UI-thread physics state
     const simActiveSV = useSharedValue(false);
     const simPiecesSV = useSharedValue<SimPiece[]>([]);
@@ -843,8 +892,13 @@ export const CarromBoardView = React.memo(
 
     useEffect(() => {
       if (simActiveSV.value) return;
+      const clamped = Math.max(BASELINE_MIN_X, Math.min(BASELINE_MAX_X, strikerX));
+      liveStrikerXRef.current = clamped;
       useSmoothRemoteSV.value = !canShoot ? 1 : 0;
-      remoteStrikerXSV.value = strikerX;
+      if (Math.abs(smoothTargetXRef.current - clamped) > 0.5) {
+        smoothTargetXRef.current = clamped;
+        remoteStrikerXSV.value = clamped;
+      }
     }, [canShoot, remoteStrikerXSV, simActiveSV, strikerX, useSmoothRemoteSV]);
 
     useEffect(() => {
@@ -981,12 +1035,12 @@ export const CarromBoardView = React.memo(
       const FIXED_DT = 1 / 120; // Perfect 1:1 lock with 120 Hz displays!
       const SUBSTEPS = 3;
       const MAX_FRAME_DT = 0.085;
-      const MAX_SIM_SEC = 4.5;
-      const linearDragPerSec = 1.42;
-      const minStopSpeed = 12;
+      const MAX_SIM_SEC = 4.2;
+      const linearDragPerSec = 1.48;
+      const minStopSpeed = 24;
       const restitutionCoin = 0.935;
       const restitutionWall = 0.86;
-      const coulombRate = 240;
+      const coulombRate = 265;
 
       const rawMs = frameInfo.timeSincePreviousFrame ?? 8.333;
       const realDt = Math.min(MAX_FRAME_DT, Math.max(0.001, rawMs / 1000));
@@ -1012,14 +1066,26 @@ export const CarromBoardView = React.memo(
           for (let i = 0; i < n; i += 1) {
             const p = list[i];
             if (p.pocketed) continue;
+            if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+              p.x = p.kind === 'striker' ? BOARD_CENTER : BOARD_CENTER;
+              p.y = p.kind === 'striker' ? BASELINE_BOTTOM_Y : BOARD_CENTER;
+              p.vx = 0;
+              p.vy = 0;
+              continue;
+            }
+            if (!Number.isFinite(p.vx) || !Number.isFinite(p.vy)) {
+              p.vx = 0;
+              p.vy = 0;
+              continue;
+            }
             const speed = Math.hypot(p.vx, p.vy);
             if (speed > 0.01) {
               p.x += p.vx * h;
               p.y += p.vy * h;
               p.spinDeg = (p.spinDeg + (p.vx - p.vy * 0.55) * h * 0.22) % 360;
-              const glideEase = speed < 90 ? 1.18 : 1.0;
+              const glideEase = speed < 110 ? 1.5 : 1.0;
               const nextSpeed = Math.max(0, speed * expFactor - coulombDecel * glideEase);
-              if (nextSpeed < minStopSpeed) {
+              if (nextSpeed < minStopSpeed || !Number.isFinite(nextSpeed)) {
                 p.vx = 0;
                 p.vy = 0;
               } else {
@@ -1027,6 +1093,9 @@ export const CarromBoardView = React.memo(
                 p.vx *= ratio;
                 p.vy *= ratio;
               }
+            } else {
+              p.vx = 0;
+              p.vy = 0;
             }
           }
 
@@ -1131,10 +1200,10 @@ export const CarromBoardView = React.memo(
               const dy = b.y - a.y;
               const minDist = a.radius + b.radius;
               const distSq = dx * dx + dy * dy;
-              if (distSq >= minDist * minDist || distSq < 0.0001) continue;
-              const dist = Math.sqrt(distSq);
-              const nx = dx / dist;
-              const ny = dy / dist;
+              if (distSq >= minDist * minDist) continue;
+              const dist = distSq >= 0.0001 ? Math.sqrt(distSq) : 0.01;
+              const nx = distSq >= 0.0001 ? dx / dist : 1;
+              const ny = distSq >= 0.0001 ? dy / dist : 0;
               const invA = a.kind === 'striker' ? 1 / 2.6 : 1;
               const invB = b.kind === 'striker' ? 1 / 2.6 : 1;
               const totalInv = invA + invB;
@@ -1334,6 +1403,9 @@ export const CarromBoardView = React.memo(
       },
       syncStrikerXDirect(nextStrikerX, seat, _isFlipped) {
         if (simActiveSV.value) return;
+        const clamped = Math.max(BASELINE_MIN_X, Math.min(BASELINE_MAX_X, nextStrikerX));
+        liveStrikerXRef.current = clamped;
+        smoothTargetXRef.current = clamped;
         const baselineY = getBaselineY(seat);
         const idx = pieceSlotMapRef.current.get('striker');
         if (!canShoot) {
@@ -1343,18 +1415,18 @@ export const CarromBoardView = React.memo(
             arr[idx * 5 + 1] = baselineY;
             coordsSV.value = arr;
           }
-          remoteStrikerXSV.value = withTiming(nextStrikerX, {
+          remoteStrikerXSV.value = withTiming(clamped, {
             duration: 95,
             easing: Easing.out(Easing.cubic),
           });
           return;
         }
         useSmoothRemoteSV.value = 0;
-        remoteStrikerXSV.value = nextStrikerX;
+        remoteStrikerXSV.value = clamped;
         if (idx === undefined) return;
         const arr = coordsSV.value.slice();
         const base = idx * 5;
-        arr[base] = nextStrikerX;
+        arr[base] = clamped;
         arr[base + 1] = baselineY;
         arr[base + 2] = 1;
         arr[base + 3] = 1;
@@ -1425,6 +1497,26 @@ export const CarromBoardView = React.memo(
         trailSV.value = new Array(TRAIL_SLOT_COUNT * 4).fill(0);
         simTrailPtsSV.value = [];
       },
+      getCurrentPieces() {
+        const list = simPiecesSV.value;
+        if (!Array.isArray(list) || list.length === 0) return [];
+        return list.map((p) => {
+          const r = Number.isFinite(p.radius) ? p.radius : p.kind === 'striker' ? STRIKER_RADIUS : COIN_RADIUS;
+          const x = Number.isFinite(p.x) ? Math.max(r, Math.min(BOARD_SIZE - r, p.x)) : BOARD_CENTER;
+          const y = Number.isFinite(p.y) ? Math.max(r, Math.min(BOARD_SIZE - r, p.y)) : BOARD_CENTER;
+          return {
+            id: p.id,
+            kind: p.kind,
+            x,
+            y,
+            vx: 0,
+            vy: 0,
+            radius: r,
+            pocketed: Boolean(p.pocketed),
+            sinkProgress: p.pocketed ? 1 : 0,
+          };
+        });
+      },
       triggerImpact: triggerImpactUI,
       triggerPocketBurst: triggerPocketBurstUI,
       syncTrailDirect() {
@@ -1486,6 +1578,7 @@ export const CarromBoardView = React.memo(
                 aimDx: ux,
                 aimDy: uy,
                 powerRatio: ratio,
+                strikerX: liveStrikerXRef.current,
               });
             }
             scheduleDragUpdate({
@@ -1505,9 +1598,16 @@ export const CarromBoardView = React.memo(
             const hadOrigin = dragOriginRef.current !== null;
             dragOriginRef.current = null;
             const { aimDx, aimDy, powerRatio } = currentAimRef.current;
-            const { canShoot: allowed, strikerX: sx, onShoot: fire, forceStat: fStat } = propsRef.current;
+            const { canShoot: allowed, onShoot: fire, forceStat: fStat } = propsRef.current;
+            const liveSx = liveStrikerXRef.current;
             currentAimRef.current = { aimDx: 0, aimDy: 0, powerRatio: 0 };
-            propsRef.current.onAimPreview?.({ active: false, aimDx: 0, aimDy: 0, powerRatio: 0 });
+            propsRef.current.onAimPreview?.({
+              active: false,
+              aimDx: 0,
+              aimDy: 0,
+              powerRatio: 0,
+              strikerX: liveSx,
+            });
             setDragState({ pullDx: 0, pullDy: 0, aimDx: 0, aimDy: 0, powerRatio: 0, active: false });
             if (!hadOrigin || !allowed || powerRatio < 0.085) return;
             const forceScale = 0.96 + (fStat / 15) * 0.24;
@@ -1515,7 +1615,7 @@ export const CarromBoardView = React.memo(
               MIN_LAUNCH_SPEED,
               Math.pow(powerRatio, 0.96) * MAX_LAUNCH_SPEED * forceScale,
             );
-            fire(sx, aimDx * speed, aimDy * speed);
+            fire(liveSx, aimDx * speed, aimDy * speed);
           },
           onPanResponderTerminate: () => {
             if (moveRafRef.current !== null) {
@@ -1587,22 +1687,23 @@ export const CarromBoardView = React.memo(
       };
     });
 
-    const strikerValid = isStrikerPlacementValid(pieces, strikerX, activeSeat);
+    const activeBoardStrikerX = Math.max(BASELINE_MIN_X, Math.min(BASELINE_MAX_X, liveStrikerXRef.current));
+    const strikerValid = isStrikerPlacementValid(pieces, activeBoardStrikerX, activeSeat);
     const strikerPosY = getBaselineY(activeSeat);
 
     const aimPreview = useMemo(() => {
       if (!dragState.active || !canShoot || dragState.powerRatio < 0.085) return null;
       return computeAimPreview(
         pieces,
-        strikerX,
+        activeBoardStrikerX,
         activeSeat,
         dragState.aimDx,
         dragState.aimDy,
         dragState.powerRatio,
       );
-    }, [activeSeat, canShoot, dragState, pieces, strikerX]);
+    }, [activeBoardStrikerX, activeSeat, canShoot, dragState, pieces]);
 
-    const svx = toViewX(strikerX);
+    const svx = toViewX(activeBoardStrikerX);
     const svy = toViewY(strikerPosY);
     const powerColor =
       dragState.powerRatio > 0.8
@@ -1613,39 +1714,105 @@ export const CarromBoardView = React.memo(
             ? '#FACC15'
             : '#4ADE80';
 
-    let aimEndX = svx;
-    let aimEndY = svy;
+    let aimEndBoardX = activeBoardStrikerX;
+    let aimEndBoardY = strikerPosY;
     const targetArrowLength = 120 + (aimStat / 15) * 110;
     if (aimPreview?.hitPoint) {
-      const hx = toViewX(aimPreview.hitPoint.x);
-      const hy = toViewY(aimPreview.hitPoint.y);
-      const dx = hx - svx;
-      const dy = hy - svy;
+      const dx = aimPreview.hitPoint.x - activeBoardStrikerX;
+      const dy = aimPreview.hitPoint.y - strikerPosY;
       const dist = Math.hypot(dx, dy);
       const maxLine = 460 + (aimStat / 15) * 560;
-      if (dist > maxLine) {
-        aimEndX = svx + (dx / dist) * maxLine;
-        aimEndY = svy + (dy / dist) * maxLine;
-      } else {
-        aimEndX = hx;
-        aimEndY = hy;
-      }
+      const clippedHit =
+        dist > maxLine
+          ? clipSegmentToBoard(activeBoardStrikerX, strikerPosY, dx, dy, maxLine, STRIKER_RADIUS)
+          : clipSegmentToBoard(activeBoardStrikerX, strikerPosY, dx, dy, dist, STRIKER_RADIUS);
+      aimEndBoardX = clippedHit.x;
+      aimEndBoardY = clippedHit.y;
     }
+    const aimEndX = toViewX(aimEndBoardX);
+    const aimEndY = toViewY(aimEndBoardY);
 
     const coinDiameter = COIN_RADIUS * 2 * pxPerUnit;
     const strikerDiameter = STRIKER_RADIUS * 2 * pxPerUnit;
     const trailDotBase = Math.max(12, Math.round(strikerDiameter * 0.72));
     const activeTurnAccent =
       activeSeat === 0 ? resolvedPalette.p1Color.primary : resolvedPalette.p2Color.primary;
+    // Single source of truth for remote/bot aim vector & ring position
+    const remoteAimBoardX = Math.max(
+      BASELINE_MIN_X,
+      Math.min(
+        BASELINE_MAX_X,
+        remoteAimPreview?.strikerX !== undefined ? remoteAimPreview.strikerX : activeBoardStrikerX,
+      ),
+    );
+    const remoteSvx = toViewX(remoteAimBoardX);
     const remoteAimLine =
       !canShoot && remoteAimPreview?.active && remoteAimPreview.powerRatio >= 0.085
         ? computeAimPreview(
             pieces,
-            strikerX,
+            remoteAimBoardX,
             activeSeat,
             remoteAimPreview.aimDx,
             remoteAimPreview.aimDy,
             remoteAimPreview.powerRatio,
+          )
+        : null;
+    const remoteHitClipped = remoteAimLine?.hitPoint
+      ? clipSegmentToBoard(
+          remoteAimBoardX,
+          strikerPosY,
+          remoteAimLine.hitPoint.x - remoteAimBoardX,
+          remoteAimLine.hitPoint.y - strikerPosY,
+          Math.hypot(remoteAimLine.hitPoint.x - remoteAimBoardX, remoteAimLine.hitPoint.y - strikerPosY),
+          STRIKER_RADIUS,
+        )
+      : null;
+    const remoteTargetEnd =
+      remoteHitClipped && remoteAimLine?.targetDir
+        ? clipSegmentToBoard(
+            remoteHitClipped.x,
+            remoteHitClipped.y,
+            remoteAimLine.targetDir.x,
+            remoteAimLine.targetDir.y,
+            Math.min(targetArrowLength, 140),
+            COIN_RADIUS,
+          )
+        : null;
+    const remoteReflectEnd =
+      remoteHitClipped && remoteAimLine?.reflectDir
+        ? clipSegmentToBoard(
+            remoteHitClipped.x,
+            remoteHitClipped.y,
+            remoteAimLine.reflectDir.x,
+            remoteAimLine.reflectDir.y,
+            145,
+            STRIKER_RADIUS,
+          )
+        : null;
+    const humanTargetEnd =
+      aimPreview?.hitPoint &&
+      aimPreview.targetDir &&
+      Math.hypot(aimEndBoardX - aimPreview.hitPoint.x, aimEndBoardY - aimPreview.hitPoint.y) < 12
+        ? clipSegmentToBoard(
+            aimEndBoardX,
+            aimEndBoardY,
+            aimPreview.targetDir.x,
+            aimPreview.targetDir.y,
+            Math.min(targetArrowLength, 140),
+            COIN_RADIUS,
+          )
+        : null;
+    const humanReflectEnd =
+      aimPreview?.hitPoint &&
+      aimPreview.reflectDir &&
+      Math.hypot(aimEndBoardX - aimPreview.hitPoint.x, aimEndBoardY - aimPreview.hitPoint.y) < 12
+        ? clipSegmentToBoard(
+            aimEndBoardX,
+            aimEndBoardY,
+            aimPreview.reflectDir.x,
+            aimPreview.reflectDir.y,
+            145,
+            STRIKER_RADIUS,
           )
         : null;
 
@@ -1709,33 +1876,66 @@ export const CarromBoardView = React.memo(
           />
         ))}
 
-        {/* Remote live aim guide when watching opponent prepare a shot */}
-        {remoteAimLine?.hitPoint && (
+        {/* Remote / Bot live aim guide — anchored to exact live striker coordinate */}
+        {remoteHitClipped && (
           <Svg
             width={size}
             height={size}
             viewBox={`${VIEW_MIN} ${VIEW_MIN} ${VIEW_SIZE} ${VIEW_SIZE}`}
-            style={[StyleSheet.absoluteFill, { zIndex: 19, opacity: 0.72 }]}
+            style={[StyleSheet.absoluteFill, { zIndex: 19, opacity: 0.78 }]}
             pointerEvents="none"
           >
             <Circle
-              cx={svx}
+              cx={remoteSvx}
               cy={svy}
-              r={36 + (remoteAimPreview?.powerRatio ?? 0) * 68}
-              fill="rgba(255,255,255,0.04)"
+              r={36 + (remoteAimPreview?.powerRatio ?? 0) * 62}
+              fill="rgba(255,255,255,0.05)"
               stroke={activeTurnAccent}
               strokeWidth={4}
             />
             <Line
-              x1={svx}
+              x1={remoteSvx}
               y1={svy}
-              x2={toViewX(remoteAimLine.hitPoint.x)}
-              y2={toViewY(remoteAimLine.hitPoint.y)}
+              x2={toViewX(remoteHitClipped.x)}
+              y2={toViewY(remoteHitClipped.y)}
               stroke="#FFFFFF"
               strokeWidth={4.5}
               strokeDasharray="11 9"
               strokeLinecap="round"
             />
+            <Circle
+              cx={toViewX(remoteHitClipped.x)}
+              cy={toViewY(remoteHitClipped.y)}
+              r={18}
+              fill="rgba(255,255,255,0.14)"
+              stroke={activeTurnAccent}
+              strokeWidth={2.5}
+            />
+            {remoteTargetEnd && (
+              <Line
+                x1={toViewX(remoteHitClipped.x)}
+                y1={toViewY(remoteHitClipped.y)}
+                x2={toViewX(remoteTargetEnd.x)}
+                y2={toViewY(remoteTargetEnd.y)}
+                stroke="#FEF3C7"
+                strokeWidth={4}
+                strokeDasharray="9 8"
+                strokeLinecap="round"
+                opacity={0.86}
+              />
+            )}
+            {remoteReflectEnd && (
+              <Line
+                x1={toViewX(remoteHitClipped.x)}
+                y1={toViewY(remoteHitClipped.y)}
+                x2={toViewX(remoteReflectEnd.x)}
+                y2={toViewY(remoteReflectEnd.y)}
+                stroke="#FDE68A"
+                strokeWidth={4}
+                strokeDasharray="8 8"
+                strokeLinecap="round"
+              />
+            )}
           </Svg>
         )}
 
@@ -1793,53 +1993,31 @@ export const CarromBoardView = React.memo(
                   stroke={strikerValid ? '#FFFFFF' : '#EF4444'}
                   strokeWidth={3.5}
                 />
-                {aimPreview.targetDir &&
-                  Math.hypot(
-                    aimEndX - toViewX(aimPreview.hitPoint.x),
-                    aimEndY - toViewY(aimPreview.hitPoint.y),
-                  ) < 12 && (
-                    <Line
-                      x1={aimEndX}
-                      y1={aimEndY}
-                      x2={
-                        aimEndX +
-                        (flipBoard ? -aimPreview.targetDir.x : aimPreview.targetDir.x) *
-                          Math.min(targetArrowLength, 140)
-                      }
-                      y2={
-                        aimEndY +
-                        (flipBoard ? -aimPreview.targetDir.y : aimPreview.targetDir.y) *
-                          Math.min(targetArrowLength, 140)
-                      }
-                      stroke="#FEF3C7"
-                      strokeWidth={4.5}
-                      strokeDasharray="9 8"
-                      strokeLinecap="round"
-                      opacity={0.86}
-                    />
-                  )}
-                {aimPreview.reflectDir &&
-                  Math.hypot(
-                    aimEndX - toViewX(aimPreview.hitPoint.x),
-                    aimEndY - toViewY(aimPreview.hitPoint.y),
-                  ) < 12 && (
-                    <Line
-                      x1={aimEndX}
-                      y1={aimEndY}
-                      x2={
-                        aimEndX +
-                        (flipBoard ? -aimPreview.reflectDir.x : aimPreview.reflectDir.x) * 145
-                      }
-                      y2={
-                        aimEndY +
-                        (flipBoard ? -aimPreview.reflectDir.y : aimPreview.reflectDir.y) * 145
-                      }
-                      stroke="#FDE68A"
-                      strokeWidth={4.5}
-                      strokeDasharray="8 8"
-                      strokeLinecap="round"
-                    />
-                  )}
+                {humanTargetEnd && (
+                  <Line
+                    x1={aimEndX}
+                    y1={aimEndY}
+                    x2={toViewX(humanTargetEnd.x)}
+                    y2={toViewY(humanTargetEnd.y)}
+                    stroke="#FEF3C7"
+                    strokeWidth={4.5}
+                    strokeDasharray="9 8"
+                    strokeLinecap="round"
+                    opacity={0.86}
+                  />
+                )}
+                {humanReflectEnd && (
+                  <Line
+                    x1={aimEndX}
+                    y1={aimEndY}
+                    x2={toViewX(humanReflectEnd.x)}
+                    y2={toViewY(humanReflectEnd.y)}
+                    stroke="#FDE68A"
+                    strokeWidth={4.5}
+                    strokeDasharray="8 8"
+                    strokeLinecap="round"
+                  />
+                )}
               </>
             )}
           </Svg>

@@ -120,8 +120,7 @@ function throwDatabaseError(
 ): void {
   if (error) {
     console.error(message, error.code, error.message);
-    const detail = [error.code, error.message].filter(Boolean).join(' ').slice(0, 200);
-    throw new RequestError(`${message} (${detail})`, 409);
+    throw new RequestError(message, 409);
   }
 }
 
@@ -437,7 +436,7 @@ async function handleAction(
       const nowIso = new Date().toISOString();
       await expireStaleInvites(admin, vaultId, nowIso);
 
-      const recentStartedCutoff = new Date(Date.now() - 90_000).toISOString();
+      const recentStartedCutoff = new Date(Date.now() - 300_000).toISOString();
       const { data: invites, error } = await admin
         .from('game_invites')
         .select('*')
@@ -995,19 +994,43 @@ async function handleAction(
       if (dup) return { duplicate: true, room, action: dup };
 
       if (room.status !== 'playing') throw new RequestError('Match is not currently active.', 409);
-      if (expectedSeq !== null && expectedSeq !== room.seq && actionType !== 'pull' && actionType !== 'hockey') {
+      // Allow Carrom `settle`, simultaneous `pull`/`hockey`, and `palette` to avoid false
+      // conflicts when an async `shot` or parallel tap just bumped `room.seq` by 1.
+      const bypassStrictSeq =
+        actionType === 'pull' ||
+        actionType === 'hockey' ||
+        actionType === 'settle' ||
+        actionType === 'palette';
+      if (expectedSeq !== null && expectedSeq !== room.seq && !bypassStrictSeq) {
         return { conflict: true, room };
       }
-      // Real-time simultaneous games ('pull' for rope, 'hockey' for air hockey) & Carrom settle bypass strict alternating turns
-      if (actionType !== 'settle' && actionType !== 'pull' && actionType !== 'hockey' && actorSeat !== room.turn_seat) {
+      // Real-time simultaneous games ('pull' for rope, 'hockey' for air hockey), Carrom settle,
+      // and shared palette updates bypass strict alternating turns.
+      if (
+        actionType !== 'settle' &&
+        actionType !== 'pull' &&
+        actionType !== 'hockey' &&
+        actionType !== 'palette' &&
+        actorSeat !== room.turn_seat
+      ) {
         throw new RequestError('It is not your turn.', 403);
       }
 
       const nowIso = new Date().toISOString();
       const nextSeq = (room.seq as number) + 1;
-      let nextState: Record<string, unknown> = (room.state_json && typeof room.state_json === 'object')
-        ? { ...(room.state_json as Record<string, unknown>) }
+      const existingState = (room.state_json && typeof room.state_json === 'object')
+        ? (room.state_json as Record<string, unknown>)
         : {};
+      const existingRules = (room.rules_json && typeof room.rules_json === 'object')
+        ? (room.rules_json as Record<string, unknown>)
+        : {};
+      const existingPalette =
+        (existingState.matchPalette && typeof existingState.matchPalette === 'object'
+          ? existingState.matchPalette
+          : existingRules.matchPalette && typeof existingRules.matchPalette === 'object'
+            ? existingRules.matchPalette
+            : null) as Record<string, unknown> | null;
+      let nextState: Record<string, unknown> = { ...existingState };
       let nextTurnSeat: 0 | 1 = room.turn_seat as 0 | 1;
       let nextStatus: 'playing' | 'finished' = 'playing';
       let nextMatchStage: 'GAME_STARTED' | 'FINISHED' = 'GAME_STARTED';
@@ -1015,6 +1038,19 @@ async function handleAction(
       let winnerLabel: string | null = null;
       let endReason: string | null = null;
       let serverPayload: Record<string, unknown> = { ...payload };
+
+      const mergeRoomPalette = (target: Record<string, unknown>): Record<string, unknown> => {
+        const incomingPal = target.matchPalette as Record<string, unknown> | undefined;
+        if (incomingPal && typeof incomingPal === 'object') {
+          const incRev = Number(incomingPal.rev ?? 0);
+          const curRev = Number(existingPalette?.rev ?? 0);
+          if (existingPalette && curRev > 0 && incRev < curRev) {
+            return { ...target, matchPalette: existingPalette };
+          }
+          return target;
+        }
+        return existingPalette ? { ...target, matchPalette: existingPalette } : target;
+      };
 
       if (actionType === 'roll') {
         const arr = new Uint32Array(1);
@@ -1073,12 +1109,12 @@ async function handleAction(
           throw new RequestError('Invalid shot velocity.', 400);
         }
         serverPayload = { strikerX, vx, vy, seat: actorSeat };
-        nextState = {
+        nextState = mergeRoomPalette({
           ...nextState,
           phase: 'shooting',
           pendingShot: { strikerX, vx, vy, seat: actorSeat, seq: nextSeq },
           lastActionSeq: nextSeq,
-        };
+        });
       } else if (actionType === 'settle') {
         const candidate = payload.nextState as Record<string, unknown> | undefined;
         if (!candidate || typeof candidate !== 'object') {
@@ -1100,8 +1136,13 @@ async function handleAction(
         if (candidateTurn !== 0 && candidateTurn !== 1) {
           throw new RequestError('Invalid Carrom turn owner.', 400);
         }
+        const prevShotSeq = typeof existingState.shotSeq === 'number' ? existingState.shotSeq : -1;
+        const candShotSeq = typeof candidate.shotSeq === 'number' ? candidate.shotSeq : 0;
+        if (candShotSeq < prevShotSeq) {
+          return { duplicate: true, conflict: true, room };
+        }
         nextTurnSeat = candidateTurn;
-        nextState = { ...candidate, pendingShot: null, lastActionSeq: nextSeq };
+        nextState = mergeRoomPalette({ ...candidate, pendingShot: null, lastActionSeq: nextSeq });
         if (candidate.phase === 'gameover') {
           nextStatus = 'finished';
           nextMatchStage = 'FINISHED';
@@ -1130,7 +1171,7 @@ async function handleAction(
         if ((scores[0] - (prevScores[0] ?? 0)) + (scores[1] - (prevScores[1] ?? 0)) > 2) {
           throw new RequestError('Invalid Air Hockey score progression.', 400);
         }
-        nextState = { ...cand, lastActionSeq: nextSeq, lastActorSeat: actorSeat };
+        nextState = mergeRoomPalette({ ...cand, lastActionSeq: nextSeq, lastActorSeat: actorSeat });
         if (payload.finished === true) {
           nextStatus = 'finished';
           nextMatchStage = 'FINISHED';
@@ -1147,18 +1188,81 @@ async function handleAction(
         if (!payload.nextState || typeof payload.nextState !== 'object') {
           throw new RequestError('Pull payload is missing nextState.', 400);
         }
-        nextState = { ...(payload.nextState as Record<string, unknown>), lastActionSeq: nextSeq, lastActorSeat: actorSeat };
-        if (payload.finished === true) {
-          nextStatus = 'finished';
-          nextMatchStage = 'FINISHED';
-          winnerSeat = typeof payload.winnerSeat === 'number' && (payload.winnerSeat === 0 || payload.winnerSeat === 1)
-            ? payload.winnerSeat
-            : actorSeat;
-          winnerLabel = typeof payload.winnerLabel === 'string' ? payload.winnerLabel.slice(0, 60) : null;
-          endReason = typeof payload.endReason === 'string' ? payload.endReason.slice(0, 120) : 'win';
+        const candPull = payload.nextState as Record<string, unknown>;
+        const tapDeltaRaw = Number(payload.tapDelta ?? 0);
+        const canMergeDelta =
+          Number.isFinite(tapDeltaRaw) &&
+          tapDeltaRaw > 0 &&
+          tapDeltaRaw <= 36 &&
+          existingState.phase === 'playing' &&
+          Number(candPull.round ?? 1) === Number(existingState.round ?? 1);
+
+        if (canMergeDelta) {
+          const curPos = Number(existingState.ropePos ?? 0);
+          const signedDelta = actorSeat === 0 ? tapDeltaRaw : -tapDeltaRaw;
+          const mergedPos = Math.max(-100, Math.min(100, Math.round((curPos + signedDelta) * 100) / 100));
+          const curPlayers = Array.isArray(existingState.players)
+            ? (existingState.players as Array<{ name?: string; roundsWon?: number }>)
+            : [{ name: 'Anup', roundsWon: 0 }, { name: 'Arya', roundsWon: 0 }];
+          const playersCopy = [
+            { name: String(curPlayers[0]?.name ?? 'Anup'), roundsWon: Number(curPlayers[0]?.roundsWon ?? 0) },
+            { name: String(curPlayers[1]?.name ?? 'Arya'), roundsWon: Number(curPlayers[1]?.roundsWon ?? 0) },
+          ];
+          const winsRequired = Number(existingState.winsRequired ?? candPull.winsRequired ?? 3) === 1 ? 1 : 3;
+          let nextPhase = 'playing';
+          let roundWinner: number | null = null;
+          let matchWinner: number | null = null;
+          if (Math.abs(mergedPos) >= 100) {
+            roundWinner = mergedPos >= 100 ? 0 : 1;
+            playersCopy[roundWinner].roundsWon += 1;
+            if (playersCopy[roundWinner].roundsWon >= winsRequired) {
+              nextPhase = 'gameover';
+              matchWinner = roundWinner;
+            } else {
+              nextPhase = 'round_over';
+            }
+          }
+          nextState = mergeRoomPalette({
+            ...existingState,
+            ropePos: mergedPos,
+            players: playersCopy,
+            phase: nextPhase,
+            roundWinner,
+            matchWinner,
+            lastActionSeq: nextSeq,
+            lastActorSeat: actorSeat,
+          });
+          if (nextPhase === 'gameover' && matchWinner !== null) {
+            nextStatus = 'finished';
+            nextMatchStage = 'FINISHED';
+            winnerSeat = matchWinner;
+            winnerLabel = playersCopy[matchWinner]?.name?.slice(0, 60) ?? null;
+            endReason = 'win';
+          }
+        } else {
+          nextState = mergeRoomPalette({ ...candPull, lastActionSeq: nextSeq, lastActorSeat: actorSeat });
+          if (payload.finished === true) {
+            nextStatus = 'finished';
+            nextMatchStage = 'FINISHED';
+            winnerSeat = typeof payload.winnerSeat === 'number' && (payload.winnerSeat === 0 || payload.winnerSeat === 1)
+              ? payload.winnerSeat
+              : actorSeat;
+            winnerLabel = typeof payload.winnerLabel === 'string' ? payload.winnerLabel.slice(0, 60) : null;
+            endReason = typeof payload.endReason === 'string' ? payload.endReason.slice(0, 120) : 'win';
+          }
         }
+      } else if (actionType === 'palette') {
+        const paletteId = requireString(payload.paletteId, 'Palette ID', 64);
+        const swapped = payload.swapped === true;
+        const rev = typeof payload.rev === 'number' && Number.isFinite(payload.rev) ? payload.rev : Date.now();
+        const nextPalette = { paletteId, swapped, rev };
+        nextState = { ...existingState, matchPalette: nextPalette, lastActionSeq: nextSeq };
+        serverPayload = nextPalette;
       } else {
         throw new RequestError('Unsupported action type.', 400);
+      }
+      if (actionType !== 'palette') {
+        nextState = mergeRoomPalette(nextState);
       }
 
       const { error: actErr } = await admin.from('game_room_actions').insert({
@@ -1196,7 +1300,7 @@ async function handleAction(
         })
         .eq('id', roomId)
         .eq('status', 'playing');
-      if (actionType !== 'pull' && actionType !== 'hockey') {
+      if (!bypassStrictSeq) {
         updQuery = updQuery.eq('seq', room.seq);
       }
       const { data: updated, error: updErr } = await updQuery.select('*').maybeSingle();
@@ -1206,6 +1310,52 @@ async function handleAction(
         return { duplicate: false, conflict: true, room: fresh ?? room };
       }
       return { duplicate: false, conflict: false, room: updated, action: serverPayload };
+    }
+
+    case 'game-room-palette': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const roomId = requireUuid(body.roomId, 'Room ID');
+      const paletteId = requireString(body.paletteId, 'Palette ID', 64);
+      const swapped = body.swapped === true;
+      const rev = typeof body.rev === 'number' && Number.isFinite(body.rev) ? body.rev : Date.now();
+      await authorizeDevice(admin, user, vaultId, deviceId);
+
+      const { data: room, error } = await admin
+        .from('game_rooms')
+        .select('*')
+        .eq('vault_id', vaultId)
+        .eq('id', roomId)
+        .maybeSingle();
+      if (error) throwDatabaseError(error, 'Room lookup failed.');
+      if (!room) throw new RequestError('Room not found.', 404);
+      const seat = room.host_device_id === deviceId ? 0 : room.guest_device_id === deviceId ? 1 : -1;
+      if (seat === -1) throw new RequestError('Not a room member.', 403);
+
+      const nowIso = new Date().toISOString();
+      const nextPalette = { paletteId, swapped, rev };
+      const nextRules = {
+        ...((room.rules_json && typeof room.rules_json === 'object') ? room.rules_json as Record<string, unknown> : {}),
+        matchPalette: nextPalette,
+      };
+      const nextState = {
+        ...((room.state_json && typeof room.state_json === 'object') ? room.state_json as Record<string, unknown> : {}),
+        matchPalette: nextPalette,
+      };
+      const seenPatch = seat === 0 ? { host_last_seen_at: nowIso } : { guest_last_seen_at: nowIso };
+      const { data: updated, error: updErr } = await admin
+        .from('game_rooms')
+        .update({
+          rules_json: nextRules,
+          state_json: nextState,
+          updated_at: nowIso,
+          ...seenPatch,
+        })
+        .eq('id', roomId)
+        .select('*')
+        .single();
+      if (updErr) throwDatabaseError(updErr, 'Could not update room style.');
+      return { room: updated ?? room };
     }
 
     case 'game-room-heartbeat': {

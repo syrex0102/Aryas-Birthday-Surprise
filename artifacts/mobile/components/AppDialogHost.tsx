@@ -39,15 +39,15 @@ const nativeAlert = Alert.alert.bind(Alert);
  * alert box. Works from anywhere, even outside React components.
  */
 export function showAppDialog(
-  title?: string,
-  message?: string,
+  title?: string | null,
+  message?: string | null,
   buttons?: AlertButton[],
   options?: AlertOptions,
 ): void {
   const dialog: AppDialog = {
     id: nextId++,
-    title,
-    message,
+    title: title ?? undefined,
+    message: message ?? undefined,
     buttons: buttons && buttons.length > 0 ? buttons : [{ text: 'OK' }],
     cancelable: options?.cancelable ?? true,
     onDismiss: options?.onDismiss,
@@ -108,7 +108,7 @@ try {
   ) => {
     if (!enqueueDialog && queuedDialogs.length === 0) {
       // Host is not mounted yet; keep the fallback only for the first frame.
-      nativeAlert(title, message, buttons, options);
+      nativeAlert(title ?? '', message ?? undefined, buttons, options);
       return;
     }
     showAppDialog(title, message, buttons, options);
@@ -198,7 +198,7 @@ export function AppDialogHost() {
   const message = current.message?.trim();
 
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={() => current.cancelable && dismissCurrent(true)}>
+    <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={() => { if (current.cancelable) dismissCurrent(true); }}>
       <Animated.View style={[styles.backdrop, { opacity: fade }]}>
         <Pressable
           style={StyleSheet.absoluteFill}

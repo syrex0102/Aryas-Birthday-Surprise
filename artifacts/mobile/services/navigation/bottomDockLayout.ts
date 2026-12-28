@@ -4,9 +4,12 @@
  */
 
 export const NARROW_DOCK_BREAKPOINT = 400;
+export const COMPACT_DOCK_BREAKPOINT = 440;
 export const BOTTOM_DOCK_HEIGHT = 60;
 export const BOTTOM_DOCK_HORIZONTAL_GUTTER = 12;
+export const COMPACT_DOCK_HORIZONTAL_GUTTER = 8;
 export const MIN_SCROLL_TAB_WIDTH = 56;
+export const MIN_FIXED_PER_TAB_WIDTH = 46;
 
 export interface BottomDockLayoutSpec {
   mode: 'fixed' | 'scrollable';
@@ -23,17 +26,36 @@ export interface BottomDockLayoutSpec {
 
 export function resolveBottomDockLayout(
   viewportWidth: number,
-  _tabCount = 8,
+  tabCount = 8,
+  fontScale = 1,
 ): BottomDockLayoutSpec {
   const safeWidth = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 390;
+  const safeTabCount = Number.isFinite(tabCount) && tabCount > 0 ? tabCount : 8;
+  const safeFontScale = Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1;
+  const isCompactViewport = safeWidth < COMPACT_DOCK_BREAKPOINT;
+  const horizontalGutter = isCompactViewport
+    ? COMPACT_DOCK_HORIZONTAL_GUTTER
+    : BOTTOM_DOCK_HORIZONTAL_GUTTER;
+  const usableRowWidth = Math.max(0, safeWidth - horizontalGutter * 2 - 6);
+  const perTabFixedWidth = usableRowWidth / safeTabCount;
 
-  if (safeWidth < NARROW_DOCK_BREAKPOINT) {
+  // Switch to scrollable pill dock whenever narrow viewport (<400dp), raised accessibility
+  // font scale would clip labels, or per-tab fixed width drops below readable minimum.
+  const shouldScroll =
+    safeWidth < NARROW_DOCK_BREAKPOINT ||
+    (safeFontScale > 1.08 && safeWidth < COMPACT_DOCK_BREAKPOINT) ||
+    perTabFixedWidth < MIN_FIXED_PER_TAB_WIDTH;
+
+  if (shouldScroll) {
+    const scaledItemWidth = Math.round(
+      MIN_SCROLL_TAB_WIDTH * Math.max(1, Math.min(1.22, safeFontScale)),
+    );
     return {
       mode: 'scrollable',
       viewportWidth: safeWidth,
-      horizontalGutter: BOTTOM_DOCK_HORIZONTAL_GUTTER,
+      horizontalGutter,
       dockHeight: BOTTOM_DOCK_HEIGHT,
-      itemWidth: MIN_SCROLL_TAB_WIDTH,
+      itemWidth: scaledItemWidth,
       iconSize: 19,
       labelFontSize: 10,
       labelLineHeight: 12,
@@ -44,11 +66,11 @@ export function resolveBottomDockLayout(
   return {
     mode: 'fixed',
     viewportWidth: safeWidth,
-    horizontalGutter: BOTTOM_DOCK_HORIZONTAL_GUTTER,
+    horizontalGutter,
     dockHeight: BOTTOM_DOCK_HEIGHT,
     itemWidth: undefined,
-    iconSize: 19.5,
-    labelFontSize: 10.2,
+    iconSize: isCompactViewport ? 18.5 : 19.5,
+    labelFontSize: isCompactViewport ? 9.4 : 10.2,
     labelLineHeight: 12,
     showEdgeFades: false,
   };

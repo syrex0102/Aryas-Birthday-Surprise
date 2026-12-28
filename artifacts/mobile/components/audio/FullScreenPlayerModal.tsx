@@ -37,6 +37,7 @@ import {
   type PlaybackSpeedOption,
 } from '@/services/audio/AudioPlaybackFeatures';
 import { formatAudioTime, getTrackById, type TrackId } from '@/services/audio/soundtrackCatalog';
+import { formatSyncHealthLabel, LISTEN_DRIFT_HARD_SEEK_MS } from '@/services/audio/sharedMusicModel';
 import {
   resolveTrackWithOverrides,
   useTrackMetadataOverrides,
@@ -111,6 +112,8 @@ export default function FullScreenPlayerModal() {
     closeFullPlayer,
     listeningTogetherOn,
     syncingTogether,
+    syncDriftMs,
+    syncRttMs,
     listenTogetherPartner,
     toggleListeningTogether,
   } = useMusicPlayer();
@@ -788,7 +791,28 @@ export default function FullScreenPlayerModal() {
           )}
 
           {/* TAB 3: TOGETHER LISTENING ROOM (Single Shared Session, Zero Duplicate Engines) */}
-          {activeTab === 'room' && (
+          {activeTab === 'room' && (() => {
+            const partnerActive = Boolean(listenTogetherPartner);
+            const withinTolerance =
+              listeningTogetherOn &&
+              partnerActive &&
+              (syncDriftMs === null || Math.abs(syncDriftMs) <= LISTEN_DRIFT_HARD_SEEK_MS);
+            const badgeText = syncingTogether
+              ? 'SYNCING…'
+              : !listeningTogetherOn
+                ? 'INDEPENDENT'
+                : !partnerActive
+                  ? 'WAITING'
+                  : withinTolerance
+                    ? 'SYNCHRONIZED'
+                    : 'RESYNCING';
+            const healthLabel = formatSyncHealthLabel({
+              isSyncOn: listeningTogetherOn,
+              isSyncing: syncingTogether,
+              hasPartner: partnerActive,
+              driftMs: syncDriftMs,
+            });
+            return (
             <ScrollView
               style={styles.flexScroll}
               contentContainerStyle={styles.scrollPad}
@@ -796,29 +820,36 @@ export default function FullScreenPlayerModal() {
             >
               <GlassView radius={22} tintColor={theme.surfaceCard} style={[styles.roomCard, { borderColor: theme.borderSubtle }]}>
                 <View style={styles.sectionHeaderRow}>
-                  <View>
-                    <Text style={[styles.topEyebrow, { color: theme.accentPrimary }]}>PRIVATE TWO-PERSON ROOM</Text>
-                    <Text style={[styles.roomTitle, { color: theme.textPrimary }]}>Together Listening Room</Text>
+                  <View style={styles.roomHeaderTitleCol}>
+                    <Text style={[styles.topEyebrow, { color: theme.accentPrimary }]} numberOfLines={1}>
+                      PRIVATE TWO-PERSON ROOM
+                    </Text>
+                    <Text style={[styles.roomTitle, { color: theme.textPrimary }]} numberOfLines={2}>
+                      Together Listening Room
+                    </Text>
                   </View>
                   <View
                     style={[
                       styles.roomStatusBadge,
                       { backgroundColor: theme.surfaceInput, borderColor: theme.borderSubtle },
-                      listeningTogetherOn && { borderColor: theme.accentPrimary, backgroundColor: theme.accentSoftBg },
+                      withinTolerance && { borderColor: theme.accentPrimary, backgroundColor: theme.accentSoftBg },
                     ]}
                   >
-                    <Text style={[styles.roomStatusTxt, { color: listeningTogetherOn ? theme.accentChipText : theme.textSecondary }]}>
-                      {syncingTogether
-                        ? 'SYNCING…'
-                        : listeningTogetherOn
-                          ? 'SYNCHRONIZED'
-                          : 'INDEPENDENT'}
+                    <Text
+                      numberOfLines={1}
+                      allowFontScaling={false}
+                      style={[
+                        styles.roomStatusTxt,
+                        { color: withinTolerance ? theme.accentChipText : theme.textSecondary },
+                      ]}
+                    >
+                      {badgeText}
                     </Text>
                   </View>
                 </View>
 
                 <Text style={[styles.roomDesc, { color: theme.textSecondary }]}>
-                  Uses one shared session with monotonic Lamport epochs so play, pause, seek, and song switches stay locked across both linked phones.
+                  Uses one shared session with monotonic Lamport epochs and RTT clock calibration so play, pause, seek, and song switches stay locked across both linked phones.
                 </Text>
 
                 <View style={[styles.participantCard, { backgroundColor: theme.surfaceInput, borderColor: theme.borderSubtle }]}>
@@ -827,7 +858,11 @@ export default function FullScreenPlayerModal() {
                     {currentTrack.title} · {isPlaying ? 'Playing' : playbackStatus === 'loading' ? 'Preparing…' : 'Paused'}
                   </Text>
                   <Text style={[styles.participantSub, { color: theme.textMuted }]}>
-                    {upNextQueue.length > 0 ? `${upNextQueue.length} queued next` : `All ${tracks.length} offline tracks available locally`}
+                    {listeningTogetherOn
+                      ? `${healthLabel}${syncRttMs !== null ? ` · RTT ${syncRttMs} ms` : ''}`
+                      : upNextQueue.length > 0
+                        ? `${upNextQueue.length} queued next`
+                        : `All ${tracks.length} offline tracks available locally`}
                   </Text>
                 </View>
 
@@ -886,7 +921,8 @@ export default function FullScreenPlayerModal() {
                 </TouchableOpacity>
               </GlassView>
             </ScrollView>
-          )}
+            );
+          })()}
 
           {/* TAB 4: AUDIO TUNING */}
           {activeTab === 'tuning' && (
@@ -1282,7 +1318,17 @@ const styles = StyleSheet.create({
   },
   flexScroll: { flex: 1 },
   scrollPad: { paddingBottom: 24, gap: 10 },
-  sectionHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  roomHeaderTitleCol: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
+  },
   sectionTitle: { color: '#FFF4FA', fontSize: 15, fontWeight: '800', fontFamily: SERIF_FONT },
   smallBtn: {
     paddingHorizontal: 10,
@@ -1343,8 +1389,10 @@ const styles = StyleSheet.create({
   queueTitleActive: { color: '#FDE68A' },
   queueArtist: { color: '#C9A4BC', fontSize: 11.5 },
   roomCard: { padding: 16, gap: 12, borderWidth: 1, borderColor: 'rgba(245,210,138,0.28)' },
-  roomTitle: { color: '#FFF7ED', fontSize: 20, fontWeight: '900', fontFamily: SERIF_FONT },
+  roomTitle: { color: '#FFF7ED', fontSize: 19, fontWeight: '900', fontFamily: SERIF_FONT },
   roomStatusBadge: {
+    flexShrink: 0,
+    alignSelf: 'flex-start',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
@@ -1352,7 +1400,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.2)',
   },
-  roomStatusTxt: { color: '#E2E8F0', fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+  roomStatusTxt: { color: '#E2E8F0', fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
   roomDesc: { color: '#D8B4FE', fontSize: 12.5, lineHeight: 18 },
   participantCard: {
     padding: 12,

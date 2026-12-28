@@ -280,7 +280,7 @@ export function createInitialGameState(mode: CarromMode, startingSeat: CarromSea
 export function isStrikerPlacementValid(pieces: CarromPiece[], x: number, seat: CarromSeat): boolean {
   const sx = clampStrikerX(x);
   const sy = getBaselineY(seat);
-  const minGap = 2;
+  const minGap = 4;
   for (const p of pieces) {
     if (p.pocketed || p.kind === 'striker') continue;
     const dist = Math.hypot(p.x - sx, p.y - sy);
@@ -294,13 +294,30 @@ export function isStrikerPlacementValid(pieces: CarromPiece[], x: number, seat: 
 export function findNearestValidStrikerX(pieces: CarromPiece[], desiredX: number, seat: CarromSeat): number {
   const clamped = clampStrikerX(desiredX);
   if (isStrikerPlacementValid(pieces, clamped, seat)) return clamped;
-  for (let delta = 4; delta <= 320; delta += 4) {
+  const maxSpan = BASELINE_MAX_X - BASELINE_MIN_X;
+  for (let delta = 4; delta <= maxSpan; delta += 4) {
     const right = clamped + delta;
     if (right <= BASELINE_MAX_X && isStrikerPlacementValid(pieces, right, seat)) return right;
     const left = clamped - delta;
     if (left >= BASELINE_MIN_X && isStrikerPlacementValid(pieces, left, seat)) return left;
   }
-  return clamped;
+  // If every slot is crowded, pick the coordinate with maximum clearance from all coins.
+  const sy = getBaselineY(seat);
+  let bestX = clamped;
+  let bestClearance = -Infinity;
+  for (let cand = BASELINE_MIN_X; cand <= BASELINE_MAX_X; cand += 4) {
+    let minClear = Infinity;
+    for (const p of pieces) {
+      if (p.pocketed || p.kind === 'striker') continue;
+      const c = Math.hypot(p.x - cand, p.y - sy) - (p.radius + STRIKER_RADIUS);
+      if (c < minClear) minClear = c;
+    }
+    if (minClear > bestClearance) {
+      bestClearance = minClear;
+      bestX = cand;
+    }
+  }
+  return bestX;
 }
 
 export function findOpenCenterSpot(pieces: CarromPiece[], radius = COIN_RADIUS): { x: number; y: number } {
@@ -336,14 +353,14 @@ export function stepCarromPhysics(
 
   const clampedDt = Math.min(Math.max(dtSeconds, 0.001), 0.085);
   const h = clampedDt / substeps;
-  // Crisp, fast, Miniclip Carrom powder physics: instant break, punchy rebounds, quick settle
-  const linearDragPerSec = 1.45;
-  const minStopSpeed = 28;
+  // Crisp, fast, Miniclip Carrom powder physics: instant break, punchy rebounds, decisive settle
+  const linearDragPerSec = 1.48;
+  const minStopSpeed = 32;
   const restitutionCoin = 0.93;
   const restitutionWall = 0.86;
 
   for (let step = 0; step < substeps; step += 1) {
-    // 1. Move & apply fast smooth powder friction
+    // 1. Move & apply fast smooth powder friction with strict micro-velocity snap-to-zero
     for (const p of pieces) {
       if (p.pocketed) continue;
       const speed = Math.hypot(p.vx, p.vy);
@@ -351,11 +368,11 @@ export function stepCarromPhysics(
         p.x += p.vx * h;
         p.y += p.vy * h;
 
-        // Snappy glide with decisive settle — no endless slow crawl
         const expFactor = Math.exp(-linearDragPerSec * h);
-        const coulombDecel = 260 * h;
+        const lowSpeedDamp = speed < 110 ? 1.45 : 1.0;
+        const coulombDecel = 275 * lowSpeedDamp * h;
         const nextSpeed = Math.max(0, speed * expFactor - coulombDecel);
-        if (nextSpeed < minStopSpeed) {
+        if (nextSpeed < minStopSpeed || !Number.isFinite(nextSpeed)) {
           p.vx = 0;
           p.vy = 0;
         } else {
@@ -363,6 +380,9 @@ export function stepCarromPhysics(
           p.vx *= ratio;
           p.vy *= ratio;
         }
+      } else {
+        p.vx = 0;
+        p.vy = 0;
       }
     }
 
@@ -601,9 +621,10 @@ export function computeAimPreview(
   }
 
   if (!Number.isFinite(closestT) || closestT > 1200) {
+    const clipped = clipSegmentToBoard(sx, sy, ux, uy, maxDist, STRIKER_RADIUS);
     return {
       valid,
-      hitPoint: { x: sx + ux * maxDist, y: sy + uy * maxDist },
+      hitPoint: clipped,
       hitKind: 'none',
       targetPieceId: null,
       targetDir: null,
@@ -653,6 +674,40 @@ export function computeAimPreview(
     targetDir: null,
     reflectDir: null,
     powerRatio,
+  };
+}
+
+/**
+ * Clips a visual aim/reflection ray strictly inside the playable board area
+ * `[margin, BOARD_SIZE - margin]` so preview lines never spill outside walls.
+ */
+export function clipSegmentToBoard(
+  startX: number,
+  startY: number,
+  dirX: number,
+  dirY: number,
+  maxLength: number,
+  margin = COIN_RADIUS,
+): { x: number; y: number } {
+  const minB = margin;
+  const maxB = BOARD_SIZE - margin;
+  const sx = Number.isFinite(startX) ? Math.max(minB, Math.min(maxB, startX)) : BOARD_CENTER;
+  const sy = Number.isFinite(startY) ? Math.max(minB, Math.min(maxB, startY)) : BOARD_CENTER;
+  const len = Math.hypot(dirX, dirY);
+  if (!Number.isFinite(len) || len < 0.0001 || !Number.isFinite(maxLength) || maxLength <= 0) {
+    return { x: sx, y: sy };
+  }
+  const ux = dirX / len;
+  const uy = dirY / len;
+  let tMax = maxLength;
+  if (ux < -1e-6) tMax = Math.min(tMax, (minB - sx) / ux);
+  else if (ux > 1e-6) tMax = Math.min(tMax, (maxB - sx) / ux);
+  if (uy < -1e-6) tMax = Math.min(tMax, (minB - sy) / uy);
+  else if (uy > 1e-6) tMax = Math.min(tMax, (maxB - sy) / uy);
+  const clampedT = Math.max(0, tMax);
+  return {
+    x: Math.max(minB, Math.min(maxB, sx + ux * clampedT)),
+    y: Math.max(minB, Math.min(maxB, sy + uy * clampedT)),
   };
 }
 
@@ -1057,19 +1112,22 @@ export function computeAiShot(
   // Fallback direct shot if no clean pocket line exists
   if (bestScore === -Infinity && targets.length > 0) {
     const t = targets[0];
-    const sx = findNearestValidStrikerX(state.pieces, BOARD_CENTER, seat);
+    const sx = findNearestValidStrikerX(state.pieces, clampStrikerX(t.x), seat);
     const dx = t.x - sx;
     const dy = t.y - baseY;
     const l = Math.hypot(dx, dy) || 1;
     best = { strikerX: sx, vx: (dx / l) * 980, vy: (dy / l) * 980 };
   }
 
+  // Final strict placement guard so Bot NEVER overlaps a puck or leaves the baseline
+  const safeStrikerX = findNearestValidStrikerX(state.pieces, best.strikerX, seat);
+
   // Grandmaster-sharp AI precision
   const spread = difficulty === 'easy' ? 0.08 : difficulty === 'medium' ? 0.025 : 0.004;
   const angle = Math.atan2(best.vy, best.vx) + (Math.random() - 0.5) * spread;
   const speed = Math.hypot(best.vx, best.vy) * (1 + (Math.random() - 0.5) * spread);
   return {
-    strikerX: best.strikerX,
+    strikerX: safeStrikerX,
     vx: Math.cos(angle) * speed,
     vy: Math.sin(angle) * speed,
   };

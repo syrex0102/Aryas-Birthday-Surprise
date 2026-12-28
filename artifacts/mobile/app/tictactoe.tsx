@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
+  AppState,
   Modal,
   Platform,
   Pressable,
@@ -21,12 +23,28 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
-import { useMatchPalette } from '@/services/games/gamePaletteStore';
-import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
+import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
 import {
+  applyRoomPaletteIfNewer,
+  getMatchPalettePrefsSync,
+  saveMatchPalettePrefs,
+  useMatchPalette,
+} from '@/services/games/gamePaletteStore';
+import {
+  getReadablePaletteAccent,
+  type TunedPuckPaletteId,
+} from '@/services/games/gamePuckPalettes';
+import {
+  attachMatchPalette,
+  extractRoomMatchPalette,
+} from '@/services/games/gameSyncGuards';
+import {
+  leaveGameRoom,
   makeIdempotencyKey,
-  sendGameRoomAction,
+  sendGameRoomActionWithRetry,
   sendGameRoomHeartbeat,
+  syncGameRoom,
+  updateGameRoomPalette,
   type GameRoomRow,
 } from '@/services/games/gameRoomService';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
@@ -72,11 +90,16 @@ const PopInMark = React.memo(function PopInMark({
   );
 });
 
-export default function TicTacToeScreen() {
+function TicTacToeScreenContent() {
   useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { palette: matchPalette } = useMatchPalette();
+  const {
+    palette: matchPalette,
+    paletteId: matchPaletteId,
+    swapped: matchPaletteSwapped,
+    setPalette: setLocalMatchPalette,
+  } = useMatchPalette();
   const markColor = [
     getReadablePaletteAccent(matchPalette.p1Color, 'dark'),
     getReadablePaletteAccent(matchPalette.p2Color, 'dark'),
@@ -122,6 +145,25 @@ export default function TicTacToeScreen() {
   useEffect(() => {
     if (!inviteMatchId || activeRoom) return;
     const v: TttVariant = params.mode === 'ultimate' ? 'ultimate' : 'classic';
+    const preloaded = arcade.getEnteredRoom(inviteMatchId);
+    if (preloaded) {
+      const myDev = privateSpace?.identity?.deviceId?.toLowerCase();
+      const seat: 0 | 1 = myDev && preloaded.host_device_id.toLowerCase() === myDev ? 0 : inviteSeat;
+      handleEnterRoom(preloaded, seat);
+      return;
+    }
+    const id = privateSpace?.identity;
+    if (id?.vaultId && id.deviceId) {
+      void syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: inviteMatchId })
+        .then((res) => handleEnterRoom(res.room, res.seat))
+        .catch(() => {
+          setVariant(v);
+          setLobbyMode('online');
+          recordedRef.current = false;
+          setState(createInitialTttState(v, 'local', 'hard'));
+        });
+      return;
+    }
     setVariant(v);
     setLobbyMode('online');
     recordedRef.current = false;
@@ -140,7 +182,7 @@ export default function TicTacToeScreen() {
       const liveRoom = activeRoomRef.current;
       if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
         const winnerSeat = next.phase === 'gameover' && next.winner !== 'draw' ? next.winner : null;
-        void sendGameRoomAction({
+        void sendGameRoomActionWithRetry({
           vaultId: privateSpace.identity.vaultId,
           deviceId: privateSpace.identity.deviceId,
           roomId: liveRoom.id,
@@ -148,7 +190,7 @@ export default function TicTacToeScreen() {
           expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('ttt'),
           payload: {
-            nextState: next as unknown as Record<string, unknown>,
+            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
             nextTurnSeat: next.turn,
             finished: next.phase === 'gameover',
             winnerSeat,
@@ -188,6 +230,54 @@ export default function TicTacToeScreen() {
     });
   }, [arcade, onlineMatchId]);
 
+  const resyncOnlineRoom = useCallback(async () => {
+    const liveRoom = activeRoomRef.current;
+    const id = privateSpace?.identity;
+    if (!liveRoom || !id?.vaultId || !id.deviceId) return;
+    try {
+      const res = await syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: liveRoom.id });
+      if (!mountedRef.current) return;
+      setReconnecting(false);
+      activeRoomRef.current = res.room;
+      setActiveRoom(res.room);
+      const roomPal = extractRoomMatchPalette(res.room);
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (res.room.state_json?.variant) {
+        lastRemoteSeqRef.current = res.room.seq;
+        setState(res.room.state_json as unknown as TttState);
+      }
+    } catch {
+      if (mountedRef.current) setReconnecting(true);
+    }
+  }, [privateSpace?.identity]);
+
+  const handleSelectPalette = useCallback(
+    (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      const rev = Date.now();
+      setLocalMatchPalette(nextId, nextSwapped);
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      const liveRoom = activeRoomRef.current;
+      arcade.sendPaletteChange({
+        type: 'palette_changed',
+        paletteId: nextId,
+        swapped: nextSwapped,
+        roomId: liveRoom?.id,
+        rev,
+      });
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        void updateGameRoomPalette({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: liveRoom.id,
+          paletteId: nextId,
+          swapped: nextSwapped,
+          rev,
+        }).catch(() => undefined);
+      }
+    },
+    [arcade, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, setLocalMatchPalette],
+  );
+
   useEffect(() => {
     if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
     const vaultId = privateSpace.identity.vaultId;
@@ -202,6 +292,8 @@ export default function TicTacToeScreen() {
           setOpponentOfflineSec(res.opponentOfflineSec);
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
+          const roomPal = extractRoomMatchPalette(res.room);
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
           if (res.room.seq > lastRemoteSeqRef.current && res.room.state_json?.variant) {
             lastRemoteSeqRef.current = res.room.seq;
             setState(res.room.state_json as unknown as TttState);
@@ -213,8 +305,14 @@ export default function TicTacToeScreen() {
     };
     tick();
     const interval = setInterval(tick, 4500);
-    return () => clearInterval(interval);
-  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+    const appSub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void resyncOnlineRoom();
+    });
+    return () => {
+      clearInterval(interval);
+      appSub.remove();
+    };
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, resyncOnlineRoom]);
 
   const handleEnterRoom = useCallback((room: GameRoomRow, seat: 0 | 1) => {
     setRoomModalOpen(false);
@@ -226,6 +324,8 @@ export default function TicTacToeScreen() {
     lastRemoteSeqRef.current = room.seq;
     const v: TttVariant = room.mode === 'ultimate' ? 'ultimate' : 'classic';
     setVariant(v);
+    const roomPal = extractRoomMatchPalette(room);
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
     const rs = room.state_json as unknown as TttState;
     if (rs && (rs.variant === 'classic' || rs.variant === 'ultimate')) {
       setState(rs);
@@ -263,22 +363,47 @@ export default function TicTacToeScreen() {
     [localSeat, onlineMatchId, syncAfterMove],
   );
 
-  // Bot automation
+  // Bot automation with fallback watchdog
   useEffect(() => {
     if (!state || state.phase !== 'playing' || state.mode !== 'bot' || state.turn !== 1) return;
-    const t = setTimeout(() => {
+    const runFallback = () => {
       const cur = stateRef.current;
       if (!cur || cur.phase !== 'playing' || cur.turn !== 1) return;
       if (cur.variant === 'classic') {
-        const m = chooseBestClassicMove(cur);
-        if (m !== null) handleClassicTap(m, true);
+        const idx = cur.board.findIndex((c) => c === null);
+        if (idx >= 0) handleClassicTap(idx, true);
       } else {
-        const m = chooseBestUltimateMove(cur);
-        if (m) handleUltimateTap(m.board, m.cell, true);
+        for (let b = 0; b < 9; b += 1) {
+          if (cur.meta[b] !== null) continue;
+          if (cur.activeBoard !== null && cur.activeBoard !== b) continue;
+          const c = cur.boards[b].findIndex((v) => v === null);
+          if (c >= 0) { handleUltimateTap(b, c, true); return; }
+        }
+      }
+    };
+    const t = setTimeout(() => {
+      const cur = stateRef.current;
+      if (!cur || cur.phase !== 'playing' || cur.turn !== 1) return;
+      try {
+        if (cur.variant === 'classic') {
+          const m = chooseBestClassicMove(cur);
+          if (m !== null) handleClassicTap(m, true);
+          else runFallback();
+        } else {
+          const m = chooseBestUltimateMove(cur);
+          if (m) handleUltimateTap(m.board, m.cell, true);
+          else runFallback();
+        }
+      } catch {
+        runFallback();
       }
     }, 360);
-    return () => clearTimeout(t);
-  }, [handleClassicTap, handleUltimateTap, state]);
+    const wd = setTimeout(runFallback, 2800);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(wd);
+    };
+  }, [handleClassicTap, handleUltimateTap, state?.phase, state?.turn, state?.movesCount]);
 
   useEffect(() => {
     if (!state || state.phase !== 'gameover' || recordedRef.current || !onlineMatchId) return;
@@ -671,8 +796,28 @@ export default function TicTacToeScreen() {
       {/* Menu Modal */}
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#042F2E', '#0F172A']} style={styles.modalCard}>
+          <LinearGradient colors={['#042F2E', '#0F172A']} style={[styles.modalCard, { maxWidth: 348 }]}>
             <Text style={styles.modalTitle}>Tic-Tac-Toe</Text>
+            <MatchPalettePicker
+              compact
+              gameType="tictactoe"
+              paletteId={matchPaletteId}
+              swapped={matchPaletteSwapped}
+              p1Label={p0Name}
+              p2Label={p1Name}
+              onSelectPalette={handleSelectPalette}
+            />
+            {onlineMatchId && activeRoom && (
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  void resyncOnlineRoom();
+                }}
+                style={[styles.modalBtnPrimary, { backgroundColor: '#0284C7' }]}
+              >
+                <Text style={styles.modalBtnTxt}>Resync Match</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.modalBtnPrimary}>
               <Text style={[styles.modalBtnTxt, { color: '#042F2E' }]}>Resume</Text>
             </TouchableOpacity>
@@ -682,6 +827,15 @@ export default function TicTacToeScreen() {
             <TouchableOpacity
               onPress={() => {
                 setMenuOpen(false);
+                const liveRoom = activeRoomRef.current;
+                if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+                  void leaveGameRoom({
+                    vaultId: privateSpace.identity.vaultId,
+                    deviceId: privateSpace.identity.deviceId,
+                    roomId: liveRoom.id,
+                  }).catch(() => undefined);
+                }
+                activeRoomRef.current = null;
                 setActiveRoom(null);
                 setState(null);
               }}
@@ -693,6 +847,14 @@ export default function TicTacToeScreen() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+export default function TicTacToeScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Tic-Tac-Toe">
+      <TicTacToeScreenContent />
+    </PrivateContentGate>
   );
 }
 

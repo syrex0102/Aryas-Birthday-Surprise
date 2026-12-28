@@ -11,6 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
 import { formatAudioTime, type SoundtrackTrackMetadata, type TrackId } from '@/services/audio/soundtrackCatalog';
+import { formatSyncHealthLabel, LISTEN_DRIFT_HARD_SEEK_MS } from '@/services/audio/sharedMusicModel';
 
 export interface MusicSyncPartnerInfo {
   senderName: string;
@@ -26,6 +27,7 @@ interface MusicSyncCardProps {
   isSyncing: boolean;
   isPlaying: boolean;
   currentTrackId: TrackId;
+  driftMs?: number | null;
   partner: MusicSyncPartnerInfo | null;
   sharedPlaylist: SoundtrackTrackMetadata[];
   favoriteCount: number;
@@ -46,6 +48,7 @@ export const MusicSyncCard = React.memo(function MusicSyncCard({
   isSyncing,
   isPlaying,
   currentTrackId,
+  driftMs = null,
   partner,
   sharedPlaylist,
   favoriteCount,
@@ -59,19 +62,27 @@ export const MusicSyncCard = React.memo(function MusicSyncCard({
   const [playlistToast, setPlaylistToast] = useState<string | null>(null);
 
   const showPartner = Boolean(isPaired && partner && !partner.stale);
+  const withinDriftTolerance = driftMs === null || Math.abs(driftMs) <= LISTEN_DRIFT_HARD_SEEK_MS;
   const alreadySyncedWithPartner = Boolean(
     showPartner &&
       isSyncOn &&
+      withinDriftTolerance &&
       partner?.track.id === currentTrackId &&
       partner?.playing === isPlaying,
   );
 
+  const syncHealth = formatSyncHealthLabel({
+    isSyncOn,
+    isSyncing,
+    hasPartner: showPartner,
+    driftMs,
+  });
   const statusText = !isPaired
     ? 'Pair phones in Chat to listen together'
     : isSyncing
       ? 'Connecting both phones…'
       : isSyncOn
-        ? 'Both phones play the same song live'
+        ? `${syncHealth}${showPartner ? ' · Live pair sync' : ''}`
         : 'Tap Sync On to listen together';
 
   const handleSyncPlaylist = async () => {

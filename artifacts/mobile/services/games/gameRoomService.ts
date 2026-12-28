@@ -218,12 +218,73 @@ export async function sendGameRoomAction(params: {
   vaultId: string;
   deviceId: string;
   roomId: string;
-  actionType: 'roll' | 'move' | 'shot' | 'settle' | 'pull' | 'hockey';
+  actionType: 'roll' | 'move' | 'shot' | 'settle' | 'pull' | 'hockey' | 'palette';
   expectedSeq: number;
   idempotencyKey: string;
   payload: Record<string, unknown>;
 }): Promise<RoomActionResult> {
   return callRoomAction('game-room-action', params);
+}
+
+/**
+ * Sends a critical room action with automatic ACK + idempotent retry on transient
+ * mobile network drops. Uses the exact same `idempotencyKey` on every attempt so
+ * the server never double-applies a move, shot, goal, or settlement.
+ */
+export async function sendGameRoomActionWithRetry(
+  params: {
+    vaultId: string;
+    deviceId: string;
+    roomId: string;
+    actionType: 'roll' | 'move' | 'shot' | 'settle' | 'pull' | 'hockey' | 'palette';
+    expectedSeq: number;
+    idempotencyKey?: string;
+    payload: Record<string, unknown>;
+  },
+  maxRetries = 2,
+): Promise<RoomActionResult> {
+  const key = params.idempotencyKey ?? makeIdempotencyKey(params.actionType);
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      return await sendGameRoomAction({ ...params, idempotencyKey: key });
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      // Do not retry deterministic authorization or validation errors
+      if (
+        msg.includes('not your turn') ||
+        msg.includes('not a member') ||
+        msg.includes('invalid') ||
+        msg.includes('not currently active')
+      ) {
+        throw err;
+      }
+      if (attempt < maxRetries) {
+        await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Could not reach game room server.');
+}
+
+/**
+ * Authoritatively persists the selected Puck / Piece Style & swap flag on the
+ * server room row (`rules_json.matchPalette` & `state_json.matchPalette`) so
+ * both devices always render identical piece colors in lobby and in-match.
+ */
+export async function updateGameRoomPalette(params: {
+  vaultId: string;
+  deviceId: string;
+  roomId: string;
+  paletteId: string;
+  swapped: boolean;
+  rev?: number;
+}): Promise<{ room: GameRoomRow }> {
+  return callRoomAction('game-room-palette', {
+    ...params,
+    rev: params.rev ?? Date.now(),
+  });
 }
 
 export async function sendGameRoomHeartbeat(params: {

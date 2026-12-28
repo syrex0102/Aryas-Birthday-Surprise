@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Tabs } from 'expo-router';
+import { Tabs, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Defs, Line, Path, RadialGradient, Stop } from 'react-native-svg';
@@ -214,46 +214,65 @@ function LockedLandingScreen() {
 function ActiveTabPersistence({
   activeRouteName,
   onPersistRoute,
+  suppressPersist = false,
 }: {
   activeRouteName?: string;
   onPersistRoute: (routeName: TabRouteName) => void;
+  suppressPersist?: boolean;
 }) {
   useEffect(() => {
-    if (!activeRouteName) return;
+    if (!activeRouteName || suppressPersist) return;
     const safeName = sanitizeTabRouteName(activeRouteName);
     lastActiveTabRoute = safeName;
     onPersistRoute(safeName);
     void saveLastTabRoute(safeName);
-  }, [activeRouteName, onPersistRoute]);
+  }, [activeRouteName, onPersistRoute, suppressPersist]);
   return null;
 }
 
 export default function TabLayout() {
+  const router = useRouter();
   const { unlocked } = usePrivateAccess();
   const [persistedTab, setPersistedTab] = useState<TabRouteName | null>(() => getCachedLastTabRoute());
+  const [persistedTabLoaded, setPersistedTabLoaded] = useState<boolean>(() => getCachedLastTabRoute() !== null);
   const wasUnlockedRef = useRef(unlocked);
   const restoredForCurrentSessionRef = useRef<TabRouteName | null>(null);
+  const pendingRestoreTabRef = useRef<TabRouteName | null>(null);
+  const userSwitchedTabRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     void loadLastTabRoute().then((tab) => {
-      if (active) setPersistedTab(tab);
+      if (!active) return;
+      setPersistedTab(tab);
+      setPersistedTabLoaded(true);
+      if (unlocked && !userSwitchedTabRef.current && tab !== 'index' && !restoredForCurrentSessionRef.current) {
+        restoredForCurrentSessionRef.current = tab;
+        pendingRestoreTabRef.current = tab;
+        try {
+          router.replace(`/(tabs)/${tab}` as never);
+        } catch {
+          // Fallback handled by initialRouteName effect
+        }
+      }
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [router, unlocked]);
 
   // Capture the exact initial route when transitioning locked -> unlocked so <Tabs>
-  // mounts directly onto Gallery/Diary/Melody/etc. without flashing Home (`index`)
-  // or allowing frame-0 tabBar render to overwrite `lastActiveTabRoute`.
+  // restores directly to Gallery/Diary/Melody/etc. without allowing frame-0 render
+  // to overwrite `lastActiveTabRoute`.
   const initialTabRoute = useMemo(() => {
     if (!unlocked) return 'index' as TabRouteName;
     if (!wasUnlockedRef.current || !restoredForCurrentSessionRef.current) {
-      restoredForCurrentSessionRef.current = resolvePostUnlockTabRoute({
+      const resolved = resolvePostUnlockTabRoute({
         inMemoryTab: lastActiveTabRoute,
         persistedTab,
       });
+      restoredForCurrentSessionRef.current = resolved;
+      pendingRestoreTabRef.current = resolved !== 'index' ? resolved : null;
     }
     return restoredForCurrentSessionRef.current;
   }, [persistedTab, unlocked]);
@@ -262,10 +281,35 @@ export default function TabLayout() {
     wasUnlockedRef.current = unlocked;
     if (!unlocked) {
       restoredForCurrentSessionRef.current = null;
+      pendingRestoreTabRef.current = null;
+      userSwitchedTabRef.current = false;
     }
   }, [unlocked]);
 
+  useEffect(() => {
+    if (!unlocked) return;
+    const target = pendingRestoreTabRef.current;
+    if (!target || target === 'index') {
+      pendingRestoreTabRef.current = null;
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        router.replace(`/(tabs)/${target}` as never);
+      } catch {
+        // Ignore if navigator is not ready yet
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [initialTabRoute, router, unlocked]);
+
   const handlePersistRoute = useCallback((routeName: TabRouteName) => {
+    if (routeName !== 'index') {
+      userSwitchedTabRef.current = true;
+    } else if (!pendingRestoreTabRef.current) {
+      userSwitchedTabRef.current = true;
+    }
+    pendingRestoreTabRef.current = null;
     restoredForCurrentSessionRef.current = routeName;
     setPersistedTab((prev) => (prev === routeName ? prev : routeName));
   }, []);
@@ -273,15 +317,23 @@ export default function TabLayout() {
   const renderTabBar = useCallback(
     (props: TabBarProps) => {
       const activeRoute = props.state.routes[props.state.index];
+      const suppressPersist = Boolean(
+        !persistedTabLoaded ||
+        (pendingRestoreTabRef.current && activeRoute?.name !== pendingRestoreTabRef.current),
+      );
       return (
         <View pointerEvents="box-none" style={styles.tabDockColumn}>
-          <ActiveTabPersistence activeRouteName={activeRoute?.name} onPersistRoute={handlePersistRoute} />
+          <ActiveTabPersistence
+            activeRouteName={activeRoute?.name}
+            onPersistRoute={handlePersistRoute}
+            suppressPersist={suppressPersist}
+          />
           <PersistentMiniPlayer activeRouteName={activeRoute?.name} />
           <BottomNavigation {...props} />
         </View>
       );
     },
-    [handlePersistRoute],
+    [handlePersistRoute, persistedTabLoaded],
   );
 
   if (!unlocked) return <LockedLandingScreen />;
@@ -291,7 +343,6 @@ export default function TabLayout() {
       <AmbientBackdrop />
       <FullScreenPlayerModal />
       <Tabs
-        initialRouteName={initialTabRoute}
         tabBar={renderTabBar}
         screenOptions={{
           headerShown: false,
@@ -382,7 +433,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#06000D',
   },
   lockedAmbientLayer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   lockedSafe: {
     flex: 1,

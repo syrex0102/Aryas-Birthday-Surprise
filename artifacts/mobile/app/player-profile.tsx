@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
   Platform,
   ScrollView,
@@ -69,7 +70,7 @@ const GAME_LABELS: Array<{
   { id: 'dots', label: 'Dots & Boxes', route: '/dots', icon: 'stop-outline', accent: '#A78BFA' },
 ];
 
-export default function PlayerProfileScreen() {
+function PlayerProfileScreenContent() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const privateSpace = useOptionalPrivateSpace();
@@ -362,6 +363,14 @@ export default function PlayerProfileScreen() {
         onClose={() => setStudioOpen(false)}
       />
     </LinearGradient>
+  );
+}
+
+export default function PlayerProfileScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Your Sanctuary Profile">
+      <PlayerProfileScreenContent />
+    </PrivateContentGate>
   );
 }
 

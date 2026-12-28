@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
   useWindowDimensions,
+  type ViewInstance,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -56,7 +57,7 @@ function DraggableSlider({
   onChange: (v: number) => void;
   color?: string;
 }) {
-  const trackRef = useRef<View>(null);
+  const trackRef = useRef<ViewInstance>(null);
   const trackWidthRef = useRef(1);
   const trackLeftRef = useRef(0);
   const onChangeRef = useRef(onChange);
@@ -1331,7 +1332,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   pipVoiceCard: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 8,

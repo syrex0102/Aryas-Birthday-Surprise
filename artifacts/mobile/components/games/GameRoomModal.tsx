@@ -4,6 +4,7 @@ import {
   Modal,
   Platform,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -16,14 +17,25 @@ import { Ionicons } from '@expo/vector-icons';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { PRIMARY_PERMANENT_DISPLAY_NAME } from '@/services/sync/privateSpaceModel';
 import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
-import { saveMatchPalettePrefs, useMatchPalette } from '@/services/games/gamePaletteStore';
-import { parseMatchPalettePayload, type TunedPuckPaletteId } from '@/services/games/gamePuckPalettes';
+import {
+  applyRoomPaletteIfNewer,
+  saveMatchPalettePrefs,
+  useMatchPalette,
+} from '@/services/games/gamePaletteStore';
+import type { TunedPuckPaletteId } from '@/services/games/gamePuckPalettes';
+import {
+  extractRoomMatchPalette,
+  formatRoomJoinError,
+  validateRoomCodeInput,
+} from '@/services/games/gameSyncGuards';
 import {
   createGameRoom,
   joinGameRoom,
+  leaveGameRoom,
   listActiveGameRooms,
   startGameRoom,
   syncGameRoom,
+  updateGameRoomPalette,
   type GameRoomRow,
   type MultiplayerGameType,
 } from '@/services/games/gameRoomService';
@@ -81,6 +93,11 @@ export function GameRoomModal({
   const [resumableRooms, setResumableRooms] = useState<GameRoomRow[]>([]);
 
   const accent = GAME_ACCENT[gameType];
+  const {
+    paletteId: matchPaletteId,
+    swapped: matchPaletteSwapped,
+    setPalette: setLocalMatchPalette,
+  } = useMatchPalette();
 
   const refreshRooms = useCallback(async () => {
     if (!vaultId || !deviceId) return;
@@ -88,7 +105,7 @@ export function GameRoomModal({
       const res = await listActiveGameRooms({ vaultId, deviceId });
       setResumableRooms(res.rooms.filter((r) => r.game_type === gameType));
     } catch {
-      // Quietly ignore when backend edge function isn't deployed yet
+      // Quietly ignore when backend edge function isn't reachable
     }
   }, [deviceId, gameType, vaultId]);
 
@@ -101,27 +118,39 @@ export function GameRoomModal({
     void refreshRooms();
   }, [refreshRooms, visible]);
 
-  // Poll waiting room until partner joins or match starts
+  // Poll waiting room until partner joins, palette changes, or match starts
   useEffect(() => {
     if (!visible || !activeRoom || !vaultId || !deviceId) return;
     if (activeRoom.status === 'playing') return;
+    let alive = true;
     const t = setInterval(() => {
       void syncGameRoom({ vaultId, deviceId, roomId: activeRoom.id })
         .then((res) => {
+          if (!alive) return;
           setActiveRoom(res.room);
+          const roomPalette = extractRoomMatchPalette(res.room);
+          if (roomPalette) applyRoomPaletteIfNewer(roomPalette, { roomId: res.room.id });
           if (res.room.status === 'playing') {
             onEnterMatch(res.room, res.seat);
+          } else if (res.room.status === 'abandoned') {
+            setActiveRoom(null);
+            setError('This room was closed.');
           }
         })
         .catch(() => undefined);
-    }, 2400);
-    return () => clearInterval(t);
+    }, 2000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
   }, [activeRoom, deviceId, onEnterMatch, vaultId, visible]);
 
-  const { paletteId: matchPaletteId, swapped: matchPaletteSwapped, setPalette: setLocalMatchPalette } = useMatchPalette();
   const handleSelectPalette = useCallback(
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      // Instant E2EE broadcast
       void privateSpace
         ?.broadcastCarromEvent({
           kind: 'palette_changed',
@@ -129,11 +158,24 @@ export function GameRoomModal({
           paletteId: nextId,
           swapped: nextSwapped,
           roomId: activeRoom?.id,
-          rev: Date.now(),
+          rev,
         })
         .catch(() => undefined);
+      // Authoritative persistence on room row so join/heartbeat/start match identically
+      if (activeRoom && vaultId && deviceId) {
+        void updateGameRoomPalette({
+          vaultId,
+          deviceId,
+          roomId: activeRoom.id,
+          paletteId: nextId,
+          swapped: nextSwapped,
+          rev,
+        })
+          .then((res) => setActiveRoom(res.room))
+          .catch(() => undefined);
+      }
     },
-    [activeRoom?.id, privateSpace, setLocalMatchPalette],
+    [activeRoom, deviceId, privateSpace, setLocalMatchPalette, vaultId],
   );
 
   const handleCreate = async () => {
@@ -143,6 +185,11 @@ export function GameRoomModal({
     }
     setBusy(true);
     setError(null);
+    const paletteMeta = {
+      paletteId: matchPaletteId,
+      swapped: matchPaletteSwapped,
+      rev: Date.now(),
+    };
     try {
       const res = await createGameRoom({
         vaultId,
@@ -152,17 +199,17 @@ export function GameRoomModal({
         hostName: myName,
         rules: {
           ...(rules ?? {}),
-          matchPalette: { paletteId: matchPaletteId, swapped: matchPaletteSwapped },
+          matchPalette: paletteMeta,
         },
         initialState: {
           ...(initialState ?? {}),
-          matchPalette: { paletteId: matchPaletteId, swapped: matchPaletteSwapped },
+          matchPalette: paletteMeta,
         },
       });
       setActiveRoom(res.room);
       setMySeat(0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not create room.');
+      setError(formatRoomJoinError(e));
     } finally {
       setBusy(false);
     }
@@ -173,9 +220,9 @@ export function GameRoomModal({
       setError('Pair your phones in the app first to join a private room.');
       return;
     }
-    const clean = (overrideCode ?? codeInput).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (clean.length !== 6) {
-      setError('Enter a valid 6-character room code.');
+    const validation = validateRoomCodeInput(overrideCode ?? codeInput);
+    if (!validation.valid) {
+      setError(validation.error);
       return;
     }
     setBusy(true);
@@ -184,22 +231,20 @@ export function GameRoomModal({
       const res = await joinGameRoom({
         vaultId,
         deviceId,
-        roomCode: clean,
+        roomCode: validation.code,
         guestName: myName,
       });
       setActiveRoom(res.room);
       setMySeat(res.seat);
-      const roomPalette =
-        parseMatchPalettePayload(res.room.state_json?.matchPalette) ??
-        parseMatchPalettePayload(res.room.rules_json?.matchPalette);
+      const roomPalette = extractRoomMatchPalette(res.room);
       if (roomPalette) {
-        void saveMatchPalettePrefs(roomPalette);
+        applyRoomPaletteIfNewer(roomPalette, { roomId: res.room.id });
       }
       if (res.room.status === 'playing') {
         onEnterMatch(res.room, res.seat);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not join room.');
+      setError(formatRoomJoinError(e));
     } finally {
       setBusy(false);
     }
@@ -209,6 +254,11 @@ export function GameRoomModal({
     if (!activeRoom || !vaultId || !deviceId) return;
     setBusy(true);
     setError(null);
+    const paletteMeta = {
+      paletteId: matchPaletteId,
+      swapped: matchPaletteSwapped,
+      rev: Date.now(),
+    };
     try {
       const res = await startGameRoom({
         vaultId,
@@ -216,15 +266,25 @@ export function GameRoomModal({
         roomId: activeRoom.id,
         initialState: {
           ...(initialState ?? {}),
-          matchPalette: { paletteId: matchPaletteId, swapped: matchPaletteSwapped },
+          matchPalette: paletteMeta,
         },
       });
       onEnterMatch(res.room, mySeat);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not start match.');
+      setError(formatRoomJoinError(e));
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleLeaveLobby = async () => {
+    const roomToLeave = activeRoom;
+    setActiveRoom(null);
+    setError(null);
+    if (roomToLeave && vaultId && deviceId && roomToLeave.status === 'waiting') {
+      void leaveGameRoom({ vaultId, deviceId, roomId: roomToLeave.id }).catch(() => undefined);
+    }
+    void refreshRooms();
   };
 
   const copyCode = async () => {
@@ -234,16 +294,45 @@ export function GameRoomModal({
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const shareCode = async () => {
+    if (!activeRoom) return;
+    try {
+      await Share.share({
+        message: `Join my ${gameLabel} room! Code: ${activeRoom.room_code}`,
+      });
+    } catch {
+      await copyCode();
+    }
+  };
+
+  const partnerJoined = Boolean(activeRoom?.guest_device_id);
+  const hostLastSeenMs = activeRoom?.host_last_seen_at ? Date.parse(activeRoom.host_last_seen_at) : 0;
+  const hostOfflineSec =
+    activeRoom && mySeat === 1 && Number.isFinite(hostLastSeenMs) && hostLastSeenMs > 0
+      ? Math.max(0, Math.round((Date.now() - hostLastSeenMs) / 1000))
+      : 0;
+  const hostOffline = Boolean(activeRoom && mySeat === 1 && activeRoom.status === 'waiting' && hostOfflineSec > 25);
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <LinearGradient colors={['#1F1530', '#120B1F']} style={[styles.card, { borderColor: `${accent}88` }]}>
+        <LinearGradient
+          colors={['#1F1530', '#120B1F']}
+          style={[styles.card, { borderColor: `${accent}88` }]}
+        >
           <View style={styles.header}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.eyebrow, { color: accent }]}>PRIVATE ONLINE ROOM</Text>
-              <Text style={styles.title}>{gameLabel}</Text>
+              <Text style={styles.title} numberOfLines={1}>
+                {gameLabel}
+              </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Close room dialog"
+            >
               <Ionicons name="close" size={20} color="#E2E8F0" />
             </TouchableOpacity>
           </View>
@@ -256,33 +345,91 @@ export function GameRoomModal({
               </Text>
             </View>
           ) : activeRoom ? (
-            <View style={styles.lobbyBox}>
-              <Text style={styles.codeLabel}>ROOM CODE</Text>
-              <TouchableOpacity onPress={() => void copyCode()} style={styles.codePill} activeOpacity={0.8}>
-                <Text style={styles.codeText}>{activeRoom.room_code}</Text>
-                <Ionicons name={copied ? 'checkmark-circle' : 'copy-outline'} size={20} color={accent} />
-              </TouchableOpacity>
-              <Text style={styles.copyHint}>{copied ? 'Copied! Share with your partner.' : 'Tap code to copy & share'}</Text>
-
-              <View style={styles.playersBox}>
-                <View style={styles.playerRow}>
-                  <View style={[styles.dot, { backgroundColor: '#4ADE80' }]} />
-                  <Text style={styles.playerName}>{activeRoom.host_name}</Text>
-                  <Text style={styles.seatTag}>HOST · SEAT 1 (P1)</Text>
-                </View>
-                <View style={styles.playerRow}>
-                  <View style={[styles.dot, { backgroundColor: activeRoom.guest_device_id ? '#4ADE80' : '#64748B' }]} />
-                  <Text style={styles.playerName}>
-                    {activeRoom.guest_name ?? 'Waiting for partner to join…'}
+            <ScrollView
+              style={styles.lobbyScroll}
+              contentContainerStyle={styles.lobbyBox}
+              showsVerticalScrollIndicator={false}
+              nestedScrollEnabled
+            >
+              {/* Prominent Room Code + Copy & Share Buttons */}
+              <View style={styles.codeSection}>
+                <Text style={styles.codeLabel}>ROOM CODE</Text>
+                <TouchableOpacity
+                  onPress={() => void copyCode()}
+                  style={[styles.codePill, { borderColor: `${accent}88` }]}
+                  activeOpacity={0.82}
+                >
+                  <Text
+                    style={styles.codeText}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                  >
+                    {activeRoom.room_code}
                   </Text>
-                  {activeRoom.guest_device_id && (
-                    <Text style={styles.seatTag}>GUEST · SEAT 2 (P2)</Text>
-                  )}
+                  <Ionicons
+                    name={copied ? 'checkmark-circle' : 'copy-outline'}
+                    size={20}
+                    color={copied ? '#4ADE80' : accent}
+                  />
+                </TouchableOpacity>
+                <View style={styles.codeActionsRow}>
+                  <TouchableOpacity
+                    onPress={() => void copyCode()}
+                    style={styles.codeActionBtn}
+                    activeOpacity={0.82}
+                  >
+                    <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={14} color="#FEF3C7" />
+                    <Text style={styles.codeActionTxt}>{copied ? 'Copied!' : 'Copy Code'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => void shareCode()}
+                    style={styles.codeActionBtn}
+                    activeOpacity={0.82}
+                  >
+                    <Ionicons name="share-social-outline" size={14} color="#FEF3C7" />
+                    <Text style={styles.codeActionTxt}>Share / Invite</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
 
+              {/* Host & Partner Connection Status */}
+              <View style={styles.playersBox}>
+                <View style={styles.playerRow}>
+                  <View style={[styles.dot, { backgroundColor: '#4ADE80' }]} />
+                  <Text style={styles.playerName} numberOfLines={1}>
+                    {activeRoom.host_name}
+                  </Text>
+                  <Text style={styles.seatTag}>HOST · P1</Text>
+                </View>
+                <View style={styles.playerRow}>
+                  <View
+                    style={[
+                      styles.dot,
+                      { backgroundColor: partnerJoined ? '#4ADE80' : '#64748B' },
+                    ]}
+                  />
+                  <Text
+                    style={[styles.playerName, !partnerJoined && styles.playerWaiting]}
+                    numberOfLines={1}
+                  >
+                    {activeRoom.guest_name ?? 'Waiting for partner to join…'}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.seatTag,
+                      partnerJoined ? styles.connectedTag : styles.waitingTag,
+                    ]}
+                  >
+                    {partnerJoined ? 'CONNECTED · P2' : 'PENDING'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Compact Fixed-Height Style & Side Swap Picker */}
               <MatchPalettePicker
                 compact
+                gameType={gameType}
                 paletteId={matchPaletteId}
                 swapped={matchPaletteSwapped}
                 p1Label={activeRoom.host_name || 'P1'}
@@ -290,37 +437,84 @@ export function GameRoomModal({
                 onSelectPalette={handleSelectPalette}
               />
 
+              {/* Primary Start / Waiting Gate */}
               {mySeat === 0 ? (
                 <TouchableOpacity
-                  disabled={!activeRoom.guest_device_id || busy}
+                  disabled={!partnerJoined || busy}
                   onPress={() => void handleStart()}
-                  style={[styles.primaryBtn, { backgroundColor: activeRoom.guest_device_id ? accent : '#475569' }]}
+                  style={[
+                    styles.primaryBtn,
+                    { backgroundColor: partnerJoined ? accent : '#475569' },
+                  ]}
+                  activeOpacity={0.85}
                 >
                   {busy ? (
                     <ActivityIndicator color="#0B1120" />
                   ) : (
-                    <Text style={styles.primaryBtnText}>
-                      {activeRoom.guest_device_id ? 'Start Online Match' : 'Waiting for Partner…'}
-                    </Text>
+                    <>
+                      <Ionicons
+                        name={partnerJoined ? 'play' : 'hourglass-outline'}
+                        size={17}
+                        color={partnerJoined ? '#0B1120' : '#CBD5E1'}
+                      />
+                      <Text
+                        style={[
+                          styles.primaryBtnText,
+                          !partnerJoined && { color: '#E2E8F0' },
+                        ]}
+                      >
+                        {partnerJoined ? 'Start Game' : 'Waiting for Partner…'}
+                      </Text>
+                    </>
                   )}
                 </TouchableOpacity>
               ) : (
                 <View style={styles.waitHostBox}>
-                  <ActivityIndicator color={accent} size="small" />
-                  <Text style={styles.waitHostText}>Joined! Waiting for {activeRoom.host_name} to start…</Text>
+                  {hostOffline ? (
+                    <Ionicons name="cloud-offline-outline" size={18} color="#FBBF24" />
+                  ) : (
+                    <ActivityIndicator color={accent} size="small" />
+                  )}
+                  <Text style={[styles.waitHostText, hostOffline && { color: '#FDE68A' }]}>
+                    {hostOffline
+                      ? `${activeRoom.host_name} appears offline (${hostOfflineSec}s) — stay here to auto-start or leave safely.`
+                      : `Connected! Waiting for ${activeRoom.host_name} to start…`}
+                  </Text>
                 </View>
               )}
 
-              <TouchableOpacity onPress={() => setActiveRoom(null)} style={styles.secondaryBtn}>
-                <Text style={styles.secondaryBtnText}>Back</Text>
-              </TouchableOpacity>
-            </View>
+              {/* Cancel / Leave & Back Row */}
+              <View style={styles.lobbyFooterRow}>
+                <TouchableOpacity
+                  onPress={() => void handleLeaveLobby()}
+                  style={[styles.secondaryBtn, { flex: 1 }]}
+                  activeOpacity={0.82}
+                >
+                  <Ionicons name="exit-outline" size={15} color="#FCA5A5" />
+                  <Text style={[styles.secondaryBtnText, { color: '#FCA5A5' }]}>
+                    {mySeat === 0 ? 'Cancel Room' : 'Leave Room'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setActiveRoom(null)}
+                  style={[styles.secondaryBtn, { flex: 0.7 }]}
+                  activeOpacity={0.82}
+                >
+                  <Text style={styles.secondaryBtnText}>Back</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           ) : (
-            <ScrollView style={{ maxHeight: 400 }} contentContainerStyle={{ gap: 12 }}>
+            <ScrollView
+              style={styles.createScroll}
+              contentContainerStyle={{ gap: 12 }}
+              showsVerticalScrollIndicator={false}
+            >
               <TouchableOpacity
                 disabled={busy}
                 onPress={() => void handleCreate()}
                 style={[styles.primaryBtn, { backgroundColor: accent }]}
+                activeOpacity={0.85}
               >
                 {busy ? (
                   <ActivityIndicator color="#0B1120" />
@@ -337,7 +531,11 @@ export function GameRoomModal({
                 <View style={styles.joinRow}>
                   <TextInput
                     value={codeInput}
-                    onChangeText={(t) => setCodeInput(t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
+                    onChangeText={(t) =>
+                      setCodeInput(
+                        t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6),
+                      )
+                    }
                     placeholder="ABC234"
                     placeholderTextColor="#64748B"
                     autoCapitalize="characters"
@@ -348,7 +546,11 @@ export function GameRoomModal({
                   <TouchableOpacity
                     disabled={busy || codeInput.length < 6}
                     onPress={() => void handleJoin()}
-                    style={[styles.joinBtn, { opacity: codeInput.length === 6 ? 1 : 0.45 }]}
+                    style={[
+                      styles.joinBtn,
+                      { opacity: codeInput.length === 6 ? 1 : 0.45 },
+                    ]}
+                    activeOpacity={0.84}
                   >
                     <Text style={styles.joinBtnText}>Join</Text>
                   </TouchableOpacity>
@@ -363,12 +565,13 @@ export function GameRoomModal({
                       key={r.id}
                       onPress={() => void handleJoin(r.room_code)}
                       style={styles.resumeRow}
+                      activeOpacity={0.82}
                     >
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.resumeTitle}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.resumeTitle} numberOfLines={1}>
                           {r.room_code} · {r.status === 'playing' ? 'In Progress' : 'Waiting'}
                         </Text>
-                        <Text style={styles.resumeSub}>
+                        <Text style={styles.resumeSub} numberOfLines={1}>
                           {r.host_name} {r.guest_name ? `vs ${r.guest_name}` : ''}
                         </Text>
                       </View>
@@ -397,22 +600,28 @@ export function GameRoomModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.78)',
+    backgroundColor: 'rgba(0,0,0,0.80)',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 18,
+    padding: 16,
   },
   card: {
     width: '100%',
-    maxWidth: 380,
+    maxWidth: 396,
+    maxHeight: '88%',
     borderRadius: 24,
-    padding: 20,
+    padding: 18,
     borderWidth: 1.5,
-    gap: 14,
+    gap: 12,
   },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   eyebrow: { fontSize: 10, fontWeight: '900', letterSpacing: 1.4 },
-  title: { color: '#FFFFFF', fontSize: 22, fontWeight: '900', fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif' },
+  title: {
+    color: '#FFFFFF',
+    fontSize: 21,
+    fontWeight: '900',
+    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+  },
   closeBtn: {
     width: 36,
     height: 36,
@@ -420,6 +629,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.1)',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   noticeBox: {
     flexDirection: 'row',
@@ -432,8 +642,67 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   noticeText: { flex: 1, color: '#FEF3C7', fontSize: 12.5, lineHeight: 18, fontWeight: '600' },
+  createScroll: { flexGrow: 0, flexShrink: 1 },
+  lobbyScroll: { flexGrow: 0, flexShrink: 1, width: '100%' },
+  lobbyBox: { width: '100%', gap: 10, paddingBottom: 4 },
+  codeSection: {
+    width: '100%',
+    alignItems: 'center',
+    gap: 7,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+  },
+  codeLabel: { color: '#94A3B8', fontSize: 10, fontWeight: '900', letterSpacing: 1.5 },
+  codePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.32)',
+    borderWidth: 2,
+  },
+  codeText: { color: '#FFFFFF', fontSize: 26, fontWeight: '900', letterSpacing: 4 },
+  codeActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    width: '100%',
+    marginTop: 2,
+  },
+  codeActionBtn: {
+    flex: 1,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  codeActionTxt: { color: '#FEF3C7', fontSize: 12, fontWeight: '800' },
+  playersBox: {
+    width: '100%',
+    gap: 8,
+    padding: 11,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.32)',
+  },
+  playerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dot: { width: 9, height: 9, borderRadius: 4.5, flexShrink: 0 },
+  playerName: { flex: 1, minWidth: 0, color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
+  playerWaiting: { color: '#94A3B8', fontWeight: '600' },
+  seatTag: { color: '#FDE68A', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.5, flexShrink: 0 },
+  connectedTag: { color: '#4ADE80' },
+  waitingTag: { color: '#94A3B8' },
   primaryBtn: {
-    height: 48,
+    width: '100%',
+    height: 46,
     borderRadius: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -441,14 +710,21 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   primaryBtnText: { color: '#0B1120', fontSize: 15, fontWeight: '900' },
+  lobbyFooterRow: {
+    width: '100%',
+    flexDirection: 'row',
+    gap: 8,
+  },
   secondaryBtn: {
     height: 40,
     borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'rgba(255,255,255,0.10)',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
   },
-  secondaryBtnText: { color: '#E2E8F0', fontSize: 13.5, fontWeight: '800' },
+  secondaryBtnText: { color: '#E2E8F0', fontSize: 13, fontWeight: '800' },
   joinSection: {
     gap: 7,
     padding: 12,
@@ -481,34 +757,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   joinBtnText: { color: '#082F49', fontSize: 14.5, fontWeight: '900' },
-  lobbyBox: { gap: 10, alignItems: 'center' },
-  codeLabel: { color: '#94A3B8', fontSize: 10, fontWeight: '900', letterSpacing: 1.5 },
-  codePill: {
+  waitHostBox: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 22,
-    paddingVertical: 10,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.25)',
-  },
-  codeText: { color: '#FFFFFF', fontSize: 28, fontWeight: '900', letterSpacing: 4 },
-  copyHint: { color: '#94A3B8', fontSize: 11, fontWeight: '700' },
-  playersBox: {
-    width: '100%',
+    justifyContent: 'center',
     gap: 8,
-    padding: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
     borderRadius: 14,
-    backgroundColor: 'rgba(0,0,0,0.32)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
   },
-  playerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  dot: { width: 9, height: 9, borderRadius: 4.5 },
-  playerName: { flex: 1, color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
-  seatTag: { color: '#FDE68A', fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
-  waitHostBox: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 },
-  waitHostText: { color: '#E2E8F0', fontSize: 12.5, fontWeight: '700' },
+  waitHostText: { color: '#E2E8F0', fontSize: 12.5, fontWeight: '700', textAlign: 'center', flexShrink: 1 },
   resumeRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -517,10 +777,11 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.08)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.16)',
+    gap: 8,
   },
   resumeTitle: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
   resumeSub: { color: '#CBD5E1', fontSize: 11.5 },
-  resumeAction: { fontSize: 12.5, fontWeight: '900' },
+  resumeAction: { fontSize: 12.5, fontWeight: '900', flexShrink: 0 },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',

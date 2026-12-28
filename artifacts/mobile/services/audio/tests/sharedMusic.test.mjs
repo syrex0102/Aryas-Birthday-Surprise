@@ -5,15 +5,22 @@ import {
   LISTEN_DRIFT_SEEK_THRESHOLD_SEC,
   buildMusicPlaybackPayload,
   buildMusicPlaylistPayload,
+  computeClockOffsetSample,
+  computeDriftCorrectionAction,
   computeListenTargetPositionSec,
+  computeLocalDelayUntilExecutionMs,
+  computeScheduledExecuteAtMs,
+  formatSyncHealthLabel,
   mergeSharedPlaylists,
   parseMusicPlaybackPayload,
   parseMusicPlaylistPayload,
   pickPartnerPlayback,
+  selectBestClockOffsetMs,
   shouldAcceptListenSync,
   shouldRemoteWinSimultaneousSync,
   shouldSeekForDrift,
 } from '../sharedMusicModel.ts';
+import { shouldShowMiniPlayer } from '../AudioPlaybackFeatures.ts';
 
 test('listen sync ordering uses session and sequence, not phone wall clocks', () => {
   const base = { sessionId: 's1', seq: 1, sentAtMs: 9_999_999, origin: 'live' };
@@ -265,5 +272,73 @@ test('shared Lamport epoch blocks stale drift pulses and echoes from reverting r
       next: { ...staleDriftFromB, epoch: 10, senderDeviceId: 'dev-b' },
     }),
     false,
+  );
+});
+
+test('NTP clock calibration, scheduled playback delay, drift rate-nudge, and Finale mini-player hiding work cleanly', () => {
+  // Remote clock ahead by +5000ms, RTT = 60ms -> midpoint = 1030, offset = 6030 - 1030 = +5000ms
+  const s1 = computeClockOffsetSample({ t0LocalMs: 1000, t1RemoteMs: 6030, t2LocalMs: 1060 });
+  const s2 = computeClockOffsetSample({ t0LocalMs: 2000, t1RemoteMs: 7020, t2LocalMs: 2040 });
+  assert.ok(s1 && s2);
+  assert.equal(s1.offsetMs, 5000);
+  const best = selectBestClockOffsetMs([s1, s2]);
+  assert.equal(best.offsetMs, 5000);
+  assert.equal(best.rttMs, 40);
+
+  const execAt = computeScheduledExecuteAtMs({ nowLocalMs: 10_000, clockOffsetMs: 0, rttMs: 40 });
+  assert.ok(execAt >= 10_250 && execAt <= 10_500);
+  const waitMs = computeLocalDelayUntilExecutionMs({
+    executeAtMs: execAt + 5000,
+    nowLocalMs: 10_020,
+    clockOffsetMs: best.offsetMs,
+  });
+  assert.ok(waitMs >= 200 && waitMs <= 350);
+
+  // Drift <= 25ms -> none; 25..150ms -> smooth 0.97..1.03 rate nudge; >150ms -> hard_seek
+  assert.equal(
+    computeDriftCorrectionAction({ currentPosSec: 10.0, targetPosSec: 10.015, isPlaying: true }).kind,
+    'none',
+  );
+  const nudge = computeDriftCorrectionAction({ currentPosSec: 10.0, targetPosSec: 10.09, isPlaying: true });
+  assert.equal(nudge.kind, 'rate_nudge');
+  assert.ok(nudge.targetRate > 1.0 && nudge.targetRate <= 1.03);
+  const hard = computeDriftCorrectionAction({
+    currentPosSec: 10.0,
+    targetPosSec: 10.45,
+    isPlaying: true,
+    lastSeekAtMs: 0,
+    nowMs: 5000,
+  });
+  assert.equal(hard.kind, 'hard_seek');
+
+  assert.equal(
+    formatSyncHealthLabel({ isSyncOn: true, isSyncing: false, hasPartner: true, driftMs: 18 }),
+    'In sync',
+  );
+  assert.equal(
+    formatSyncHealthLabel({ isSyncOn: true, isSyncing: false, hasPartner: false, driftMs: null }),
+    'Waiting for partner',
+  );
+
+  // PersistentMiniPlayer hides only when Finale player is visibly active or on Melody tab
+  assert.equal(
+    shouldShowMiniPlayer({
+      activeRouteName: 'index',
+      hasCurrentTrack: true,
+      playbackStatus: 'playing',
+      isPlaying: true,
+      finalePlayerVisible: true,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowMiniPlayer({
+      activeRouteName: 'index',
+      hasCurrentTrack: true,
+      playbackStatus: 'playing',
+      isPlaying: true,
+      finalePlayerVisible: false,
+    }),
+    true,
   );
 });

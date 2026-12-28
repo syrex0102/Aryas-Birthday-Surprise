@@ -312,6 +312,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   const lastIceRestartAtRef = useRef(0);
   const iceRestartInFlightRef = useRef(false);
   const relayThrottledAppliedRef = useRef(false);
+  const cameraPausedByBackgroundRef = useRef(false);
   const dataChannelRef = useRef<{
     readyState?: string;
     send?: (data: string) => void;
@@ -421,8 +422,10 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     lastIceRestartAtRef.current = 0;
     iceRestartInFlightRef.current = false;
     relayThrottledAppliedRef.current = false;
+    cameraPausedByBackgroundRef.current = false;
     void AaruAudioSystem.clearCallAudioRoute();
     void AaruAudioSystem.setAutoEnterCallPip(false, false);
+    void AaruAudioSystem.stopOngoingCallService();
     registerActiveCallSession(null);
   }, [registerActiveCallSession]);
 
@@ -456,6 +459,71 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         callState.phase === 'reconnecting');
     void AaruAudioSystem.setAutoEnterCallPip(shouldAutoPip, callState.callType === 'video');
   }, [callState.callType, callState.phase, unlocked]);
+
+  // Keep Android OngoingCallService + periodic 15m wake-lock renewal running across multi-hour
+  // voice/video calls, and safely pause background video capture on Android while preserving audio.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const isLive =
+      unlocked &&
+      Boolean(callState.callId) &&
+      (callState.phase === 'connecting' ||
+        callState.phase === 'connected' ||
+        callState.phase === 'reconnecting');
+    if (!isLive || !callState.callId) {
+      cameraPausedByBackgroundRef.current = false;
+      void AaruAudioSystem.stopOngoingCallService();
+      return;
+    }
+
+    const activeCallId = callState.callId;
+    const syncService = (isForeground: boolean) => {
+      const includeCam =
+        callState.callType === 'video' &&
+        callState.cameraEnabled &&
+        (isForeground || callState.isInPipMode);
+      void AaruAudioSystem.startOngoingCallService(callState.callType, activeCallId, includeCam);
+    };
+
+    syncService(AppState.currentState === 'active');
+    const renewTimer = setInterval(() => {
+      syncService(AppState.currentState === 'active');
+    }, 15 * 60 * 1000);
+
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') {
+        if (callState.callType === 'video' && !callState.isInPipMode && localStreamRef.current) {
+          for (const track of localStreamRef.current.getVideoTracks()) {
+            if (track.enabled) {
+              cameraPausedByBackgroundRef.current = true;
+              track.enabled = false;
+            }
+          }
+        }
+        syncService(false);
+      } else {
+        if (cameraPausedByBackgroundRef.current && localStreamRef.current) {
+          cameraPausedByBackgroundRef.current = false;
+          for (const track of localStreamRef.current.getVideoTracks()) {
+            track.enabled = Boolean(callState.cameraEnabled);
+          }
+        }
+        syncService(true);
+      }
+    });
+
+    return () => {
+      clearInterval(renewTimer);
+      appSub.remove();
+    };
+  }, [
+    callState.callId,
+    callState.callType,
+    callState.cameraEnabled,
+    callState.isInPipMode,
+    callState.phase,
+    unlocked,
+  ]);
 
   // Real incoming ring. On Android, the native bridge plays a looping chime,
   // looping vibration, and a full-screen incoming-call notification that can

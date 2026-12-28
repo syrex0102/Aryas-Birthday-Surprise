@@ -1360,7 +1360,7 @@ function MessengerWorkspace() {
                         <Text style={styles.loadEarlierText}>Load earlier encrypted messages</Text>
                       )}
                     </TouchableOpacity>
-                  ) : null
+                  ) : undefined
                 }
                 ListEmptyComponent={
                   <View style={styles.emptyThread}>

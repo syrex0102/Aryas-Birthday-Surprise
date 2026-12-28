@@ -1,6 +1,6 @@
 // Pure model for encrypted shared music records (Section 13).
 
-export type ListenSyncKind = 'state' | 'seek' | 'stop';
+export type ListenSyncKind = 'state' | 'seek' | 'stop' | 'ping' | 'pong';
 export type ListenSyncOrigin = 'live' | 'persisted';
 
 export interface ListenSyncOrderState {
@@ -13,11 +13,165 @@ export interface ListenSyncOrderState {
   origin?: ListenSyncOrigin;
 }
 
-// Keep threshold high enough that normal mobile network/decode jitter never
-// triggers an ExoPlayer seek (which causes 1-2s silence during smooth playback).
+export interface ClockOffsetSample {
+  rttMs: number;
+  /** offsetMs = remoteNowMs - localNowMs (estimated at midpoint of RTT). */
+  offsetMs: number;
+  recordedAtMs: number;
+}
+
+export type DriftCorrectionAction =
+  | { kind: 'none'; driftMs: number; targetRate: 1.0 }
+  | { kind: 'rate_nudge'; driftMs: number; targetRate: number }
+  | { kind: 'hard_seek'; driftMs: number; targetPosSec: number };
+
+// Tight sync thresholds for local offline tracks (25–150ms gentle rate nudge, >150ms clean seek)
+export const LISTEN_DRIFT_DEADBAND_MS = 25;
+export const LISTEN_DRIFT_HARD_SEEK_MS = 150;
+// Keep legacy export stable for existing tests/callers while providing tight sync helpers below.
 export const LISTEN_DRIFT_SEEK_THRESHOLD_SEC = 5.0;
 export const LISTEN_DRIFT_SEEK_COOLDOWN_MS = 15000;
+export const LISTEN_TIGHT_SEEK_COOLDOWN_MS = 1800;
 export const LISTEN_LATENCY_COMP_SEC = 0.12;
+export const LISTEN_SCHEDULE_MIN_LEAD_MS = 250;
+export const LISTEN_SCHEDULE_MAX_LEAD_MS = 500;
+
+/**
+ * NTP-style clock offset estimation from ping/pong exchange:
+ * t0 = requester send time, t1 = responder receive/send time, t2 = requester receive time.
+ */
+export function computeClockOffsetSample(params: {
+  t0LocalMs: number;
+  t1RemoteMs: number;
+  t2LocalMs: number;
+}): ClockOffsetSample | null {
+  const { t0LocalMs, t1RemoteMs, t2LocalMs } = params;
+  if (!Number.isFinite(t0LocalMs) || !Number.isFinite(t1RemoteMs) || !Number.isFinite(t2LocalMs)) {
+    return null;
+  }
+  const rttMs = Math.max(0, t2LocalMs - t0LocalMs);
+  if (rttMs > 10_000) return null; // Discard badly stalled outlier packets
+  const midpointLocal = t0LocalMs + rttMs / 2;
+  return {
+    rttMs: Math.round(rttMs),
+    offsetMs: Math.round(t1RemoteMs - midpointLocal),
+    recordedAtMs: t2LocalMs,
+  };
+}
+
+/**
+ * Chooses the most accurate clock offset from the lowest-RTT samples in a window.
+ */
+export function selectBestClockOffsetMs(samples: ReadonlyArray<ClockOffsetSample>): {
+  offsetMs: number;
+  rttMs: number;
+} {
+  if (samples.length === 0) return { offsetMs: 0, rttMs: 0 };
+  const sorted = samples.slice().sort((a, b) => a.rttMs - b.rttMs);
+  const top = sorted.slice(0, Math.min(3, sorted.length));
+  const avgOffset = top.reduce((sum, s) => sum + s.offsetMs, 0) / top.length;
+  return {
+    offsetMs: Math.round(avgOffset),
+    rttMs: top[0].rttMs,
+  };
+}
+
+/**
+ * Computes an RTT-aware future execution instant in shared server/peer time,
+ * clamped safely between 250ms and 500ms so both phones trigger locally together.
+ */
+export function computeScheduledExecuteAtMs(params: {
+  nowLocalMs: number;
+  clockOffsetMs: number;
+  rttMs: number;
+}): number {
+  const leadMs = Math.max(
+    LISTEN_SCHEDULE_MIN_LEAD_MS,
+    Math.min(LISTEN_SCHEDULE_MAX_LEAD_MS, Math.round(250 + params.rttMs * 0.65)),
+  );
+  return Math.round(params.nowLocalMs + params.clockOffsetMs + leadMs);
+}
+
+/**
+ * Converts a scheduled peer/server execution timestamp back to local wait delay (ms).
+ */
+export function computeLocalDelayUntilExecutionMs(params: {
+  executeAtMs?: number;
+  nowLocalMs: number;
+  clockOffsetMs: number;
+}): number {
+  if (typeof params.executeAtMs !== 'number' || !Number.isFinite(params.executeAtMs)) return 0;
+  const localTargetMs = params.executeAtMs - params.clockOffsetMs;
+  const delta = localTargetMs - params.nowLocalMs;
+  return Math.max(0, Math.min(LISTEN_SCHEDULE_MAX_LEAD_MS + 150, Math.round(delta)));
+}
+
+/**
+ * Computes smooth playback drift correction for offline local tracks:
+ *  - |drift| <= 25ms : locked in sync (rate = 1.0)
+ *  - 25ms < |drift| <= 150ms : gentle playbackRate nudge (0.97..1.03)
+ *  - |drift| > 150ms : clean hard seek (caller enforces cooldown to avoid seek loops)
+ */
+export function computeDriftCorrectionAction(params: {
+  currentPosSec: number;
+  targetPosSec: number;
+  isPlaying: boolean;
+  lastSeekAtMs?: number;
+  nowMs?: number;
+  cooldownMs?: number;
+}): DriftCorrectionAction {
+  const { currentPosSec, targetPosSec, isPlaying } = params;
+  if (!Number.isFinite(currentPosSec) || !Number.isFinite(targetPosSec)) {
+    return { kind: 'none', driftMs: 0, targetRate: 1.0 };
+  }
+  // positive driftMs means local phone is BEHIND partner (needs to catch up slightly faster)
+  const driftMs = Math.round((targetPosSec - currentPosSec) * 1000);
+  const absDrift = Math.abs(driftMs);
+
+  if (absDrift <= LISTEN_DRIFT_DEADBAND_MS) {
+    return { kind: 'none', driftMs, targetRate: 1.0 };
+  }
+  if (!isPlaying) {
+    return absDrift > LISTEN_DRIFT_HARD_SEEK_MS
+      ? { kind: 'hard_seek', driftMs, targetPosSec: Math.max(0, targetPosSec) }
+      : { kind: 'none', driftMs, targetRate: 1.0 };
+  }
+  if (absDrift <= LISTEN_DRIFT_HARD_SEEK_MS) {
+    // Scale nudge smoothly from 0.97..1.03 based on signed drift
+    const nudge = Math.max(-0.03, Math.min(0.03, (driftMs / LISTEN_DRIFT_HARD_SEEK_MS) * 0.03));
+    const targetRate = Math.round((1.0 + nudge) * 1000) / 1000;
+    return { kind: 'rate_nudge', driftMs, targetRate };
+  }
+
+  const now = params.nowMs ?? Date.now();
+  const lastSeek = params.lastSeekAtMs ?? 0;
+  const cooldown = params.cooldownMs ?? LISTEN_TIGHT_SEEK_COOLDOWN_MS;
+  if (now - lastSeek < cooldown) {
+    // Avoid seek loops on low-end devices during cooldown — apply max gentle rate nudge instead.
+    return {
+      kind: 'rate_nudge',
+      driftMs,
+      targetRate: driftMs > 0 ? 1.03 : 0.97,
+    };
+  }
+  return { kind: 'hard_seek', driftMs, targetPosSec: Math.max(0, targetPosSec) };
+}
+
+export function formatSyncHealthLabel(params: {
+  isSyncOn: boolean;
+  isSyncing: boolean;
+  hasPartner: boolean;
+  driftMs: number | null;
+}): string {
+  if (params.isSyncing) return 'Resyncing…';
+  if (!params.isSyncOn) return 'Independent';
+  if (!params.hasPartner) return 'Waiting for partner';
+  if (params.driftMs === null) return 'In sync';
+  const abs = Math.abs(Math.round(params.driftMs));
+  if (abs <= LISTEN_DRIFT_DEADBAND_MS) return 'In sync';
+  if (abs <= LISTEN_DRIFT_HARD_SEEK_MS) return `~${abs} ms`;
+  return `Resyncing (${abs} ms)`;
+}
 
 /**
  * Decides whether a shared-music update must be applied. Ordering is based on

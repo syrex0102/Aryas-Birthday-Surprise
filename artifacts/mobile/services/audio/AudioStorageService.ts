@@ -98,7 +98,7 @@ function readFirst64Bytes(file: File): Uint8Array | null {
     const size = handle.size ?? file.size ?? 0;
     const count = Math.min(64, Math.max(0, size));
     if (count === 0) return new Uint8Array(0);
-    return handle.readBytes(count);
+    return handle.readBytesSync(count);
   } catch {
     return null;
   } finally {

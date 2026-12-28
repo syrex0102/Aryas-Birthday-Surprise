@@ -809,7 +809,7 @@ export function MessengerInboxView({
               <Ionicons name="search-outline" size={24} color="#9F789B" />
               <Text style={styles.emptyText}>No matching messages found locally.</Text>
             </View>
-          ) : null
+          ) : undefined
         }
       />
     </LinearGradient>

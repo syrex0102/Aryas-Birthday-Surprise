@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, StyleProp, ViewStyle } from 'react-native';
+import { type ColorValue, Platform, StyleProp, ViewStyle } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 
 export type AppIconName =
@@ -71,7 +71,7 @@ export type AppIconName =
 interface AppIconProps {
   name: AppIconName;
   size?: number;
-  color: string;
+  color: ColorValue;
   style?: StyleProp<ViewStyle>;
 }
 

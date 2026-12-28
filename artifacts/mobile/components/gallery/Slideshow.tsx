@@ -762,7 +762,7 @@ const styles = StyleSheet.create({
     height: '52%',
   },
   tapRow: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     flexDirection: 'row',
   },
   tapEdge: {
@@ -1038,7 +1038,7 @@ const styles = StyleSheet.create({
     transform: [{ translateY: -2 }],
   },
   thumbScrim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(13, 0, 24, 0.42)',
   },
   thumbNumBadge: {

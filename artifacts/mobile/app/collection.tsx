@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
   Platform,
   ScrollView,
@@ -41,7 +42,7 @@ const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
 type CollectionTab = 'airhockey' | 'chess' | 'frames';
 
-export default function CollectionScreen() {
+function CollectionScreenContent() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { mode: appThemeMode } = useAppThemeMode();
@@ -278,6 +279,14 @@ export default function CollectionScreen() {
         </TouchableOpacity>
       </ScrollView>
     </LinearGradient>
+  );
+}
+
+export default function CollectionScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Sanctuary Collection">
+      <CollectionScreenContent />
+    </PrivateContentGate>
   );
 }
 

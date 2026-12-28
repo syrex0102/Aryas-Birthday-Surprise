@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
   Alert,
   Platform,
@@ -8,6 +9,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -66,7 +68,7 @@ function mapServerTournament(row: ServerTournamentRow): TournamentRecord {
 
 const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 
-export default function TournamentsScreen() {
+function TournamentsScreenContent() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { mode: appThemeMode } = useAppThemeMode();
@@ -87,7 +89,7 @@ export default function TournamentsScreen() {
     () => new Map(TOURNAMENT_GAMES.map((g) => [g.id, g] as const)),
     [],
   );
-  const gameStripRef = useRef<ScrollView | null>(null);
+  const gameStripRef = useRef<ScrollViewInstance | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -559,6 +561,14 @@ export default function TournamentsScreen() {
         </Text>
       </ScrollView>
     </LinearGradient>
+  );
+}
+
+export default function TournamentsScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Couple Tournaments">
+      <TournamentsScreenContent />
+    </PrivateContentGate>
   );
 }
 

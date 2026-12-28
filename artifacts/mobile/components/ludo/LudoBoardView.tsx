@@ -510,7 +510,7 @@ const styles = StyleSheet.create({
     zIndex: 32,
   },
   pickerBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     zIndex: 60,
   },
   pickerCard: {

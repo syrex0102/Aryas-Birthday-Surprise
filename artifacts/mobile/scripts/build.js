@@ -150,7 +150,7 @@ async function startMetro(expoPublicDomain, expoPublicReplId) {
 
   metroProcess = spawn(
     process.execPath,
-    [path.resolve(projectRoot, '..', '..', 'node_modules', 'expo', 'bin', 'cli'), 'start', '--no-dev', '--minify', '--localhost'],
+    [require.resolve('expo/bin/cli', { paths: [projectRoot, workspaceRoot] }), 'start', '--no-dev', '--minify', '--localhost'],
     {
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: false,

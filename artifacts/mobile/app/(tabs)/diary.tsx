@@ -1046,7 +1046,7 @@ function DiaryJournalContent() {
         }
         ListHeaderComponent={renderHeader()}
         ListEmptyComponent={
-          diaryViewMode !== 'entries' ? null : !isLoaded ? (
+          diaryViewMode !== 'entries' ? undefined : !isLoaded ? (
             <SkeletonList
               count={4}
               itemHeight={116}

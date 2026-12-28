@@ -512,7 +512,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 232, 246, 0.45)',
   },
   glowFrame: {
-    ...(StyleSheet.absoluteFillObject as ViewStyle),
+    ...(StyleSheet.absoluteFill as ViewStyle),
     borderRadius: 27,
     borderWidth: 1.5,
   },
@@ -764,7 +764,7 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   extraEqOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(18, 2, 24, 0.42)',
     alignItems: 'center',
     justifyContent: 'center',

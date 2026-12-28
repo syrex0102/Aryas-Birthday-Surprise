@@ -412,8 +412,7 @@ function throwDatabaseError(
         throw new RequestError(code, 409);
       }
     }
-    const detail = [error.code, error.message].filter(Boolean).join(' ').slice(0, 200);
-    throw new RequestError(`${message} (${detail})`, 409);
+    throw new RequestError(message, 409);
   }
 }
 
@@ -2651,13 +2650,11 @@ async function handleAction(
         .eq('status', 'ringing')
         .lt('started_at', staleRingIso);
 
-      const activeCutIso = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
       const { data: concurrent } = await admin
         .from('private_call_sessions')
         .select('id,status,caller_device_id')
         .eq('vault_id', vaultId)
         .in('status', ['ringing', 'connecting', 'connected'])
-        .gt('started_at', activeCutIso)
         .limit(1);
       if (concurrent && concurrent.length > 0) {
         throw new RequestError('Another call is already active or ringing in this private space.', 409);
@@ -2909,13 +2906,11 @@ async function handleAction(
         signals = sigData ?? [];
       }
 
-      const activeCutoffIso = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
       const { data: activeCalls, error: activeErr } = await admin
         .from('private_call_sessions')
         .select('*')
         .eq('vault_id', vaultId)
         .in('status', ['ringing', 'connecting', 'connected'])
-        .gt('started_at', activeCutoffIso)
         .order('started_at', { ascending: false })
         .limit(5);
       if (activeErr) throwDatabaseError(activeErr, 'Active calls could not be inspected.');

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
+  AppState,
   Modal,
   Platform,
   ScrollView,
@@ -10,7 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   CHESS_PIECE_STYLES,
   CHESS_THEMES,
@@ -26,8 +28,21 @@ import { useCarrom } from '@/context/CarromContext';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
 import { GameInviteStatusBar } from '@/components/games/GameInviteStatusBar';
 import { GameRoomModal } from '@/components/games/GameRoomModal';
-import { useMatchPalette } from '@/services/games/gamePaletteStore';
-import { getReadablePaletteAccent } from '@/services/games/gamePuckPalettes';
+import { MatchPalettePicker } from '@/components/games/MatchPalettePicker';
+import {
+  applyRoomPaletteIfNewer,
+  getMatchPalettePrefsSync,
+  saveMatchPalettePrefs,
+  useMatchPalette,
+} from '@/services/games/gamePaletteStore';
+import {
+  getReadablePaletteAccent,
+  type TunedPuckPaletteId,
+} from '@/services/games/gamePuckPalettes';
+import {
+  attachMatchPalette,
+  extractRoomMatchPalette,
+} from '@/services/games/gameSyncGuards';
 import { recordArcadeMatchWin } from '@/services/games/gameStatsStore';
 import {
   isGameSfxMuted,
@@ -38,8 +53,10 @@ import {
 import {
   leaveGameRoom,
   makeIdempotencyKey,
-  sendGameRoomAction,
+  sendGameRoomActionWithRetry,
   sendGameRoomHeartbeat,
+  syncGameRoom,
+  updateGameRoomPalette,
   type GameRoomRow,
 } from '@/services/games/gameRoomService';
 import {
@@ -80,14 +97,22 @@ function formatClock(ms: number | null): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export default function ChessScreen() {
+function ChessScreenContent() {
   useHighRefreshRateForGame();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
+  const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
+  const inviteSeat: 0 | 1 = params.seat === '1' ? 1 : 0;
   const arcade = useCarrom();
   const privateSpace = useOptionalPrivateSpace();
   const { width: winW } = useWindowDimensions();
-  const { palette: matchPalette } = useMatchPalette();
+  const {
+    palette: matchPalette,
+    paletteId: matchPaletteId,
+    swapped: matchPaletteSwapped,
+    setPalette: setLocalMatchPalette,
+  } = useMatchPalette();
 
   const [timeControl, setTimeControl] = useState<ChessTimeControlId>('rapid10');
   const [mode, setMode] = useState<'online' | 'ai' | 'local'>('ai');
@@ -138,6 +163,7 @@ export default function ChessScreen() {
   const roomRef = useRef<GameRoomRow | null>(activeRoom);
   roomRef.current = activeRoom;
   const recordedWinRef = useRef(false);
+  const hydratedInviteRef = useRef<string | null>(null);
 
   const isOnline = Boolean(activeRoom);
   const flipBoard = isOnline && myColor === 'b';
@@ -164,16 +190,18 @@ export default function ChessScreen() {
       const liveRoom = roomRef.current;
       const id = privateSpace?.identity;
       if (!liveRoom || !id?.vaultId || !id.deviceId) return;
-      arcade.broadcastGameState('chess', liveRoom.id, { kind: 'state', state: next });
-      void sendGameRoomAction({
+      const curPal = getMatchPalettePrefsSync();
+      const stateWithPal = attachMatchPalette(next as unknown as Record<string, unknown>, curPal);
+      arcade.broadcastGameState('chess', liveRoom.id, { kind: 'state', state: stateWithPal });
+      void sendGameRoomActionWithRetry({
         vaultId: id.vaultId,
         deviceId: id.deviceId,
         roomId: liveRoom.id,
         actionType: 'move',
         expectedSeq: liveRoom.seq,
-        idempotencyKey: makeIdempotencyKey('chess-move'),
+        idempotencyKey: makeIdempotencyKey(`chess-move-${next.seq}`),
         payload: {
-          nextState: next as unknown as Record<string, unknown>,
+          nextState: stateWithPal,
           nextTurnSeat: next.turn === 'w' ? 0 : 1,
           finished,
           winnerSeat: next.winner === 'w' ? 0 : next.winner === 'b' ? 1 : undefined,
@@ -190,12 +218,62 @@ export default function ChessScreen() {
           roomRef.current = res.room;
           setActiveRoom(res.room);
           if (res.conflict && res.room.state_json && Array.isArray((res.room.state_json as { board?: unknown }).board)) {
+            setPendingPromo(null);
             setState(res.room.state_json as unknown as ChessGameState);
           }
         })
         .catch(() => undefined);
     },
     [arcade, privateSpace?.identity],
+  );
+
+  const resyncOnlineRoom = useCallback(async () => {
+    const liveRoom = roomRef.current;
+    const id = privateSpace?.identity;
+    if (!liveRoom || !id?.vaultId || !id.deviceId) return;
+    try {
+      const res = await syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: liveRoom.id });
+      setReconnecting(false);
+      roomRef.current = res.room;
+      setActiveRoom(res.room);
+      const roomPal = extractRoomMatchPalette(res.room);
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      const remote = res.room.state_json as unknown as ChessGameState | undefined;
+      if (remote && Array.isArray(remote.board)) {
+        setPendingPromo(null);
+        setSelected(null);
+        setState(remote);
+      }
+    } catch {
+      setReconnecting(true);
+    }
+  }, [privateSpace?.identity]);
+
+  const handleSelectPalette = useCallback(
+    (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
+      const rev = Date.now();
+      setLocalMatchPalette(nextId, nextSwapped);
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      const liveRoom = roomRef.current;
+      arcade.sendPaletteChange({
+        type: 'palette_changed',
+        paletteId: nextId,
+        swapped: nextSwapped,
+        roomId: liveRoom?.id,
+        rev,
+      });
+      if (liveRoom && privateSpace?.identity?.vaultId && privateSpace.identity.deviceId) {
+        void updateGameRoomPalette({
+          vaultId: privateSpace.identity.vaultId,
+          deviceId: privateSpace.identity.deviceId,
+          roomId: liveRoom.id,
+          paletteId: nextId,
+          swapped: nextSwapped,
+          rev,
+        }).catch(() => undefined);
+      }
+    },
+    [arcade, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, setLocalMatchPalette],
   );
 
   // Realtime listener for online moves, draw offers, resign, rematch
@@ -207,18 +285,20 @@ export default function ChessScreen() {
       if (ev.kind === 'state' && ev.state && typeof ev.state === 'object') {
         const incoming = ev.state as ChessGameState;
         if (stateRef.current && incoming.seq < stateRef.current.seq) return;
+        setPendingPromo(null);
         setState(incoming);
         setSelected(null);
         playGameSfx('token_step', 0.65, 30);
       } else if (ev.kind === 'rematch') {
         recordedWinRef.current = false;
+        setPendingPromo(null);
         setSelected(null);
         setState(createInitialChessState(timeControl));
       }
     });
   }, [activeRoom?.id, arcade, timeControl]);
 
-  // Heartbeat & reconnect sync
+  // Heartbeat, palette sync, AppState resume & reconnect sync
   useEffect(() => {
     if (!activeRoom || !privateSpace?.identity?.vaultId || !privateSpace.identity.deviceId) return;
     const vaultId = privateSpace.identity.vaultId;
@@ -230,8 +310,11 @@ export default function ChessScreen() {
           setReconnecting(false);
           setOpponentOfflineSec(res.opponentOfflineSec);
           setActiveRoom(res.room);
+          const roomPal = extractRoomMatchPalette(res.room);
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
           const remote = res.room.state_json as unknown as ChessGameState;
           if (remote && Array.isArray(remote.board) && (!stateRef.current || remote.seq > stateRef.current.seq)) {
+            setPendingPromo(null);
             setState(remote);
           }
         })
@@ -239,8 +322,14 @@ export default function ChessScreen() {
     };
     tick();
     const t = setInterval(tick, 4500);
-    return () => clearInterval(t);
-  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId]);
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') void resyncOnlineRoom();
+    });
+    return () => {
+      clearInterval(t);
+      appSub.remove();
+    };
+  }, [activeRoom?.id, privateSpace?.identity?.deviceId, privateSpace?.identity?.vaultId, resyncOnlineRoom]);
 
   // Live chess clock countdown
   useEffect(() => {
@@ -263,22 +352,55 @@ export default function ChessScreen() {
     return () => clearInterval(timer);
   }, [commitOnlineState, state?.phase, state?.turn]);
 
-  // Bot move execution (Black)
+  // Bot move execution (Black) with safe fallback watchdog
   useEffect(() => {
     if (mode !== 'ai' || !state || state.phase !== 'playing' || state.turn !== 'b') return;
+    const runFallback = () => {
+      const cur = stateRef.current;
+      if (!cur || cur.phase !== 'playing' || cur.turn !== 'b') return;
+      for (let r = 0; r < 8; r += 1) {
+        for (let c = 0; c < 8; c += 1) {
+          const piece = cur.board[r][c];
+          if (!piece || piece.color !== 'b') continue;
+          const moves = getLegalMovesForSquare(cur, { r, c });
+          if (moves.length > 0) {
+            const m = moves[0];
+            const res = makeChessMove(cur, m.from, m.to, m.promotion ?? 'q');
+            if (res.ok) {
+              setState(res.state);
+              playGameSfx(res.state.inCheck ? 'capture' : 'token_step', 0.65, 30);
+            }
+            return;
+          }
+        }
+      }
+    };
     const timer = setTimeout(() => {
       const cur = stateRef.current;
       if (!cur || cur.phase !== 'playing' || cur.turn !== 'b') return;
-      const move = pickChessBotMove(cur);
-      if (!move) return;
-      const res = makeChessMove(cur, move.from, move.to, move.promotion);
-      if (res.ok) {
-        setState(res.state);
-        playGameSfx(res.state.inCheck ? 'capture' : 'token_step', 0.65, 30);
+      try {
+        const move = pickChessBotMove(cur);
+        if (!move) {
+          runFallback();
+          return;
+        }
+        const res = makeChessMove(cur, move.from, move.to, move.promotion);
+        if (res.ok) {
+          setState(res.state);
+          playGameSfx(res.state.inCheck ? 'capture' : 'token_step', 0.65, 30);
+        } else {
+          runFallback();
+        }
+      } catch {
+        runFallback();
       }
-    }, 450);
-    return () => clearTimeout(timer);
-  }, [mode, state]);
+    }, 420);
+    const watchdog = setTimeout(runFallback, 3200);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(watchdog);
+    };
+  }, [mode, state?.phase, state?.turn, state?.seq]);
 
   // Record win stats + Chess Rematch History
   useEffect(() => {
@@ -374,6 +496,8 @@ export default function ChessScreen() {
     setSelected(null);
     recordedWinRef.current = false;
     matchStartedAtRef.current = Date.now();
+    const roomPal = extractRoomMatchPalette(room);
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
     const remote = room.state_json as unknown as ChessGameState;
     if (remote && Array.isArray(remote.board)) {
       setState(remote);
@@ -381,6 +505,29 @@ export default function ChessScreen() {
       setState(createInitialChessState((room.mode as ChessTimeControlId) || timeControl));
     }
   }, [timeControl]);
+
+  useEffect(() => {
+    if (!inviteMatchId || activeRoom) return;
+    if (hydratedInviteRef.current === inviteMatchId) return;
+    const preloaded = arcade.getEnteredRoom(inviteMatchId);
+    if (preloaded) {
+      hydratedInviteRef.current = inviteMatchId;
+      const myDev = privateSpace?.identity?.deviceId?.toLowerCase();
+      const seat: 0 | 1 =
+        myDev && preloaded.host_device_id.toLowerCase() === myDev ? 0 : inviteSeat;
+      handleEnterRoom(preloaded, seat);
+      return;
+    }
+    const id = privateSpace?.identity;
+    if (id?.vaultId && id.deviceId) {
+      hydratedInviteRef.current = inviteMatchId;
+      void syncGameRoom({ vaultId: id.vaultId, deviceId: id.deviceId, roomId: inviteMatchId })
+        .then((res) => {
+          handleEnterRoom(res.room, res.seat);
+        })
+        .catch(() => undefined);
+    }
+  }, [activeRoom, arcade, handleEnterRoom, inviteMatchId, inviteSeat, privateSpace?.identity]);
 
   const handleExit = () => {
     setMenuOpen(false);
@@ -899,8 +1046,28 @@ export default function ChessScreen() {
       {/* Menu Modal */}
       <Modal visible={menuOpen} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <LinearGradient colors={['#2C1A0B', '#140B05']} style={styles.modalCard}>
+          <LinearGradient colors={['#2C1A0B', '#140B05']} style={[styles.modalCard, { maxWidth: 348 }]}>
             <Text style={styles.modalTitle}>Chess Menu</Text>
+            <MatchPalettePicker
+              compact
+              gameType="chess"
+              paletteId={matchPaletteId}
+              swapped={matchPaletteSwapped}
+              p1Label={bottomName}
+              p2Label={topName}
+              onSelectPalette={handleSelectPalette}
+            />
+            {isOnline && activeRoom && (
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  void resyncOnlineRoom();
+                }}
+                style={[styles.modalBtnPrimary, { backgroundColor: '#0284C7' }]}
+              >
+                <Text style={styles.modalBtnTxt}>Resync Match</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={() => setMenuOpen(false)} style={styles.modalBtnPrimary}>
               <Text style={styles.modalBtnTxt}>Resume</Text>
             </TouchableOpacity>
@@ -937,6 +1104,14 @@ export default function ChessScreen() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+export default function ChessScreen() {
+  return (
+    <PrivateContentGate sectionLabel="Chess">
+      <ChessScreenContent />
+    </PrivateContentGate>
   );
 }
 

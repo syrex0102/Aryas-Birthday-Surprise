@@ -15,18 +15,25 @@ import {
 } from '@/services/audio/soundtrackCatalog';
 import { PRIMARY_PERMANENT_DISPLAY_NAME } from '@/services/sync/privateSpaceModel';
 import {
+  LISTEN_DRIFT_HARD_SEEK_MS,
   LISTEN_DRIFT_SEEK_COOLDOWN_MS,
+  LISTEN_TIGHT_SEEK_COOLDOWN_MS,
   MUSIC_PLAYBACK_RECORD_ID,
   MUSIC_PLAYBACK_RECORD_TYPE,
   MUSIC_PLAYLIST_RECORD_ID,
   MUSIC_PLAYLIST_RECORD_TYPE,
   buildMusicPlaybackPayload,
   buildMusicPlaylistPayload,
+  computeClockOffsetSample,
+  computeDriftCorrectionAction,
   computeListenTargetPositionSec,
+  computeLocalDelayUntilExecutionMs,
+  computeScheduledExecuteAtMs,
   pickPartnerPlayback,
+  selectBestClockOffsetMs,
   shouldAcceptListenSync,
   shouldRemoteWinSimultaneousSync,
-  shouldSeekForDrift,
+  type ClockOffsetSample,
   type ListenSyncKind,
   type ListenSyncOrderState,
 } from '@/services/audio/sharedMusicModel';
@@ -67,6 +74,9 @@ export function SharedMusicSyncCoordinator() {
     listeningTogetherOn,
     setListeningTogetherOn,
     setSyncingTogether,
+    setSyncDriftMs,
+    setSyncRttMs,
+    applySyncRateMultiplier,
     setListenTogetherPartner,
     registerListenTogetherToggleHandler,
     selectTrack,
@@ -132,6 +142,13 @@ export function SharedMusicSyncCoordinator() {
   const lastRemoteSeekAtRef = useRef(0);
   const lastPublishedSeekRevisionRef = useRef(seekRevision);
   const userLeftAtRef = useRef(0);
+  const pingSamplesRef = useRef<ClockOffsetSample[]>([]);
+  const clockOffsetRef = useRef<{ offsetMs: number; rttMs: number; valid: boolean }>({
+    offsetMs: 0,
+    rttMs: 0,
+    valid: false,
+  });
+  const processedActionIdsRef = useRef<string[]>([]);
 
   const resolveSenderName = useCallback(
     (role: 'primary' | 'paired') =>
@@ -152,6 +169,10 @@ export function SharedMusicSyncCoordinator() {
         trackTitle?: string;
         isPlaying?: boolean;
         positionSec?: number;
+        executeAtMs?: number;
+        pingId?: string;
+        t0Ms?: number;
+        t1Ms?: number;
       },
     ): LiveListenSyncPayload | null => {
       const id = privateSpace?.identity;
@@ -159,9 +180,9 @@ export function SharedMusicSyncCoordinator() {
       const myRole = id.role;
       const senderName = resolveSenderName(myRole);
       outSeqRef.current += 1;
-      const epoch = kind === 'state' || kind === 'seek' || kind === 'stop'
-        ? ++highestEpochRef.current
-        : highestEpochRef.current;
+      const nowMs = Date.now();
+      const isCommand = kind === 'state' || kind === 'seek' || kind === 'stop';
+      const epoch = isCommand ? ++highestEpochRef.current : highestEpochRef.current;
       const trackId = overrides?.trackId ?? stateRef.current.currentTrackId;
       const positionSec =
         overrides?.positionSec !== undefined
@@ -170,6 +191,7 @@ export function SharedMusicSyncCoordinator() {
       return {
         sessionId: sessionIdRef.current,
         seq: outSeqRef.current,
+        actionId: isCommand ? `${sessionIdRef.current}-${outSeqRef.current}-${nowMs.toString(36)}` : undefined,
         epoch,
         trackId,
         trackTitle:
@@ -182,7 +204,11 @@ export function SharedMusicSyncCoordinator() {
         senderName,
         senderDeviceId: id.deviceId,
         senderRole: myRole,
-        sentAtMs: Date.now(),
+        sentAtMs: nowMs,
+        executeAtMs: overrides?.executeAtMs,
+        pingId: overrides?.pingId,
+        t0Ms: overrides?.t0Ms,
+        t1Ms: overrides?.t1Ms,
         active,
         kind,
         origin: 'live',
@@ -234,6 +260,52 @@ export function SharedMusicSyncCoordinator() {
       const senderKey = payload.senderDeviceId.toLowerCase();
       const origin = payload.origin === 'persisted' ? 'persisted' : 'live';
       const now = Date.now();
+
+      // Handle NTP ping/pong clock calibration immediately without altering playback
+      if (payload.kind === 'ping' && origin === 'live') {
+        const tx = privateSpace?.broadcastListenSync;
+        if (tx && payload.pingId && typeof payload.t0Ms === 'number') {
+          const pongPayload = buildPayload(stateRef.current.listeningTogetherOn, 'pong', {
+            pingId: payload.pingId,
+            t0Ms: payload.t0Ms,
+            t1Ms: now,
+          });
+          if (pongPayload) {
+            void tx(pongPayload, false).catch(() => undefined);
+          }
+        }
+        return false;
+      }
+      if (payload.kind === 'pong' && origin === 'live') {
+        if (typeof payload.t0Ms === 'number' && typeof payload.t1Ms === 'number') {
+          const sample = computeClockOffsetSample({
+            t0LocalMs: payload.t0Ms,
+            t1RemoteMs: payload.t1Ms,
+            t2LocalMs: now,
+          });
+          if (sample) {
+            pingSamplesRef.current = [...pingSamplesRef.current.slice(-7), sample];
+            const best = selectBestClockOffsetMs(pingSamplesRef.current);
+            clockOffsetRef.current = {
+              offsetMs: best.offsetMs,
+              rttMs: best.rttMs,
+              valid: true,
+            };
+            setSyncRttMs(best.rttMs);
+          }
+        }
+        return false;
+      }
+
+      if (payload.actionId && origin === 'live' && !options?.force) {
+        if (processedActionIdsRef.current.includes(payload.actionId)) {
+          return false;
+        }
+        processedActionIdsRef.current = [
+          ...processedActionIdsRef.current.slice(-199),
+          payload.actionId,
+        ];
+      }
 
       const orderNext: ListenSyncOrderState = {
         sessionId: payload.sessionId || 'legacy',
@@ -350,6 +422,10 @@ export function SharedMusicSyncCoordinator() {
         payload.kind === 'stop' ? 'stop' : payload.kind === 'seek' ? 'seek' : 'state';
       const isPlayingTarget = kind === 'stop' ? false : Boolean(payload.isPlaying);
       lastRemoteSnapshotRef.current = { trackId: track.id, isPlaying: isPlayingTarget };
+      const measuredHalfRttSec =
+        clockOffsetRef.current.valid && clockOffsetRef.current.rttMs > 0
+          ? Math.min(0.45, clockOffsetRef.current.rttMs / 2000)
+          : undefined;
       const targetPos =
         kind === 'stop'
           ? 0
@@ -360,6 +436,7 @@ export function SharedMusicSyncCoordinator() {
               receivedAtMs: now,
               origin,
               durationSec: track.expectedDurationSec,
+              latencyCompSec: measuredHalfRttSec,
             });
 
       setListenTogetherPartner({
@@ -384,34 +461,68 @@ export function SharedMusicSyncCoordinator() {
       pendingRemoteEchoGuardRef.current = {
         trackId: track.id,
         isPlaying: isPlayingTarget,
-        expiresAtMs: now + 4800,
+        expiresAtMs: now + 5500,
       };
       try {
         setListeningTogetherOn(true);
         if (kind === 'stop') {
+          applySyncRateMultiplier(1);
+          setSyncDriftMs(0);
           await stop();
           return true;
         }
 
+        const scheduledDelayMs =
+          origin === 'live' &&
+          clockOffsetRef.current.valid &&
+          typeof payload.executeAtMs === 'number'
+            ? computeLocalDelayUntilExecutionMs({
+                executeAtMs: payload.executeAtMs,
+                nowLocalMs: Date.now(),
+                clockOffsetMs: clockOffsetRef.current.offsetMs,
+              })
+            : 0;
+
         if (stateRef.current.currentTrackId !== track.id) {
-          // Skip tiny start seeks (< 2s) and crossfade delay so track switches start
-          // cleanly without ExoPlayer silence gaps!
+          applySyncRateMultiplier(1);
+          // Preload cleanly at targetPos so scheduled start lands seamlessly without pausing partner
+          const waitStartAt = Date.now();
           await selectTrack(track.id as TrackId, {
-            autoplay: isPlayingTarget,
-            startPositionSec: targetPos >= 2 ? targetPos : 0,
+            autoplay: isPlayingTarget && scheduledDelayMs <= 40,
+            startPositionSec: targetPos >= 1 ? targetPos : 0,
             explicitUserChoice: true,
             skipCrossfade: true,
           });
           if (generation !== applyGenerationRef.current) return true;
+          if (isPlayingTarget && scheduledDelayMs > 40) {
+            const elapsedPreloadMs = Date.now() - waitStartAt;
+            const remainingMs = Math.max(0, Math.min(500, scheduledDelayMs - elapsedPreloadMs));
+            if (remainingMs > 15) {
+              await delay(remainingMs);
+              if (generation !== applyGenerationRef.current) return true;
+            }
+            const extraLeadSec = Math.max(0, (Date.now() - now) / 1000);
+            if (extraLeadSec >= 0.25 && targetPos + extraLeadSec < track.expectedDurationSec - 1) {
+              await seekTo(targetPos + extraLeadSec);
+              if (generation !== applyGenerationRef.current) return true;
+            }
+            await resume();
+          }
+          setSyncDriftMs(0);
           return true;
         }
 
         // Never interrupt a player that is currently mid-load on the exact same track!
         const currentlyLoading = stateRef.current.playbackStatus === 'loading';
         if (!currentlyLoading && isPlayingTarget !== stateRef.current.isPlaying) {
+          if (scheduledDelayMs > 25 && isPlayingTarget) {
+            await delay(Math.min(450, scheduledDelayMs));
+            if (generation !== applyGenerationRef.current) return true;
+          }
           if (isPlayingTarget) {
             await resume();
           } else {
+            applySyncRateMultiplier(1);
             pause();
           }
           if (generation !== applyGenerationRef.current) return true;
@@ -421,24 +532,39 @@ export function SharedMusicSyncCoordinator() {
           return true;
         }
 
+        const elapsedSinceArrivalSec = isPlayingTarget ? Math.max(0, (Date.now() - now) / 1000) : 0;
+        const adjustedTargetPos = Math.min(
+          Math.max(0, track.expectedDurationSec - 0.25),
+          targetPos + elapsedSinceArrivalSec,
+        );
         const livePos = livePositionRef.current();
-        const driftTooLarge = shouldSeekForDrift(livePos, targetPos);
-        const cooldownElapsed = Date.now() - lastRemoteSeekAtRef.current >= LISTEN_DRIFT_SEEK_COOLDOWN_MS;
-        // Explicit partner seek -> jump cleanly; periodic drift pulse -> NEVER interrupt
-        // smooth Android ExoPlayer playback unless drift is genuinely huge (>5s) and cooled down!
+        const driftAction = computeDriftCorrectionAction({
+          currentPosSec: livePos,
+          targetPosSec: adjustedTargetPos,
+          isPlaying: isPlayingTarget,
+          lastSeekAtMs: lastRemoteSeekAtRef.current,
+          nowMs: Date.now(),
+          cooldownMs:
+            origin === 'live' ? LISTEN_TIGHT_SEEK_COOLDOWN_MS : LISTEN_DRIFT_SEEK_COOLDOWN_MS,
+        });
+        setSyncDriftMs(driftAction.driftMs);
+
+        // Explicit partner seek -> clean seek when offset > 120ms; ongoing drift ->
+        // gentle 0.97..1.03 rate nudge (25-150ms) and clean seek >150ms with zero pause!
         if (kind === 'seek') {
-          if (Math.abs(livePos - targetPos) > 1.25) {
+          applySyncRateMultiplier(1);
+          if (Math.abs(driftAction.driftMs) > 120) {
             lastRemoteSeekAtRef.current = Date.now();
-            await seekTo(targetPos);
+            await seekTo(adjustedTargetPos);
           }
-        } else if (!isPlayingTarget) {
-          if (Math.abs(livePos - targetPos) > 1.0) {
-            lastRemoteSeekAtRef.current = Date.now();
-            await seekTo(targetPos);
-          }
-        } else if (driftTooLarge && cooldownElapsed) {
+        } else if (driftAction.kind === 'hard_seek') {
+          applySyncRateMultiplier(1);
           lastRemoteSeekAtRef.current = Date.now();
-          await seekTo(targetPos);
+          await seekTo(driftAction.targetPosSec);
+        } else if (driftAction.kind === 'rate_nudge') {
+          applySyncRateMultiplier(driftAction.targetRate);
+        } else {
+          applySyncRateMultiplier(1);
         }
         return true;
       } finally {
@@ -446,13 +572,18 @@ export function SharedMusicSyncCoordinator() {
       }
     },
     [
+      applySyncRateMultiplier,
+      buildPayload,
       pause,
+      privateSpace?.broadcastListenSync,
       privateSpace?.identity,
       resume,
       seekTo,
       selectTrack,
       setListenTogetherPartner,
       setListeningTogetherOn,
+      setSyncDriftMs,
+      setSyncRttMs,
       stop,
     ],
   );
@@ -611,13 +742,9 @@ export function SharedMusicSyncCoordinator() {
           await broadcastListenSync(payload, true);
           await publishSharedMusicRecords(payload);
         } else {
-          // Wait for local audio track commit so we never echo the OLD track!
-          await delay(120);
-          const payload = buildPayload(true, 'state');
-          if (!payload) return;
-          lastLocalPublishAtRef.current = Date.now();
-          await broadcastListenSync(payload, true);
-          await publishSharedMusicRecords(payload);
+          // Do NOT echo a high-epoch 'state' pulse right back onto the partner while joining —
+          // that causes a spurious 1-2s glitch/seek on the partner phone! Just clear drift once settled.
+          setSyncDriftMs(0);
         }
       } catch (err) {
         if (nextOn) setListeningTogetherOn(false);
@@ -643,6 +770,7 @@ export function SharedMusicSyncCoordinator() {
     resume,
     setListenTogetherPartner,
     setListeningTogetherOn,
+    setSyncDriftMs,
     setSyncingTogether,
     sharedRecords,
   ]);
@@ -711,7 +839,18 @@ export function SharedMusicSyncCoordinator() {
     lastPublishedTrackIdRef.current = currentTrackId;
     lastPublishedStopRevisionRef.current = stopRevision;
     lastPublishedSeekRevisionRef.current = seekRevision;
-    const payload = buildPayload(true, kind);
+    const shouldSchedule =
+      kind !== 'stop' &&
+      isPlaying &&
+      clockOffsetRef.current.valid;
+    const executeAtMs = shouldSchedule
+      ? computeScheduledExecuteAtMs({
+          nowLocalMs: nowMs,
+          clockOffsetMs: 0,
+          rttMs: clockOffsetRef.current.rttMs,
+        })
+      : undefined;
+    const payload = buildPayload(true, kind, executeAtMs ? { executeAtMs } : undefined);
     if (!payload) return;
     if (payload.epoch) {
       globalOrderRef.current = {
@@ -780,13 +919,38 @@ export function SharedMusicSyncCoordinator() {
     unlocked,
   ]);
 
+  // Periodic NTP clock-offset ping while listening together (0ms, 1.5s, then every 20s)
+  useEffect(() => {
+    if (!listeningTogetherOn || !unlocked || !identity || !broadcastListenSync) return;
+    const sendPing = () => {
+      const pingId = `ping-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const pingPayload = buildPayload(true, 'ping', {
+        pingId,
+        t0Ms: Date.now(),
+      });
+      if (pingPayload) {
+        void broadcastListenSync(pingPayload, false).catch(() => undefined);
+      }
+    };
+    sendPing();
+    const quickTimer = setTimeout(sendPing, 1500);
+    const interval = setInterval(sendPing, 20_000);
+    return () => {
+      clearTimeout(quickTimer);
+      clearInterval(interval);
+    };
+  }, [broadcastListenSync, buildPayload, identity, listeningTogetherOn, unlocked]);
+
   // Clear Listen Together cleanly if the vault locks
   useEffect(() => {
     if (!unlocked && stateRef.current.listeningTogetherOn) {
+      applySyncRateMultiplier(1);
+      setSyncDriftMs(null);
+      setSyncRttMs(null);
       setListeningTogetherOn(false);
       setListenTogetherPartner(null);
     }
-  }, [setListenTogetherPartner, setListeningTogetherOn, unlocked]);
+  }, [applySyncRateMultiplier, setListenTogetherPartner, setListeningTogetherOn, setSyncDriftMs, setSyncRttMs, unlocked]);
 
   return null;
 }

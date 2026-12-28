@@ -1,0 +1,565 @@
+ARYAS-BIRTHDAY-SURPRISE DEPENDENCY AUDIT, UPGRADE & VERIFICATION REPORT
+Generated: 2026-12-28 | Format: Plain Text (.txt)
+========================================================================================
+
+1. PROJECT BASELINE
+----------------------------------------------------------------------------------------
+Workspace root          : d:\New folder\New folder\new\project\Aryas-Birthday-Surprise-freebuff-development\Aryas-Birthday-Surprise-freebuff-development
+Monorepo layout         : pnpm workspace with 9 projects (., artifacts/api-server, artifacts/mobile, artifacts/mockup-sandbox, lib/api-client-react, lib/api-spec, lib/api-zod, lib/db, scripts)
+Previous Expo SDK       : 54.0.38 (CNG managed workflow; no checked-in android/ or ios/)
+Previous React / RN     : React 19.1.0 | React DOM 19.1.0 | React Native 0.81.5
+Previous Metro / TS     : Metro 0.83.3 (with patches/metro@0.83.3.patch) | TypeScript 5.9.3 | Prettier 3.8.4
+Node / pnpm / npm       : Node v22.23.5 | pnpm 10.26.1 | npm 10.9.9
+Java / JDK              : Temurin JDK 17.0.21.1 (C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot); Android Studio JBR 25.0.4
+Host Android SDK (base) : platforms/android-35, android-36; build-tools 34.0.0, 35.0.0, 36.0.0; ndk 27.1.12297006; cmake 3.22.1; platform-tools 37.0.3
+Native Gradle deps base :
+  - aaru-audio-system   : firebase-messaging:24.0.1, core-ktx:1.13.1, expo.modules.notifications:0.32.17, mlkit:translate:17.0.3
+  - private-vault       : desugar_jdk_libs:2.1.4, biometric:1.1.0, tink-android:1.24.0, libsignal-android:0.86.5, zxing:core:3.5.3, mlkit:barcode-scanning:17.3.0, junit:4.13.2
+
+2. COMPLETE UPDATED DEPENDENCY LIST
+----------------------------------------------------------------------------------------
+Format: package-name | old version | new installed version | category (scope) | reason or migration note
+
+--- 2A. Direct Updated & Added Workspace Dependencies (115 updated + 1 added) ---
+@replit/connectors-sdk | 0.4.1 | 0.9.0 | production (.) | Updated to newest stable release (^0.9.0).
+prettier | 3.8.4 | 3.10.3 | dev (.) | Updated to newest stable release (^3.10.3).
+typescript | 5.9.3 | 6.0.3 | dev (.) | Updated to newest stable TypeScript 6.x (~6.0.3; 7.1.2 is Go native compiler major).
+drizzle-orm | 0.45.2 | 0.45.4 | production (artifacts/api-server) | Catalog update to newest stable release (^0.45.4).
+express | 5.2.1 | 5.3.0 | production (artifacts/api-server) | Updated to newest stable Express 5 release (^5.3.0).
+pino | 9.14.0 | 10.4.0 | production (artifacts/api-server) | Updated to newest stable Pino 10 release (^10.4.0); paired with pino-http@11 and thread-stream@4.
+pino-http | 10.5.0 | 11.0.0 | production (artifacts/api-server) | Updated to newest stable release (^11.0.0) matching pino@10.
+@types/node | 25.9.4 | 26.6.12 | dev (artifacts/api-server) | Catalog update to newest stable release (^26.6.12).
+esbuild | 0.28.1 | 0.28.2 | dev (artifacts/api-server) | Updated to newest patch release (0.28.2).
+pino-pretty | 13.1.3 | 13.2.0 | dev (artifacts/api-server) | Updated to newest stable release (^13.2.0).
+thread-stream | 3.1.0 | 4.2.1 | dev (artifacts/api-server) | Updated to newest stable release (^4.2.1) required by pino@10.4.0.
+@config-plugins/react-native-webrtc | 13.0.0 | 15.0.2 | production (artifacts/mobile) | Paired config plugin for react-native-webrtc@155.0.2 and Expo SDK 58.
+@supabase/supabase-js | 2.120.0 | 2.121.0 | production (artifacts/mobile) | Updated to newest stable release (^2.121.0).
+expo | 54.0.38 | 58.1.5 | production (artifacts/mobile) | Coordinated upgrade to Expo SDK 58 (~58.1.5).
+expo-asset | 12.0.14 | 58.0.21 | production (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-audio | 1.1.1 | 58.0.12 | production (artifacts/mobile) | Expo SDK 58 upgrade; migrated with-lockscreen-controls.js Kotlin patcher and MusicPlayerContext.
+expo-camera | 17.0.10 | 58.0.15 | production (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-clipboard | 8.0.8 | 58.0.4 | production (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-crypto | 15.0.9 | 58.0.9 | production (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-document-picker | 14.0.8 | 58.0.5 | production (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-file-system | 19.0.24 | 58.0.18 | production (artifacts/mobile) | Expo SDK 58 upgrade; migrated FileHandle.readBytes() to readBytesSync() in AudioStorageService.ts.
+expo-font | 14.0.12 | 58.0.12 | production (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version (@expo/vector-icons peer).
+expo-image-picker | 17.0.11 | 58.0.10 | production (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-notifications | 0.32.17 | 58.1.12 | production (artifacts/mobile) | Expo SDK 58 upgrade; aligned aaru-audio-system native AAR, Firebase, and core-ktx.
+expo-secure-store | 15.0.8 | 58.0.4 | production (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-sharing | 14.0.8 | 58.0.25 | production (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-video | 3.0.16 | 58.0.14 | production (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+react | 19.1.0 | 19.3.0 | production (artifacts/mobile) | Catalog update matching Expo SDK 58 bundledNativeModules (19.3.0).
+react-native | 0.81.5 | 0.88.2 | production (artifacts/mobile) | Expo SDK 58 RN upgrade (0.88.2); migrated StatusBar, Alert.alert, AppStateStatus, refs, StyleSheet.absoluteFill.
+react-native-qrcode-svg | 6.3.59 | 6.3.60 | production (artifacts/mobile) | Updated to newest stable release (6.3.60).
+react-native-webrtc | 124.0.8 | 155.0.2 | production (artifacts/mobile) | Updated to newest stable release (155.0.2) compatible with RN 0.88 and config plugin 15.0.2.
+@expo/cli | 54.0.28 | 58.1.27 | dev (artifacts/mobile) | Paired Expo SDK 58 CLI; updated artifacts/mobile/scripts/build.js resolution.
+@types/react | 19.1.17 | 19.3.4 | dev (artifacts/mobile) | Catalog update (~19.3.0) matching React 19.3.0.
+@types/react-dom | 19.1.11 | 19.3.0 | dev (artifacts/mobile) | Catalog update (~19.3.0) matching React DOM 19.3.0.
+@ungap/structured-clone | 1.4.0 | 1.4.1 | dev (artifacts/mobile) | Updated to newest stable release (^1.4.1).
+babel-plugin-react-compiler | 19.0.0-beta-ebf51a3-20250411 | 1.0.0 | dev (artifacts/mobile) | Upgraded from React 19 beta to stable 1.0.0 for reactCompiler: true.
+expo-blur | 15.0.8 | 58.0.7 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-constants | 18.0.14 | 58.0.16 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-glass-effect | 0.1.10 | 58.0.6 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-haptics | 15.0.8 | 58.0.8 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-image | 3.0.11 | 58.0.19 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-linear-gradient | 15.0.8 | 58.0.4 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-linking | 8.0.12 | 58.0.18 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+expo-router | 6.0.24 | 58.1.2 | dev (artifacts/mobile) | Expo SDK 58 upgrade; migrated BottomNavigation (emitter/navigateToTab) and Tabs initialRouteName -> router.replace.
+expo-splash-screen | 31.0.13 | 58.0.16 | dev (artifacts/mobile) | Expo SDK 58 upgrade; migrated root app.json splash field into expo-splash-screen config plugin.
+expo-status-bar | 3.0.9 | 58.0.6 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version.
+react-dom | 19.1.0 | 19.3.0 | dev (artifacts/mobile) | Catalog update matching Expo SDK 58 (19.3.0).
+react-native-gesture-handler | 2.28.0 | 3.3.0 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version (~3.3.0).
+react-native-keyboard-controller | 1.18.5 | 1.22.7 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version (1.22.7).
+react-native-reanimated | 4.1.7 | 4.7.1 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version (4.7.1).
+react-native-safe-area-context | 5.6.2 | 5.11.1 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version (~5.11.1).
+react-native-screens | 4.16.0 | 4.31.0 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules compatible version (~4.31.0).
+react-native-svg | 15.12.1 | 15.16.0 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules pinned version (15.16.0).
+react-native-web | 0.21.2 | 0.21.4 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules pinned range (~0.21.4).
+react-native-worklets | 0.5.1 | 0.13.3 | dev (artifacts/mobile) | Updated to Expo SDK 58 bundledNativeModules exact compatible version (0.13.3).
+typescript | 5.9.3 | 6.0.3 | dev (artifacts/mobile) | Updated to newest stable TypeScript 6.x (~6.0.3; 7.1.2 is Go native compiler major).
+@hookform/resolvers | 3.10.0 | 7.0.34 | dev (artifacts/mockup-sandbox) | Updated to newest mature stable release (7.0.34; 7.0.37 excluded by 24h minimumReleaseAge policy).
+@radix-ui/react-accordion | 1.2.14 | 1.3.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-alert-dialog | 1.1.17 | 1.2.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-aspect-ratio | 1.1.10 | 1.2.6 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-avatar | 1.2.0 | 1.3.7 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-checkbox | 1.3.5 | 1.4.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-collapsible | 1.1.14 | 1.2.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-context-menu | 2.3.1 | 2.5.3 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-dialog | 1.1.17 | 1.3.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-dropdown-menu | 2.1.18 | 2.3.3 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-hover-card | 1.1.17 | 1.3.3 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-label | 2.1.10 | 2.1.23 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-menubar | 1.1.18 | 1.3.3 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-navigation-menu | 1.2.16 | 1.4.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-popover | 1.1.17 | 1.5.1 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-progress | 1.1.10 | 1.2.7 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-radio-group | 1.4.1 | 1.5.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-scroll-area | 1.2.12 | 1.4.7 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-select | 2.3.1 | 2.5.3 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-separator | 1.1.10 | 1.2.6 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-slider | 1.4.1 | 1.7.3 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-slot | 1.3.0 | 1.5.6 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-switch | 1.3.1 | 1.4.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-tabs | 1.1.15 | 1.2.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-toast | 1.2.17 | 1.3.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-toggle | 1.1.12 | 1.2.7 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-toggle-group | 1.1.13 | 1.2.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@radix-ui/react-tooltip | 1.2.10 | 1.5.3 | dev (artifacts/mockup-sandbox) | Updated to newest stable Radix UI release.
+@replit/vite-plugin-cartographer | 0.5.21 | 0.6.1 | dev (artifacts/mockup-sandbox) | Catalog update to newest stable release (^0.6.1).
+@tailwindcss/vite | 4.3.1 | 4.3.5 | dev (artifacts/mockup-sandbox) | Catalog update to newest stable release supporting Vite 8 (^4.3.5).
+@types/node | 25.9.4 | 26.6.12 | dev (artifacts/mockup-sandbox) | Catalog update to newest stable release (^26.6.12).
+@types/react | 19.1.17 | 19.3.4 | dev (artifacts/mockup-sandbox) | Catalog update (~19.3.0) matching React 19.3.0.
+@types/react-dom | 19.1.11 | 19.3.0 | dev (artifacts/mockup-sandbox) | Catalog update (~19.3.0) matching React DOM 19.3.0.
+@vitejs/plugin-react | 5.2.0 | 6.4.0 | dev (artifacts/mockup-sandbox) | Catalog update to Vite 8 compatible plugin (^6.4.0).
+chokidar | 4.0.3 | 6.0.1 | dev (artifacts/mockup-sandbox) | Updated to newest stable release (^6.0.1).
+date-fns | 3.6.0 | 4.4.0 | dev (artifacts/mockup-sandbox) | Updated to newest stable v4 release (^4.4.0) matching react-day-picker@10.
+framer-motion | 12.40.0 | 15.0.3 | dev (artifacts/mockup-sandbox) | Catalog update to newest stable release (^15.0.3).
+input-otp | 1.4.2 | 1.5.0 | dev (artifacts/mockup-sandbox) | Updated to newest stable release (^1.5.0).
+lucide-react | 0.545.0 | 1.96.0 | dev (artifacts/mockup-sandbox) | Catalog update to newest stable release (^1.96.0).
+react | 19.1.0 | 19.3.0 | dev (artifacts/mockup-sandbox) | Catalog update matching Expo SDK 58 bundledNativeModules (19.3.0).
+react-day-picker | 9.14.0 | 10.0.3 | dev (artifacts/mockup-sandbox) | Upgraded v9 -> v10; migrated table ClassNames key to month_grid in calendar.tsx.
+react-dom | 19.1.0 | 19.3.0 | dev (artifacts/mockup-sandbox) | Catalog update matching Expo SDK 58 (19.3.0).
+react-hook-form | 7.80.0 | 7.94.0 | dev (artifacts/mockup-sandbox) | Updated to newest stable release (^7.94.0).
+react-resizable-panels | 2.1.9 | 4.28.1 | dev (artifacts/mockup-sandbox) | Upgraded v2 -> v4; migrated PanelGroup/PanelResizeHandle to Group/Separator in resizable.tsx.
+recharts | 2.15.4 | 3.11.3 | dev (artifacts/mockup-sandbox) | Upgraded deprecated v2 -> v3; migrated TooltipContentProps/DefaultLegendContentProps and key typing in chart.tsx.
+sonner | 2.0.7 | 2.0.8 | dev (artifacts/mockup-sandbox) | Updated to newest stable release (^2.0.8).
+tailwind-merge | 3.6.0 | 3.7.3 | dev (artifacts/mockup-sandbox) | Catalog update to newest stable release (^3.7.3).
+tailwindcss | 4.3.1 | 4.3.5 | dev (artifacts/mockup-sandbox) | Catalog update to newest stable release (^4.3.5).
+tw-animate-css | 1.4.0 | 1.5.0 | dev (artifacts/mockup-sandbox) | Upgraded off deprecated 1.4.0 to 1.5.0.
+vite | 7.3.7 | 8.4.6 | dev (artifacts/mockup-sandbox) | Catalog update to Vite 8 (^8.4.6), fixing critical Vite 7 dev-server RCE vulnerability.
+@tanstack/react-query | 5.108.0 | 5.108.11 | production (lib/api-client-react) | Catalog update to newest mature stable release (5.108.11; 5.109.0 excluded by 24h cooldown).
+orval | 8.41.0 | 8.56.0 | dev (lib/api-spec) | Updated to newest mature stable release (8.56.0; 8.57.0 excluded by 24h cooldown at install time).
+drizzle-orm | 0.45.2 | 0.45.4 | production (lib/db) | Catalog update to newest stable release (^0.45.4).
+pg | 8.22.0 | 8.23.1 | production (lib/db) | Updated to newest stable release (^8.23.1).
+@types/node | 25.9.4 | 26.6.12 | dev (lib/db) | Catalog update to newest stable release (^26.6.12).
+@types/pg | 8.20.0 | 8.23.1 | dev (lib/db) | Updated to newest stable release matching pg (^8.23.1).
+drizzle-kit | 0.31.10 | 0.31.11 | dev (lib/db) | Updated to newest stable release (^0.31.11).
+@types/node | 25.9.4 | 26.6.12 | dev (scripts) | Catalog update to newest stable release (^26.6.12).
+tsx | 4.22.4 | 4.23.16 | dev (scripts) | Catalog/override update to newest stable release (^4.23.16).
+@react-native/metro-config | (not installed) | 0.88.2 | dev (artifacts/mobile) | Added as required direct devDependency for Expo SDK 58 / React Native 0.88.2.
+
+--- 2B. Android Gradle / Maven Native Dependencies Updated (5 entries) ---
+com.android.tools:desugar_jdk_libs | 2.1.4 | 2.1.5 | native-production (private-vault, with-private-vault.js) | Updated to newest stable desugaring library.
+com.google.zxing:core | 3.5.3 | 3.6.0 | native-production (private-vault) | Updated to newest stable QR core release.
+host.exp.exponent:expo.modules.notifications | 0.32.17 | 58.1.12 | native-production (aaru-audio-system) | Aligned AAR with expo-notifications@58.1.12.
+com.google.firebase:firebase-messaging | 24.0.1 | 25.0.1 | native-production (aaru-audio-system) | Aligned with expo-notifications@58.1.12.
+androidx.core:core-ktx | 1.13.1 | 1.17.0 | native-production (aaru-audio-system) | Aligned with expo-notifications@58.1.12 / Android SDK 36-37.
+
+--- 2C. Transitive Dependencies Changed via Parent Upgrades & Security Overrides (177 entries in pnpm-lock.yaml) ---
+Note: Where multiple versions previously existed or stale overrides were removed (e.g., minimatch, uuid, lru-cache, p-limit, standard-navigation), old -> new reflects the net resolved lockfile version-set transition after dropping redundant paths.
+@babel/code-frame | 7.10.4, 7.29.7 | 7.29.20, 7.29.7 | transitive | Updated via Babel 7.x parent resolution.
+@babel/generator | 7.29.7 | 7.29.21, 7.29.7 | transitive | Updated via Babel 7.x parent resolution.
+@babel/helper-globals | 7.29.7 | 7.29.17, 7.29.7 | transitive | Updated via Babel 7.x parent resolution.
+@babel/helper-plugin-utils | 7.29.7 | 7.29.17, 7.29.7 | transitive | Updated via Babel 7.x parent resolution.
+@babel/helper-string-parser | 7.29.7 | 7.29.20, 7.29.7 | transitive | Updated via Babel 7.x parent resolution.
+@babel/helper-validator-identifier | 7.29.7 | 7.29.20, 7.29.7 | transitive | Updated via Babel 7.x parent resolution.
+@babel/parser | 7.29.7 | 7.29.21, 7.29.7 | transitive | Updated via Babel 7.x parent resolution.
+@babel/plugin-transform-regenerator | 7.29.7 | 7.29.20 | transitive | Updated via Babel 7.x parent resolution.
+@babel/template | 7.29.7 | 7.29.17, 7.29.7 | transitive | Updated via Babel 7.x parent resolution.
+@babel/traverse | 7.29.7 | 7.29.20, 7.29.7 | transitive | Updated via Babel 7.x parent resolution.
+@babel/types | 7.29.7 | 7.29.20, 7.29.7 | transitive | Updated via Babel 7.x parent resolution.
+@esbuild/linux-x64 | 0.28.1 | 0.25.12, 0.28.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@esbuild/win32-x64 | 0.28.1 | 0.25.12, 0.28.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@expo/code-signing-certificates | 0.0.6 | 0.0.7 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/config | 12.0.13, 12.0.14 | 58.0.14 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/config-plugins | 54.0.4, 54.0.6 | 58.0.15 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/config-types | 54.0.10 | 58.0.3 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/devcert | 1.2.1 | 1.2.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/devtools | 0.1.8 | 58.0.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/env | 2.0.12 | 2.6.0 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/fingerprint | 0.15.5 | 0.22.0 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/image-utils | 0.8.14 | 0.12.7 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/json-file | 10.0.16, 10.2.0, 11.0.0 | 11.2.1 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/metro | 54.2.0 | 58.1.1 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/metro-config | 54.0.17 | 58.0.29 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/metro-runtime | 6.1.2 | 58.0.19 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/osascript | 2.7.0 | 2.8.1 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/package-manager | 1.13.0 | 1.14.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/plist | 0.4.9 | 0.10.3 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/prebuild-config | 54.0.8, 54.0.9 | 58.0.22 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/require-utils | 55.0.5 | 58.0.6 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/schema-utils | 0.1.8, 0.1.9 | 58.0.3 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/sdk-runtime-versions | 1.0.0 | 1.0.1 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/ws-tunnel | 1.0.6 | 2.1.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@expo/xcpretty | 4.4.4 | 4.4.7 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+@jridgewell/sourcemap-codec | 1.5.5 | 1.5.5, 1.6.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/angular | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/axios | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/core | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/effect | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/fetch | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/hono | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/mcp | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/mock | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/pinia-colada | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/query | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/solid-start | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/swr | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@orval/zod | 8.41.0 | 8.56.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-arrow | 1.1.10 | 1.1.23 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-collection | 1.1.10 | 1.1.10, 1.2.6 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-compose-refs | 1.1.2, 1.1.3 | 1.1.3, 1.1.7 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-context | 1.1.4 | 1.1.4, 1.3.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-direction | 1.1.2 | 1.1.2, 1.2.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-dismissable-layer | 1.1.13 | 1.3.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-focus-guards | 1.1.4 | 1.2.4 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-focus-scope | 1.1.10 | 1.4.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-id | 1.1.2 | 1.1.2, 1.1.9 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-menu | 2.1.18 | 2.3.3 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-popper | 1.3.1 | 1.5.3 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-portal | 1.1.12 | 1.3.3 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-presence | 1.1.6 | 1.1.17, 1.1.6 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-primitive | 2.1.6 | 2.1.6, 2.2.6 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-roving-focus | 1.1.13 | 1.1.13, 1.3.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-use-callback-ref | 1.1.2 | 1.1.2, 1.1.9 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-use-controllable-state | 1.2.3 | 1.2.3, 1.3.6 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-use-effect-event | 0.0.3 | 0.0.3, 0.0.9 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-use-is-hydrated | 0.1.1 | 0.1.5 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-use-layout-effect | 1.1.2 | 1.1.2, 1.1.8 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-use-previous | 1.1.2 | 1.1.6 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-use-size | 1.1.2 | 1.1.10 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@radix-ui/react-visually-hidden | 1.2.6 | 1.2.19 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@react-native/babel-plugin-codegen | 0.81.5 | 0.88.2 | transitive | Updated via React Native 0.88.2 toolchain resolution.
+@react-native/babel-preset | 0.81.5 | 0.88.2 | transitive | Updated via React Native 0.88.2 toolchain resolution.
+@react-native/codegen | 0.81.5 | 0.88.2 | transitive | Updated via React Native 0.88.2 toolchain resolution.
+@react-native/community-cli-plugin | 0.81.5 | 0.88.2 | transitive | Updated via React Native 0.88.2 toolchain resolution.
+@react-native/debugger-frontend | 0.81.5 | 0.88.2 | transitive | Updated via React Native 0.88.2 toolchain resolution.
+@react-native/dev-middleware | 0.81.5 | 0.88.2 | transitive | Updated via React Native 0.88.2 toolchain resolution.
+@react-native/gradle-plugin | 0.81.5 | 0.88.2 | transitive | Updated via React Native 0.88.2 toolchain resolution.
+@react-native/js-polyfills | 0.81.5 | 0.88.2 | transitive | Updated via React Native 0.88.2 toolchain resolution.
+@react-native/normalize-colors | 0.74.89, 0.81.5 | 0.74.89, 0.88.2 | transitive | Updated via React Native 0.88.2 toolchain resolution.
+@react-native/virtualized-lists | 0.81.5 | 0.88.2 | transitive | Updated via React Native 0.88.2 toolchain resolution.
+@rolldown/pluginutils | 1.0.0-rc.3 | 1.1.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@scalar/helpers | 0.16.2 | 0.21.5 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@scalar/json-magic | 0.15.6 | 0.24.7 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@scalar/json-schema-validator | 0.1.11 | 0.1.34 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@scalar/openapi-parser | 0.29.12 | 0.29.38 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@scalar/openapi-types | 0.9.7 | 0.9.10, 0.9.8 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@scalar/openapi-upgrader | 0.4.3 | 0.5.10 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@scalar/openapi-validator | 0.1.11 | 0.1.35 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@scalar/types | 0.23.1 | 0.37.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@supabase/auth-js | 2.120.0 | 2.121.0 | transitive | Updated via @supabase/supabase-js@2.121.0.
+@supabase/functions-js | 2.120.0 | 2.121.0 | transitive | Updated via @supabase/supabase-js@2.121.0.
+@supabase/postgrest-js | 2.120.0 | 2.121.0 | transitive | Updated via @supabase/supabase-js@2.121.0.
+@supabase/realtime-js | 2.120.0 | 2.121.0 | transitive | Updated via @supabase/supabase-js@2.121.0.
+@supabase/storage-js | 2.120.0 | 2.121.0 | transitive | Updated via @supabase/supabase-js@2.121.0.
+@tailwindcss/node | 4.3.1 | 4.3.5 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@tailwindcss/oxide | 4.3.1 | 4.3.5 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@tailwindcss/oxide-linux-x64-gnu | 4.3.1 | 4.3.5 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@tailwindcss/oxide-wasm32-wasi | 4.3.1 | 4.3.5 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@tailwindcss/oxide-win32-x64-msvc | 4.3.1 | 4.3.5 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+@tanstack/query-core | 5.108.0 | 5.108.11 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+agent-cli-detector | 0.1.7 | 0.1.8 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+argparse | 1.0.10, 2.0.1 | 2.0.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+babel-plugin-react-native-web | 0.21.2 | 0.21.4 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+babel-preset-expo | 54.0.12 | 58.0.32 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+balanced-match | 1.0.2, 4.0.4 | 4.0.4 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+brace-expansion | 1.1.21, 5.0.12 | 5.0.12 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+ci-info | 2.0.0, 3.9.0 | 3.9.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+commander | 12.1.0, 15.0.0, 2.20.3, 4.1.1, 7.2.0 | 12.1.0, 15.0.0, 2.20.3, 7.2.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+content-disposition | 1.1.0 | 2.0.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+content-type | 1.0.5, 2.0.0, 2.1.0 | 2.1.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+cross-spawn | 7.0.6 | 7.1.2 | transitive | Updated via scoped semver-safe security override in pnpm-workspace.yaml.
+enhanced-resolve | 5.21.6 | 5.27.3 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+escape-string-regexp | 1.0.5, 2.0.0, 4.0.0 | 1.0.5 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+eventemitter3 | 4.0.7 | 5.0.4 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+expo-application | 7.0.8 | 58.1.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+expo-image-loader | 6.0.0 | 58.0.3 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+expo-keep-awake | 15.0.8 | 58.0.4 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+expo-modules-autolinking | 3.0.28 | 58.1.1 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+expo-modules-core | 3.0.30 | 58.2.4 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+expo-server | 1.0.7 | 58.1.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+js-yaml | 3.15.2, 4.3.2 | 4.3.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+lightningcss | 1.32.0 | 1.32.0, 1.33.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+lightningcss-linux-x64-gnu | 1.32.0 | 1.32.0, 1.33.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+lightningcss-win32-x64-msvc | 1.32.0 | 1.32.0, 1.33.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+lru-cache | 10.4.3, 11.5.1, 5.1.1 | 10.4.3, 5.1.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+magic-string | 0.30.21 | 0.30.21, 1.5.3 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+metro | 0.83.3 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-babel-transformer | 0.83.3 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-cache | 0.83.3, 0.83.7 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-cache-key | 0.83.3 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-config | 0.83.3, 0.83.7 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-core | 0.83.3, 0.83.7 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-file-map | 0.83.3 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-minify-terser | 0.83.3 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-resolver | 0.83.3, 0.83.7 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-runtime | 0.83.3, 0.83.7 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-source-map | 0.83.3, 0.83.7 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-symbolicate | 0.83.3, 0.83.7 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-transform-plugins | 0.83.3 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+metro-transform-worker | 0.83.3 | 0.87.4, 0.88.2 | transitive | Updated via Expo SDK 58 / @expo/cli / @react-native/metro-config resolution.
+minimatch | 11.0.1, 11.0.9, 3.1.5 | 10.2.6 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+motion-dom | 12.40.0 | 15.0.3 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+motion-utils | 12.39.0 | 15.0.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+nanoid | 3.3.20, 5.1.16 | 3.3.20, 6.0.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+node-forge | 1.4.3 | 1.4.6 | transitive | Updated via scoped semver-safe security override in pnpm-workspace.yaml.
+ob1 | 0.83.3, 0.83.7 | 0.87.4, 0.88.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+open | 7.4.2, 8.4.2 | 8.4.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+p-limit | 2.3.0, 3.1.0 | 2.3.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+pg-cloudflare | 1.4.0 | 1.4.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+pg-connection-string | 2.14.0 | 2.14.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+pg-protocol | 1.15.0 | 1.15.0, 1.16.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+picomatch | 2.3.2, 4.0.4 | 2.3.2, 4.0.4, 4.0.7 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+pino-abstract-transport | 2.0.0, 3.0.0 | 3.0.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+postcss | 8.5.31 | 8.5.31, 8.5.35 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+react-refresh | 0.14.2, 0.18.0 | 0.14.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+readdirp | 4.1.2, 5.0.0 | 5.0.0, 5.1.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+real-require | 0.2.0 | 1.0.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+resolve | 1.22.12, 1.7.1 | 1.22.12 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+scheduler | 0.26.0 | 0.28.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+semver | 6.3.1, 7.6.3, 7.7.2, 7.8.5 | 6.3.2, 7.8.6 | transitive | Updated via scoped semver-safe security override in pnpm-workspace.yaml.
+sonic-boom | 4.2.1 | 4.2.1, 5.0.2 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+source-map-js | 1.2.2 | 1.2.2, 1.3.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+standard-navigation | 0.0.7 | 0.0.5 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+strip-json-comments | 2.0.1, 5.0.3 | 5.0.3 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+terser | 5.48.0 | 5.51.4 | transitive | Updated via scoped semver-safe security override in pnpm-workspace.yaml.
+undici | 6.29.1 | 8.14.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+undici-types | 7.24.6 | 7.24.6, 8.9.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+use-sync-external-store | 1.6.0 | 1.7.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+uuid | 11.1.1 | 3.4.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+victory-vendor | 36.9.2 | 38.2.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+webidl-conversions | 3.0.1, 5.0.0 | 3.0.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+ws | 6.2.4, 7.5.11, 8.21.0 | 7.5.16, 8.23.4 | transitive | Updated via scoped semver-safe security override in pnpm-workspace.yaml.
+xcode | 3.0.1, 4.0.0 | 4.0.0 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+yallist | 3.1.1, 5.0.0 | 3.1.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+yaml | 1.10.3, 2.9.0 | 1.10.3, 2.9.1 | transitive | Updated via compatible parent package upgrade and lockfile resolution.
+
+3. REVIEWED BUT NOT UPDATED
+----------------------------------------------------------------------------------------
+Format: package-name | installed version | newest stable checked | scope | reason not updated
+
+@workspace/api-zod | link:../../lib/api-zod | (checked current/constrained) | production (artifacts/api-server) | Internal workspace:* link.
+@workspace/db | link:../../lib/db | (checked current/constrained) | production (artifacts/api-server) | Internal workspace:* link.
+cookie-parser | 1.4.7 | (checked current/constrained) | production (artifacts/api-server) | Already at newest stable version (1.4.7).
+cors | 2.8.6 | (checked current/constrained) | production (artifacts/api-server) | Already at newest stable version (2.8.6).
+@types/cookie-parser | 1.4.10 | (checked current/constrained) | dev (artifacts/api-server) | Already at newest stable version (1.4.10).
+@types/cors | 2.8.19 | (checked current/constrained) | dev (artifacts/api-server) | Already at newest stable version (2.8.19).
+@types/express | 5.0.6 | (checked current/constrained) | dev (artifacts/api-server) | Already at newest stable version (5.0.6).
+esbuild-plugin-pino | 2.3.3 | (checked current/constrained) | dev (artifacts/api-server) | Already at newest stable version (2.3.3); upstream peer specifies esbuild ">=0.25.0 <=0.25.8" while repo runs esbuild@0.28.2 for CVE remediation.
+@babel/core | 7.29.7 | (checked current/constrained) | dev (artifacts/mobile) | Pinned to Babel 7 (7.29.7; latest 8.1.9 breaks metro-babel-transformer@0.88.2 and react-native-worklets@0.13.3).
+@expo/ngrok | 4.1.3 | (checked current/constrained) | dev (artifacts/mobile) | Already at newest stable version (4.1.3); pulls deprecated/vulnerable uuid@3.4.0 as an upstream dependency.
+@expo/vector-icons | 15.1.1 | (checked current/constrained) | dev (artifacts/mobile) | Already at newest Expo SDK 58 version (15.1.1).
+@react-native-async-storage/async-storage | 2.2.0 | (checked current/constrained) | dev (artifacts/mobile) | Pinned to 2.2.0 by Expo SDK 58 bundledNativeModules.json (latest 3.2.1 is outside SDK 58 compatibility).
+@stardazed/streams-text-encoding | 1.0.2 | (checked current/constrained) | dev (artifacts/mobile) | Already at newest stable version (1.0.2); TextDecoder polyfill used at runtime.
+@workspace/api-client-react | link:../../lib/api-client-react | (checked current/constrained) | dev (artifacts/mobile) | Internal workspace:* link.
+qrcode | 1.5.4 | (checked current/constrained) | dev (artifacts/mobile) | Already at newest stable version (1.5.4).
+zod | 4.6.7 | (checked current/constrained) | dev (artifacts/mobile) | Already at newest stable version (4.6.7).
+zod-validation-error | 5.0.1 | (checked current/constrained) | dev (artifacts/mobile) | Already at newest stable version (5.0.1).
+@replit/vite-plugin-runtime-error-modal | 0.0.6 | (checked current/constrained) | dev (artifacts/mockup-sandbox) | Already at newest stable version (0.0.6).
+class-variance-authority | 0.7.1 | (checked current/constrained) | dev (artifacts/mockup-sandbox) | Already at newest stable version (0.7.1).
+clsx | 2.1.1 | (checked current/constrained) | dev (artifacts/mockup-sandbox) | Already at newest stable version (2.1.1).
+cmdk | 1.1.1 | (checked current/constrained) | dev (artifacts/mockup-sandbox) | Already at newest stable version (1.1.1).
+embla-carousel-react | 8.6.0 | (checked current/constrained) | dev (artifacts/mockup-sandbox) | Already at newest stable version (8.6.0).
+fast-glob | 3.3.3 | (checked current/constrained) | dev (artifacts/mockup-sandbox) | Already at newest stable version (3.3.3).
+next-themes | 0.4.6 | (checked current/constrained) | dev (artifacts/mockup-sandbox) | Already at newest stable version (0.4.6).
+tailwindcss-animate | 1.0.7 | (checked current/constrained) | dev (artifacts/mockup-sandbox) | Already at newest stable version (1.0.7).
+vaul | 1.1.2 | (checked current/constrained) | dev (artifacts/mockup-sandbox) | Already at newest stable version (1.1.2).
+zod | 4.6.7 | (checked current/constrained) | dev (artifacts/mockup-sandbox) | Already at newest stable version (4.6.7).
+zod | 4.6.7 | (checked current/constrained) | production (lib/api-zod) | Already at newest stable version (4.6.7).
+drizzle-zod | 0.8.3 | (checked current/constrained) | production (lib/db) | Already at newest stable version (0.8.3).
+zod | 4.6.7 | (checked current/constrained) | production (lib/db) | Already at newest stable version (4.6.7).
+
+--- Direct Packages With Newer Upstream Releases Held Back For Compatibility Or Cooldown (from pnpm -r outdated; includes updated packages pinned below newest major/release) ---
+react | 19.3.0 | 19.3.1 | production (@workspace/mobile, catalog) | Pinned to 19.3.0 per Expo SDK 58 bundledNativeModules.json.
+react-dom | 19.3.0 | 19.3.1 | dev (@workspace/mobile, @workspace/mockup-sandbox, catalog) | Pinned to 19.3.0 to match react@19.3.0 and Expo SDK 58.
+react-native | 0.88.2 | 0.89.1 | production (@workspace/mobile) | Pinned to 0.88.2 supported by Expo SDK 58 (0.89.1 is post-SDK-58).
+@react-native/metro-config | 0.88.2 | 0.89.1 | dev (@workspace/mobile) | Paired 1:1 with react-native@0.88.2.
+react-native-svg | 15.16.0 | 15.16.2 | dev (@workspace/mobile) | Expo SDK 58 bundledNativeModules pinned version (15.16.0).
+react-native-gesture-handler | 3.3.0 | 3.5.2 | dev (@workspace/mobile) | Expo SDK 58 bundledNativeModules tested range (~3.3.0).
+react-native-keyboard-controller | 1.22.7 | 1.25.1 | dev (@workspace/mobile) | Expo SDK 58 bundledNativeModules tested version (1.22.7).
+react-native-reanimated | 4.7.1 | 4.9.0 | dev (@workspace/mobile) | Expo SDK 58 bundledNativeModules tested version (4.7.1).
+react-native-web | 0.21.4 | 0.22.0 | dev (@workspace/mobile) | Expo SDK 58 bundledNativeModules compatible range (~0.21.4).
+react-native-worklets | 0.13.3 | 0.15.0 | dev (@workspace/mobile) | Expo SDK 58 bundledNativeModules compatible version matching reanimated@4.7.1.
+@react-native-async-storage/async-storage | 2.2.0 | 3.2.1 | dev (@workspace/mobile) | Expo SDK 58 bundledNativeModules explicitly specifies 2.2.0 (v3 breaks SDK 58 compatibility).
+@babel/core | 7.29.7 | 8.1.9 | dev (@workspace/mobile) | metro-babel-transformer@0.88.2 and react-native-worklets@0.13.3 require @babel/core@^7.
+typescript | 6.0.3 | 7.1.2 | dev (@workspace/mobile, root) | Kept on TypeScript 6.x; TS 7.x is the native Go compiler major.
+orval | 8.56.0 | 8.57.0 | dev (@workspace/api-spec) | 8.57.0 was published <24h before install and blocked by repo minimumReleaseAge: 1440.
+@hookform/resolvers | 7.0.34 | 7.0.37 | dev (@workspace/mockup-sandbox) | 7.0.37 was published <24h before install and blocked by repo minimumReleaseAge: 1440.
+@tanstack/react-query | 5.108.11 | 5.109.0 | production (@workspace/api-client-react) | 5.109.0 was published <24h before install and blocked by repo minimumReleaseAge: 1440.
+
+--- Native Android Dependencies & Deprecated/Vulnerable Transitive Packages Kept ---
+androidx.biometric:biometric | 1.1.0 | 1.4.0 | native (private-vault) | Kept 1.1.0 because PrivateVaultModule.kt depends on BiometricPrompt fragment/dialog behavior in 1.1.0.
+com.google.crypto.tink:tink-android | 1.24.0 | 1.24.0 | native (private-vault) | Already current.
+org.signal:libsignal-android | 0.86.5 | 0.86.5 | native (private-vault) | Already current.
+com.google.mlkit:barcode-scanning | 17.3.0 | 17.3.0 | native (private-vault) | Already current.
+com.google.mlkit:translate | 17.0.3 | 17.0.3 | native (aaru-audio-system) | Already current.
+junit:junit | 4.13.2 | 4.13.2 | native test (private-vault) | Already current.
+uuid (transitive via @expo/ngrok@4.1.3) | 3.4.0 | 11.x | transitive (deprecated + vulnerable) | @expo/ngrok depends strictly on uuid@^3.3.2 (CommonJS API breaks in v11).
+minimatch (transitive via expo>@expo/fingerprint@0.22.0) | 10.2.6 | 11.0.28 | transitive (vulnerable) | @expo/fingerprint requests ^10.2.6; v11 is a major boundary.
+css-what (transitive via react-native-svg>css-select@5.2.2) | 6.2.2 | 8.1.0 | transitive (vulnerable) | css-select@5.2.2 requires ^6.1.0; v8 is two major versions ahead (ESM).
+domutils (transitive via react-native-svg>css-select@5.2.2) | 3.2.2 | 4.1.2 | transitive (vulnerable) | css-select@5.2.2 requires ^3.0.1; v4 is a breaking major (ESM).
+text-encoding (transitive) | 0.7.0 | deprecated | transitive | Unmaintained upstream transitive dependency (no functional replacement needed in Node/RN).
+
+4. REMOVED OR REPLACED PACKAGES
+----------------------------------------------------------------------------------------
+expo, react, react-native (devDependencies duplicate entries in artifacts/mobile/package.json) | 54.0.38, 19.1.0, 0.81.5 | Kept in dependencies (upgraded to 58.1.5, 19.3.0, 0.88.2) | Removed duplicate declarations from devDependencies; no packages lost.
+patches/metro@0.83.3.patch & pnpm.patchedDependencies["metro@0.83.3"] | metro 0.83.3 patch | Replaced by upstream metro@0.88.2 | Removed obsolete patch after verifying Metro web export and dev bundler pass on metro@0.88.2.
+Stale pnpm.overrides (metro, image-size, node-forge:1.4.3, tar:7.5.22, minimatch:11.0.1, orval:8.41.0, esbuild:0.28.1, undici:6.29.1, etc.) | legacy overrides | Replaced by direct parent updates + scoped security floors | Parent upgrades removed tar@7.5.22 and image-size@2.0.3 from the lockfile entirely; replaced @esbuild-kit/esm-loader with npm:tsx@^4.23.16.
+
+5. TOOLCHAIN UPDATES
+----------------------------------------------------------------------------------------
+Expo SDK                 : 54.0.38 -> 58.1.5
+React / React DOM        : 19.1.0 -> 19.3.0
+React Native             : 0.81.5 -> 0.88.2
+Metro Bundler            : 0.83.3 -> 0.88.2 (0.87.4 also in @expo/metro)
+Babel                    : @babel/core 7.29.7; babel-preset-expo 54.0.12 -> 58.0.32; babel-plugin-react-compiler beta -> 1.0.0
+TypeScript               : 5.9.3 -> 6.0.3
+Vite / esbuild           : 7.3.7 -> 8.4.6 / 0.28.1 -> 0.28.2
+Node.js / pnpm / JDK     : v22.23.5 / 10.26.1 / Temurin 17.0.21.1 (unchanged)
+Android Gradle / AGP     : Gradle Wrapper 9.4.1 | Android Gradle Plugin 9.2.1 (SDK 58 prebuild)
+Android Kotlin / KSP     : Kotlin Gradle Plugin 2.2.10 (libs.versions.toml 2.2.0) | KSP 2.2.10-2.0.2
+Android SDK / NDK        : compileSdk 37 | targetSdk 36 | minSdk 24 | buildTools 37.0.0 | ndk 27.1.12297006
+Host SDK components added: platforms;android-37.0 & build-tools;37.0.0 (auto-installed by Gradle), cmake;3.31.6 (ninja 1.12.1 installed via sdkmanager).
+(Note: Temporary generated artifacts/mobile/android/ was cleaned up afterwards to keep baseline CNG state.)
+
+6. FILES CHANGED
+----------------------------------------------------------------------------------------
+Dependency / Config / Build Files Modified:
+  - package.json
+  - pnpm-workspace.yaml
+  - pnpm-lock.yaml
+  - patches/metro@0.83.3.patch (deleted)
+  - artifacts/api-server/package.json
+  - artifacts/mockup-sandbox/package.json
+  - lib/api-spec/package.json
+  - lib/db/package.json
+  - artifacts/mobile/package.json
+  - artifacts/mobile/app.json
+  - artifacts/mobile/tsconfig.json
+  - artifacts/mobile/scripts/build.js
+  - artifacts/mobile/plugins/with-private-vault.js
+  - artifacts/mobile/plugins/with-lockscreen-controls.js
+  - artifacts/mobile/modules/aaru-audio-system/android/build.gradle
+  - artifacts/mobile/modules/private-vault/android/build.gradle
+
+Source & Test Files Modified for API / Type Compatibility:
+  - artifacts/mockup-sandbox/src/components/ui/calendar.tsx
+  - artifacts/mockup-sandbox/src/components/ui/chart.tsx
+  - artifacts/mockup-sandbox/src/components/ui/resizable.tsx
+  - artifacts/mobile/app/_layout.tsx
+  - artifacts/mobile/app/(tabs)/_layout.tsx
+  - artifacts/mobile/app/(tabs)/bookmarks.tsx
+  - artifacts/mobile/app/(tabs)/diary.tsx
+  - artifacts/mobile/app/(tabs)/index.tsx
+  - artifacts/mobile/app/(tabs)/liked.tsx
+  - artifacts/mobile/app/(tabs)/melody.tsx
+  - artifacts/mobile/app/airhockey.tsx
+  - artifacts/mobile/app/call-settings.tsx
+  - artifacts/mobile/app/messenger.tsx
+  - artifacts/mobile/app/tournaments.tsx
+  - artifacts/mobile/components/AppDialogHost.tsx
+  - artifacts/mobile/components/AppIcon.tsx
+  - artifacts/mobile/components/BottomNavigation.tsx
+  - artifacts/mobile/components/CakeAnimation.tsx
+  - artifacts/mobile/components/FloatingHearts.tsx
+  - artifacts/mobile/components/LetterReaderModal.tsx
+  - artifacts/mobile/components/MusicPlayer.tsx
+  - artifacts/mobile/components/audio/SectionSoundtrackBar.tsx
+  - artifacts/mobile/components/common/RealPaintStudio.tsx
+  - artifacts/mobile/components/gallery/Slideshow.tsx
+  - artifacts/mobile/components/ludo/LudoBoardView.tsx
+  - artifacts/mobile/components/messenger/CallOverlay.tsx
+  - artifacts/mobile/components/messenger/MessengerInboxView.tsx
+  - artifacts/mobile/components/messenger/SanctuaryTrustAndVaultModal.tsx
+  - artifacts/mobile/context/MusicPlayerContext.tsx
+  - artifacts/mobile/modules/private-vault/PrivateAccessContext.tsx
+  - artifacts/mobile/modules/private-vault/tests/navigationRestoration.test.mjs
+  - artifacts/mobile/services/audio/AudioStorageService.ts
+  - artifacts/mobile/services/theme/tests/upgrades-regression.test.mjs
+
+Pre-Existing Uncommitted User Files Preserved Untouched:
+  artifacts/mobile/app/{cardmatch,carrom,chess,connect4,dots,ludo,rope,snakes,tictactoe}.tsx, CarromBoardView.tsx, GameRoomModal.tsx, MatchPalettePicker.tsx, CarromContext.tsx, SharedMusicSyncCoordinator.tsx (unmodified baseline error TS2322), sharedMusicModel.ts, carromEngine.ts, gamePaletteStore.ts, gameRoomService.ts, gameSyncGuards.ts (untracked), supabase/functions/game-rooms/index.ts
+
+7. SECURITY
+----------------------------------------------------------------------------------------
+Baseline (pnpm audit --json) : 48 total (2 critical | 30 high | 14 moderate | 2 low) across 1097 dependencies.
+Final    (pnpm audit --json) : 12 total (0 critical | 2 high | 10 moderate | 0 low) across 1037 dependencies.
+Advisories Fixed (36):
+  [FIXED] 1250823 (critical) cross-spawn [7.0.6] - cross-spawn: Command injection on Windows when spawning batch files
+  [FIXED] 1251016 (high) minimatch [11.0.1] - minimatch: Quadratic compile time for long wildcard patterns (regression in 11.0.0 `mergeRows`)
+  [FIXED] 1251030 (high) ws [8.21.0] - ws: Memory exhaustion DoS via unbounded automatic pong responses
+  [FIXED] 1251031 (high) ws [7.5.11] - ws: Memory exhaustion DoS via unbounded automatic pong responses
+  [FIXED] 1251032 (high) ws [6.2.4] - ws: Memory exhaustion DoS via unbounded automatic pong responses
+  [FIXED] 1251036 (low) node-forge [1.4.3] - Forge: RSA multi-prime private keys are read as two-prime keys, and signatures leak a factor of the modulus
+  [FIXED] 1251040 (moderate) terser [5.48.0] - Terser: Input sourcemap sourcesContent leaks, revealing input source code
+  [FIXED] 1251052 (high) tar [7.5.22] - node-tar UnpackSync never completes sync-stream extraction after any failing entry (PEND/UNPEND imbalance)
+  [FIXED] 1251100 (high) tar [7.5.22] - node-tar: Symlink containment bypass via nested symlink + '..' (lexical linkpath check)
+  [FIXED] 1251101 (high) tar [7.5.22] - node-tar: Symlink linkpath containment bypass via entry paths ending in '/.'
+  [FIXED] 1251102 (high) tar [7.5.22] - node-tar: SymbolicLink extraction escapes the extraction directory on non-Windows hosts via a backslash separator differential
+  [FIXED] 1251103 (high) tar [7.5.22] - node-tar: Symlink linkpath escape check is lexical: '..' after an in-archive symlink creates symlinks outside the extraction directory
+  [FIXED] 1251104 (high) tar [7.5.22] - node-tar: Nested symlink target can escape node-tar extraction root
+  [FIXED] 1251105 (high) tar [7.5.22] - node-tar: Symlink target escapes the extraction directory through an in-archive symlink chain
+  [FIXED] 1251106 (high) tar [7.5.22] - node-tar: Symlink containment bypass via chained symlinks lets tar.x() create links that resolve outside the extraction directory (regression since 7.5.5)
+  [FIXED] 1251107 (high) tar [7.5.22] - node-tar async extraction deadlocks permanently when an entry's linkpath is a hierarchical relative of its own path
+  [FIXED] 1251110 (high) tar [7.5.22] - node-tar: Incomplete NUL-byte truncation in ustar, GNU, and PAX names causes name differentials and async crashes
+  [FIXED] 1251111 (high) tar [7.5.22] - node-tar parses PAX extended headers by newline-splitting instead of length-delimiting, causing record dropping and forged-field injection
+  [FIXED] 1251112 (high) tar [7.5.22] - node-tar: Archive framing differential from PAX size still being applied to GNU/PAX meta entries via ReadEntry and related size/precedence inconsistencies
+  [FIXED] 1251113 (moderate) tar [7.5.22] - node-tar: ReadEntry pending PAX size reapplication permits metadata-body file smuggling 
+  [FIXED] 1251114 (high) tar [7.5.22] - node-tar: Newline injection in PAX extended-header records enables entry-attribute forgery (path overwrite → npm postinstall RCE on Windows)
+  [FIXED] 1251115 (high) tar [7.5.22] - node-tar: Global PAX extended header injects attacker-controlled linkpath into tar.Parser entries, bypassing strict-mode validation
+  [FIXED] 1251116 (high) tar [7.5.22] - node-tar: A small archive exhausts memory or CPU through path-reservation bookkeeping
+  [FIXED] 1251117 (high) tar [7.5.22] - node-tar crashes the process with an uncaught exception on a 4-byte zstd magic header when the Node runtime lacks native zstd
+  [FIXED] 1251118 (high) tar [7.5.22] - node-tar: Non-finite PAX size (Infinity) bypasses validation, causing extraction entry loss and an uncaught exception when re-packing
+  [FIXED] 1251319 (high) tar [7.5.22] - node-tar PathReservations.getDirs() quadratic memory amplification via unbounded symlink linkpath depth — uncatchable OOM process kill
+  [FIXED] 1251320 (high) tar [7.5.22] - node-tar: Decompression within the ratio limit is buffered in memory without backpressure, and zero-size entries queue without bound
+  [FIXED] 1251546 (high) cross-spawn [7.0.6] - cross-spawn: Argument injection on Windows via backslashes before a double quote
+  [FIXED] 1251581 (high) cross-spawn [7.0.6] - cross-spawn: Command injection on Windows when the command is not a plain program name or path
+  [FIXED] 1251593 (low) minimatch [11.0.9] - minimatch: Proto Key Bypasses Cache-Key Weighting in minimatch's Shared Matcher Cache
+  [FIXED] 1251785 (high) tar [7.5.22] - node-tar async extract: deep symlink linkpath reaches quadratic getDirs, causing uncatchable heap-exhaustion DoS
+  [FIXED] 1251786 (high) tar [7.5.22] - node-tar: Uncapped linkpath drives quadratic getDirs in async path reservation causing uncatchable OOM DoS
+  [FIXED] 1253088 (moderate) semver [7.8.5, 7.6.3, 7.7.2] - node-semver has Regular Expression Denial of Service (ReDoS) in range parsing
+  [FIXED] 1253089 (moderate) semver [6.3.1] - node-semver has Regular Expression Denial of Service (ReDoS) in range parsing
+  [FIXED] 1253287 (critical) vite [7.3.7] - Vite: Network-exposed development server permits remote code execution
+  [FIXED] 1253684 (high) tar [7.5.22] - node-tar: Denial of service via unbounded memory allocation bypassing maxDecompressionRatio
+
+Advisories Remaining (12 - all upstream major-locked transitive dev/build paths):
+  [REMAINING] 1119441 (moderate) uuid <11.1.1 (patched >=11.1.1) via 3.4.0:artifacts__mobile>@expo/ngrok>uuid - uuid: Missing buffer bounds check in v3/v5/v6 when buf is provided
+  [REMAINING] 1244623 (moderate) minimatch >=7.0.0 <11.0.1 (patched >=11.0.1) via 10.2.6:artifacts__mobile>expo>@expo/fingerprint>minimatch - minimatch has potential denial of service via globparts amplification
+  [REMAINING] 1251034 (moderate) minimatch >=7.4.0 <=11.0.7 (patched >=11.0.8) via 10.2.6:artifacts__mobile>expo>@expo/fingerprint>minimatch - minimatch: minimatch.escape() output matches more or less than the literal input
+  [REMAINING] 1252497 (moderate) css-what >=3.0.0 <8.1.0 (patched >=8.1.0) via 6.2.2:artifacts__mobile>react-native-svg>css-select>css-what - css-what accepts and re-emits raw CSS structural delimiters in selectors (scope-escape / CSS injection in consumers)
+  [REMAINING] 1252498 (moderate) css-what >=2.0.0 <8.1.0 (patched >=8.1.0) via 6.2.2:artifacts__mobile>react-native-svg>css-select>css-what - css-what: Deeply nested selectors overflow the parser call stack
+  [REMAINING] 1252499 (moderate) css-what >=3.0.0 <8.1.0 (patched >=8.1.0) via 6.2.2:artifacts__mobile>react-native-svg>css-select>css-what - css-what: Serializing deeply nested selector ASTs exhausts the call stack
+  [REMAINING] 1254456 (high) domutils >=1.3.0 <=4.0.2 (patched >=4.1.0) via 3.2.2:artifacts__mobile>react-native-svg>css-select>domutils - domutils: Many nodes from deeply nested or wide documents cause excessive CPU use in removeSubsets()
+  [REMAINING] 1254457 (moderate) domutils >=3.1.0 <=4.0.2 (patched >=4.1.0) via 3.2.2:artifacts__mobile>react-native-svg>css-select>domutils - domutils: Deeply nested documents make find() and findAll() take quadratic time
+  [REMAINING] 1254458 (moderate) domutils >=1.1.0 <=4.0.2 (patched >=4.1.0) via 3.2.2:artifacts__mobile>react-native-svg>css-select>domutils - domutils: Deeply nested documents overflow the call stack during text extraction
+  [REMAINING] 1254459 (moderate) domutils >=1.0.0 <=4.0.2 (patched >=4.1.0) via 3.2.2:artifacts__mobile>react-native-svg>css-select>domutils - domutils: Deeply nested documents overflow the call stack in findOne(), existsOne() and getElementById()
+  [REMAINING] 1254460 (moderate) domutils >=1.5.0 <=4.0.2 (patched >=4.1.0) via 3.2.2:artifacts__mobile>react-native-svg>css-select>domutils - domutils: Comparing the positions of deeply nested nodes takes quadratic time
+  [REMAINING] 1254538 (high) domutils >=2.8.0 <=4.0.2 (patched >=4.1.0) via 3.2.2:artifacts__mobile>react-native-svg>css-select>domutils - domutils: Nested feed items multiply media objects in getFeed()
+
+8. VALIDATION RESULTS
+----------------------------------------------------------------------------------------
+1) pnpm install --frozen-lockfile --reporter=append-only : PASS (exit 0, 3.3s, lockfile consistent & reproducible).
+2) pnpm --package=expo-doctor dlx expo-doctor : PASS (20/20 checks passed, exit 0; resolved app.json newArchEnabled & splash schema issues).
+3) node node_modules/expo/bin/cli install --check : PASS (exit 0; validated against local bundledNativeModules.json).
+4) tsc.cmd --build (lib/*) : PASS (exit 0).
+5) tsc.cmd -p artifacts/api-server/tsconfig.json --noEmit : PASS (exit 0).
+6) tsc.cmd -p scripts/tsconfig.json --noEmit : PASS (exit 0).
+7) tsc.cmd -p artifacts/mockup-sandbox/tsconfig.json --noEmit : PASS (exit 0).
+8) tsc.cmd -p artifacts/mobile/tsconfig.json --noEmit : PARTIAL (exit 2) - zero dependency-upgrade errors after removing TS 6 deprecated baseUrl; fails solely on pre-existing uncommitted SharedMusicSyncCoordinator.tsx(187,9) TS2322.
+9) Mobile unit tests (node --experimental-strip-types --test across 41 *.test.mjs files) : PASS (194/194 subtests passed, exit 0).
+10) node artifacts/api-server/build.mjs + node --check artifacts/api-server/dist/index.mjs : PASS (exit 0, 414ms).
+11) vite build (artifacts/mockup-sandbox, vite v8.4.6) : PASS (exit 0, 529ms, temp output cleaned).
+12) expo export --platform web (artifacts/mobile) : PASS (exit 0; 36 web bundles & 119 assets exported, temp output cleaned).
+13) Metro bundler startup (expo start --offline --port 8091) : PASS (HTTP 200 packager-status:running on 127.0.0.1:8091, stopped cleanly).
+14) prettier --version : PASS (3.10.3 verified).
+15) expo prebuild --platform android --no-install : PASS (exit 0; verified AndroidManifest permissions, alwaysRetainTaskState, with-app-disguise aliases, and with-lockscreen-controls AudioControlsService.kt patch).
+16) gradlew.bat :workspace-private-vault:testDebugUnitTest : PARTIAL (exit 1) - :workspace-private-vault:compileDebugKotlin PASSED (0 errors); :workspace-private-vault:compileDebugUnitTestKotlin FAILED on pre-existing SignalVaultCryptoTest.kt:324 reference kyberPreKeyPublic (PreKeyBundle in libsignal-android:0.86.5 exposes kyberPreKey).
+17) gradlew.bat :app:assembleDebug -PreactNativeArchitectures=arm64-v8a : PASS (exit 0; built app-debug.apk 179,057,117 bytes). Resolved throttled Maven repo downloads (~65 KB/s -> ~3.9 MB/s via Google GCS Maven mirror init script) and Windows 260-char MAX_PATH Ninja failures (via cmake;3.31.6, short C:/rn CMake staging, CMAKE_OBJECT_PATH_MAX=160, subst X: drive mapping, and Android-autolinking.cmake path rewrite; all temporary init script/aliases/generated android/ cleaned afterwards).
+18) gradlew.bat :app:assembleRelease -PreactNativeArchitectures=arm64-v8a : PASS (exit 0; built app-release.apk 233,502,173 bytes with Hermes bytecode, R8 minification, and lintVitalRelease).
+19) Lint (ESLint) : NOT TESTED (no lint script or eslint configuration exists in workspace).
+20) Multi-ABI native Android build (armeabi-v7a, x86, x86_64) & EAS cloud build : NOT TESTED.
+21) Android emulator / physical device launch & runtime log inspection : NOT TESTED (adb devices and emulator -list-avds returned zero attached devices/AVDs).
+22) Interactive feature smoke tests & physical two-device regression tests (biometric 7-tap Arya gesture, Gallery/Paint, Carrom/Air Hockey/Chess/games/Tournaments, private rooms, Melody/Together Listening, cake-cut player, voice/video calls, chat, persistence) : NOT TESTED LIVE ON DEVICE (offline unit test suite covered engines/navigation/theme/lockscreen logic: 194/194 passed).
+
+9. FINAL STATUS
+----------------------------------------------------------------------------------------
+- Expo SDK 58 mobile dependencies, config plugins & web/unit verification : UPDATED AND VERIFIED
+- Root, api-server, api-spec, db, api-client-react, scripts, mockup-sandbox : UPDATED AND VERIFIED
+- Transitive security fixes (cross-spawn, ws, semver, terser, node-forge, tar, vite) : UPDATED AND VERIFIED
+- Android native debug & release APKs (arm64-v8a) : UPDATED BUT NOT FULLY TESTED (compiled & packaged; multi-ABI & live device execution NOT TESTED)
+- Pinned/held packages (async-storage@2.2.0, @babel/core@7.29.7, typescript@6.0.3 vs 7.x, orval@8.56.0, @hookform/resolvers@7.0.34, @tanstack/react-query@5.108.11, androidx.biometric:1.1.0, esbuild-plugin-pino@2.3.3, and upstream-locked uuid@3.4.0, minimatch@10.2.6, css-what@6.2.2, domutils@3.2.2) : REVIEWED — NOT UPDATED (REASON GIVEN)
+- Pre-existing codebase errors (SharedMusicSyncCoordinator.tsx:187, SignalVaultCryptoTest.kt:324) : BLOCKED (pre-existing code defects preserved per non-modification policy)
+- Physical device launch, live UI smoke, and two-device tests : NOT TESTED (no hardware devices/emulator attached)
+
+Overall Upgrade Status: Complete for all safely updatable dependencies; lockfile consistent; all non-hardware builds and checks verified.

@@ -72,6 +72,7 @@ export async function ensureAndroidNotificationChannels(): Promise<void> {
     sound: 'default',
     vibrationPattern: [0, 250, 250, 250],
     lightColor: '#FF1493',
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
   }).catch(() => undefined);
   await Notifications.setNotificationChannelAsync('incoming-calls', {
     name: 'Incoming Calls',
