@@ -165,4 +165,13 @@ test('TabLayout uses post-unlock router.replace restoration and PrivateAccessCon
   assert.equal(sanitizeAppStackRoute('/games?tab=all'), '/games');
   assert.equal(sanitizeAppStackRoute('/(tabs)/gallery'), null);
   assert.equal(sanitizeAppStackRoute('/unknown-route'), null);
+
+  const navSrc = fs.readFileSync(
+    path.join(mobileRoot, 'services/navigation/lastSectionNavigation.ts'),
+    'utf8',
+  );
+  assert.ok(navSrc.includes('removeItem(LAST_SECTION_STORAGE_KEY)'));
+  assert.ok(navSrc.includes('removeItem(LAST_APP_ROUTE_STORAGE_KEY)'));
+  assert.ok(!navSrc.includes('AsyncStorage.setItem(LAST_SECTION_STORAGE_KEY'));
+  assert.ok(!navSrc.includes('AsyncStorage.setItem(LAST_APP_ROUTE_STORAGE_KEY'));
 });

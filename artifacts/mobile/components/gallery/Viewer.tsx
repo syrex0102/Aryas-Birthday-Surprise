@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import AppIcon from '@/components/AppIcon';
 import { GlassView } from '@/components/Glass';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import type { GalleryItem } from '@/modules/private-vault/types';
 import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
 import { GlassIconButton, HeartButton, SERIF, selectionFeedback } from './shared';
@@ -44,7 +45,13 @@ export default function Viewer({
   allowAutoplay = true,
   initialPlaying = allowAutoplay,
 }: Props) {
+  const theme = useSanctuaryTheme();
   const { width, height } = useWindowDimensions();
+  const glassInkPrimary = theme.isLight ? theme.textPrimary : '#FFF1F7';
+  const glassTitleColor = theme.isLight ? theme.textPrimary : '#FFFFFF';
+  const glassKickerColor = theme.isLight ? theme.accentSecondary : '#FFB8D3';
+  const glassCaptionColor = theme.isLight ? theme.textSecondary : 'rgba(255,240,247,0.92)';
+  const trackBg = theme.isLight ? 'rgba(92,38,74,0.18)' : 'rgba(255,255,255,0.25)';
   const { appForeground } = useAdaptivePerformance();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<GalleryItem>>(null);
@@ -386,10 +393,10 @@ export default function Viewer({
         {/* Top Control Bar */}
         <View style={[styles.topBar, { top: insets.top + 24 }]} pointerEvents="box-none">
           <GlassIconButton label="Close photo viewer" onPress={handleClose}>
-            <AppIcon name="x" size={20} color="#FFF1F7" />
+            <AppIcon name="x" size={20} color={glassInkPrimary} />
           </GlassIconButton>
           <GlassView radius={18} intensity={50} style={styles.counter}>
-            <Text style={styles.counterText}>
+            <Text style={[styles.counterText, { color: glassInkPrimary }]}>
               {String(activeIndex + 1).padStart(2, '0')} / {String(items.length).padStart(2, '0')}
             </Text>
           </GlassView>
@@ -404,9 +411,9 @@ export default function Viewer({
         {/* Bottom Caption and Playback Navigation Bar */}
         <View style={[styles.bottom, { bottom: Math.max(insets.bottom, 12) + 8 }]} pointerEvents="box-none">
           <GlassView radius={24} intensity={55} floating style={styles.card}>
-            <Text style={styles.kicker}>{activeItem.category.toUpperCase()}</Text>
-            <Text style={styles.title} numberOfLines={2}>{activeItem.title}</Text>
-            <Text style={styles.caption} numberOfLines={3} accessibilityLabel={activeItem.caption}>
+            <Text style={[styles.kicker, { color: glassKickerColor }]}>{activeItem.category.toUpperCase()}</Text>
+            <Text style={[styles.title, { color: glassTitleColor }]} numberOfLines={2}>{activeItem.title}</Text>
+            <Text style={[styles.caption, { color: glassCaptionColor }]} numberOfLines={3} accessibilityLabel={activeItem.caption}>
               {activeItem.caption}
             </Text>
             <View style={styles.nav}>
@@ -418,7 +425,7 @@ export default function Viewer({
                 }}
                 size={38}
               >
-                <Text style={styles.arrow}>‹</Text>
+                <Text style={[styles.arrow, { color: glassInkPrimary }]}>‹</Text>
               </GlassIconButton>
 
               {allowAutoplay && (
@@ -441,7 +448,7 @@ export default function Viewer({
                     <AppIcon name={isPlaying ? 'pause' : 'play'} size={18} color="#FFFFFF" />
                   </Pressable>
 
-                  <View style={styles.track}>
+                  <View style={[styles.track, { backgroundColor: trackBg }]}>
                     <Animated.View
                       style={[
                         styles.fill,
@@ -463,7 +470,7 @@ export default function Viewer({
                 }}
                 size={38}
               >
-                <Text style={styles.arrow}>›</Text>
+                <Text style={[styles.arrow, { color: glassInkPrimary }]}>›</Text>
               </GlassIconButton>
             </View>
           </GlassView>

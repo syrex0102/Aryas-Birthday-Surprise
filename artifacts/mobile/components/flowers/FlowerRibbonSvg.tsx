@@ -2,7 +2,7 @@
  * Gift-wrap ribbon collar, center knot, twin satin/velvet bow loops, tails,
  * and optional keepsake gift tag anchored cleanly around the bouquet stem binding point.
  */
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import Animated, {
   Easing,
   cancelAnimation,
@@ -44,11 +44,13 @@ export const FlowerRibbonSvg = React.memo(function FlowerRibbonSvg({
   const def = getRibbonDefinition(ribbon.colorId);
   const wrapProgress = useSharedValue(reducedMotion ? 1 : 0);
   const bowProgress = useSharedValue(reducedMotion ? 1 : 0);
+  const lastReplayRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (reducedMotion) {
       wrapProgress.value = 1;
       bowProgress.value = 1;
+      lastReplayRef.current = replayKey;
       return;
     }
     if (paused) {
@@ -56,20 +58,28 @@ export const FlowerRibbonSvg = React.memo(function FlowerRibbonSvg({
       cancelAnimation(bowProgress);
       return;
     }
-    wrapProgress.value = 0;
-    bowProgress.value = 0;
+    const replayChanged = lastReplayRef.current !== replayKey;
+    if (!replayChanged && wrapProgress.value >= 0.98 && bowProgress.value >= 0.98) {
+      return;
+    }
+    if (replayChanged) {
+      wrapProgress.value = 0;
+      bowProgress.value = 0;
+      lastReplayRef.current = replayKey;
+    }
+    const delay = replayChanged ? revealDelayMs : 0;
 
     wrapProgress.value = withDelay(
-      revealDelayMs,
+      delay,
       withTiming(1, {
-        duration: Math.round(420 * speedScale),
+        duration: Math.round((replayChanged ? 420 : 220) * speedScale),
         easing: Easing.out(Easing.cubic),
       }),
     );
     bowProgress.value = withDelay(
-      revealDelayMs + Math.round(180 * speedScale),
+      delay + Math.round((replayChanged ? 180 : 60) * speedScale),
       withTiming(1, {
-        duration: Math.round(520 * speedScale),
+        duration: Math.round((replayChanged ? 520 : 240) * speedScale),
         easing: Easing.out(Easing.back(1.35)),
       }),
     );

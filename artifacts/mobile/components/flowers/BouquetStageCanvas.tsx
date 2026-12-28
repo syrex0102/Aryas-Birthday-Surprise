@@ -6,7 +6,7 @@
  * personalized message card reveal) cleanly across 60Hz and 120Hz Android screens
  * with zero black flicker and full background/reduced-motion safety.
  */
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
@@ -116,6 +116,7 @@ const AnimatedStemAndLeaves = React.memo(function AnimatedStemAndLeaves({
   reducedMotion,
   paused,
   replayKey,
+  quickDelayMs = null,
 }: {
   node: ResolvedBloomNode;
   stageWidth: number;
@@ -125,14 +126,17 @@ const AnimatedStemAndLeaves = React.memo(function AnimatedStemAndLeaves({
   reducedMotion: boolean;
   paused: boolean;
   replayKey: number;
+  quickDelayMs?: number | null;
 }) {
   const growProgress = useSharedValue(reducedMotion ? 1 : 0);
   const leafProgress = useSharedValue(reducedMotion ? 1 : 0);
+  const replayKeyRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (reducedMotion) {
       growProgress.value = 1;
       leafProgress.value = 1;
+      replayKeyRef.current = replayKey;
       return;
     }
     if (paused) {
@@ -140,20 +144,32 @@ const AnimatedStemAndLeaves = React.memo(function AnimatedStemAndLeaves({
       cancelAnimation(leafProgress);
       return;
     }
-    growProgress.value = 0;
-    leafProgress.value = 0;
+    const replayChanged = replayKeyRef.current !== replayKey;
+    if (!replayChanged && growProgress.value >= 0.98 && leafProgress.value >= 0.98) {
+      return;
+    }
+    if (replayChanged) {
+      growProgress.value = 0;
+      leafProgress.value = 0;
+      replayKeyRef.current = replayKey;
+    }
+    const useQuick = typeof quickDelayMs === 'number';
+    const stemDelay = useQuick ? quickDelayMs : replayChanged ? node.stemDelayMs : 0;
+    const leafDelay = useQuick ? quickDelayMs + 50 : replayChanged ? node.leafDelayMs : 0;
+    const stemDur = useQuick ? 240 : Math.round(520 * speedScale);
+    const leafDur = useQuick ? 200 : Math.round(440 * speedScale);
 
     growProgress.value = withDelay(
-      node.stemDelayMs,
+      stemDelay,
       withTiming(1, {
-        duration: Math.round(520 * speedScale),
+        duration: stemDur,
         easing: Easing.out(Easing.cubic),
       }),
     );
     leafProgress.value = withDelay(
-      node.leafDelayMs,
+      leafDelay,
       withTiming(1, {
-        duration: Math.round(440 * speedScale),
+        duration: leafDur,
         easing: Easing.out(Easing.back(1.25)),
       }),
     );
@@ -167,15 +183,37 @@ const AnimatedStemAndLeaves = React.memo(function AnimatedStemAndLeaves({
     node.leafDelayMs,
     node.stemDelayMs,
     paused,
+    quickDelayMs,
     reducedMotion,
     replayKey,
     speedScale,
   ]);
 
-  // Smooth bottom-up height clip reveals stem upward naturally without SVG dasharray glitches
-  const clipStyle = useAnimatedStyle(() => ({
-    height: Math.max(0, growProgress.value * stageHeight),
-  }));
+  const species = getFlowerSpecies(node.speciesId);
+  const isWoodySakura = species.leafStyle === 'blossom-twig';
+  const strokeColor = isWoodySakura ? '#5C3A2E' : stemPalette.stemPrimary;
+
+  // Tight SVG bounding box avoids allocating 18 full-stage offscreen SVG layers
+  const xs = [node.baseX, node.controlX, node.headX - 32, node.headX + 30];
+  const ys = [node.baseY, node.controlY, node.headY - 20, node.headY + 18];
+  const minX = Math.max(0, Math.floor(Math.min(...xs) - 8));
+  const minY = Math.max(0, Math.floor(Math.min(...ys) - 8));
+  const maxX = Math.min(stageWidth, Math.ceil(Math.max(...xs) + 8));
+  const maxY = Math.min(stageHeight, Math.ceil(Math.max(...ys) + 8));
+  const boxW = Math.max(24, maxX - minX);
+  const boxH = Math.max(24, maxY - minY);
+
+  // GPU transform only (scaleY + anchored translateY) — zero Android Yoga layout passes
+  const stemTransformStyle = useAnimatedStyle(() => {
+    const p = growProgress.value;
+    return {
+      opacity: p <= 0.02 ? 0 : Math.min(1, p * 2.4),
+      transform: [
+        { translateY: (1 - p) * (boxH * 0.5) },
+        { scaleY: 0.06 + p * 0.94 },
+      ],
+    };
+  });
 
   const leafLeftStyle = useAnimatedStyle(() => ({
     opacity: leafProgress.value,
@@ -192,10 +230,6 @@ const AnimatedStemAndLeaves = React.memo(function AnimatedStemAndLeaves({
       { rotate: `${interpolate(leafProgress.value, [0, 1], [-18, 0])}deg` },
     ],
   }));
-
-  const species = getFlowerSpecies(node.speciesId);
-  const isWoodySakura = species.leafStyle === 'blossom-twig';
-  const strokeColor = isWoodySakura ? '#5C3A2E' : stemPalette.stemPrimary;
 
   // Compute point along quadratic Bezier at t for left & right leaf placements
   const evalQuad = (t: number) => {
@@ -230,19 +264,15 @@ const AnimatedStemAndLeaves = React.memo(function AnimatedStemAndLeaves({
         style={[
           {
             position: 'absolute',
-            bottom: 0,
-            left: 0,
-            right: 0,
-            overflow: 'hidden',
+            left: minX,
+            top: minY,
+            width: boxW,
+            height: boxH,
           },
-          clipStyle,
+          stemTransformStyle,
         ]}
       >
-        <Svg
-          width={stageWidth}
-          height={stageHeight}
-          style={{ position: 'absolute', bottom: 0, left: 0 }}
-        >
+        <Svg width={boxW} height={boxH} viewBox={`${minX} ${minY} ${boxW} ${boxH}`}>
           <Path
             d={`M ${node.baseX} ${node.baseY} Q ${node.controlX} ${node.controlY} ${node.headX} ${node.headY}`}
             stroke={strokeColor}
@@ -371,12 +401,22 @@ export const BouquetStageCanvas = React.memo(function BouquetStageCanvas({
   }, [scene.nodes, speedScale]);
 
   const msgRevealDelay = ribbonRevealDelay + Math.round(380 * speedScale);
+  const stageRevealKeyRef = useRef<number | null>(null);
+  const msgReplayKeyRef = useRef<number | null>(null);
+  const seenNodeKeysRef = useRef<Set<string>>(new Set());
+  const isIncrementalEdit = Boolean(compactPreview && stageRevealKeyRef.current === replayKey);
+
+  useEffect(() => {
+    stageRevealKeyRef.current = replayKey;
+    seenNodeKeysRef.current = new Set(scene.nodes.map((n) => n.key));
+  }, [replayKey, scene.nodes]);
 
   useEffect(() => {
     if (reducedMotion) {
       msgOpacity.value = 1;
       glowScale.value = 1;
       glowOpacity.value = 0.9;
+      msgReplayKeyRef.current = replayKey;
       return;
     }
     if (effectivePaused) {
@@ -385,26 +425,35 @@ export const BouquetStageCanvas = React.memo(function BouquetStageCanvas({
       cancelAnimation(glowOpacity);
       return;
     }
+    if (
+      compactPreview &&
+      glowOpacity.value >= 0.85 &&
+      msgOpacity.value >= 0.95 &&
+      msgReplayKeyRef.current === replayKey
+    ) {
+      return;
+    }
+    msgReplayKeyRef.current = replayKey;
     msgOpacity.value = 0;
     glowScale.value = 0.72;
     glowOpacity.value = 0;
 
     glowOpacity.value = withDelay(
-      120,
-      withTiming(0.95, { duration: Math.round(900 * speedScale), easing: Easing.out(Easing.cubic) }),
+      compactPreview ? 0 : 120,
+      withTiming(0.95, { duration: Math.round((compactPreview ? 320 : 900) * speedScale), easing: Easing.out(Easing.cubic) }),
     );
     glowScale.value = withDelay(
-      120,
-      withTiming(1, { duration: Math.round(1200 * speedScale), easing: Easing.out(Easing.cubic) }),
+      compactPreview ? 0 : 120,
+      withTiming(1, { duration: Math.round((compactPreview ? 360 : 1200) * speedScale), easing: Easing.out(Easing.cubic) }),
     );
     msgOpacity.value = withDelay(
-      msgRevealDelay,
-      withTiming(1, { duration: Math.round(620 * speedScale), easing: Easing.out(Easing.cubic) }),
+      compactPreview ? 120 : msgRevealDelay,
+      withTiming(1, { duration: Math.round((compactPreview ? 280 : 620) * speedScale), easing: Easing.out(Easing.cubic) }),
     );
 
     const doneTimer = setTimeout(() => {
       onRevealComplete?.();
-    }, scene.totalRevealDurationMs);
+    }, compactPreview ? 420 : scene.totalRevealDurationMs);
 
     return () => {
       clearTimeout(doneTimer);
@@ -413,6 +462,7 @@ export const BouquetStageCanvas = React.memo(function BouquetStageCanvas({
       cancelAnimation(glowOpacity);
     };
   }, [
+    compactPreview,
     effectivePaused,
     glowOpacity,
     glowScale,
@@ -565,7 +615,7 @@ export const BouquetStageCanvas = React.memo(function BouquetStageCanvas({
 
         {/* Behind-Bouquet Sakura Petal Fall */}
         <SakuraPetalFallLayer
-          petalCount={particleBudget.petalCount}
+          petalCount={compactPreview ? Math.min(8, particleBudget.petalCount) : particleBudget.petalCount}
           depthLayer="back"
           stageWidth={stageWidth}
           stageHeight={stageHeight}
@@ -575,7 +625,7 @@ export const BouquetStageCanvas = React.memo(function BouquetStageCanvas({
         />
 
         {/* Twinkling Ambient Stars / Light Glints */}
-        {sparkleAnchors.map((sp) => (
+        {(compactPreview ? sparkleAnchors.slice(0, 4) : sparkleAnchors).map((sp) => (
           <SparkleNode
             key={sp.id}
             x={sp.x}
@@ -589,19 +639,23 @@ export const BouquetStageCanvas = React.memo(function BouquetStageCanvas({
         ))}
 
         {/* Stems & Leaves */}
-        {scene.nodes.map((node) => (
-          <AnimatedStemAndLeaves
-            key={`st-${node.key}`}
-            node={node}
-            stageWidth={stageWidth}
-            stageHeight={stageHeight}
-            stemPalette={stemPalette}
-            speedScale={speedScale}
-            reducedMotion={reducedMotion}
-            paused={effectivePaused}
-            replayKey={replayKey}
-          />
-        ))}
+        {scene.nodes.map((node) => {
+          const isQuickAdd = isIncrementalEdit && !seenNodeKeysRef.current.has(node.key);
+          return (
+            <AnimatedStemAndLeaves
+              key={`st-${node.key}`}
+              node={node}
+              stageWidth={stageWidth}
+              stageHeight={stageHeight}
+              stemPalette={stemPalette}
+              speedScale={speedScale}
+              reducedMotion={reducedMotion}
+              paused={effectivePaused}
+              replayKey={replayKey}
+              quickDelayMs={isQuickAdd ? 0 : null}
+            />
+          );
+        })}
 
         {/* Empty State Placeholder inside Stage */}
         {scene.nodes.length === 0 && (
@@ -615,6 +669,7 @@ export const BouquetStageCanvas = React.memo(function BouquetStageCanvas({
         {/* Flowers arranged by botanical depth */}
         {scene.nodes.map((node) => {
           const box = Math.round(108 * node.scale);
+          const isQuickAdd = isIncrementalEdit && !seenNodeKeysRef.current.has(node.key);
           return (
             <View
               key={`hd-${node.key}`}
@@ -631,9 +686,9 @@ export const BouquetStageCanvas = React.memo(function BouquetStageCanvas({
                 speciesId={node.speciesId}
                 colorId={node.colorId}
                 clusterMode={node.clusterMode}
-                uid={`fl-${node.stemIndex}`}
-                budDelayMs={node.budDelayMs}
-                bloomDelayMs={node.bloomDelayMs}
+                uid={`fl-${node.key}`}
+                budDelayMs={isQuickAdd ? 0 : node.budDelayMs}
+                bloomDelayMs={isQuickAdd ? 40 : node.bloomDelayMs}
                 speedScale={speedScale}
                 reducedMotion={reducedMotion}
                 paused={effectivePaused}
@@ -659,7 +714,7 @@ export const BouquetStageCanvas = React.memo(function BouquetStageCanvas({
             <FlowerRibbonSvg
               ribbon={bouquet.ribbon}
               scale={scene.ribbonScale}
-              revealDelayMs={ribbonRevealDelay}
+              revealDelayMs={compactPreview ? 0 : ribbonRevealDelay}
               speedScale={speedScale}
               reducedMotion={reducedMotion}
               paused={effectivePaused}

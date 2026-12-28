@@ -3,7 +3,7 @@
  * Renders BOTH crisp static catalog thumbnails and multi-layered Reanimated
  * budding/unfolding flower heads (with zero per-frame SVG string allocation).
  */
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 import Animated, {
   Easing,
@@ -649,6 +649,7 @@ export const AnimatedFlowerBloomHead = React.memo(function AnimatedFlowerBloomHe
   const budProgress = useSharedValue(reducedMotion ? 1 : 0);
   const outerProgress = useSharedValue(reducedMotion ? 1 : 0);
   const innerProgress = useSharedValue(reducedMotion ? 1 : 0);
+  const replayKeyRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (reducedMotion) {
@@ -663,25 +664,35 @@ export const AnimatedFlowerBloomHead = React.memo(function AnimatedFlowerBloomHe
       cancelAnimation(innerProgress);
       return;
     }
-    budProgress.value = 0;
-    outerProgress.value = 0;
-    innerProgress.value = 0;
-
     const budDur = Math.round(360 * speedScale);
     const outerDur = Math.round(680 * speedScale);
     const innerDur = Math.round(520 * speedScale);
 
+    // Do not wipe settled blooms back to 0 when neighboring stems are edited or unpaused
+    const replayChanged = replayKeyRef.current !== replayKey;
+    if (!replayChanged && outerProgress.value >= 0.98 && innerProgress.value >= 0.98) {
+      return;
+    }
+    if (replayChanged) {
+      budProgress.value = 0;
+      outerProgress.value = 0;
+      innerProgress.value = 0;
+      replayKeyRef.current = replayKey;
+    }
+    const effBudDelay = replayChanged ? budDelayMs : 0;
+    const effBloomDelay = replayChanged ? bloomDelayMs : 20;
+
     budProgress.value = withDelay(
-      budDelayMs,
-      withTiming(1, { duration: budDur, easing: Easing.out(Easing.back(1.3)) }),
+      effBudDelay,
+      withTiming(1, { duration: replayChanged ? budDur : 180, easing: Easing.out(Easing.back(1.3)) }),
     );
     outerProgress.value = withDelay(
-      bloomDelayMs,
-      withTiming(1, { duration: outerDur, easing: Easing.out(Easing.cubic) }),
+      effBloomDelay,
+      withTiming(1, { duration: replayChanged ? outerDur : 280, easing: Easing.out(Easing.cubic) }),
     );
     innerProgress.value = withDelay(
-      bloomDelayMs + Math.round(200 * speedScale),
-      withTiming(1, { duration: innerDur, easing: Easing.out(Easing.back(1.2)) }),
+      effBloomDelay + Math.round((replayChanged ? 200 : 70) * speedScale),
+      withTiming(1, { duration: replayChanged ? innerDur : 240, easing: Easing.out(Easing.back(1.2)) }),
     );
 
     return () => {

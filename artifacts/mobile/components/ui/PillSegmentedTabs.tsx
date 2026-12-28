@@ -388,13 +388,50 @@ export function PillSegmentedTabs<T extends string>({
                   variant === 'stacked' ? styles.contentStacked : styles.contentInline
                 }
               >
-                {item.icon ? (
-                  <AppIcon
-                    name={item.icon}
-                    size={variant === 'stacked' ? 15 : 13.5}
-                    color={active ? activeText : inactiveText}
-                  />
-                ) : null}
+                {variant === 'stacked' && typeof item.count === 'number' ? (
+                  <View style={styles.stackedTopRow}>
+                    {item.icon ? (
+                      <AppIcon
+                        name={item.icon}
+                        size={14}
+                        color={active ? activeText : inactiveText}
+                      />
+                    ) : null}
+                    <View
+                      style={[
+                        styles.countPill,
+                        {
+                          backgroundColor: active
+                            ? (palette.badgeBg ?? 'rgba(255,255,255,0.24)')
+                            : useLightTrack
+                              ? 'rgba(139, 34, 98, 0.12)'
+                              : 'rgba(255,255,255,0.14)',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.countTxt,
+                          {
+                            color: active
+                              ? (palette.badgeTextColor ?? activeText)
+                              : inactiveText,
+                          },
+                        ]}
+                      >
+                        {item.count}
+                      </Text>
+                    </View>
+                  </View>
+                ) : (
+                  item.icon ? (
+                    <AppIcon
+                      name={item.icon}
+                      size={variant === 'stacked' ? 15 : 13.5}
+                      color={active ? activeText : inactiveText}
+                    />
+                  ) : null
+                )}
                 <Text
                   numberOfLines={1}
                   style={[
@@ -404,12 +441,16 @@ export function PillSegmentedTabs<T extends string>({
                 >
                   {item.label}
                 </Text>
-                {typeof item.count === 'number' ? (
+                {variant !== 'stacked' && typeof item.count === 'number' ? (
                   <View
                     style={[
                       styles.countPill,
-                      active && {
-                        backgroundColor: palette.badgeBg ?? 'rgba(255,255,255,0.22)',
+                      {
+                        backgroundColor: active
+                          ? (palette.badgeBg ?? 'rgba(255,255,255,0.22)')
+                          : useLightTrack
+                            ? 'rgba(139, 34, 98, 0.12)'
+                            : 'rgba(255,255,255,0.14)',
                       },
                     ]}
                   >
@@ -502,12 +543,18 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     flexShrink: 1,
   },
+  stackedTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
   countPill: {
     minWidth: 18,
-    height: 18,
+    height: 17,
     paddingHorizontal: 5,
-    borderRadius: 9,
-    backgroundColor: 'rgba(255,255,255,0.10)',
+    borderRadius: 8.5,
+    backgroundColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },

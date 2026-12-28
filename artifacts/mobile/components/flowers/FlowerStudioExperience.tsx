@@ -64,6 +64,199 @@ const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 type StudioTab = 'builder' | 'gifts';
 type BuilderStep = 'flowers' | 'style' | 'theme' | 'note';
 
+type FlowerCatalogItem = (typeof FLOWER_SPECIES_CATALOG)[number];
+
+const FlowerSpeciesCard = React.memo(function FlowerSpeciesCard({
+  sp,
+  qty,
+  activeColorId,
+  clusterMode,
+  canAddMore,
+  isLight,
+  surfaceBg,
+  chipBg,
+  chipBorder,
+  textPrimary,
+  textSecondary,
+  textOnAccent,
+  accentPrimary,
+  accentSecondary,
+  onAdjustQuantity,
+  onSelectColor,
+  onToggleCluster,
+  onOpenDetail,
+}: {
+  sp: FlowerCatalogItem;
+  qty: number;
+  activeColorId: string;
+  clusterMode: boolean;
+  canAddMore: boolean;
+  isLight: boolean;
+  surfaceBg: string;
+  chipBg: string;
+  chipBorder: string;
+  textPrimary: string;
+  textSecondary: string;
+  textOnAccent: string;
+  accentPrimary: string;
+  accentSecondary: string;
+  onAdjustQuantity: (speciesId: FlowerSpeciesId, delta: number) => void;
+  onSelectColor: (speciesId: FlowerSpeciesId, colorId: string) => void;
+  onToggleCluster: (speciesId: FlowerSpeciesId) => void;
+  onOpenDetail: (sp: FlowerCatalogItem) => void;
+}) {
+  const activeColor = getFlowerColorVariant(sp.id, activeColorId);
+  return (
+    <View
+      style={[
+        styles.speciesCard,
+        {
+          backgroundColor: surfaceBg,
+          borderColor: qty > 0 ? accentPrimary : chipBorder,
+        },
+      ]}
+    >
+      <View style={styles.speciesTopRow}>
+        <Pressable
+          onPress={() => onOpenDetail(sp)}
+          style={[
+            styles.thumbFrame,
+            {
+              backgroundColor: isLight
+                ? 'rgba(255,244,250,0.92)'
+                : 'rgba(18, 8, 28, 0.72)',
+              borderColor: chipBorder,
+            },
+          ]}
+        >
+          <FlowerThumbSvg
+            speciesId={sp.id}
+            colorId={activeColorId}
+            size={54}
+            uidPrefix="card"
+          />
+        </Pressable>
+
+        <View style={styles.speciesMeta}>
+          <View style={styles.speciesTitleRow}>
+            <Text style={[styles.speciesName, { color: textPrimary }]}>
+              {sp.name}
+            </Text>
+            <TouchableOpacity onPress={() => onOpenDetail(sp)} hitSlop={8}>
+              <Text style={[styles.detailLink, { color: accentPrimary }]}>
+                Details
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={[styles.speciesLatin, { color: textSecondary }]}>
+            {sp.botanicalName} · {sp.petalCountLabel}
+          </Text>
+          <Text style={[styles.speciesDesc, { color: textSecondary }]} numberOfLines={2}>
+            {sp.shortDesc}
+          </Text>
+        </View>
+
+        <View style={styles.stepperCol}>
+          <TouchableOpacity
+            onPress={() => onAdjustQuantity(sp.id, 1)}
+            disabled={!canAddMore}
+            style={[
+              styles.stepBtn,
+              {
+                backgroundColor: accentPrimary,
+                opacity: !canAddMore ? 0.4 : 1,
+              },
+            ]}
+            accessibilityLabel={`Add ${sp.name}`}
+          >
+            <AppIcon name="plus" size={14} color={textOnAccent} />
+          </TouchableOpacity>
+          <Text style={[styles.qtyLabel, { color: textPrimary }]}>{qty}</Text>
+          <TouchableOpacity
+            onPress={() => onAdjustQuantity(sp.id, -1)}
+            disabled={qty === 0}
+            style={[
+              styles.stepBtn,
+              {
+                backgroundColor: chipBg,
+                borderWidth: 1,
+                borderColor: chipBorder,
+                opacity: qty === 0 ? 0.35 : 1,
+              },
+            ]}
+            accessibilityLabel={`Remove ${sp.name}`}
+          >
+            <AppIcon name="minus" size={14} color={textPrimary} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Color Variants & Cluster Toggle */}
+      <View style={styles.variantBar}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.swatchRow}
+        >
+          {sp.colors.map((c) => {
+            const isSelectedColor = activeColor.id === c.id;
+            return (
+              <Pressable
+                key={c.id}
+                onPress={() => onSelectColor(sp.id, c.id)}
+                style={[
+                  styles.colorPill,
+                  {
+                    backgroundColor: chipBg,
+                    borderColor: isSelectedColor ? accentPrimary : chipBorder,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.swatchDot,
+                    {
+                      backgroundColor: c.petalPrimary,
+                      borderColor: c.centerPrimary,
+                    },
+                  ]}
+                />
+                <Text style={[styles.colorLabel, { color: textPrimary }]}>
+                  {c.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        {sp.supportsCluster && qty > 0 && (
+          <Pressable
+            onPress={() => onToggleCluster(sp.id)}
+            style={[
+              styles.clusterBtn,
+              {
+                backgroundColor: clusterMode ? accentSecondary : chipBg,
+                borderColor: clusterMode ? accentPrimary : chipBorder,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.clusterBtnText,
+                {
+                  color: clusterMode ? textOnAccent : textSecondary,
+                },
+              ]}
+            >
+              {clusterMode ? 'Cluster Bloom' : 'Single Bloom'}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+});
+
 export default function FlowerStudioExperience({
   initialGiftId,
 }: {
@@ -509,164 +702,28 @@ export default function FlowerStudioExperience({
 
               {FLOWER_SPECIES_CATALOG.map((sp) => {
                 const selected = draft.flowers.find((f) => f.speciesId === sp.id);
-                const qty = selected?.quantity ?? 0;
-                const activeColorId = selected?.colorId ?? sp.colors[0].id;
-                const activeColor = getFlowerColorVariant(sp.id, activeColorId);
                 return (
-                  <View
+                  <FlowerSpeciesCard
                     key={sp.id}
-                    style={[
-                      styles.speciesCard,
-                      {
-                        backgroundColor: surfaceBg,
-                        borderColor: qty > 0 ? theme.accentPrimary : chipBorder,
-                      },
-                    ]}
-                  >
-                    <View style={styles.speciesTopRow}>
-                      <Pressable
-                        onPress={() => setDetailSpecies(sp)}
-                        style={[
-                          styles.thumbFrame,
-                          {
-                            backgroundColor: isLight
-                              ? 'rgba(255,244,250,0.92)'
-                              : 'rgba(18, 8, 28, 0.72)',
-                            borderColor: chipBorder,
-                          },
-                        ]}
-                      >
-                        <FlowerThumbSvg
-                          speciesId={sp.id}
-                          colorId={activeColorId}
-                          size={54}
-                          uidPrefix="card"
-                        />
-                      </Pressable>
-
-                      <View style={styles.speciesMeta}>
-                        <View style={styles.speciesTitleRow}>
-                          <Text style={[styles.speciesName, { color: theme.textPrimary }]}>
-                            {sp.name}
-                          </Text>
-                          <TouchableOpacity onPress={() => setDetailSpecies(sp)} hitSlop={8}>
-                            <Text style={[styles.detailLink, { color: theme.accentPrimary }]}>
-                              Details
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
-                        <Text style={[styles.speciesLatin, { color: theme.textSecondary }]}>
-                          {sp.botanicalName} · {sp.petalCountLabel}
-                        </Text>
-                        <Text style={[styles.speciesDesc, { color: theme.textSecondary }]} numberOfLines={2}>
-                          {sp.shortDesc}
-                        </Text>
-                      </View>
-
-                      <View style={styles.stepperCol}>
-                        <TouchableOpacity
-                          onPress={() => adjustSpeciesQuantity(sp.id, 1)}
-                          disabled={totalStems >= MAX_BOUQUET_STEMS}
-                          style={[
-                            styles.stepBtn,
-                            {
-                              backgroundColor: theme.accentPrimary,
-                              opacity: totalStems >= MAX_BOUQUET_STEMS ? 0.4 : 1,
-                            },
-                          ]}
-                          accessibilityLabel={`Add ${sp.name}`}
-                        >
-                          <AppIcon name="plus" size={14} color={theme.textOnAccent} />
-                        </TouchableOpacity>
-                        <Text style={[styles.qtyLabel, { color: theme.textPrimary }]}>{qty}</Text>
-                        <TouchableOpacity
-                          onPress={() => adjustSpeciesQuantity(sp.id, -1)}
-                          disabled={qty === 0}
-                          style={[
-                            styles.stepBtn,
-                            {
-                              backgroundColor: chipBg,
-                              borderWidth: 1,
-                              borderColor: chipBorder,
-                              opacity: qty === 0 ? 0.35 : 1,
-                            },
-                          ]}
-                          accessibilityLabel={`Remove ${sp.name}`}
-                        >
-                          <AppIcon name="minus" size={14} color={theme.textPrimary} />
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-
-                    {/* Color Variants & Cluster Toggle */}
-                    <View style={styles.variantBar}>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={styles.swatchRow}
-                      >
-                        {sp.colors.map((c) => {
-                          const isSelectedColor = activeColor.id === c.id;
-                          return (
-                            <Pressable
-                              key={c.id}
-                              onPress={() => setSpeciesColor(sp.id, c.id)}
-                              style={[
-                                styles.colorPill,
-                                {
-                                  backgroundColor: chipBg,
-                                  borderColor: isSelectedColor ? theme.accentPrimary : chipBorder,
-                                },
-                              ]}
-                            >
-                              <View
-                                style={[
-                                  styles.swatchDot,
-                                  {
-                                    backgroundColor: c.petalPrimary,
-                                    borderColor: c.centerPrimary,
-                                  },
-                                ]}
-                              />
-                              <Text style={[styles.colorLabel, { color: theme.textPrimary }]}>
-                                {c.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </ScrollView>
-
-                      {sp.supportsCluster && qty > 0 && (
-                        <Pressable
-                          onPress={() => toggleSpeciesCluster(sp.id)}
-                          style={[
-                            styles.clusterBtn,
-                            {
-                              backgroundColor: selected?.clusterMode
-                                ? theme.accentSecondary
-                                : chipBg,
-                              borderColor: selected?.clusterMode
-                                ? theme.accentPrimary
-                                : chipBorder,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.clusterBtnText,
-                              {
-                                color: selected?.clusterMode
-                                  ? theme.textOnAccent
-                                  : theme.textSecondary,
-                              },
-                            ]}
-                          >
-                            {selected?.clusterMode ? 'Cluster Bloom' : 'Single Bloom'}
-                          </Text>
-                        </Pressable>
-                      )}
-                    </View>
-                  </View>
+                    sp={sp}
+                    qty={selected?.quantity ?? 0}
+                    activeColorId={selected?.colorId ?? sp.colors[0].id}
+                    clusterMode={Boolean(selected?.clusterMode)}
+                    canAddMore={totalStems < MAX_BOUQUET_STEMS}
+                    isLight={isLight}
+                    surfaceBg={surfaceBg}
+                    chipBg={chipBg}
+                    chipBorder={chipBorder}
+                    textPrimary={theme.textPrimary}
+                    textSecondary={theme.textSecondary}
+                    textOnAccent={theme.textOnAccent}
+                    accentPrimary={theme.accentPrimary}
+                    accentSecondary={theme.accentSecondary}
+                    onAdjustQuantity={adjustSpeciesQuantity}
+                    onSelectColor={setSpeciesColor}
+                    onToggleCluster={toggleSpeciesCluster}
+                    onOpenDetail={setDetailSpecies}
+                  />
                 );
               })}
             </View>

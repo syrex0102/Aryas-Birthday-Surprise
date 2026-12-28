@@ -216,20 +216,30 @@ function LikedScreenContent() {
           <SectionSoundtrackBar section="liked" />
         </View>
 
-        <PillSegmentedTabs
-          value={filter}
-          onChange={setFilter}
-          palette={SECTION_TAB_PALETTES.liked}
-          scrollable
-          accessibilityLabel="Liked filter"
-          style={styles.filterRow}
-          items={[
-            { id: 'all', label: 'All', count: totalCount },
-            { id: 'letters', label: 'Letters', count: likedLetters.length },
-            { id: 'shayaris', label: 'Shayari', count: likedShayaris.length },
-            { id: 'photos', label: 'Photos', count: likedPhotos.length },
+        <View
+          style={[
+            styles.filterBarWrap,
+            {
+              shadowColor: theme.isLight ? '#8E356B' : '#09020D',
+            },
           ]}
-        />
+        >
+          <PillSegmentedTabs
+            value={filter}
+            onChange={setFilter}
+            palette={SECTION_TAB_PALETTES.liked}
+            variant="stacked"
+            height={56}
+            accessibilityLabel="Liked filter"
+            style={styles.filterRow}
+            items={[
+              { id: 'all', label: 'All', icon: 'heart-filled', count: totalCount },
+              { id: 'letters', label: 'Letters', icon: 'mail', count: likedLetters.length },
+              { id: 'shayaris', label: 'Shayari', icon: 'book-open', count: likedShayaris.length },
+              { id: 'photos', label: 'Photos', icon: 'image', count: likedPhotos.length },
+            ]}
+          />
+        </View>
 
         {/* Empty state */}
         {visibleCount === 0 && (
@@ -297,7 +307,14 @@ function LikedScreenContent() {
               {likedPhotos.map((photo, index) => (
                 <TouchableOpacity
                   key={photo.id}
-                  style={[styles.photoCard, { width: cardWidth, borderColor: theme.borderStrong }]}
+                  style={[
+                    styles.photoCard,
+                    {
+                      width: cardWidth,
+                      backgroundColor: theme.isLight ? theme.surfaceCard : '#1F082D',
+                      borderColor: theme.isLight ? theme.borderStrong : 'rgba(255, 118, 178, 0.28)',
+                    },
+                  ]}
                   activeOpacity={0.88}
                   onPress={() => setViewerIndex(index)}
                 >
@@ -313,12 +330,13 @@ function LikedScreenContent() {
                     accessibilityLabel={photo.title}
                   />
                   <View style={styles.photoFooter}>
-                    <Text style={styles.photoTitle} numberOfLines={1}>{photo.title}</Text>
+                    <Text style={[styles.photoTitle, { color: theme.textPrimary }]} numberOfLines={1}>{photo.title}</Text>
                     <TouchableOpacity
                       onPress={(event) => {
                         event.stopPropagation();
                         toggleLike('photo', photo.id);
                       }}
+                      style={[styles.cardBookmark, { backgroundColor: theme.accentSoftBg }]}
                       accessibilityRole="button"
                       accessibilityLabel={`Remove ${photo.title} from liked photos`}
                       hitSlop={8}
@@ -447,9 +465,6 @@ const styles = StyleSheet.create({
   countBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   headerSub: { color: 'rgba(255, 236, 246, 0.72)', fontSize: 13, lineHeight: 19, marginTop: 4 },
   soundtrackWrap: { marginBottom: 16 },
-  filterRow: {
-    marginBottom: 18,
-  },
   filterButton: {
     flex: 1,
     minHeight: 40,
@@ -495,6 +510,19 @@ const styles = StyleSheet.create({
   sectionTitle: { color: '#FFD700', fontSize: 16, fontWeight: '800', marginBottom: 12 },
   sectionCount: { color: '#FF8CCB', fontSize: 13, fontWeight: '700' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  filterBarWrap: {
+    marginHorizontal: 16,
+    marginBottom: 14,
+    borderRadius: 28,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
+    elevation: 6,
+  },
+  filterRow: {
+    marginHorizontal: 0,
+    marginBottom: 0,
+  },
   photoCard: {
     marginBottom: 12,
     borderRadius: 16,

@@ -639,37 +639,57 @@ function DiaryJournalContent() {
 
         {/* Unsaved Draft / Offline Banner */}
         {diaryDraft && !diaryDraft.id && (diaryDraft.title.trim() || diaryDraft.body.trim()) ? (
-          <TouchableOpacity onPress={() => openNewComposer()} style={styles.draftBanner}>
-            <Ionicons name="document-text-outline" size={17} color="#F5D28A" />
+          <TouchableOpacity
+            onPress={() => openNewComposer()}
+            style={[
+              styles.draftBanner,
+              isLightTheme && {
+                backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                borderColor: 'rgba(180, 83, 9, 0.35)',
+              },
+            ]}
+          >
+            <Ionicons name="document-text-outline" size={17} color={isLightTheme ? '#92400E' : '#F5D28A'} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.draftBannerTitle}>Resume Saved Draft</Text>
-              <Text numberOfLines={1} style={styles.draftBannerSub}>
+              <Text style={[styles.draftBannerTitle, isLightTheme && { color: '#78350F' }]}>Resume Saved Draft</Text>
+              <Text numberOfLines={1} style={[styles.draftBannerSub, isLightTheme && { color: '#92400E' }]}>
                 {diaryDraft.title.trim() || diaryDraft.body.trim()}
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={17} color="#F5D28A" />
+            <Ionicons name="chevron-forward" size={17} color={isLightTheme ? '#92400E' : '#F5D28A'} />
           </TouchableOpacity>
         ) : null}
 
         {connectionState === 'offline' || pendingOrFailedCount > 0 ? (
           <TouchableOpacity
             onPress={() => void syncNow({ silent: false })}
-            style={[styles.draftBanner, { borderColor: 'rgba(253, 230, 138, 0.45)', backgroundColor: 'rgba(253, 230, 138, 0.08)' }]}
+            style={[
+              styles.draftBanner,
+              isLightTheme
+                ? {
+                    borderColor: 'rgba(180, 83, 9, 0.42)',
+                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                  }
+                : {
+                    borderColor: 'rgba(253, 230, 138, 0.45)',
+                    backgroundColor: 'rgba(253, 230, 138, 0.08)',
+                  },
+            ]}
           >
-            <Ionicons name="cloud-upload-outline" size={17} color="#FDE68A" />
+            <Ionicons name="cloud-upload-outline" size={17} color={isLightTheme ? '#92400E' : '#FDE68A'} />
             <View style={{ flex: 1 }}>
-              <Text style={[styles.draftBannerTitle, { color: '#FDE68A' }]}>
+              <Text style={[styles.draftBannerTitle, { color: isLightTheme ? '#78350F' : '#FDE68A' }]}>
                 {pendingOrFailedCount > 0
                   ? `${pendingOrFailedCount} page${pendingOrFailedCount === 1 ? '' : 's'} waiting to sync · Tap to retry`
                   : 'Offline mode · Tap to reconnect & sync'}
               </Text>
               {firstDiarySyncError ? (
-                <Text numberOfLines={2} style={[styles.draftBannerSub, { color: '#FDE68A' }]}>
+                <Text numberOfLines={2} style={[styles.draftBannerSub, { color: isLightTheme ? '#92400E' : '#FDE68A' }]}>
                   {firstDiarySyncError}
                 </Text>
               ) : null}
             </View>
-            <Ionicons name="refresh" size={16} color="#FDE68A" />
+            <Ionicons name="refresh" size={16} color={isLightTheme ? '#92400E' : '#FDE68A'} />
           </TouchableOpacity>
         ) : null}
 
@@ -741,7 +761,15 @@ function DiaryJournalContent() {
             </View>
 
             {studioDraft && (
-              <View style={styles.draftBanner}>
+              <View
+                style={[
+                  styles.draftBanner,
+                  isLightTheme && {
+                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                    borderColor: 'rgba(180, 83, 9, 0.35)',
+                  },
+                ]}
+              >
                 <TouchableOpacity
                   onPress={() => {
                     setActiveSketchEdit({
@@ -754,8 +782,8 @@ function DiaryJournalContent() {
                   }}
                   style={{ flex: 1 }}
                 >
-                  <Text style={styles.draftBannerTitle}>Recover Unsaved Canvas Draft</Text>
-                  <Text style={styles.draftBannerSub}>Tap to continue drawing in Landscape Studio</Text>
+                  <Text style={[styles.draftBannerTitle, isLightTheme && { color: '#78350F' }]}>Recover Unsaved Canvas Draft</Text>
+                  <Text style={[styles.draftBannerSub, isLightTheme && { color: '#92400E' }]}>Tap to continue drawing in Landscape Studio</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => {
@@ -764,7 +792,7 @@ function DiaryJournalContent() {
                   }}
                   hitSlop={8}
                 >
-                  <Ionicons name="close" size={16} color="#FDE68A" />
+                  <Ionicons name="close" size={16} color={isLightTheme ? '#92400E' : '#FDE68A'} />
                 </TouchableOpacity>
               </View>
             )}

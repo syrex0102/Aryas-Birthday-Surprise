@@ -128,16 +128,15 @@ export async function loadLastTabRoute(): Promise<TabRouteName> {
   if (loadedOnce && memoryCachedLastTab) {
     return memoryCachedLastTab;
   }
-  try {
-    const raw = await AsyncStorage.getItem(LAST_SECTION_STORAGE_KEY);
-    memoryCachedLastTab = sanitizeTabRouteName(raw);
-    loadedOnce = true;
-    return memoryCachedLastTab;
-  } catch {
-    loadedOnce = true;
-    memoryCachedLastTab = memoryCachedLastTab ?? 'index';
-    return memoryCachedLastTab;
+  // Closing the app from background/Recents starts a fresh JS process, so always
+  // begin cold launches at Home ('index') instead of restoring an old closed tab.
+  // Switching between apps while the process stays alive keeps memoryCachedLastTab intact.
+  loadedOnce = true;
+  if (!memoryCachedLastTab) {
+    memoryCachedLastTab = 'index';
+    await AsyncStorage.removeItem(LAST_SECTION_STORAGE_KEY).catch(() => undefined);
   }
+  return memoryCachedLastTab;
 }
 
 export function getCachedLastTabRoute(): TabRouteName | null {
@@ -148,33 +147,30 @@ export async function saveLastTabRoute(routeName: string): Promise<TabRouteName>
   const normalized = sanitizeTabRouteName(routeName);
   memoryCachedLastTab = normalized;
   loadedOnce = true;
-  await AsyncStorage.setItem(LAST_SECTION_STORAGE_KEY, normalized).catch(() => undefined);
   return normalized;
 }
 
 let memoryCachedAppRoute: string | null = null;
+let appRouteLoadedOnce = false;
 
 export function getCachedLastAppRoute(): string | null {
   return memoryCachedAppRoute;
 }
 
 export async function loadLastAppRoute(): Promise<string | null> {
-  try {
-    const raw = await AsyncStorage.getItem(LAST_APP_ROUTE_STORAGE_KEY);
-    memoryCachedAppRoute = sanitizeAppStackRoute(raw);
-    return memoryCachedAppRoute;
-  } catch {
+  if (appRouteLoadedOnce) {
     return memoryCachedAppRoute;
   }
+  appRouteLoadedOnce = true;
+  if (!memoryCachedAppRoute) {
+    await AsyncStorage.removeItem(LAST_APP_ROUTE_STORAGE_KEY).catch(() => undefined);
+  }
+  return memoryCachedAppRoute;
 }
 
 export async function saveLastAppRoute(pathname: string): Promise<string | null> {
   const stackRoute = sanitizeAppStackRoute(pathname);
   memoryCachedAppRoute = stackRoute;
-  if (!stackRoute) {
-    await AsyncStorage.removeItem(LAST_APP_ROUTE_STORAGE_KEY).catch(() => undefined);
-    return null;
-  }
-  await AsyncStorage.setItem(LAST_APP_ROUTE_STORAGE_KEY, stackRoute).catch(() => undefined);
+  appRouteLoadedOnce = true;
   return stackRoute;
 }

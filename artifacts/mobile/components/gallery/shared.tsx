@@ -136,6 +136,22 @@ export const GlassIconButton = React.memo(function GlassIconButton({
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
+  const theme = useSanctuaryTheme();
+  const tintColor = active
+    ? theme.isLight
+      ? 'rgba(219, 39, 119, 0.94)'
+      : 'rgba(219, 39, 119, 0.80)'
+    : theme.isLight
+      ? 'rgba(255, 245, 250, 0.94)'
+      : 'rgba(18, 4, 30, 0.58)';
+  const borderColor = active
+    ? theme.isLight
+      ? 'rgba(190, 24, 93, 0.58)'
+      : 'rgba(255, 195, 226, 0.5)'
+    : theme.isLight
+      ? 'rgba(162, 62, 118, 0.28)'
+      : 'rgba(255, 224, 240, 0.24)';
+
   return (
     <Pressable
       onPress={() => {
@@ -158,8 +174,15 @@ export const GlassIconButton = React.memo(function GlassIconButton({
       <GlassView
         radius={size / 2}
         intensity={45}
-        tintColor={active ? 'rgba(255, 90, 150, 0.45)' : 'rgba(255, 255, 255, 0.08)'}
-        style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}
+        tintColor={tintColor}
+        style={{
+          width: size,
+          height: size,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderWidth: 1,
+          borderColor,
+        }}
       >
         {children}
       </GlassView>
@@ -180,6 +203,13 @@ export const HeartButton = React.memo(function HeartButton({
   size?: number;
   style?: StyleProp<ViewStyle>;
 }) {
+  const theme = useSanctuaryTheme();
+  const iconColor = liked
+    ? '#FFFFFF'
+    : theme.isLight
+      ? theme.accentSecondary
+      : '#FFEAF3';
+
   return (
     <GlassIconButton
       size={size}
@@ -188,7 +218,7 @@ export const HeartButton = React.memo(function HeartButton({
       onPress={onPress}
       style={style}
     >
-      <AppIcon name={liked ? 'heart-filled' : 'heart'} size={Math.round(size * 0.46)} color={liked ? '#FFE3EE' : '#FFEAF3'} />
+      <AppIcon name={liked ? 'heart-filled' : 'heart'} size={Math.round(size * 0.46)} color={iconColor} />
     </GlassIconButton>
   );
 });

@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { Animated, Platform, StyleProp, TouchableOpacity, ViewStyle } from 'react-native';
 import AppIcon from '@/components/AppIcon';
+import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import * as Haptics from 'expo-haptics';
 import { BookmarkKind, useBookmarks } from '@/context/BookmarksContext';
 
@@ -19,8 +20,11 @@ export default React.memo(function BookmarkButton({
   title,
   iconSize = 16,
   buttonStyle,
-  inactiveColor = '#FFE5F1',
+  inactiveColor,
 }: BookmarkButtonProps) {
+  const theme = useSanctuaryTheme();
+  const resolvedInactive = inactiveColor ?? (theme.isLight ? theme.textSecondary : '#FFE5F1');
+  const resolvedActive = theme.isLight ? theme.accentPrimary : '#FF5FA5';
   const { isBookmarked, toggleBookmark } = useBookmarks();
   const bookmarked = isBookmarked(kind, id);
   const scaleAnim = useRef(new Animated.Value(1)).current;
@@ -51,7 +55,7 @@ export default React.memo(function BookmarkButton({
         <AppIcon
           name={bookmarked ? 'bookmark-filled' : 'bookmark'}
           size={Math.max(iconSize, 16)}
-          color={bookmarked ? '#FF5FA5' : inactiveColor}
+          color={bookmarked ? resolvedActive : resolvedInactive}
         />
       </Animated.View>
     </TouchableOpacity>
