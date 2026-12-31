@@ -799,12 +799,13 @@ class AaruAudioSystemModule : Module() {
     }
 
     AsyncFunction("composePhotoStudioImage") { params: Map<String, Any?> ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
       @Suppress("UNCHECKED_CAST")
       val slots = (params["slots"] as? List<Map<String, Any?>>) ?: emptyList()
       @Suppress("UNCHECKED_CAST")
       val matrix = (params["colorMatrix"] as? List<Number>)?.map { it.toDouble() } ?: emptyList()
       MediaBridgeHelper.composePhotoStudioImage(
-        context = ctx(),
+        context = context,
         slots = slots,
         layoutId = (params["layoutId"] as? String) ?: "single",
         backgroundHex = (params["backgroundHex"] as? String) ?: "#140524",

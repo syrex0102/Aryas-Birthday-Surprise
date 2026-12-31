@@ -685,11 +685,11 @@ internal object MediaBridgeHelper {
   ): String {
     stopLoopbackMediaProxy(proxyId)
     val ss = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
-    @Volatile var active = true
-    loopbackServers[proxyId] = ss to { active = false }
+    val active = java.util.concurrent.atomic.AtomicBoolean(true)
+    loopbackServers[proxyId] = ss to { active.set(false) }
 
     proxyExecutor.execute {
-      while (active) {
+      while (active.get()) {
         try {
           val sock = ss.accept()
           proxyExecutor.execute {
@@ -706,7 +706,7 @@ internal object MediaBridgeHelper {
             )
           }
         } catch (_: Exception) {
-          if (!active) break
+          if (!active.get()) break
         }
       }
     }
@@ -864,18 +864,18 @@ internal object MediaBridgeHelper {
   ): String {
     stopLoopbackMediaProxy(proxyId)
     val ss = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
-    @Volatile var active = true
-    loopbackServers[proxyId] = ss to { active = false }
+    val active = java.util.concurrent.atomic.AtomicBoolean(true)
+    loopbackServers[proxyId] = ss to { active.set(false) }
 
     proxyExecutor.execute {
-      while (active) {
+      while (active.get()) {
         try {
           val sock = ss.accept()
           proxyExecutor.execute {
             serveLoopbackRange(sock, context, uriStr, mimeType, totalBytes, token)
           }
         } catch (_: Exception) {
-          if (!active) break
+          if (!active.get()) break
         }
       }
     }
@@ -1130,7 +1130,7 @@ internal object MediaBridgeHelper {
     var finalUri = Uri.fromFile(outFile).toString()
     var savedLocation = "App Private Studio Folder"
     if (!targetTreeUri.isNullOrBlank()) {
-      val safUri = saveFileCopyToSafFolder(context, finalUri, targetTreeUri, safeName, "image/jpeg")
+      val safUri = saveFileCopyToSafFolder(context, outFile, targetTreeUri, safeName, "image/jpeg")
       if (!safUri.isNullOrBlank()) {
         finalUri = safUri
         savedLocation = "Selected Phone Folder"
@@ -1144,6 +1144,46 @@ internal object MediaBridgeHelper {
       "byteSize" to outFile.length(),
       "savedLocation" to savedLocation,
     )
+  }
+
+  private fun saveFileCopyToSafFolder(
+    context: Context,
+    sourceFile: File,
+    targetTreeUri: String,
+    fileName: String,
+    mimeType: String,
+  ): String? {
+    return try {
+      val treeUri = Uri.parse(targetTreeUri)
+      val treeParentUri = DocumentsContract.buildDocumentUriUsingTree(
+        treeUri,
+        DocumentsContract.getTreeDocumentId(treeUri),
+      )
+      val existingChildren = findTreeChildren(context, treeUri)
+      var targetName = fileName
+      if (existingChildren.containsKey(targetName)) {
+        val dot = fileName.lastIndexOf('.')
+        val stem = if (dot > 0) fileName.substring(0, dot) else fileName
+        val ext = if (dot > 0) fileName.substring(dot) else ""
+        var n = 1
+        while (existingChildren.containsKey("$stem ($n)$ext") && n < 200) n++
+        targetName = "$stem ($n)$ext"
+      }
+      val docUri = DocumentsContract.createDocument(
+        context.contentResolver,
+        treeParentUri,
+        mimeType.ifBlank { "image/jpeg" },
+        targetName,
+      ) ?: return null
+      context.contentResolver.openOutputStream(docUri, "wt")?.use { outStream ->
+        FileInputStream(sourceFile).use { inStream ->
+          copyStream(inStream, outStream)
+        }
+      } ?: return null
+      docUri.toString()
+    } catch (_: Exception) {
+      null
+    }
   }
 
   private fun parseSafeColor(hex: String, fallback: Int): Int {
