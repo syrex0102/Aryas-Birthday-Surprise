@@ -20,7 +20,7 @@ import { runOnJS } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { parseCarromInviteMessage, useOptionalCarrom } from '@/context/CarromContext';
-import type { ChatDeliveryStatus, LocalChatMessage } from '@/services/sync/privateSpaceModel';
+import type { ChatDeliveryStatus, ChatMessageEffectId, LocalChatMessage } from '@/services/sync/privateSpaceModel';
 import {
   getChatTheme,
   isCapsuleUnlockedForViewer,
@@ -168,6 +168,17 @@ function LinkedMessageText({ text, isMe }: { text: string; isMe: boolean }) {
     </Text>
   );
 }
+
+const MESSAGE_EFFECT_META: Record<
+  ChatMessageEffectId,
+  { badge: string; border: string }
+> = {
+  hearts: { badge: '❤️ Hearts', border: '#FF6BB5' },
+  sparkles: { badge: '✨ Sparkles', border: '#F5D28A' },
+  glow: { badge: '🌟 Warm Glow', border: '#FDE047' },
+  confetti: { badge: '🎉 Confetti', border: '#38BDF8' },
+  anniversary: { badge: '💍 Anniversary', border: '#C084FC' },
+};
 
 function MessengerBubbleInner({
   message,
@@ -594,6 +605,11 @@ function MessengerBubbleInner({
           <Text style={[styles.timeText, isMe ? styles.timeTextMe : styles.timeTextPartner]}>
             {formatTimeShort(message.clientCreatedAt)}
           </Text>
+          {message.effect && MESSAGE_EFFECT_META[message.effect] ? (
+            <Text style={[styles.editedLabel, { color: MESSAGE_EFFECT_META[message.effect].border, fontWeight: '800' }]}>
+              · {MESSAGE_EFFECT_META[message.effect].badge}
+            </Text>
+          ) : null}
           {message.editedAt ? (
             <Text style={[styles.editedLabel, isMe ? styles.timeTextMe : styles.timeTextPartner]}>
               · Edited
@@ -661,7 +677,13 @@ function MessengerBubbleInner({
           style={({ pressed }) => [
             styles.bubbleShell,
             isMe ? styles.bubbleShellMe : styles.bubbleShellPartner,
-            { borderColor: theme.bubbleBorder },
+            {
+              borderColor:
+                message.effect && MESSAGE_EFFECT_META[message.effect]
+                  ? MESSAGE_EFFECT_META[message.effect].border
+                  : theme.bubbleBorder,
+              borderWidth: message.effect ? 1.5 : undefined,
+            },
             pressed && { opacity: 0.92 },
           ]}
           accessibilityRole="button"

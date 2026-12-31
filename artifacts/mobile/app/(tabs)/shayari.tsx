@@ -4,6 +4,7 @@ import { useMusicPlayer } from '@/context/MusicPlayerContext';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  AppState,
   FlatList,
   LayoutChangeEvent,
   Modal,
@@ -19,8 +20,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter, type Href } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import AppIcon from '@/components/AppIcon';
 import * as Haptics from 'expo-haptics';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
@@ -181,13 +182,17 @@ const ShayariCard = React.memo(function ShayariCard({
 function ShayariModal({
   item,
   theme,
+  receiptStatus,
   onClose,
   onDisplayed,
+  onCompleted,
 }: {
   item: Shayari;
   theme: SanctuaryThemeTokens;
+  receiptStatus: 'not_opened' | 'opened' | 'read';
   onClose: () => void;
   onDisplayed: (shayariId: number) => void;
+  onCompleted: (shayariId: number) => void;
 }) {
   const insets = useSafeAreaInsets();
   const colors = CATEGORY_COLORS[item.category] || CATEGORY_COLORS.default;
@@ -199,10 +204,39 @@ function ShayariModal({
     : colors;
   const entranceAnim = useRef(new Animated.Value(0)).current;
   const recordedForRef = useRef<number | null>(null);
+  const completedForRef = useRef<number | null>(null);
+  const readTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     recordedForRef.current = null;
+    completedForRef.current = null;
   }, [item.id]);
+
+  const markReadOnce = useCallback(() => {
+    if (completedForRef.current === item.id) return;
+    completedForRef.current = item.id;
+    if (readTimerRef.current) {
+      clearTimeout(readTimerRef.current);
+      readTimerRef.current = null;
+    }
+    onCompleted(item.id);
+  }, [item.id, onCompleted]);
+
+  useEffect(() => {
+    if (receiptStatus === 'read') return;
+    if (readTimerRef.current) clearTimeout(readTimerRef.current);
+    readTimerRef.current = setTimeout(() => {
+      if (AppState.currentState === 'active') {
+        markReadOnce();
+      }
+    }, 4000);
+    return () => {
+      if (readTimerRef.current) {
+        clearTimeout(readTimerRef.current);
+        readTimerRef.current = null;
+      }
+    };
+  }, [item.id, markReadOnce, receiptStatus]);
 
   const handleReaderLayout = useCallback(() => {
     if (
@@ -344,6 +378,38 @@ function ShayariModal({
             <Text style={[styles.modalSignature, { color: theme.isLight ? theme.accentSecondary : '#FF69B4' }]}>
               {getShayariSignature(item.id)}
             </Text>
+            <View style={{ alignItems: 'center', marginTop: 14 }}>
+              {receiptStatus !== 'read' ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    if (Platform.OS !== 'web') Haptics.selectionAsync();
+                    markReadOnce();
+                  }}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 18,
+                    borderWidth: 1,
+                    borderColor: accentColor,
+                    backgroundColor: closeBg,
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Mark shayari as read"
+                >
+                  <AppIcon name="check-circle" size={14} color={accentColor} />
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: accentColor }}>
+                    Mark as Read
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#34D399' }}>
+                  ✓ Marked as Read
+                </Text>
+              )}
+            </View>
           </ScrollView>
         </LinearGradient>
       </Animated.View>
@@ -361,6 +427,7 @@ const ShayariListHeader = React.memo(function ShayariListHeader({
   selectedCategory,
   onSelectCategory,
   openedShayariCount,
+  onOpenReadingActivity,
   theme,
 }: {
   totalCount: number;
@@ -372,6 +439,7 @@ const ShayariListHeader = React.memo(function ShayariListHeader({
   selectedCategory: string;
   onSelectCategory: (category: string) => void;
   openedShayariCount: number;
+  onOpenReadingActivity: () => void;
   theme: SanctuaryThemeTokens;
 }) {
   const progressSummary = useMemo(
@@ -459,6 +527,26 @@ const ShayariListHeader = React.memo(function ShayariListHeader({
             ]}
           />
         </View>
+        <TouchableOpacity
+          onPress={onOpenReadingActivity}
+          activeOpacity={0.82}
+          accessibilityRole="button"
+          accessibilityLabel="Open Shayari Reading Activity Dashboard"
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginTop: 6,
+            paddingTop: 6,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: theme.isLight ? theme.borderSubtle : 'rgba(255, 182, 224, 0.2)',
+          }}
+        >
+          <Text style={{ fontSize: 11.5, fontWeight: '700', color: accentColor }}>
+            View Reading Activity & Read Receipts
+          </Text>
+          <AppIcon name="chevron-right" size={14} color={accentColor} />
+        </TouchableOpacity>
       </View>
       <View
         style={[
@@ -529,10 +617,16 @@ const ShayariListHeader = React.memo(function ShayariListHeader({
 
 function ShayariScreenContent() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const theme = useSanctuaryTheme();
   const { shayariList } = usePrivateContent();
   const { setActiveSection } = useMusicPlayer();
-  const { openedShayariIds, recordShayariContentDisplayed } = useLettersExperience();
+  const {
+    openedShayariIds,
+    recordShayariContentDisplayed,
+    recordShayariReadCompleted,
+    getShayariReceiptStatus,
+  } = useLettersExperience();
   const isFocused = useScreenFocused();
 
   useEffect(() => {
@@ -551,20 +645,11 @@ function ShayariScreenContent() {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [listContentHeight, setListContentHeight] = useState(0);
   const [listViewportHeight, setListViewportHeight] = useState(0);
-  const listRef = useAnimatedRef<FlatList<Shayari>>();
+  const listRef = useRef<FlatList<Shayari>>(null);
   const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
   const scrollToOffset = useCallback((offset: number) => {
     listRef.current?.scrollToOffset({ offset, animated: false });
-  }, [listRef]);
-  // Runs on the UI thread while dragging the scrollbar so the list follows the
-  // thumb without waiting for a JS round trip on every frame.
-  const scrollToOnUI = useCallback(
-    (offset: number) => {
-      'worklet';
-      scrollTo(listRef, 0, offset, false);
-    },
-    [listRef],
-  );
+  }, []);
   const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
   }, []);
@@ -685,17 +770,18 @@ function ShayariScreenContent() {
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
         openedShayariCount={openedShayariIds.length}
+        onOpenReadingActivity={() => router.push('/reading-activity?tab=shayari' as Href)}
         theme={theme}
       />
     ),
-    [categories, filteredShayaris.length, handleClearSearch, openedShayariIds.length, search, selectedCategory, shayariList.length, theme],
+    [categories, filteredShayaris.length, handleClearSearch, openedShayariIds.length, router, search, selectedCategory, shayariList.length, theme],
   );
 
   const isLowEndAndroid = Platform.OS === 'android' && tier === 'low';
 
   return (
     <View style={styles.root}>
-      <Reanimated.FlatList<Shayari>
+      <FlatList<Shayari>
         ref={listRef}
         style={[styles.list, WEB_SHAYARI_SCROLL_PERF]}
         data={filteredShayaris}
@@ -705,11 +791,11 @@ function ShayariScreenContent() {
         onMomentumScrollEnd={handleListScroll}
         onScrollEndDrag={handleListScroll}
         scrollEventThrottle={16}
-        initialNumToRender={isLowEndAndroid ? 8 : 12}
-        maxToRenderPerBatch={isLowEndAndroid ? 8 : 14}
-        updateCellsBatchingPeriod={24}
-        windowSize={isLowEndAndroid ? 7 : 13}
-        removeClippedSubviews={Platform.OS === 'android'}
+        initialNumToRender={isLowEndAndroid ? 10 : 14}
+        maxToRenderPerBatch={isLowEndAndroid ? 10 : 16}
+        updateCellsBatchingPeriod={16}
+        windowSize={isLowEndAndroid ? 9 : 13}
+        removeClippedSubviews={false}
         overScrollMode="never"
         keyExtractor={(item) => item.id.toString()}
         renderItem={renderItem}
@@ -742,7 +828,6 @@ function ShayariScreenContent() {
           contentHeight={listContentHeight}
           viewportHeight={listViewportHeight}
           onScrollTo={scrollToOffset}
-          scrollToOnUI={scrollToOnUI}
           accessibilityLabel="Scroll through shayari"
         />
       )}
@@ -751,8 +836,10 @@ function ShayariScreenContent() {
         <ShayariModal
           item={selected}
           theme={theme}
+          receiptStatus={getShayariReceiptStatus(selected.id)}
           onClose={() => setSelected(null)}
           onDisplayed={recordShayariContentDisplayed}
+          onCompleted={recordShayariReadCompleted}
         />
       )}
     </View>

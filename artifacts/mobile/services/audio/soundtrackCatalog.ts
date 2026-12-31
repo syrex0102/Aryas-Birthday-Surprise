@@ -31,7 +31,9 @@ export type TrackId =
   | 'perfect'
   | 'soch_na_sake'
   | 'tenu_sang_rakhna'
-  | 'sweater_weather';
+  | 'sweater_weather'
+  | 'those_eyes_sped_up'
+  | 'dandelions';
 
 export type TrackCollectionId = 'soundtrack' | 'special' | 'library';
 
@@ -381,6 +383,36 @@ export const SOUNDTRACK_TRACKS: readonly SoundtrackTrackMetadata[] = [
     expectedDurationSec: 236.21,
     dedicatedNote: 'Hold both your hands in the holes of my sweater. ♡',
     accentColor: '#38BDF8',
+  },
+  {
+    id: 'those_eyes_sped_up',
+    order: 22,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Those Eyes (Sped Up)',
+    artist: 'New West',
+    album: 'Those Eyes',
+    bundledAudioFilename: 'those_eyes_sped_up.m4a',
+    artworkFilename: 'those-eyes-sped-up.png',
+    expectedDurationSec: 167.69,
+    dedicatedNote: 'All of the small things that you do remind me why I fell for you. ♡',
+    accentColor: '#FB7185',
+  },
+  {
+    id: 'dandelions',
+    order: 23,
+    collection: 'library',
+    section: 'ending',
+    sectionLabel: 'Melody Library',
+    title: 'Dandelions',
+    artist: 'Ruth B.',
+    album: 'Dandelions (Single)',
+    bundledAudioFilename: 'dandelions.m4a',
+    artworkFilename: 'dandelions.png',
+    expectedDurationSec: 228.88,
+    dedicatedNote: 'Wishing on every dandelion that you will always be mine. ♡',
+    accentColor: '#FBBF24',
   },
 ] as const;
 

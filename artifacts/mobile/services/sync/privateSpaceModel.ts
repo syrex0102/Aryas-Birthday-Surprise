@@ -41,6 +41,8 @@ export type ChatMessageKind =
   | 'sticker'
   | 'capsule';
 
+export type ChatMessageEffectId = 'hearts' | 'sparkles' | 'glow' | 'confetti' | 'anniversary';
+
 export type DiaryVisibility = 'private' | 'shared';
 
 export interface DiaryVersionSnapshot {
@@ -182,6 +184,7 @@ export interface ChatPlaintextPayload {
   contactCard?: ChatContactCardPayload | null;
   postcard?: ChatPostcardPayload | null;
   capsuleUnlockAt?: string | null;
+  effect?: ChatMessageEffectId | null;
 }
 
 export interface LocalChatMessage {
@@ -204,6 +207,7 @@ export interface LocalChatMessage {
   contactCard?: ChatContactCardPayload | null;
   postcard?: ChatPostcardPayload | null;
   capsuleUnlockAt?: string | null;
+  effect?: ChatMessageEffectId | null;
   reactions?: Record<string, string[]>;
   pinnedAt?: string | null;
   editedAt?: string | null;
@@ -235,6 +239,13 @@ export function isTransientSyncError(error: unknown): boolean {
   if (!msg) return false;
   return (
     msg.includes('network request failed') ||
+    msg.includes('failed to send a request to the edge function') ||
+    msg.includes('unknownhostexception') ||
+    msg.includes('unable to resolve host') ||
+    msg.includes('eai_again') ||
+    msg.includes('name resolution') ||
+    msg.includes('dns') ||
+    msg.includes('sockettimeoutexception') ||
     msg.includes('timed out') ||
     msg.includes('timeout') ||
     msg.includes('failed to fetch') ||
@@ -303,6 +314,7 @@ export interface PrivateSpaceLocalSnapshot {
   chatWallpaperId?: string;
   customWallpaperUri?: string | null;
   notificationSoundId?: string;
+  eventSoundId?: string;
   sendConfirmationEnabled?: boolean;
   presenceVisible?: boolean;
   readReceiptsEnabled?: boolean;
@@ -335,6 +347,7 @@ export function createEmptyPrivateSpaceSnapshot(): PrivateSpaceLocalSnapshot {
     chatWallpaperId: 'midnight-velvet',
     customWallpaperUri: null,
     notificationSoundId: 'chime-soft',
+    eventSoundId: 'soft-romantic',
     sendConfirmationEnabled: false,
     presenceVisible: true,
     readReceiptsEnabled: true,
@@ -608,6 +621,10 @@ export function mergeChatMessages(
     }
     if (!byEmoji[emoji]) byEmoji[emoji] = new Set<string>();
     if (action === 'add') {
+      // Enforce single active reaction per device/user so switching reaction replaces the prior one without duplicates
+      for (const senders of Object.values(byEmoji)) {
+        senders.delete(msg.senderDeviceId);
+      }
       byEmoji[emoji].add(msg.senderDeviceId);
     } else {
       byEmoji[emoji].delete(msg.senderDeviceId);

@@ -47,6 +47,24 @@ const ALLOWED_SHARED_RECORD_TYPES = new Set([
   'profile_avatar',
   'music_playback',
   'music_playlist',
+  'constellation_star',
+  'scrapbook_page',
+  'heartbeat_pulse',
+  'date_night_session',
+  'mystery_envelope',
+  'voice_memory',
+  'video_memory',
+  'shared_canvas',
+  'virtual_hug',
+  'bottle_message',
+  'capsule_entry',
+  'calendar_event',
+  'memory_map_pin',
+  'mood_light_state',
+  'playlist_studio',
+  'media_asset_meta',
+  'cinema_session',
+  'read_receipt_mirror',
 ]);
 
 type DeviceIdentity = {
@@ -528,6 +546,8 @@ type PushNotificationPrefs = {
   preview: 'generic' | 'sender_only' | 'preview';
   sound: boolean;
   vibrate: boolean;
+  messageChannelId?: string;
+  eventChannelId?: string;
 };
 
 type PushTokenRow = {
@@ -546,6 +566,12 @@ const DEFAULT_PUSH_PREFS: PushNotificationPrefs = {
 
 const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send';
 
+function sanitizeChannelId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.trim();
+  return /^[a-z0-9_-]{3,64}$/.test(cleaned) ? cleaned : undefined;
+}
+
 function sanitizePushPrefs(value: unknown): PushNotificationPrefs {
   const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   const preview = record.preview;
@@ -556,6 +582,8 @@ function sanitizePushPrefs(value: unknown): PushNotificationPrefs {
       preview === 'sender_only' || preview === 'preview' ? preview : 'generic',
     sound: record.sound !== false,
     vibrate: record.vibrate !== false,
+    messageChannelId: sanitizeChannelId(record.messageChannelId),
+    eventChannelId: sanitizeChannelId(record.eventChannelId),
   };
 }
 
@@ -568,7 +596,7 @@ async function recordPushEvent(
   admin: SupabaseClient,
   eventId: string,
   vaultId: string,
-  eventKind: 'message' | 'incoming_call' | 'call_dismiss',
+  eventKind: 'message' | 'incoming_call' | 'call_dismiss' | 'surprise_unlocked' | 'heartbeat_hug' | 'date_night',
 ): Promise<boolean> {
   try {
     await admin
@@ -690,13 +718,14 @@ async function sendMessagePush(
   for (const row of tokens) {
     const prefs = row.notification_prefs ?? DEFAULT_PUSH_PREFS;
     if (!prefs.messages) continue;
+    const channelId = prefs.messageChannelId || 'private-messages';
     messages.push({
       to: row.token,
       title: 'Private Message',
       body: 'You have a new private message',
       sound: prefs.sound ? 'default' : null,
       priority: 'high',
-      channelId: 'private-messages',
+      channelId,
       ttl: 86400,
       data: {
         type: 'chat_message',
@@ -707,6 +736,49 @@ async function sendMessagePush(
     });
   }
   await sendExpoPushBatch(admin, messages);
+}
+
+async function sendPartnerActivityPush(
+  admin: SupabaseClient,
+  params: {
+    vaultId: string;
+    senderDeviceId: string;
+    eventId: string;
+    eventKind: 'surprise_unlocked' | 'heartbeat_hug' | 'date_night';
+    route: string;
+  },
+): Promise<boolean> {
+  const first = await recordPushEvent(admin, params.eventId, params.vaultId, params.eventKind);
+  if (!first) return false;
+  const tokens = await loadActivePushTokens(admin, params.vaultId, params.senderDeviceId);
+  const copy =
+    params.eventKind === 'surprise_unlocked'
+      ? { title: 'Private Surprise Ready', body: 'A special surprise was prepared for you.' }
+      : params.eventKind === 'date_night'
+        ? { title: 'Virtual Date Night', body: 'Your partner started a shared moment together.' }
+        : { title: 'Thinking of You', body: 'Your partner sent a warm pulse from afar.' };
+  const messages: Array<Record<string, unknown>> = [];
+  for (const row of tokens) {
+    const prefs = row.notification_prefs ?? DEFAULT_PUSH_PREFS;
+    if (!prefs.messages) continue;
+    messages.push({
+      to: row.token,
+      title: copy.title,
+      body: copy.body,
+      sound: prefs.sound ? 'default' : null,
+      priority: 'high',
+      channelId: prefs.eventChannelId || prefs.messageChannelId || 'private-messages',
+      ttl: 3600,
+      data: {
+        type: params.eventKind,
+        route: params.route,
+        vaultId: params.vaultId,
+        eventId: params.eventId,
+      },
+    });
+  }
+  await sendExpoPushBatch(admin, messages);
+  return true;
 }
 
 async function sendIncomingCallPush(
@@ -847,9 +919,19 @@ async function handleAction(
         .maybeSingle();
       if (existingError) throwDatabaseError(existingError, 'Push token ownership could not be checked.');
       if (existing && existing.auth_user_id !== user.id) {
-        throw new RequestError('Push token is already registered to another account.', 409);
-      }
-      if (
+        // If the previous owner device row was already revoked or deleted, release the stale
+        // push token row so a cleanly re-paired or reinstalled phone can register push alerts.
+        const { data: oldDevice } = await admin
+          .from('private_vault_devices')
+          .select('revoked_at')
+          .eq('vault_id', existing.vault_id)
+          .eq('device_id', existing.device_id)
+          .maybeSingle();
+        if (oldDevice && oldDevice.revoked_at === null) {
+          throw new RequestError('Push token is already registered to another account.', 409);
+        }
+        await admin.from('private_push_tokens').delete().eq('token', token);
+      } else if (
         existing &&
         (existing.vault_id !== vaultId || existing.device_id !== deviceId)
       ) {
@@ -1203,7 +1285,7 @@ async function handleAction(
       if (device.auth_user_id !== user.id) {
         const { data: conflicting, error: conflictError } = await admin
           .from('private_vault_devices')
-          .select('vault_id,device_id,revoked_at')
+          .select('vault_id,device_id,role,revoked_at')
           .eq('auth_user_id', user.id)
           .maybeSingle();
         if (conflictError) throwDatabaseError(conflictError, 'Session ownership could not be verified.');
@@ -1214,8 +1296,21 @@ async function handleAction(
         ) {
           throw new RequestError('This authentication session is already linked to another device.', 409);
         }
-        if (conflicting && conflicting.revoked_at !== null) {
-          throw new RequestError('device_revoked', 403);
+        if (
+          conflicting &&
+          conflicting.revoked_at !== null &&
+          (conflicting.vault_id !== vaultId || conflicting.device_id !== deviceId)
+        ) {
+          if (conflicting.role === 'primary') {
+            throw new RequestError('device_revoked', 403);
+          }
+          // Release auth_user_id on the dead revoked paired row while keeping its message/diary history intact.
+          await admin
+            .from('private_vault_devices')
+            .update({ auth_user_id: crypto.randomUUID() })
+            .eq('vault_id', conflicting.vault_id)
+            .eq('device_id', conflicting.device_id)
+            .not('revoked_at', 'is', null);
         }
 
         const { error: updateError } = await admin
@@ -2547,6 +2642,159 @@ async function handleAction(
       };
     }
 
+    case 'reading-receipt-record': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const device = await authorizeDevice(admin, user, vaultId, deviceId);
+
+      const rawItems = Array.isArray(body.receipts) ? body.receipts : [];
+      if (rawItems.length === 0 || rawItems.length > 200) {
+        throw new RequestError('Reading receipt payload must contain 1 to 200 entries.', 400);
+      }
+
+      const nowIso = new Date().toISOString();
+      const normalized = new Map<string, {
+        contentType: 'letter' | 'shayari';
+        contentItemId: number;
+        firstOpenedAt: string;
+        lastOpenedAt: string;
+        readAt: string | null;
+      }>();
+
+      for (const item of rawItems) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        const contentType = rec.contentType === 'shayari' ? 'shayari' : rec.contentType === 'letter' ? 'letter' : null;
+        const contentItemId = Number(rec.contentItemId);
+        if (!contentType || !Number.isSafeInteger(contentItemId) || contentItemId < 1 || contentItemId > 1550) {
+          continue;
+        }
+        const firstOpenedAt = typeof rec.firstOpenedAt === 'string' && !Number.isNaN(Date.parse(rec.firstOpenedAt))
+          ? new Date(Date.parse(rec.firstOpenedAt)).toISOString()
+          : nowIso;
+        const lastOpenedAt = typeof rec.lastOpenedAt === 'string' && !Number.isNaN(Date.parse(rec.lastOpenedAt))
+          ? new Date(Date.parse(rec.lastOpenedAt)).toISOString()
+          : firstOpenedAt;
+        const readAt = typeof rec.readAt === 'string' && !Number.isNaN(Date.parse(rec.readAt))
+          ? new Date(Date.parse(rec.readAt)).toISOString()
+          : null;
+        const key = `${contentType}:${contentItemId}`;
+        const prev = normalized.get(key);
+        if (!prev) {
+          normalized.set(key, { contentType, contentItemId, firstOpenedAt, lastOpenedAt, readAt });
+        } else {
+          normalized.set(key, {
+            contentType,
+            contentItemId,
+            firstOpenedAt: Date.parse(prev.firstOpenedAt) <= Date.parse(firstOpenedAt) ? prev.firstOpenedAt : firstOpenedAt,
+            lastOpenedAt: Date.parse(prev.lastOpenedAt) >= Date.parse(lastOpenedAt) ? prev.lastOpenedAt : lastOpenedAt,
+            readAt: prev.readAt && readAt
+              ? (Date.parse(prev.readAt) <= Date.parse(readAt) ? prev.readAt : readAt)
+              : (prev.readAt ?? readAt),
+          });
+        }
+      }
+
+      if (normalized.size === 0) {
+        throw new RequestError('No valid reading receipts were supplied.', 400);
+      }
+
+      const viewerRole = device.role === 'paired' ? 'paired' : 'primary';
+      const itemIdsList = Array.from(normalized.values()).map((r) => r.contentItemId);
+      const { data: existingRows, error: exErr } = await admin
+        .from('content_read_receipts')
+        .select('content_type,content_item_id,first_opened_at,last_opened_at,read_at')
+        .eq('viewer_user_id', user.id)
+        .in('content_item_id', itemIdsList)
+        .limit(400);
+      if (exErr) throwDatabaseError(exErr, 'Existing reading receipts could not be queried.');
+
+      const existingMap = new Map<string, { first_opened_at: string; last_opened_at: string; read_at: string | null }>();
+      for (const row of existingRows ?? []) {
+        existingMap.set(`${row.content_type}:${row.content_item_id}`, {
+          first_opened_at: String(row.first_opened_at),
+          last_opened_at: String(row.last_opened_at),
+          read_at: row.read_at ? String(row.read_at) : null,
+        });
+      }
+
+      const upsertRows = Array.from(normalized.values()).map((entry) => {
+        const cur = existingMap.get(`${entry.contentType}:${entry.contentItemId}`);
+        const mergedFirst = cur && Date.parse(cur.first_opened_at) <= Date.parse(entry.firstOpenedAt)
+          ? cur.first_opened_at
+          : entry.firstOpenedAt;
+        const mergedLast = cur && Date.parse(cur.last_opened_at) >= Date.parse(entry.lastOpenedAt)
+          ? cur.last_opened_at
+          : entry.lastOpenedAt;
+        const mergedRead = cur?.read_at
+          ? (entry.readAt && Date.parse(entry.readAt) < Date.parse(cur.read_at) ? entry.readAt : cur.read_at)
+          : entry.readAt;
+        return {
+          vault_id: vaultId,
+          viewer_user_id: user.id,
+          viewer_device_id: deviceId,
+          viewer_role: viewerRole,
+          content_type: entry.contentType,
+          content_item_id: entry.contentItemId,
+          first_opened_at: mergedFirst,
+          last_opened_at: mergedLast,
+          read_at: mergedRead,
+          updated_at: nowIso,
+        };
+      });
+
+      const { data: savedRows, error: upsertErr } = await admin
+        .from('content_read_receipts')
+        .upsert(upsertRows, { onConflict: 'viewer_user_id,content_type,content_item_id' })
+        .select('content_type,content_item_id,viewer_user_id,viewer_role,first_opened_at,last_opened_at,read_at,updated_at');
+      if (upsertErr) throwDatabaseError(upsertErr, 'Reading receipts could not be recorded.');
+
+      // Preserve compatibility with legacy `private_reading_progress` open ledger
+      for (const cat of ['letter', 'shayari'] as const) {
+        const catIds = Array.from(normalized.values())
+          .filter((r) => r.contentType === cat)
+          .map((r) => r.contentItemId);
+        if (catIds.length > 0) {
+          await admin.from('private_reading_progress').upsert(
+            catIds.map((itemId) => ({
+              vault_id: vaultId,
+              category: cat,
+              item_id: itemId,
+              first_opened_by_device_id: deviceId,
+              opened_at: nowIso,
+            })),
+            { onConflict: 'vault_id,category,item_id', ignoreDuplicates: true },
+          );
+        }
+      }
+
+      return { receipts: savedRows ?? [] };
+    }
+
+    case 'reading-receipts-list': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const device = await authorizeDevice(admin, user, vaultId, deviceId);
+
+      // Privacy boundary: primary user (Anup) may view partner & own activity in this vault;
+      // paired user (Arya) only queries her own viewer_user_id receipts without interfering UI.
+      let q = admin
+        .from('content_read_receipts')
+        .select('content_type,content_item_id,viewer_user_id,viewer_role,first_opened_at,last_opened_at,read_at,updated_at')
+        .eq('vault_id', vaultId)
+        .order('content_item_id', { ascending: true })
+        .limit(3200);
+      if (device.role !== 'primary') {
+        q = q.eq('viewer_user_id', user.id);
+      }
+      const { data, error } = await q;
+      if (error) throwDatabaseError(error, 'Reading receipts could not be loaded.');
+      return {
+        receipts: data ?? [],
+        viewerRole: device.role === 'paired' ? 'paired' : 'primary',
+      };
+    }
+
     case 'call-ice-config': {
       const vaultId = requireUuid(body.vaultId, 'Vault ID');
       const deviceId = requireUuid(body.deviceId, 'Device ID');
@@ -2739,6 +2987,13 @@ async function handleAction(
         .maybeSingle();
       if (fetchErr) throwDatabaseError(fetchErr, 'Call lookup failed.');
       if (!existingCall) throw new RequestError('Call session was not found.', 404);
+      if (
+        existingCall.caller_device_id !== deviceId &&
+        existingCall.callee_device_id &&
+        existingCall.callee_device_id !== deviceId
+      ) {
+        throw new RequestError('Only call participants can update this call.', 403);
+      }
 
       if (decision === 'accept' && existingCall.caller_device_id === deviceId) {
         throw new RequestError('Caller device cannot accept its own outgoing call.', 403);
@@ -2957,6 +3212,13 @@ async function handleAction(
         .maybeSingle();
       if (fetchErr) throwDatabaseError(fetchErr, 'Call lookup failed.');
       if (!existingCall) throw new RequestError('Call session was not found.', 404);
+      if (
+        existingCall.caller_device_id !== deviceId &&
+        existingCall.callee_device_id &&
+        existingCall.callee_device_id !== deviceId
+      ) {
+        throw new RequestError('Only call participants can update this call.', 403);
+      }
 
       const nowIso = new Date().toISOString();
       if (nextStatus === 'connected') {
@@ -3136,6 +3398,30 @@ async function handleAction(
       ]);
       if (error) throwDatabaseError(error, 'Shared record could not be saved.');
       return { record: upserted };
+    }
+
+    case 'notify-partner-event': {
+      const vaultId = requireUuid(body.vaultId, 'Vault ID');
+      const deviceId = requireUuid(body.deviceId, 'Device ID');
+      const eventId = requireString(body.eventId, 'Event ID', 128);
+      const eventKind =
+        body.eventKind === 'surprise_unlocked' ||
+        body.eventKind === 'heartbeat_hug' ||
+        body.eventKind === 'date_night'
+          ? body.eventKind
+          : null;
+      if (!eventKind) throw new RequestError('Notification event kind is invalid.', 400);
+      const rawRoute = typeof body.route === 'string' ? body.route.trim() : '/(tabs)';
+      const safeRoute = /^\/[a-z0-9/_()-]{0,96}$/i.test(rawRoute) ? rawRoute : '/(tabs)';
+      await authorizeDevice(admin, user, vaultId, deviceId);
+      const sent = await sendPartnerActivityPush(admin, {
+        vaultId,
+        senderDeviceId: deviceId,
+        eventId: `${eventKind}:${eventId}`,
+        eventKind,
+        route: safeRoute,
+      });
+      return { notified: sent };
     }
 
     case 'shared-delete': {

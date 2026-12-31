@@ -23,13 +23,12 @@ import {
 } from '@/services/navigation/lastSectionNavigation';
 
 const LOCK_SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
-// Remember the last open tab so returning from a lock screen, timeout re-auth,
-// or cold process recreation restores the same section after fingerprint unlock.
+// Remember the last open tab within an active process session (when backgrounded, not destroyed).
 let lastActiveTabRoute: TabRouteName | null = null;
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 
 function LockedLandingScreen() {
-  const { activateHiddenAccess, authStatusMessage, authStatusTone } = usePrivateAccess();
+  const { activateHiddenAccess, authStatusMessage, authStatusTone, rePairCurrentDevice, isPrimaryDevice } = usePrivateAccess();
   const { appForeground, tier } = useAdaptivePerformance();
   const taps = useRef({ count: 0, lastAt: 0 });
   const authInFlightRef = useRef(false);
@@ -198,9 +197,18 @@ function LockedLandingScreen() {
             <Text style={styles.lockedTagline}>KEPT IN STARLIGHT</Text>
             <Text style={styles.lockedPoem}>Quietly held beneath midnight skies</Text>
             {authStatusMessage && authStatusTone === 'error' ? (
-              <Text style={styles.lockedAuthStatus} numberOfLines={2}>
-                {authStatusMessage}
-              </Text>
+              <View style={{ alignItems: 'center', gap: 8 }}>
+                <Text style={styles.lockedAuthStatus} numberOfLines={3}>
+                  {authStatusMessage}
+                </Text>
+                {!isPrimaryDevice ? (
+                  <Pressable onPress={() => void rePairCurrentDevice()} hitSlop={8}>
+                    <Text style={{ color: '#FFB8DE', fontSize: 11.5, fontWeight: '700', textDecorationLine: 'underline' }}>
+                      Need to pair again? Tap here to scan a new QR
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
             ) : null}
           </View>
 
@@ -228,6 +236,15 @@ function ActiveTabPersistence({
     void saveLastTabRoute(safeName);
   }, [activeRouteName, onPersistRoute, suppressPersist]);
   return null;
+}
+
+function getEffectiveInMemoryTab(): TabRouteName | null {
+  const cached = getCachedLastTabRoute();
+  if (!cached) {
+    lastActiveTabRoute = null;
+    return null;
+  }
+  return lastActiveTabRoute ?? cached;
 }
 
 export default function TabLayout() {
@@ -268,7 +285,7 @@ export default function TabLayout() {
     if (!unlocked) return 'index' as TabRouteName;
     if (!wasUnlockedRef.current || !restoredForCurrentSessionRef.current) {
       const resolved = resolvePostUnlockTabRoute({
-        inMemoryTab: lastActiveTabRoute,
+        inMemoryTab: getEffectiveInMemoryTab(),
         persistedTab,
       });
       restoredForCurrentSessionRef.current = resolved;

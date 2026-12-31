@@ -21,30 +21,51 @@ let cachedPrefs: StoredMatchPalettePrefs = {
   swapped: false,
   rev: 0,
 };
+let cachedByGame: Record<string, StoredMatchPalettePrefs> = {};
 let loaded = false;
 const listeners = new Set<(prefs: StoredMatchPalettePrefs) => void>();
 
-function readWebLocalStorage(): StoredMatchPalettePrefs | null {
+interface PersistedPaletteEnvelope {
+  paletteId?: unknown;
+  swapped?: unknown;
+  rev?: unknown;
+  byGame?: Record<string, Partial<StoredMatchPalettePrefs>>;
+}
+
+function normalizeSinglePref(raw: Partial<StoredMatchPalettePrefs> | null | undefined): StoredMatchPalettePrefs {
+  return {
+    paletteId: normalizePuckPaletteId(raw?.paletteId),
+    swapped: raw?.swapped === true,
+    rev: typeof raw?.rev === 'number' && Number.isFinite(raw.rev) ? raw.rev : 0,
+  };
+}
+
+function readWebLocalStorage(): { root: StoredMatchPalettePrefs; byGame: Record<string, StoredMatchPalettePrefs> } | null {
   try {
     const ls = (globalThis as { localStorage?: Storage }).localStorage;
     if (!ls) return null;
     const raw = ls.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredMatchPalettePrefs>;
+    const parsed = JSON.parse(raw) as PersistedPaletteEnvelope;
+    const byGame: Record<string, StoredMatchPalettePrefs> = {};
+    if (parsed.byGame && typeof parsed.byGame === 'object') {
+      for (const [k, v] of Object.entries(parsed.byGame)) {
+        if (v && typeof v === 'object') byGame[k] = normalizeSinglePref(v);
+      }
+    }
     return {
-      paletteId: normalizePuckPaletteId(parsed.paletteId),
-      swapped: parsed.swapped === true,
-      rev: typeof parsed.rev === 'number' && Number.isFinite(parsed.rev) ? parsed.rev : 0,
+      root: normalizeSinglePref(parsed as Partial<StoredMatchPalettePrefs>),
+      byGame,
     };
   } catch {
     return null;
   }
 }
 
-function writeWebLocalStorage(next: StoredMatchPalettePrefs): void {
+function writeWebLocalStorage(root: StoredMatchPalettePrefs, byGame: Record<string, StoredMatchPalettePrefs>): void {
   try {
     const ls = (globalThis as { localStorage?: Storage }).localStorage;
-    ls?.setItem(STORAGE_KEY, JSON.stringify(next));
+    ls?.setItem(STORAGE_KEY, JSON.stringify({ ...root, byGame }));
   } catch {
     // Ignore storage quota or SSR absence
   }
@@ -52,57 +73,71 @@ function writeWebLocalStorage(next: StoredMatchPalettePrefs): void {
 
 const initialWeb = readWebLocalStorage();
 if (initialWeb) {
-  cachedPrefs = initialWeb;
+  cachedPrefs = initialWeb.root;
+  cachedByGame = initialWeb.byGame;
 }
 
-export function getMatchPalettePrefsSync(): StoredMatchPalettePrefs {
+export function getMatchPalettePrefsSync(gameType?: string): StoredMatchPalettePrefs {
+  if (gameType && cachedByGame[gameType]) {
+    return cachedByGame[gameType];
+  }
   return cachedPrefs;
 }
 
-export async function loadMatchPalettePrefs(): Promise<StoredMatchPalettePrefs> {
-  if (loaded) return cachedPrefs;
+export async function loadMatchPalettePrefs(gameType?: string): Promise<StoredMatchPalettePrefs> {
+  if (loaded) return getMatchPalettePrefsSync(gameType);
   loaded = true;
   const webFirst = readWebLocalStorage();
   if (webFirst) {
-    cachedPrefs = webFirst;
-    return cachedPrefs;
+    cachedPrefs = webFirst.root;
+    cachedByGame = webFirst.byGame;
+    return getMatchPalettePrefsSync(gameType);
   }
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredMatchPalettePrefs>;
-      cachedPrefs = {
-        paletteId: normalizePuckPaletteId(parsed.paletteId),
-        swapped: parsed.swapped === true,
-        rev: typeof parsed.rev === 'number' && Number.isFinite(parsed.rev) ? parsed.rev : 0,
-      };
-      listeners.forEach((fn) => fn(cachedPrefs));
+      const parsed = JSON.parse(raw) as PersistedPaletteEnvelope;
+      cachedPrefs = normalizeSinglePref(parsed as Partial<StoredMatchPalettePrefs>);
+      if (parsed.byGame && typeof parsed.byGame === 'object') {
+        const nextMap: Record<string, StoredMatchPalettePrefs> = {};
+        for (const [k, v] of Object.entries(parsed.byGame)) {
+          if (v && typeof v === 'object') nextMap[k] = normalizeSinglePref(v);
+        }
+        cachedByGame = nextMap;
+      }
+      listeners.forEach((fn) => fn(getMatchPalettePrefsSync(gameType)));
     }
   } catch {
     // Ignore corrupt local preferences
   }
-  return cachedPrefs;
+  return getMatchPalettePrefsSync(gameType);
 }
 
 export async function saveMatchPalettePrefs(
   next: Partial<StoredMatchPalettePrefs>,
+  gameType?: string,
 ): Promise<StoredMatchPalettePrefs> {
   loaded = true;
+  const current = getMatchPalettePrefsSync(gameType);
   const incomingRev =
     typeof next.rev === 'number' && Number.isFinite(next.rev) ? next.rev : Date.now();
   const merged: StoredMatchPalettePrefs = {
     paletteId:
       next.paletteId !== undefined
         ? normalizePuckPaletteId(next.paletteId)
-        : cachedPrefs.paletteId,
-    swapped: next.swapped !== undefined ? Boolean(next.swapped) : cachedPrefs.swapped,
-    rev: Math.max(incomingRev, cachedPrefs.rev ?? 0),
+        : current.paletteId,
+    swapped: next.swapped !== undefined ? Boolean(next.swapped) : current.swapped,
+    rev: Math.max(incomingRev, current.rev ?? 0),
   };
-  cachedPrefs = merged;
-  writeWebLocalStorage(merged);
+  if (gameType) {
+    cachedByGame = { ...cachedByGame, [gameType]: merged };
+  } else {
+    cachedPrefs = merged;
+  }
+  writeWebLocalStorage(cachedPrefs, cachedByGame);
   listeners.forEach((fn) => fn(merged));
   try {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ ...cachedPrefs, byGame: cachedByGame }));
   } catch {
     // Ignore non-critical storage write failure
   }
@@ -128,9 +163,11 @@ export function applyRoomPaletteIfNewer(
     swapped: boolean;
     rev?: number;
   } | null | undefined,
-  options?: { roomId?: string },
+  options?: { roomId?: string; gameType?: string },
 ): void {
   if (!incoming) return;
+  const targetGame = options?.gameType;
+  const cur = getMatchPalettePrefsSync(targetGame);
   const incomingRev =
     typeof incoming.rev === 'number' && Number.isFinite(incoming.rev) ? incoming.rev : 0;
   if (options?.roomId) {
@@ -138,33 +175,39 @@ export function applyRoomPaletteIfNewer(
     if (roomLastRev >= 0 && incomingRev < roomLastRev) return;
     roomPaletteRevByRoom.set(options.roomId, Math.max(0, incomingRev));
     if (
-      cachedPrefs.paletteId === incoming.paletteId &&
-      cachedPrefs.swapped === incoming.swapped &&
+      cur.paletteId === incoming.paletteId &&
+      cur.swapped === incoming.swapped &&
       incomingRev <= roomLastRev
     ) {
       return;
     }
-    void saveMatchPalettePrefs({
-      paletteId: incoming.paletteId,
-      swapped: incoming.swapped,
-      rev: incomingRev > 0 ? incomingRev : Date.now(),
-    });
+    void saveMatchPalettePrefs(
+      {
+        paletteId: incoming.paletteId,
+        swapped: incoming.swapped,
+        rev: incomingRev > 0 ? incomingRev : Date.now(),
+      },
+      targetGame,
+    );
     return;
   }
-  const localRev = cachedPrefs.rev ?? 0;
+  const localRev = cur.rev ?? 0;
   if (incomingRev > 0 && localRev > 0 && incomingRev < localRev) return;
   if (
-    cachedPrefs.paletteId === incoming.paletteId &&
-    cachedPrefs.swapped === incoming.swapped &&
+    cur.paletteId === incoming.paletteId &&
+    cur.swapped === incoming.swapped &&
     incomingRev <= localRev
   ) {
     return;
   }
-  void saveMatchPalettePrefs({
-    paletteId: incoming.paletteId,
-    swapped: incoming.swapped,
-    rev: incomingRev > 0 ? incomingRev : localRev,
-  });
+  void saveMatchPalettePrefs(
+    {
+      paletteId: incoming.paletteId,
+      swapped: incoming.swapped,
+      rev: incomingRev > 0 ? incomingRev : localRev,
+    },
+    targetGame,
+  );
 }
 
 export function subscribeMatchPalettePrefs(
@@ -176,41 +219,45 @@ export function subscribeMatchPalettePrefs(
   };
 }
 
-/** React hook keeping any game's board & HUD synchronized to the shared Puck/Piece Style. */
-export function useMatchPalette(): {
+/** React hook keeping a game's board & HUD synchronized to that game's own Style selection. */
+export function useMatchPalette(gameType?: string): {
   palette: ResolvedMatchPalette;
   paletteId: TunedPuckPaletteId;
   swapped: boolean;
   setPalette: (paletteId: TunedPuckPaletteId, swapped?: boolean) => void;
   toggleSwapColors: () => void;
 } {
-  const [prefs, setPrefs] = useState<StoredMatchPalettePrefs>(() => getMatchPalettePrefsSync());
+  const [prefs, setPrefs] = useState<StoredMatchPalettePrefs>(() => getMatchPalettePrefsSync(gameType));
 
   useEffect(() => {
     let alive = true;
-    void loadMatchPalettePrefs().then((loadedPrefs) => {
+    setPrefs(getMatchPalettePrefsSync(gameType));
+    void loadMatchPalettePrefs(gameType).then((loadedPrefs) => {
       if (alive) setPrefs(loadedPrefs);
     });
-    const unsub = subscribeMatchPalettePrefs((nextPrefs) => {
-      if (alive) setPrefs(nextPrefs);
+    const unsub = subscribeMatchPalettePrefs(() => {
+      if (alive) setPrefs(getMatchPalettePrefsSync(gameType));
     });
     return () => {
       alive = false;
       unsub();
     };
-  }, []);
+  }, [gameType]);
 
   const palette = resolveMatchPaletteState(prefs.paletteId, prefs.swapped);
 
   const setPalette = (paletteId: TunedPuckPaletteId, swapped?: boolean) => {
-    void saveMatchPalettePrefs({
-      paletteId,
-      swapped: swapped !== undefined ? swapped : prefs.swapped,
-    });
+    void saveMatchPalettePrefs(
+      {
+        paletteId,
+        swapped: swapped !== undefined ? swapped : prefs.swapped,
+      },
+      gameType,
+    );
   };
 
   const toggleSwapColors = () => {
-    void saveMatchPalettePrefs({ swapped: !prefs.swapped });
+    void saveMatchPalettePrefs({ swapped: !prefs.swapped }, gameType);
   };
 
   return {

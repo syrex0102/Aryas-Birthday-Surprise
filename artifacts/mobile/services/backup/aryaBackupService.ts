@@ -311,8 +311,10 @@ export function mergeBackupData(
     milestones: mergeByRev(curTwo.milestones, incTwo.milestones, emptyDel),
     bucketItems: mergeByRev(curTwo.bucketItems, incTwo.bucketItems, emptyDel),
     scrapbooks: mergeByRev(curTwo.scrapbooks, incTwo.scrapbooks, emptyDel),
+    constellationStars: mergeByRev(curTwo.constellationStars, incTwo.constellationStars, emptyDel),
     galleryMemories: { ...incTwo.galleryMemories, ...curTwo.galleryMemories },
     surprises: mergeByRev(curTwo.surprises, incTwo.surprises, emptyDel),
+    mysteryEnvelopes: mergeByRev(curTwo.mysteryEnvelopes, incTwo.mysteryEnvelopes, emptyDel),
     openedSurpriseIds: Array.from(new Set([...curTwo.openedSurpriseIds, ...incTwo.openedSurpriseIds])),
   };
 

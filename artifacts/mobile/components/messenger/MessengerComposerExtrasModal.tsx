@@ -53,6 +53,9 @@ interface MessengerComposerExtrasModalProps {
   onSaveSticker: (uri: string) => void;
   onDeleteSticker: (id: string) => void;
   onSendTimeCapsule: (text: string, unlockAtIso: string) => Promise<void>;
+  onSendVirtualHug?: () => void;
+  onOpenSharedCanvas?: () => void;
+  onOpenVoiceVideoKeepsakes?: () => void;
 }
 
 export function MessengerComposerExtrasModal({
@@ -68,6 +71,9 @@ export function MessengerComposerExtrasModal({
   onSaveSticker,
   onDeleteSticker,
   onSendTimeCapsule,
+  onSendVirtualHug,
+  onOpenSharedCanvas,
+  onOpenVoiceVideoKeepsakes,
 }: MessengerComposerExtrasModalProps) {
   const { runWithExternalActivity } = usePrivateAccess();
   const [view, setView] = useState<ToolView>('menu');
@@ -304,6 +310,15 @@ export function MessengerComposerExtrasModal({
                 { label: 'Contact Card', icon: 'person-add-outline', onPress: () => setView('contact') },
                 { label: 'Sticker Studio', icon: 'happy-outline', onPress: () => setView('stickers') },
                 { label: 'Time Capsule', icon: 'hourglass-outline', onPress: () => setView('capsule') },
+                ...(onSendVirtualHug
+                  ? [{ label: 'Virtual Hug', icon: 'heart-circle-outline', onPress: () => { onClose(); onSendVirtualHug(); } }]
+                  : []),
+                ...(onOpenSharedCanvas
+                  ? [{ label: 'Shared Canvas', icon: 'brush-outline', onPress: () => { onClose(); onOpenSharedCanvas(); } }]
+                  : []),
+                ...(onOpenVoiceVideoKeepsakes
+                  ? [{ label: 'Voice & Video', icon: 'videocam-outline', onPress: () => { onClose(); onOpenVoiceVideoKeepsakes(); } }]
+                  : []),
               ].map((item) => (
                 <TouchableOpacity key={item.label} onPress={item.onPress} style={styles.tile}>
                   <Ionicons name={item.icon as React.ComponentProps<typeof Ionicons>['name']} size={24} color="#FF9CD0" />

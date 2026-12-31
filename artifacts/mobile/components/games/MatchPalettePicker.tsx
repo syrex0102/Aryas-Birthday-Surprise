@@ -3,9 +3,186 @@ import { Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 
 import { Ionicons } from '@expo/vector-icons';
 import {
   TUNED_PUCK_PALETTES,
+  getReadablePaletteAccent,
   resolveMatchPaletteState,
+  type ResolvedMatchPalette,
   type TunedPuckPaletteId,
 } from '@/services/games/gamePuckPalettes';
+
+function renderDotsBoardPreview(preview: ResolvedMatchPalette, p1Initial: string, p2Initial: string) {
+  const c1 = getReadablePaletteAccent(preview.p1Color, 'dark');
+  const c2 = getReadablePaletteAccent(preview.p2Color, 'dark');
+  return (
+    <View style={dotsPreviewStyles.miniBoard}>
+      {/* Left claimed box (P1) */}
+      <View
+        style={[
+          dotsPreviewStyles.boxCell,
+          {
+            backgroundColor: `${c1}42`,
+            borderTopColor: c1,
+            borderLeftColor: c1,
+            borderBottomColor: c1,
+            borderRightColor: c1,
+          },
+        ]}
+      >
+        <Text style={[dotsPreviewStyles.boxInitial, { color: c1 }]}>{p1Initial}</Text>
+      </View>
+      {/* Right box (P2 with one incomplete dashed/faint edge to show open vs completed state) */}
+      <View
+        style={[
+          dotsPreviewStyles.boxCell,
+          {
+            backgroundColor: `${c2}22`,
+            borderTopColor: c2,
+            borderRightColor: c2,
+            borderBottomColor: 'rgba(255,255,255,0.28)',
+            borderLeftColor: c2,
+            borderStyle: 'solid',
+          },
+        ]}
+      >
+        <View style={[dotsPreviewStyles.incompleteEdge]} />
+        <Text style={[dotsPreviewStyles.boxInitial, { color: c2 }]}>{p2Initial}</Text>
+      </View>
+      {/* Corner grid dots */}
+      {[0, 1, 2].map((col) =>
+        [0, 1].map((row) => (
+          <View
+            key={`${col}-${row}`}
+            style={[
+              dotsPreviewStyles.dot,
+              { left: col * 21 - 2.5, top: row * 21 - 2.5 },
+            ]}
+          />
+        )),
+      )}
+    </View>
+  );
+}
+
+function renderGameStyleArt(
+  gameType: string | undefined,
+  preview: ResolvedMatchPalette,
+  p1Label: string,
+  p2Label: string,
+) {
+  const p1Initial = (p1Label.trim()[0] || 'A').toUpperCase();
+  const p2Initial = (p2Label.trim()[0] || 'B').toUpperCase();
+
+  if (gameType === 'dots') {
+    return renderDotsBoardPreview(preview, p1Initial, p2Initial);
+  }
+  if (gameType === 'tictactoe') {
+    const c1 = getReadablePaletteAccent(preview.p1Color, 'dark');
+    const c2 = getReadablePaletteAccent(preview.p2Color, 'dark');
+    return (
+      <View style={styles.previewArtRow}>
+        <Text style={[dotsPreviewStyles.xoGlyph, { color: c1 }]}>✕</Text>
+        <Text style={dotsPreviewStyles.xoSep}>/</Text>
+        <Text style={[dotsPreviewStyles.xoGlyph, { color: c2 }]}>○</Text>
+      </View>
+    );
+  }
+  if (gameType === 'ludo' || gameType === 'snakes') {
+    const c1 = getReadablePaletteAccent(preview.p1Color, 'dark');
+    const c2 = getReadablePaletteAccent(preview.p2Color, 'dark');
+    return (
+      <View style={[styles.previewArtRow, { gap: 6 }]}>
+        <View style={[dotsPreviewStyles.pinHead, { backgroundColor: c1, borderColor: preview.p1Color.highlight }]} />
+        <View style={[dotsPreviewStyles.pinHead, { backgroundColor: c2, borderColor: preview.p2Color.highlight }]} />
+      </View>
+    );
+  }
+  if (gameType === 'airhockey') {
+    return (
+      <View style={[styles.previewArtRow, { gap: 8 }]}>
+        <View style={[dotsPreviewStyles.malletRing, { backgroundColor: preview.p1Color.primary, borderColor: preview.p1Color.hudBorder }]}>
+          <View style={dotsPreviewStyles.malletKnob} />
+        </View>
+        <View style={[dotsPreviewStyles.malletRing, { backgroundColor: preview.p2Color.primary, borderColor: preview.p2Color.hudBorder }]}>
+          <View style={dotsPreviewStyles.malletKnob} />
+        </View>
+      </View>
+    );
+  }
+  if (gameType === 'chess') {
+    return (
+      <View style={[styles.previewArtRow, { gap: 8 }]}>
+        <Text style={[dotsPreviewStyles.chessGlyph, { color: preview.p1Color.primary }]}>♔</Text>
+        <Text style={[dotsPreviewStyles.chessGlyph, { color: preview.p2Color.primary }]}>♛</Text>
+      </View>
+    );
+  }
+  if (gameType === 'cardmatch') {
+    return (
+      <View style={styles.previewArtRow}>
+        <View style={[dotsPreviewStyles.miniCard, { backgroundColor: preview.p1Color.primary, borderColor: preview.p1Color.hudBorder }]} />
+        <View style={[dotsPreviewStyles.miniCard, { backgroundColor: preview.p2Color.primary, borderColor: preview.p2Color.hudBorder, marginLeft: -5, transform: [{ rotate: '9deg' }] }]} />
+      </View>
+    );
+  }
+  if (gameType === 'rope') {
+    return (
+      <View style={[styles.previewArtRow, { gap: 2 }]}>
+        <View style={[dotsPreviewStyles.ropeCap, { backgroundColor: preview.p1Color.primary }]} />
+        <View style={dotsPreviewStyles.ropeLine} />
+        <View style={[dotsPreviewStyles.ropeCap, { backgroundColor: preview.p2Color.primary }]} />
+      </View>
+    );
+  }
+  // Carrom (and Connect4 disc style)
+  const showQueen = !gameType || gameType === 'carrom';
+  return (
+    <View style={styles.previewArtRow}>
+      <View
+        style={[
+          styles.previewDisc,
+          {
+            backgroundColor: preview.p1Color.primary,
+            borderColor: preview.p1Color.hudBorder,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.previewDiscInner,
+            { backgroundColor: preview.p1Color.centerFill, borderColor: preview.p1Color.rim },
+          ]}
+        />
+      </View>
+      <View
+        style={[
+          styles.previewDisc,
+          {
+            backgroundColor: preview.p2Color.primary,
+            borderColor: preview.p2Color.hudBorder,
+            marginLeft: -8,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.previewDiscInner,
+            { backgroundColor: preview.p2Color.centerFill, borderColor: preview.p2Color.rim },
+          ]}
+        />
+      </View>
+      {showQueen && (
+        <View
+          style={[
+            styles.previewQueenDot,
+            {
+              backgroundColor: preview.queen.primary,
+              borderColor: preview.queen.outerGoldRing,
+            },
+          ]}
+        />
+      )}
+    </View>
+  );
+}
 
 interface MatchPalettePickerProps {
   paletteId: TunedPuckPaletteId;
@@ -84,30 +261,54 @@ export const MatchPalettePicker = React.memo(function MatchPalettePicker({
       {/* Active Assignment Preview Strip */}
       <View style={styles.previewRow}>
         <View style={styles.previewItem}>
-          <View
-            style={[
-              styles.swatchDot,
-              {
-                backgroundColor: active.p1Color.primary,
-                borderColor: active.p1Color.hudBorder,
-              },
-            ]}
-          />
+          {gameType === 'dots' ? (
+            <View
+              style={[
+                dotsPreviewStyles.badgeLineBox,
+                {
+                  backgroundColor: `${getReadablePaletteAccent(active.p1Color, 'dark')}38`,
+                  borderColor: getReadablePaletteAccent(active.p1Color, 'dark'),
+                },
+              ]}
+            />
+          ) : (
+            <View
+              style={[
+                styles.swatchDot,
+                {
+                  backgroundColor: active.p1Color.primary,
+                  borderColor: active.p1Color.hudBorder,
+                },
+              ]}
+            />
+          )}
           <Text style={styles.previewLabel} numberOfLines={1}>
             {p1Label}
           </Text>
         </View>
         <Text style={styles.vsSep}>vs</Text>
         <View style={styles.previewItem}>
-          <View
-            style={[
-              styles.swatchDot,
-              {
-                backgroundColor: active.p2Color.primary,
-                borderColor: active.p2Color.hudBorder,
-              },
-            ]}
-          />
+          {gameType === 'dots' ? (
+            <View
+              style={[
+                dotsPreviewStyles.badgeLineBox,
+                {
+                  backgroundColor: `${getReadablePaletteAccent(active.p2Color, 'dark')}38`,
+                  borderColor: getReadablePaletteAccent(active.p2Color, 'dark'),
+                },
+              ]}
+            />
+          ) : (
+            <View
+              style={[
+                styles.swatchDot,
+                {
+                  backgroundColor: active.p2Color.primary,
+                  borderColor: active.p2Color.hudBorder,
+                },
+              ]}
+            />
+          )}
           <Text style={styles.previewLabel} numberOfLines={1}>
             {p2Label}
           </Text>
@@ -152,52 +353,7 @@ export const MatchPalettePicker = React.memo(function MatchPalettePicker({
               accessibilityState={{ selected }}
               accessibilityLabel={`${preset.label} style`}
             >
-              <View style={styles.previewArtRow}>
-                <View
-                  style={[
-                    styles.previewDisc,
-                    {
-                      backgroundColor: preview.p1Color.primary,
-                      borderColor: preview.p1Color.hudBorder,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.previewDiscInner,
-                      { backgroundColor: preview.p1Color.centerFill, borderColor: preview.p1Color.rim },
-                    ]}
-                  />
-                </View>
-                <View
-                  style={[
-                    styles.previewDisc,
-                    {
-                      backgroundColor: preview.p2Color.primary,
-                      borderColor: preview.p2Color.hudBorder,
-                      marginLeft: -8,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.previewDiscInner,
-                      { backgroundColor: preview.p2Color.centerFill, borderColor: preview.p2Color.rim },
-                    ]}
-                  />
-                </View>
-                {showQueen && (
-                  <View
-                    style={[
-                      styles.previewQueenDot,
-                      {
-                        backgroundColor: preview.queen.primary,
-                        borderColor: preview.queen.outerGoldRing,
-                      },
-                    ]}
-                  />
-                )}
-              </View>
+              {renderGameStyleArt(gameType, preview, p1Label, p2Label)}
               <Text
                 style={[styles.chipLabel, selected && styles.chipLabelSelected]}
                 numberOfLines={1}
@@ -315,7 +471,7 @@ const styles = StyleSheet.create({
   },
   chipsScrollView: {
     width: '100%',
-    height: 68,
+    height: 74,
     flexGrow: 0,
     flexShrink: 0,
   },
@@ -326,8 +482,8 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   styleCard: {
-    width: 118,
-    height: 62,
+    width: 126,
+    height: 68,
     flexShrink: 0,
     flexGrow: 0,
     borderRadius: 14,
@@ -396,5 +552,106 @@ const styles = StyleSheet.create({
     backgroundColor: '#FDE047',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+});
+
+const dotsPreviewStyles = StyleSheet.create({
+  badgeLineBox: {
+    width: 14,
+    height: 14,
+    borderRadius: 4,
+    borderWidth: 2,
+    flexShrink: 0,
+  },
+  miniBoard: {
+    width: 44,
+    height: 23,
+    flexDirection: 'row',
+    position: 'relative',
+    marginTop: 2,
+  },
+  boxCell: {
+    width: 21,
+    height: 21,
+    borderWidth: 2.2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  boxInitial: {
+    fontSize: 9,
+    fontWeight: '900',
+    includeFontPadding: false,
+  },
+  incompleteEdge: {
+    position: 'absolute',
+    bottom: -2,
+    left: 2,
+    right: 2,
+    height: 2,
+    backgroundColor: 'rgba(255,255,255,0.4)',
+  },
+  dot: {
+    position: 'absolute',
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#0F172A',
+  },
+  xoGlyph: {
+    fontSize: 17,
+    fontWeight: '900',
+    includeFontPadding: false,
+  },
+  xoSep: {
+    color: 'rgba(255,255,255,0.42)',
+    fontSize: 12,
+    marginHorizontal: 4,
+    fontWeight: '700',
+  },
+  pinHead: {
+    width: 15,
+    height: 18,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+    borderBottomLeftRadius: 3,
+    borderBottomRightRadius: 3,
+    borderWidth: 1.5,
+  },
+  malletRing: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  malletKnob: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: 'rgba(255,255,255,0.88)',
+  },
+  chessGlyph: {
+    fontSize: 19,
+    includeFontPadding: false,
+  },
+  miniCard: {
+    width: 14,
+    height: 19,
+    borderRadius: 3,
+    borderWidth: 1.5,
+  },
+  ropeCap: {
+    width: 8,
+    height: 10,
+    borderRadius: 3,
+  },
+  ropeLine: {
+    width: 26,
+    height: 4,
+    backgroundColor: '#F59E0B',
+    borderRadius: 2,
   },
 });

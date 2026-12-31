@@ -43,6 +43,7 @@ export default function SectionSoundtrackBar({
     trackSources,
     playTrack,
     next,
+    stop,
     seekTo,
     togglePlayPause,
     openFullPlayer,
@@ -239,6 +240,18 @@ export default function SectionSoundtrackBar({
 
         <View style={styles.actionsCol}>
           <View style={styles.transportRow}>
+            {isThisTrackSelected && !isMissingOrBroken && (isThisPlaying || playbackStatus === 'paused') && (
+              <TouchableOpacity
+                onPress={() => void stop()}
+                style={[styles.miniStepBtn, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Stop music"
+              >
+                <AppIcon name="stop" size={12} color={theme.dangerText} />
+              </TouchableOpacity>
+            )}
+
             {isThisTrackSelected && !isMissingOrBroken && (
               <TouchableOpacity
                 onPress={() => void next()}

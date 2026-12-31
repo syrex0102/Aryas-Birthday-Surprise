@@ -407,3 +407,153 @@ export function mergeSharedPlaylists(records: SharedRecordLike[]): string[] {
   }
   return merged;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Our Playlist Studio (Named Custom Playlists + Honest Local File Refs)      */
+/* -------------------------------------------------------------------------- */
+
+export const PLAYLIST_STUDIO_RECORD_TYPE = 'playlist_studio' as const;
+
+export interface LocalAudioTrackRef {
+  id: string;
+  title: string;
+  artist: string;
+  durationSec: number;
+  sha256?: string | null;
+  /** Per-device local file URIs — never falsely claimed available on partner phone without local copy. */
+  localUriByDeviceId: Record<string, string>;
+}
+
+export interface CustomSharedPlaylist {
+  id: string;
+  name: string;
+  trackIds: string[];
+  localRefs: LocalAudioTrackRef[];
+  authorRole: 'primary' | 'paired';
+  rev: number;
+  updatedAtIso: string;
+}
+
+export type PlaylistTrackAvailability = 'available' | 'partner_local_only';
+
+export function moveTrackInPlaylist(trackIds: string[], fromIndex: number, toIndex: number): string[] {
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= trackIds.length ||
+    toIndex >= trackIds.length ||
+    fromIndex === toIndex
+  ) {
+    return trackIds;
+  }
+  const copy = trackIds.slice();
+  const [item] = copy.splice(fromIndex, 1);
+  copy.splice(toIndex, 0, item);
+  return copy;
+}
+
+export function createOrUpdateCustomPlaylist(
+  playlists: CustomSharedPlaylist[],
+  input: {
+    id?: string;
+    name: string;
+    trackIds: string[];
+    localRefs?: LocalAudioTrackRef[];
+    authorRole: 'primary' | 'paired';
+    nowIso?: string;
+  },
+): { playlists: CustomSharedPlaylist[]; saved: CustomSharedPlaylist } {
+  const existing = input.id ? playlists.find((p) => p.id === input.id) : undefined;
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const saved: CustomSharedPlaylist = {
+    id: existing?.id ?? input.id ?? `pl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: input.name.trim().slice(0, 60) || 'Our Custom Mix',
+    trackIds: Array.from(new Set(input.trackIds.filter(Boolean))),
+    localRefs: input.localRefs ?? existing?.localRefs ?? [],
+    authorRole: existing?.authorRole ?? input.authorRole,
+    rev: (existing?.rev ?? 0) + 1,
+    updatedAtIso: nowIso,
+  };
+  const next = [saved, ...playlists.filter((p) => p.id !== saved.id)].slice(0, 40);
+  return { playlists: next, saved };
+}
+
+export function resolvePlaylistTrackAvailability(params: {
+  trackId: string;
+  catalogTrackIds: ReadonlySet<string>;
+  localRefs: ReadonlyArray<LocalAudioTrackRef>;
+  currentDeviceId: string | null;
+}): { status: PlaylistTrackAvailability; localUri: string | null } {
+  if (params.catalogTrackIds.has(params.trackId)) {
+    return { status: 'available', localUri: null };
+  }
+  const ref = params.localRefs.find((r) => r.id === params.trackId);
+  if (!ref) {
+    return { status: 'partner_local_only', localUri: null };
+  }
+  const uri = params.currentDeviceId ? ref.localUriByDeviceId[params.currentDeviceId] ?? null : null;
+  if (uri) return { status: 'available', localUri: uri };
+  const firstFallback = Object.values(ref.localUriByDeviceId)[0] ?? null;
+  return firstFallback && !params.currentDeviceId
+    ? { status: 'available', localUri: firstFallback }
+    : { status: 'partner_local_only', localUri: null };
+}
+
+export function mergeCustomSharedPlaylists(
+  localList: CustomSharedPlaylist[],
+  remoteRecords: SharedRecordLike[],
+): CustomSharedPlaylist[] {
+  const map = new Map<string, CustomSharedPlaylist>();
+  for (const pl of localList) map.set(pl.id, pl);
+  for (const rec of remoteRecords) {
+    if (
+      rec.recordType !== PLAYLIST_STUDIO_RECORD_TYPE &&
+      !(rec.recordType === MUSIC_PLAYLIST_RECORD_TYPE && rec.id.startsWith('pl-'))
+    ) {
+      continue;
+    }
+    if (rec.deletedAt) {
+      map.delete(rec.id);
+      continue;
+    }
+    const d = rec.data;
+    if (!d || typeof d.name !== 'string' || !Array.isArray(d.trackIds)) continue;
+    const incoming: CustomSharedPlaylist = {
+      id: rec.id,
+      name: d.name,
+      trackIds: d.trackIds.filter((x): x is string => typeof x === 'string' && x.length > 0),
+      localRefs: Array.isArray(d.localRefs) ? (d.localRefs as LocalAudioTrackRef[]) : [],
+      authorRole: rec.ownerRole,
+      rev: typeof d.rev === 'number' ? d.rev : 1,
+      updatedAtIso: typeof d.updatedAtIso === 'string' ? d.updatedAtIso : rec.updatedAt,
+    };
+    const prev = map.get(incoming.id);
+    if (!prev) {
+      map.set(incoming.id, incoming);
+      continue;
+    }
+    // Union local device file references across both phones so local file on Phone A and Phone B never clobber!
+    const mergedLocalRefs = new Map<string, LocalAudioTrackRef>();
+    for (const r of prev.localRefs) mergedLocalRefs.set(r.id, r);
+    for (const r of incoming.localRefs) {
+      const existingRef = mergedLocalRefs.get(r.id);
+      mergedLocalRefs.set(r.id, {
+        ...r,
+        localUriByDeviceId: {
+          ...(existingRef?.localUriByDeviceId ?? {}),
+          ...(r.localUriByDeviceId ?? {}),
+        },
+      });
+    }
+    const newer =
+      incoming.rev > prev.rev ||
+      (incoming.rev === prev.rev && incoming.updatedAtIso > prev.updatedAtIso)
+        ? incoming
+        : prev;
+    map.set(incoming.id, {
+      ...newer,
+      localRefs: Array.from(mergedLocalRefs.values()),
+    });
+  }
+  return Array.from(map.values()).sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso));
+}

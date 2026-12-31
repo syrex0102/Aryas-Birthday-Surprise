@@ -50,10 +50,12 @@ import {
   registerPrimaryDevice,
   registerSessionRecoveryHandler,
   rejectPairingRequest,
+  resetVaultAuthSession,
   revokeVaultDevice,
   requestPairing,
   VaultDevice,
 } from './VaultSyncService';
+import { clearSessionNavigationMemory } from '@/services/navigation/lastSectionNavigation';
 import { encryptedImageModules, encryptedManifestModule } from './generatedAssets';
 import {
   extractQrDataFromScanResults,
@@ -113,7 +115,8 @@ type PrivateAccessContextValue = {
   activateHiddenAccess(): Promise<void>;
   unlockForActiveCall(): Promise<boolean>;
   openDeviceManagement(): Promise<void>;
-  handleRemoteDeviceRevoked(): Promise<void>;
+  handleRemoteDeviceRevoked(options?: { openProvisioning?: boolean }): Promise<void>;
+  rePairCurrentDevice(): Promise<void>;
   loadPrivateImage(assetId: string, priority?: ImageLoadPriority): Promise<string>;
   getCachedPrivateImageUri(assetId: string): string | null;
   registerActiveCallSession(claim: ActiveCallSessionClaim | null): void;
@@ -633,7 +636,15 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       setReady(true);
     });
 
-    const nativeSubscription = PrivateVault.addListener('onLocked', () => {
+    const nativeSubscription = PrivateVault.addListener('onLocked', (payload: unknown) => {
+      const reason =
+        payload && typeof payload === 'object' && 'reason' in payload
+          ? String((payload as { reason?: unknown }).reason ?? '')
+          : '';
+      if (!reason || reason === 'destroy') {
+        // Activity was closed/destroyed from background/Recents: start next fresh unlock at Home.
+        clearSessionNavigationMemory();
+      }
       lockPrivateSession();
       setAudioAuthorized(false);
       restorePairingOnActiveRef.current = false;
@@ -902,12 +913,66 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     }
   }, [assertActiveSession, setStatus]);
 
+  const rePairCurrentDevice = useCallback(async () => {
+    const identity = await PrivateVault.getDeviceIdentity().catch(() => null);
+    if (identity?.role === 'primary') {
+      Alert.alert(
+        'Primary Phone Active',
+        'Only paired secondary devices use QR re-pairing. Manage paired devices inside Linked Devices.',
+      );
+      return;
+    }
+    Alert.alert(
+      'Re-Pair This Phone?',
+      'This clears your old local pairing credentials and opens the QR scanner so Anup can approve a fresh pairing connection.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear & Scan New QR',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              await PrivateVault.discardProvisioning().catch(() => undefined);
+              await PrivateVault.discardPendingIdentity().catch(() => undefined);
+              await resetVaultAuthSession().catch(() => undefined);
+              await clearPendingPairingState();
+              await SecureStore.deleteItemAsync(PENDING_PAIRING_CONFIRMATION_KEY).catch(() => undefined);
+              await SecureStore.deleteItemAsync('arya-private-vault-sync-state-v1').catch(() => undefined);
+              clearSessionNavigationMemory();
+              lockPrivateSession();
+              setAudioAuthorized(false);
+              setProvisioned(false);
+              setDeviceRole(null);
+              setPairingIdentity(null);
+              setPairingInvitation(null);
+              setPairingRequests([]);
+              setAuthorizedDevices([]);
+              setPairingRequestId(null);
+              setPairingApproval(null);
+              setPairingVisible(false);
+              setCameraReady(false);
+              setStatus('Scan a fresh Invitation QR from the primary phone to pair again.', 'info');
+              setProvisioningVisible(true);
+              if (appStateRef.current === 'active') {
+                void PrivateVault.setScreenSecure(false).catch(() => undefined);
+              }
+            })();
+          },
+        },
+      ],
+    );
+  }, [lockPrivateSession, setStatus]);
+
   const openDeviceManagement = useCallback(async () => {
     if (!ready || !unlockedRef.current) return;
     if (deviceRole === 'paired') {
       Alert.alert(
-        '5-Device Vault Security',
-        'This phone is permanently paired. Only the primary phone (Anup) can generate pairing invitations or revoke linked devices.',
+        'Linked Device Security',
+        'Only the primary phone (Anup) can create invitations or revoke devices. If this phone was revoked or needs a fresh key, you can re-pair it with a new Invitation QR.',
+        [
+          { text: 'Close', style: 'cancel' },
+          { text: 'Re-Pair With New QR', onPress: () => void rePairCurrentDevice() },
+        ],
       );
       return;
     }
@@ -917,9 +982,9 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
     } catch (error) {
       setStatus(errorMessage(error, 'Device management could not be opened.'), 'error');
     }
-  }, [deviceRole, ready, setStatus, startPairing]);
+  }, [deviceRole, rePairCurrentDevice, ready, setStatus, startPairing]);
 
-  const handleRemoteDeviceRevoked = useCallback(async () => {
+  const handleRemoteDeviceRevoked = useCallback(async (options?: { openProvisioning?: boolean }) => {
     if (revokingLocalRef.current) return;
     revokingLocalRef.current = true;
     try {
@@ -928,9 +993,12 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       await PrivateVault.discardProvisioning().catch((error) => {
         console.warn('Revoked device provisioning could not be cleared:', error);
       });
+      await PrivateVault.discardPendingIdentity().catch(() => undefined);
+      await resetVaultAuthSession().catch(() => undefined);
       await clearPendingPairingState();
       await SecureStore.deleteItemAsync(PENDING_PAIRING_CONFIRMATION_KEY).catch(() => undefined);
       await SecureStore.deleteItemAsync('arya-private-vault-sync-state-v1').catch(() => undefined);
+      clearSessionNavigationMemory();
       lockPrivateSession();
       setAudioAuthorized(false);
       setProvisioned(false);
@@ -941,22 +1009,37 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       setAuthorizedDevices([]);
       setPairingRequestId(null);
       setPairingApproval(null);
-      setProvisioningVisible(false);
       setPairingVisible(false);
       setCameraReady(false);
+      if (options?.openProvisioning) {
+        setStatus('This device was revoked. Scan a new Invitation QR from the primary phone to pair again.', 'info');
+        setProvisioningVisible(true);
+      } else {
+        setProvisioningVisible(false);
+      }
       if (appStateRef.current === 'active') {
         void PrivateVault.setScreenSecure(false).catch(() => undefined);
       }
-      if (Platform.OS !== 'web') {
+      if (Platform.OS !== 'web' && !options?.openProvisioning) {
         Alert.alert(
           'Access Revoked',
-          'Access for this shared device was removed by the primary phone.',
+          'Access for this shared device was removed by the primary phone. You can pair again with a fresh Invitation QR.',
+          [
+            { text: 'Later', style: 'cancel' },
+            {
+              text: 'Scan New QR',
+              onPress: () => {
+                setStatus('Scan a fresh Invitation QR from the primary phone to pair again.', 'info');
+                setProvisioningVisible(true);
+              },
+            },
+          ],
         );
       }
     } finally {
       revokingLocalRef.current = false;
     }
-  }, [lockPrivateSession]);
+  }, [lockPrivateSession, setStatus]);
 
   const activateHiddenAccess = useCallback(async () => {
     if (!ready || activatingAccessRef.current) return;
@@ -1729,6 +1812,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       unlockForActiveCall,
       openDeviceManagement,
       handleRemoteDeviceRevoked,
+      rePairCurrentDevice,
       registerActiveCallSession,
       runWithSystemPermissionPrompt,
       runWithExternalActivity,
@@ -1748,6 +1832,7 @@ export function PrivateAccessProvider({ children }: { children: React.ReactNode 
       unlockForActiveCall,
       openDeviceManagement,
       handleRemoteDeviceRevoked,
+      rePairCurrentDevice,
       registerActiveCallSession,
       runWithSystemPermissionPrompt,
       runWithExternalActivity,
@@ -2195,9 +2280,9 @@ function ProvisioningModal({
               <Text style={styles.stepNumText}>2</Text>
             </View>
             <View style={styles.guideTextWrap}>
-              <Text style={styles.guideTitle}>Verify Fingerprint Once</Text>
+              <Text style={styles.guideTitle}>Verify Fingerprint</Text>
               <Text style={styles.guideDesc}>
-                Confirm your fingerprint when prompted. It stays required every time the app reopens.
+                Required on fresh launches or after 30 minutes away. Quick app switching stays unlocked.
               </Text>
             </View>
           </View>

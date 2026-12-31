@@ -14,7 +14,7 @@ import * as Haptics from 'expo-haptics';
 import { Platform } from 'react-native';
 import type { LocalChatMessage } from '@/services/sync/privateSpaceModel';
 
-export const POPUP_QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '🙏', '👍', '🔥'] as const;
+export const POPUP_QUICK_REACTIONS = ['❤️', '🥰', '🫂', '😂', '😮', '😢', '🔥'] as const;
 
 const EXPANDED_EMOJIS = [
   '🥰', '😘', '😍', '🥺', '✨', '🫶', '💖', '💯',

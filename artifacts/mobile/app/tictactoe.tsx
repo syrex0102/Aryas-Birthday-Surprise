@@ -99,7 +99,7 @@ function TicTacToeScreenContent() {
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette('tictactoe');
   const markColor = [
     getReadablePaletteAccent(matchPalette.p1Color, 'dark'),
     getReadablePaletteAccent(matchPalette.p2Color, 'dark'),
@@ -190,7 +190,7 @@ function TicTacToeScreenContent() {
           expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('ttt'),
           payload: {
-            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
+            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync('tictactoe')),
             nextTurnSeat: next.turn,
             finished: next.phase === 'gameover',
             winnerSeat,
@@ -241,7 +241,7 @@ function TicTacToeScreenContent() {
       activeRoomRef.current = res.room;
       setActiveRoom(res.room);
       const roomPal = extractRoomMatchPalette(res.room);
-      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'tictactoe' });
       if (res.room.state_json?.variant) {
         lastRemoteSeqRef.current = res.room.seq;
         setState(res.room.state_json as unknown as TttState);
@@ -255,7 +255,7 @@ function TicTacToeScreenContent() {
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
       const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev }, 'tictactoe');
       const liveRoom = activeRoomRef.current;
       arcade.sendPaletteChange({
         type: 'palette_changed',
@@ -293,7 +293,7 @@ function TicTacToeScreenContent() {
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           const roomPal = extractRoomMatchPalette(res.room);
-          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'tictactoe' });
           if (res.room.seq > lastRemoteSeqRef.current && res.room.state_json?.variant) {
             lastRemoteSeqRef.current = res.room.seq;
             setState(res.room.state_json as unknown as TttState);
@@ -325,7 +325,7 @@ function TicTacToeScreenContent() {
     const v: TttVariant = room.mode === 'ultimate' ? 'ultimate' : 'classic';
     setVariant(v);
     const roomPal = extractRoomMatchPalette(room);
-    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id, gameType: 'tictactoe' });
     const rs = room.state_json as unknown as TttState;
     if (rs && (rs.variant === 'classic' || rs.variant === 'ultimate')) {
       setState(rs);

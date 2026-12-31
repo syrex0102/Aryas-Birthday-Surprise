@@ -320,7 +320,7 @@ function RopeScreenContent() {
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette('rope');
 
   // True 120 FPS UI-thread Reanimated springs for zero-latency rapid tapping!
   const ropeXSV = useSharedValue(0);
@@ -410,7 +410,7 @@ function RopeScreenContent() {
         expectedSeq: liveRoom.seq,
         idempotencyKey: makeIdempotencyKey('rope'),
         payload: {
-          nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
+          nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync('rope')),
           tapDelta: !isPhaseTransition && flushedDelta > 0 ? flushedDelta : undefined,
           finished: next.phase === 'gameover',
           winnerSeat: winnerIdx,
@@ -443,7 +443,7 @@ function RopeScreenContent() {
       activeRoomRef.current = res.room;
       setActiveRoom(res.room);
       const roomPal = extractRoomMatchPalette(res.room);
-      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'rope' });
       const remoteRope = res.room.state_json as unknown as RopeGameState | undefined;
       if (remoteRope && Array.isArray(remoteRope.players)) {
         lastRemoteSeqRef.current = res.room.seq;
@@ -458,7 +458,7 @@ function RopeScreenContent() {
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
       const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev }, 'rope');
       const liveRoom = activeRoomRef.current;
       arcade.sendPaletteChange({
         type: 'palette_changed',
@@ -496,7 +496,7 @@ function RopeScreenContent() {
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           const roomPal = extractRoomMatchPalette(res.room);
-          if (roomPal) applyRoomPaletteIfNewer(roomPal);
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'rope' });
           const remoteRope = res.room.state_json as unknown as RopeGameState | undefined;
           const curRound = stateRef.current?.round ?? 1;
           if (
@@ -537,7 +537,7 @@ function RopeScreenContent() {
     recordedRef.current = false;
     lastRemoteSeqRef.current = room.seq;
     const roomPal = extractRoomMatchPalette(room);
-    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id, gameType: 'rope' });
     const rs = room.state_json as unknown as RopeGameState;
     if (rs && Array.isArray(rs.players) && rs.players.length === 2) {
       setState(rs);
@@ -1024,11 +1024,21 @@ function RopeScreenContent() {
             onPressIn={() => handlePull(myIdx)}
             style={[
               styles.pullBtnOuter,
-              { width: '100%', borderColor: '#FDA4AF', opacity: state.phase === 'playing' ? 1 : 0.5 },
+              {
+                width: '100%',
+                borderColor: myIdx === 0 ? matchPalette.p1Color.highlight : matchPalette.p2Color.highlight,
+                opacity: state.phase === 'playing' ? 1 : 0.5,
+              },
             ]}
           >
             <LinearGradient
-              colors={tapBurst >= 8 ? ['#FDE047', '#F97316', '#E11D48'] : ['#FB7185', '#E11D48', '#9F1239']}
+              colors={
+                tapBurst >= 8
+                  ? ['#FDE047', '#F97316', '#E11D48']
+                  : myIdx === 0
+                    ? [matchPalette.p1Color.highlight, matchPalette.p1Color.primary, matchPalette.p1Color.rim]
+                    : [matchPalette.p2Color.highlight, matchPalette.p2Color.primary, matchPalette.p2Color.rim]
+              }
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={isLocalSplit ? styles.pullBtnSplit : styles.pullBtnLarge}

@@ -122,7 +122,7 @@ function LudoScreenContent() {
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette('ludo');
   const { appForeground, tier } = useAdaptivePerformance();
   const privateSpace = useOptionalPrivateSpace();
   const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
@@ -364,7 +364,7 @@ function LudoScreenContent() {
       activeRoomRef.current = res.room;
       setActiveRoom(res.room);
       const roomPal = extractRoomMatchPalette(res.room);
-      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'ludo' });
       if (res.room.state_json?.tokens) {
         clearTimers();
         isAnimatingRef.current = false;
@@ -384,7 +384,7 @@ function LudoScreenContent() {
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
       const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev }, 'ludo');
       const liveRoom = activeRoomRef.current;
       arcade.sendPaletteChange({
         type: 'palette_changed',
@@ -423,7 +423,7 @@ function LudoScreenContent() {
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           const roomPal = extractRoomMatchPalette(res.room);
-          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'ludo' });
           if (res.room.seq > lastRemoteSeqRef.current && res.room.state_json?.tokens && !isAnimatingRef.current) {
             lastRemoteSeqRef.current = res.room.seq;
             setGameState(res.room.state_json as unknown as LudoGameState);
@@ -547,7 +547,7 @@ function LudoScreenContent() {
     recordedWinRef.current = false;
     lastRemoteSeqRef.current = room.seq;
     const roomPal = extractRoomMatchPalette(room);
-    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id, gameType: 'ludo' });
     const roomState = room.state_json as unknown as LudoGameState;
     if (roomState && Array.isArray(roomState.tokens) && roomState.tokens.length > 0) {
       setGameState(roomState);
@@ -640,7 +640,7 @@ function LudoScreenContent() {
             expectedSeq: liveRoom.seq,
             idempotencyKey: makeIdempotencyKey('ludo-skip'),
             payload: {
-              nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
+              nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync('ludo')),
               nextTurnSeat: nextSeatIdx === 1 ? 1 : 0,
               finished: false,
             },
@@ -696,7 +696,7 @@ function LudoScreenContent() {
             idempotencyKey: makeIdempotencyKey('ludo-move'),
             payload: {
               tokenId,
-              nextState: attachMatchPalette(events.nextState as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
+              nextState: attachMatchPalette(events.nextState as unknown as Record<string, unknown>, getMatchPalettePrefsSync('ludo')),
               nextTurnSeat: nextSeatIdx === 1 ? 1 : 0,
               finished: events.nextState.phase === 'gameover',
               winnerSeat,
@@ -932,9 +932,31 @@ function LudoScreenContent() {
   const bottomSeats = activeColors.filter((s) => s.color === 'red' || s.color === 'blue');
   const canRollNow = gameState.phase === 'roll' && !isBotTurn && !isRemoteTurn && !rolling && !isAnimatingRef.current;
 
+  const colorOverrides = useMemo(() => {
+    if (activeColors.length !== 2) return undefined;
+    const map: Partial<Record<LudoSeatConfig['color'], { main: string; dark: string; light: string }>> = {};
+    const c0 = activeColors[0];
+    const c1 = activeColors[1];
+    if (c0) {
+      map[c0.color] = {
+        main: getReadablePaletteAccent(matchPalette.p1Color, 'dark'),
+        dark: matchPalette.p1Color.rim,
+        light: matchPalette.p1Color.highlight,
+      };
+    }
+    if (c1) {
+      map[c1.color] = {
+        main: getReadablePaletteAccent(matchPalette.p2Color, 'dark'),
+        dark: matchPalette.p2Color.rim,
+        light: matchPalette.p2Color.highlight,
+      };
+    }
+    return map;
+  }, [activeColors, matchPalette.p1Color, matchPalette.p2Color]);
+
   const renderPlayerDiceBadge = (seat: LudoSeatConfig) => {
     const isMyTurn = gameState.turnColor === seat.color;
-    const pal = LUDO_CLASSIC_HEX[seat.color];
+    const pal = colorOverrides?.[seat.color] ?? LUDO_CLASSIC_HEX[seat.color];
     const seatIdx = activeColors.findIndex((s) => s.color === seat.color);
     const paletteCoin = seatIdx === 0 ? matchPalette.p1Color : seatIdx === 1 ? matchPalette.p2Color : null;
     const turnRingColor = paletteCoin ? getReadablePaletteAccent(paletteCoin, 'dark') : '#FDE047';
@@ -1050,6 +1072,7 @@ function LudoScreenContent() {
           hoppingTokenId={hoppingTokenId}
           selectedTokenId={selectedTokenId}
           fxEvent={fxEvent}
+          colorOverrides={colorOverrides}
           size={boardSize}
           onPressToken={handleTokenPress}
         />

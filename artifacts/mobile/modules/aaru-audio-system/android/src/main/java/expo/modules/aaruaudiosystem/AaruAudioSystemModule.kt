@@ -122,6 +122,7 @@ class AaruAudioSystemModule : Module() {
       "onLockScreenTrackCommand",
       "onPipModeChanged",
       "onNetworkRouteChanged",
+      "onRemoteRangeRequest",
       "onSpeechDictationResult",
       "onSpeechDictationError",
       "onSpeechDictationEnd",
@@ -448,7 +449,11 @@ class AaruAudioSystemModule : Module() {
           setClassName(ctx, "expo.modules.audio.service.AudioControlsService")
           action = "expo.modules.audio.action.STOP_TRACK"
         }
-        ctx.stopService(stopIntent)
+        try {
+          ctx.startService(stopIntent)
+        } catch (_: Exception) {
+          ctx.stopService(stopIntent)
+        }
       } catch (_: Exception) {
       }
       true
@@ -658,6 +663,160 @@ class AaruAudioSystemModule : Module() {
     AsyncFunction("stopNetworkMonitoring") {
       stopNetworkCallback()
       true
+    }
+
+    AsyncFunction("inspectMediaUri") { uriStr: String ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
+      MediaBridgeHelper.inspectMediaUri(context, uriStr)
+    }
+
+    AsyncFunction("takePersistableMediaPermission") { uriStr: String, writable: Boolean ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      MediaBridgeHelper.takePersistablePermission(context, uriStr, writable)
+    }
+
+    AsyncFunction("hashMediaUriSha256") { uriStr: String ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
+      MediaBridgeHelper.hashUriSha256Streaming(context, uriStr)
+    }
+
+    AsyncFunction("readMediaChunkBase64") { uriStr: String, offset: Double, length: Int ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
+      MediaBridgeHelper.readUriChunkBase64(context, uriStr, offset.toLong(), length)
+    }
+
+    AsyncFunction("writeStagingMediaChunk") { transferId: String, offset: Double, base64Data: String, expectedChunkSha256: String? ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
+      MediaBridgeHelper.writeTempChunk(context, transferId, offset.toLong(), base64Data, expectedChunkSha256)
+    }
+
+    AsyncFunction("finalizeStagingMedia") { transferId: String, targetTreeUri: String?, privateSubfolder: String?, fileName: String, mimeType: String, expectedSha256: String, expectedSize: Double, collisionMode: String ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
+      MediaBridgeHelper.finalizeTempToDestination(
+        context,
+        transferId,
+        targetTreeUri,
+        privateSubfolder,
+        fileName,
+        mimeType,
+        expectedSha256,
+        expectedSize.toLong(),
+        collisionMode,
+      )
+    }
+
+    AsyncFunction("cleanupMediaStaging") { transferId: String? ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("removedCount" to 0, "freedBytes" to 0.0)
+      MediaBridgeHelper.cleanupStaging(context, transferId)
+    }
+
+    AsyncFunction("getStorageOverview") { treeUriStr: String? ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
+      MediaBridgeHelper.getStorageOverview(context, treeUriStr)
+    }
+
+    AsyncFunction("getLocalWifiIpAddress") {
+      val context = appContext.reactContext ?: return@AsyncFunction null
+      MediaBridgeHelper.getLocalWifiIpAddress(context)
+    }
+
+    AsyncFunction("startLanTransferServer") { keyBase64: String, transferId: String ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
+      MediaBridgeHelper.startLanServer(context, keyBase64, transferId)
+    }
+
+    AsyncFunction("stopLanTransferServer") {
+      MediaBridgeHelper.stopLanServer()
+    }
+
+    AsyncFunction("probeLanTransferEndpoint") { host: String, port: Int, keyBase64: String, transferId: String ->
+      MediaBridgeHelper.probeLanEndpoint(host, port, keyBase64, transferId)
+    }
+
+    AsyncFunction("sendMediaChunkOverLan") { host: String, port: Int, keyBase64: String, transferId: String, uriStr: String, chunkIndex: Int, offset: Double, length: Int ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
+      MediaBridgeHelper.sendUriChunkOverLan(
+        context,
+        host,
+        port,
+        keyBase64,
+        transferId,
+        uriStr,
+        chunkIndex,
+        offset.toLong(),
+        length,
+      )
+    }
+
+    AsyncFunction("startLoopbackMediaProxy") { proxyId: String, uriStr: String, mimeType: String, totalBytes: Double, token: String ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Context unavailable")
+      MediaBridgeHelper.startLoopbackMediaProxy(context, proxyId, uriStr, mimeType, totalBytes.toLong(), token)
+    }
+
+    AsyncFunction("stopLoopbackMediaProxy") { proxyId: String ->
+      MediaBridgeHelper.stopLoopbackMediaProxy(proxyId)
+    }
+
+    AsyncFunction("registerHostStreamSource") { streamId: String, uriStr: String ->
+      MediaBridgeHelper.registerHostStreamSource(streamId, uriStr)
+    }
+
+    AsyncFunction("unregisterHostStreamSource") { streamId: String ->
+      MediaBridgeHelper.unregisterHostStreamSource(streamId)
+    }
+
+    AsyncFunction("startRemoteStreamProxy") { proxyId: String, mimeType: String, totalBytes: Double, token: String, streamId: String, lanHost: String?, lanPort: Int, lanKeyBase64: String? ->
+      MediaBridgeHelper.startRemoteStreamProxy(
+        proxyId = proxyId,
+        mimeType = mimeType,
+        totalBytes = totalBytes.toLong(),
+        token = token,
+        streamId = streamId,
+        lanHost = lanHost,
+        lanPort = lanPort,
+        lanKeyBase64 = lanKeyBase64,
+        onRequestChunk = { requestId, offset, length ->
+          sendEvent(
+            "onRemoteRangeRequest",
+            mapOf(
+              "proxyId" to proxyId,
+              "streamId" to streamId,
+              "requestId" to requestId,
+              "offset" to offset.toDouble(),
+              "length" to length,
+            ),
+          )
+        },
+      )
+    }
+
+    AsyncFunction("fulfillRemoteRangeRequest") { requestId: String, base64Data: String ->
+      MediaBridgeHelper.fulfillRemoteRangeRequest(requestId, base64Data)
+    }
+
+    AsyncFunction("failRemoteRangeRequest") { requestId: String, errorMsg: String ->
+      MediaBridgeHelper.failRemoteRangeRequest(requestId, errorMsg)
+    }
+
+    AsyncFunction("composePhotoStudioImage") { params: Map<String, Any?> ->
+      @Suppress("UNCHECKED_CAST")
+      val slots = (params["slots"] as? List<Map<String, Any?>>) ?: emptyList()
+      @Suppress("UNCHECKED_CAST")
+      val matrix = (params["colorMatrix"] as? List<Number>)?.map { it.toDouble() } ?: emptyList()
+      MediaBridgeHelper.composePhotoStudioImage(
+        context = ctx(),
+        slots = slots,
+        layoutId = (params["layoutId"] as? String) ?: "single",
+        backgroundHex = (params["backgroundHex"] as? String) ?: "#140524",
+        frameColorHex = (params["frameColorHex"] as? String) ?: "#F5D28A",
+        frameWidthDp = (params["frameWidth"] as? Number)?.toDouble() ?: 3.0,
+        cornerRadiusDp = (params["cornerRadius"] as? Number)?.toDouble() ?: 12.0,
+        colorMatrixFloats = matrix,
+        captionText = (params["captionText"] as? String) ?: "",
+        captionColorHex = (params["captionColorHex"] as? String) ?: "#FFFFFF",
+        outputFileName = (params["outputFileName"] as? String) ?: "studio-export.jpg",
+        targetTreeUri = params["targetTreeUri"] as? String,
+      )
     }
 
     AsyncFunction("pickAndImportAuthorizedAudio") { trackId: String, promise: Promise ->

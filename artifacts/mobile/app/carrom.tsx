@@ -70,6 +70,7 @@ import { MiniModeBoardIcon, StrikerDiscSvg } from '@/components/carrom/CarromArt
 import {
   CARROM_POWERS,
   CARROM_STRIKERS,
+  CARROM_TRAILS,
   createDefaultEquipmentState,
   getStrikerStats,
   loadCarromEquipment,
@@ -314,7 +315,7 @@ function CarromScreenContent() {
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette('carrom');
   const [roomSeat, setRoomSeat] = useState<CarromSeat>(0);
   const [opponentOfflineSec, setOpponentOfflineSec] = useState<number | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
@@ -479,7 +480,7 @@ function CarromScreenContent() {
       playGameSfx('ui_tap', 0.38, 30);
       const rev = Date.now();
       setLocalMatchPalette(nextPaletteId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextPaletteId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextPaletteId, swapped: nextSwapped, rev }, 'carrom');
       carrom.sendPaletteChange({
         type: 'palette_changed',
         paletteId: nextPaletteId,
@@ -578,7 +579,7 @@ function CarromScreenContent() {
       setActiveRoom(online.authoritativeRoom);
       lastRemoteSeqRef.current = online.authoritativeRoom.seq;
       const roomPal = extractRoomMatchPalette(online.authoritativeRoom);
-      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: online.authoritativeRoom.id });
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: online.authoritativeRoom.id, gameType: 'carrom' });
     } else {
       activeRoomRef.current = null;
       setActiveRoom(null);
@@ -607,7 +608,7 @@ function CarromScreenContent() {
         activeRoomRef.current = res.room;
         setActiveRoom(res.room);
         const roomPal = extractRoomMatchPalette(res.room);
-        if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+        if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'carrom' });
         const remoteState = res.room.state_json as unknown as CarromGameState | undefined;
         if (remoteState && Array.isArray(remoteState.pieces) && remoteState.pieces.length > 0) {
           const localCur = activeStateRef.current;
@@ -1430,7 +1431,7 @@ function CarromScreenContent() {
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={styles.equippedTitle}>{equippedStriker.name} · {equippedPower?.name ?? 'No Power'}</Text>
                   <Text style={styles.equippedStats}>
-                    Force {equippedStats.force}  ·  Aim {equippedStats.aim}  ·  Time {equippedStats.time}
+                    Force {equippedStats.force}  ·  Aim {equippedStats.aim}  ·  Trail: {CARROM_TRAILS.find((t) => t.id === equipment.equippedTrailId)?.name ?? 'Classic'}
                   </Text>
                 </View>
                 <View style={styles.equippedGearPill}>

@@ -12,6 +12,8 @@ export type DiaryCalendarCategory =
   | 'event'
   | 'note';
 
+export type CalendarRepeatRule = 'none' | 'weekly' | 'monthly' | 'yearly';
+
 export interface DiaryCalendarEvent {
   id: string;
   dateYmd: string;
@@ -21,6 +23,12 @@ export interface DiaryCalendarEvent {
   category: DiaryCalendarCategory;
   accentColor: string;
   icon: string;
+  repeatRule?: CalendarRepeatRule;
+  linkedPhotoId?: number | null;
+  linkedMemoryLabel?: string | null;
+  authorRole?: 'primary' | 'paired';
+  rev?: number;
+  deletedAt?: string | null;
   reminderEnabled?: boolean;
   notificationId?: string | null;
   createdAt: string;
@@ -121,6 +129,10 @@ export function upsertCalendarEventInList(
     category: DiaryCalendarCategory;
     accentColor?: string;
     icon?: string;
+    repeatRule?: CalendarRepeatRule;
+    linkedPhotoId?: number | null;
+    linkedMemoryLabel?: string | null;
+    authorRole?: 'primary' | 'paired';
     reminderEnabled?: boolean;
     notificationId?: string | null;
   },
@@ -137,6 +149,13 @@ export function upsertCalendarEventInList(
     category: input.category,
     accentColor: input.accentColor ?? meta.color,
     icon: input.icon ?? meta.icon,
+    repeatRule: input.repeatRule ?? prev?.repeatRule ?? 'none',
+    linkedPhotoId: input.linkedPhotoId !== undefined ? input.linkedPhotoId : (prev?.linkedPhotoId ?? null),
+    linkedMemoryLabel:
+      input.linkedMemoryLabel !== undefined ? input.linkedMemoryLabel : (prev?.linkedMemoryLabel ?? null),
+    authorRole: input.authorRole ?? prev?.authorRole,
+    rev: (prev?.rev ?? 0) + 1,
+    deletedAt: null,
     reminderEnabled: Boolean(input.reminderEnabled),
     notificationId: input.notificationId !== undefined ? input.notificationId : (prev?.notificationId ?? null),
     createdAt: prev?.createdAt ?? now,
@@ -152,4 +171,145 @@ export function removeCalendarEventFromList(
 ): { events: DiaryCalendarEvent[]; removed: DiaryCalendarEvent | null } {
   const removed = events.find((e) => e.id === id) ?? null;
   return { events: events.filter((e) => e.id !== id), removed };
+}
+
+function daysInUtcMonth(year: number, month1Based: number): number {
+  return new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+}
+
+function parseYmdParts(ymd: string): { y: number; m: number; d: number } | null {
+  if (!isValidYmd(ymd)) return null;
+  const [y, m, d] = ymd.split('-').map(Number);
+  return { y, m, d };
+}
+
+function formatYmdParts(y: number, m: number, d: number): string {
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/**
+ * Timezone/DST-safe Gregorian calendar match for recurring special moments.
+ */
+export function isEventActiveOnDate(ev: DiaryCalendarEvent, targetYmd: string): boolean {
+  if (ev.deletedAt) return false;
+  if (ev.dateYmd === targetYmd) return true;
+  const rule = ev.repeatRule ?? 'none';
+  if (rule === 'none' || targetYmd < ev.dateYmd) return false;
+
+  const start = parseYmdParts(ev.dateYmd);
+  const cur = parseYmdParts(targetYmd);
+  if (!start || !cur) return false;
+
+  if (rule === 'weekly') {
+    const t0 = Date.UTC(start.y, start.m - 1, start.d);
+    const t1 = Date.UTC(cur.y, cur.m - 1, cur.d);
+    const diffDays = Math.round((t1 - t0) / 86_400_000);
+    return diffDays >= 0 && diffDays % 7 === 0;
+  }
+  if (rule === 'monthly') {
+    const clampedDay = Math.min(start.d, daysInUtcMonth(cur.y, cur.m));
+    return cur.d === clampedDay;
+  }
+  // yearly
+  if (cur.m !== start.m) return false;
+  const clampedDay = Math.min(start.d, daysInUtcMonth(cur.y, cur.m));
+  return cur.d === clampedDay;
+}
+
+/**
+ * Returns the next active YYYY-MM-DD occurrence on or after `todayYmd`, using pure UTC calendar math
+ * so local daylight-saving transitions never drift dates by a day.
+ */
+export function getNextOccurrenceYmd(ev: DiaryCalendarEvent, todayYmd: string): string | null {
+  if (ev.deletedAt) return null;
+  const start = parseYmdParts(ev.dateYmd);
+  const today = parseYmdParts(todayYmd);
+  if (!start || !today) return null;
+
+  const rule = ev.repeatRule ?? 'none';
+  if (ev.dateYmd >= todayYmd) return ev.dateYmd;
+  if (rule === 'none') return null;
+
+  if (rule === 'weekly') {
+    const t0 = Date.UTC(start.y, start.m - 1, start.d);
+    const t1 = Date.UTC(today.y, today.m - 1, today.d);
+    const diffDays = Math.floor((t1 - t0) / 86_400_000);
+    const rem = ((diffDays % 7) + 7) % 7;
+    const addDays = rem === 0 ? 0 : 7 - rem;
+    const nextDt = new Date(t1 + addDays * 86_400_000);
+    return nextDt.toISOString().slice(0, 10);
+  }
+  if (rule === 'monthly') {
+    let candY = today.y;
+    let candM = today.m;
+    let candDay = Math.min(start.d, daysInUtcMonth(candY, candM));
+    let candYmd = formatYmdParts(candY, candM, candDay);
+    if (candYmd < todayYmd) {
+      candM += 1;
+      if (candM > 12) {
+        candM = 1;
+        candY += 1;
+      }
+      candDay = Math.min(start.d, daysInUtcMonth(candY, candM));
+      candYmd = formatYmdParts(candY, candM, candDay);
+    }
+    return candYmd;
+  }
+  // yearly
+  let candY = today.y;
+  let candDay = Math.min(start.d, daysInUtcMonth(candY, start.m));
+  let candYmd = formatYmdParts(candY, start.m, candDay);
+  if (candYmd < todayYmd) {
+    candY += 1;
+    candDay = Math.min(start.d, daysInUtcMonth(candY, start.m));
+    candYmd = formatYmdParts(candY, start.m, candDay);
+  }
+  return candYmd;
+}
+
+export function computeEventCountdownDays(ev: DiaryCalendarEvent, todayYmd: string): number | null {
+  const nextYmd = getNextOccurrenceYmd(ev, todayYmd);
+  if (!nextYmd) return null;
+  const n = parseYmdParts(nextYmd);
+  const t = parseYmdParts(todayYmd);
+  if (!n || !t) return null;
+  return Math.max(
+    0,
+    Math.round((Date.UTC(n.y, n.m - 1, n.d) - Date.UTC(t.y, t.m - 1, t.d)) / 86_400_000),
+  );
+}
+
+/**
+ * Deterministic synced merge by `rev` + `updatedAt`, preventing duplicate reminders.
+ */
+export function mergeSyncedCalendarEvents(
+  localEvents: DiaryCalendarEvent[],
+  remoteEvents: DiaryCalendarEvent[],
+  deletedIds: ReadonlySet<string>,
+): DiaryCalendarEvent[] {
+  const map = new Map<string, DiaryCalendarEvent>();
+  for (const ev of localEvents) {
+    if (!deletedIds.has(ev.id) && !ev.deletedAt) map.set(ev.id, ev);
+  }
+  for (const r of remoteEvents) {
+    if (deletedIds.has(r.id) || r.deletedAt) {
+      map.delete(r.id);
+      continue;
+    }
+    const existing = map.get(r.id);
+    if (!existing) {
+      map.set(r.id, r);
+      continue;
+    }
+    const rRev = r.rev ?? 0;
+    const eRev = existing.rev ?? 0;
+    if (rRev > eRev || (rRev === eRev && r.updatedAt > existing.updatedAt)) {
+      // Preserve local device's scheduled notification handle so reschedules never leak duplicates
+      map.set(r.id, {
+        ...r,
+        notificationId: existing.notificationId ?? r.notificationId ?? null,
+      });
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.dateYmd.localeCompare(b.dateYmd));
 }

@@ -82,8 +82,8 @@ test('Sab Tere home audio asset is preserved intact alongside original attached 
   });
 });
 
-test('all twenty-one canonical tracks have valid artwork and verified bundled audio assets', () => {
-  assert.equal(SOUNDTRACK_TRACKS.length, 21);
+test('all twenty-three canonical tracks have valid artwork and verified bundled audio assets', () => {
+  assert.equal(SOUNDTRACK_TRACKS.length, 23);
   assert.equal(OUR_SOUNDTRACK_TRACKS.length, 7);
   assert.deepEqual(
     SPECIAL_SONGS_TRACKS.map((t) => t.id),
@@ -111,6 +111,8 @@ test('all twenty-one canonical tracks have valid artwork and verified bundled au
     'soch_na_sake',
     'tenu_sang_rakhna',
     'sweater_weather',
+    'those_eyes_sped_up',
+    'dandelions',
   ]);
   const alfaazMatches = SOUNDTRACK_TRACKS.filter((t) => t.title === 'Alfaaz');
   assert.equal(alfaazMatches.length, 1);
@@ -202,13 +204,13 @@ test('switching sections updates recommendation without interrupting active or u
 test('previous, next, shuffle, and repeat modes resolve accurately', () => {
   assert.deepEqual(
     resolveAdjacentTrackId({
-      currentTrackId: 'sweater_weather',
+      currentTrackId: 'dandelions',
       shuffle: false,
       repeatMode: 'off',
       direction: 'next',
       autoAdvance: true,
     }),
-    { nextTrackId: 'sweater_weather', shouldPlay: false },
+    { nextTrackId: 'dandelions', shouldPlay: false },
   );
 
   // When a track (e.g. unbundled Heeriye) is absent from playableTrackIds, queue resolution skips directly over it
@@ -244,7 +246,7 @@ test('previous, next, shuffle, and repeat modes resolve accurately', () => {
       direction: 'next',
       autoAdvance: true,
     }),
-    { nextTrackId: 'sab-tere', shouldPlay: true },
+    { nextTrackId: 'those_eyes_sped_up', shouldPlay: true },
   );
 
   assert.deepEqual(
@@ -265,7 +267,7 @@ test('previous, next, shuffle, and repeat modes resolve accurately', () => {
       repeatMode: 'off',
       direction: 'previous',
     }),
-    { nextTrackId: 'sweater_weather', shouldPlay: true },
+    { nextTrackId: 'dandelions', shouldPlay: true },
   );
 
   const restoredAlfaaz = parsePlaybackPersistenceState(

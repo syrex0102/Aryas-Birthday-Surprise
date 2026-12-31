@@ -444,7 +444,18 @@ const StaticCarromBoard = React.memo(function StaticCarromBoard({
             <Circle cx={pk.x} cy={pk.y} r={POCKET_RADIUS + 1.5} fill="#2A1206" />
             <Circle cx={pk.x} cy={pk.y} r={POCKET_RADIUS} fill="url(#cbPocket)" />
             {pocket.style !== 'none' && (
-              <Circle cx={pk.x} cy={pk.y} r={POCKET_RADIUS - 8} fill="none" stroke={pocket.innerColor} strokeWidth={2.5} opacity={0.78} />
+              <>
+                <Circle cx={pk.x} cy={pk.y} r={POCKET_RADIUS - 8} fill="none" stroke={pocket.innerColor} strokeWidth={2.5} opacity={0.78} />
+                {pocket.style === 'mystic' && (
+                  <>
+                    <Line x1={pk.x - POCKET_RADIUS + 4} y1={pk.y} x2={pk.x + POCKET_RADIUS - 4} y2={pk.y} stroke={pocket.ringColor} strokeWidth={1.6} opacity={0.55} />
+                    <Line x1={pk.x} y1={pk.y - POCKET_RADIUS + 4} x2={pk.x} y2={pk.y + POCKET_RADIUS - 4} stroke={pocket.ringColor} strokeWidth={1.6} opacity={0.55} />
+                  </>
+                )}
+                {pocket.style === 'plasma' && (
+                  <Circle cx={pk.x} cy={pk.y} r={POCKET_RADIUS - 14} fill="none" stroke="#FFFBEB" strokeWidth={1.8} strokeDasharray="6 6" opacity={0.7} />
+                )}
+              </>
             )}
           </G>
         ))}
@@ -769,6 +780,8 @@ const AnimatedTrailDot = React.memo(function AnimatedTrailDot({
   slotIndex,
   baseSize,
   color,
+  particleColor,
+  trailStyle,
   trailSV,
   flipSV,
   sizeSV,
@@ -776,6 +789,8 @@ const AnimatedTrailDot = React.memo(function AnimatedTrailDot({
   slotIndex: number;
   baseSize: number;
   color: string;
+  particleColor?: string;
+  trailStyle: TrailDef['style'];
   trailSV: SharedValue<number[]>;
   flipSV: SharedValue<number>;
   sizeSV: SharedValue<number>;
@@ -791,15 +806,25 @@ const AnimatedTrailDot = React.memo(function AnimatedTrailDot({
     const s = sizeSV.value / VIEW_SIZE;
     const bx = flipSV.value === 1 ? BOARD_SIZE - x : x;
     const by = flipSV.value === 1 ? BOARD_SIZE - y : y;
+    const extraScale = trailStyle === 'smoke' ? 1.32 : trailStyle === 'flame' ? 1.15 : 1;
+    const rotation =
+      trailStyle === 'stars' || trailStyle === 'confetti'
+        ? `${((slotIndex * 37) % 90) - 45}deg`
+        : '0deg';
     return {
       opacity,
       transform: [
         { translateX: (bx - VIEW_MIN) * s - half },
         { translateY: (by - VIEW_MIN) * s - half },
-        { scale },
+        { scale: scale * extraScale },
+        { rotate: rotation },
       ],
     };
   });
+
+  const isStarOrConfetti = trailStyle === 'stars' || trailStyle === 'confetti';
+  const radius = isStarOrConfetti ? Math.max(2, half * 0.35) : half;
+  const showHalo = trailStyle === 'flame' || trailStyle === 'electric' || trailStyle === 'glow';
 
   return (
     <Animated.View
@@ -809,8 +834,10 @@ const AnimatedTrailDot = React.memo(function AnimatedTrailDot({
         {
           width: baseSize,
           height: baseSize,
-          borderRadius: half,
+          borderRadius: radius,
           backgroundColor: color,
+          borderWidth: showHalo ? 1.5 : 0,
+          borderColor: particleColor || '#FFFFFF',
           zIndex: 5,
         },
         animatedStyle,
@@ -1826,23 +1853,23 @@ export const CarromBoardView = React.memo(
         <StaticCarromBoard size={size} theme={theme} pocket={pocket} />
 
         {/* Layer 2: Pre-mounted 120 FPS UI-thread striker motion trail */}
-        {Array.from({ length: TRAIL_SLOT_COUNT }).map((_, idx) => (
-          <AnimatedTrailDot
-            key={`tr-${idx}`}
-            slotIndex={idx}
-            baseSize={trailDotBase}
-            color={
-              trail.colors[0] === 'transparent'
-                ? '#FFFFFF'
-                : idx < 3
-                  ? trail.colors[0]
-                  : trail.colors[1]
-            }
-            trailSV={trailSV}
-            flipSV={flipSV}
-            sizeSV={sizeSV}
-          />
-        ))}
+        {trail.style !== 'none' && Array.from({ length: TRAIL_SLOT_COUNT }).map((_, idx) => {
+          const paletteColors = trail.colors.filter((c) => c && c !== 'transparent');
+          const pickedColor = paletteColors[idx % Math.max(1, paletteColors.length)] ?? '#FFFFFF';
+          return (
+            <AnimatedTrailDot
+              key={`tr-${idx}`}
+              slotIndex={idx}
+              baseSize={trailDotBase}
+              color={pickedColor}
+              particleColor={trail.particleColor}
+              trailStyle={trail.style}
+              trailSV={trailSV}
+              flipSV={flipSV}
+              sizeSV={sizeSV}
+            />
+          );
+        })}
 
         {/* Layer 3: 120 FPS GPU-composited pieces driven by UI-thread worklet physics */}
         {pieces.map((p, idx) => (

@@ -32,13 +32,12 @@ function patchAudioControlsServiceKotlin(src) {
     );
   }
 
-  if (!out.includes('BROADCAST_LOCKSCREEN_TRANSPORT =')) {
-    if (out.includes('const val ACTION_NEXT_TRACK =')) {
+  if (!out.includes('ACTION_STOP_TRACK =')) {
+    if (out.includes('const val ACTION_PREVIOUS_TRACK =')) {
       out = out.replace(
         '    const val ACTION_PREVIOUS_TRACK = "expo.modules.audio.action.PREVIOUS_TRACK"',
         `    const val ACTION_PREVIOUS_TRACK = "expo.modules.audio.action.PREVIOUS_TRACK"
-    const val ACTION_STOP_TRACK = "expo.modules.audio.action.STOP_TRACK"
-    const val BROADCAST_LOCKSCREEN_TRANSPORT = "${LOCKSCREEN_ACTION}"`,
+    const val ACTION_STOP_TRACK = "expo.modules.audio.action.STOP_TRACK"`,
       );
     } else {
       out = out.replace(
@@ -48,7 +47,16 @@ function patchAudioControlsServiceKotlin(src) {
     const val ACTION_SEEK_BACKWARD = "expo.modules.audio.action.SEEK_REWIND"
     const val ACTION_NEXT_TRACK = "expo.modules.audio.action.NEXT_TRACK"
     const val ACTION_PREVIOUS_TRACK = "expo.modules.audio.action.PREVIOUS_TRACK"
-    const val ACTION_STOP_TRACK = "expo.modules.audio.action.STOP_TRACK"
+    const val ACTION_STOP_TRACK = "expo.modules.audio.action.STOP_TRACK"`,
+      );
+    }
+  }
+
+  if (!out.includes('BROADCAST_LOCKSCREEN_TRANSPORT =')) {
+    if (out.includes('const val ACTION_STOP_TRACK =')) {
+      out = out.replace(
+        '    const val ACTION_STOP_TRACK = "expo.modules.audio.action.STOP_TRACK"',
+        `    const val ACTION_STOP_TRACK = "expo.modules.audio.action.STOP_TRACK"
     const val BROADCAST_LOCKSCREEN_TRANSPORT = "${LOCKSCREEN_ACTION}"`,
       );
     }
@@ -110,11 +118,24 @@ function patchAudioControlsServiceKotlin(src) {
         .setDisplayName("End")
         .setEnabled(true)
         .setSessionCommand(SessionCommand(ACTION_STOP_TRACK, Bundle.EMPTY))
-        .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+        .setSlots(
+          CommandButton.SLOT_FORWARD_SECONDARY,
+          CommandButton.SLOT_BACK_SECONDARY,
+          CommandButton.SLOT_OVERFLOW
+        )
         .build()
     )
 
     session.setCustomLayout(mediaButtons)`,
+      );
+    } else {
+      out = out.replace(
+        '.setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)',
+        `.setSlots(
+          CommandButton.SLOT_FORWARD_SECONDARY,
+          CommandButton.SLOT_BACK_SECONDARY,
+          CommandButton.SLOT_OVERFLOW
+        )`,
       );
     }
 

@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -14,6 +15,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+import * as DocumentPicker from 'expo-document-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppIcon from '@/components/AppIcon';
@@ -23,7 +26,9 @@ import TabScene, { useScreenFocused } from '@/components/TabScene';
 import { MiniProgressHairline, MusicEqualizer } from '@/components/audio/MusicEqualizer';
 import { MusicSyncCard } from '@/components/audio/MusicSyncCard';
 import { useMusicPlayer } from '@/context/MusicPlayerContext';
+import { beginForegroundAudio } from '@/context/AudioCoordinator';
 import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
+import { useExpansionFeatures } from '@/hooks/useExpansionFeatures';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 import { getSanctuaryPillPalette, useSanctuaryTheme, type SanctuaryThemeTokens } from '@/services/theme/sanctuaryThemeTokens';
 import { BUNDLED_SOUNDTRACK_ASSETS } from '@/services/audio/soundtrackAssets';
@@ -39,7 +44,11 @@ import {
   MUSIC_PLAYLIST_RECORD_TYPE,
   buildMusicPlaylistPayload,
   mergeSharedPlaylists,
+  moveTrackInPlaylist,
   pickPartnerPlayback,
+  resolvePlaylistTrackAvailability,
+  type CustomSharedPlaylist,
+  type LocalAudioTrackRef,
 } from '@/services/audio/sharedMusicModel';
 import {
   OUR_SOUNDTRACK_TRACKS,
@@ -283,6 +292,91 @@ function AarusMelodyScreenContent() {
   const [editAlbum, setEditAlbum] = useState('');
   const [editNote, setEditNote] = useState('');
   const [queueToast, setQueueToast] = useState<string | null>(null);
+  const { customPlaylists, myDeviceId, saveCustomPlaylist, deleteCustomPlaylist } = useExpansionFeatures();
+  const [playlistModalOpen, setPlaylistModalOpen] = useState(false);
+  const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(null);
+  const [playlistNameDraft, setPlaylistNameDraft] = useState('');
+  const [localPlayingId, setLocalPlayingId] = useState<string | null>(null);
+  const localAudioRef = useRef<AudioPlayer | null>(null);
+
+  const stopLocalPlaylistAudio = useCallback(() => {
+    if (localAudioRef.current) {
+      try {
+        localAudioRef.current.pause();
+        localAudioRef.current.remove();
+      } catch {
+        // Ignore teardown failure
+      }
+      localAudioRef.current = null;
+    }
+    setLocalPlayingId(null);
+  }, []);
+
+  useEffect(() => () => stopLocalPlaylistAudio(), [stopLocalPlaylistAudio]);
+
+  const catalogIdSet = useMemo(() => new Set<string>(tracks.map((t) => t.id)), [tracks]);
+
+  const handlePlayCustomEntry = useCallback(
+    (playlist: CustomSharedPlaylist, entryId: string) => {
+      const resolved = resolvePlaylistTrackAvailability({
+        trackId: entryId,
+        catalogTrackIds: catalogIdSet,
+        localRefs: playlist.localRefs,
+        currentDeviceId: myDeviceId,
+      });
+      if (catalogIdSet.has(entryId)) {
+        stopLocalPlaylistAudio();
+        void playTrack(entryId as TrackId);
+        return;
+      }
+      if (resolved.status !== 'available' || !resolved.localUri) {
+        Alert.alert(
+          'Local File on Partner Device',
+          'This custom audio reference lives on your partner’s phone storage and has not been transferred to this device yet.',
+        );
+        return;
+      }
+      if (localPlayingId === entryId && localAudioRef.current) {
+        stopLocalPlaylistAudio();
+        return;
+      }
+      void stop();
+      stopLocalPlaylistAudio();
+      const player = createAudioPlayer(resolved.localUri);
+      localAudioRef.current = player;
+      beginForegroundAudio(() => stopLocalPlaylistAudio());
+      player.play();
+      setLocalPlayingId(entryId);
+    },
+    [catalogIdSet, localPlayingId, myDeviceId, playTrack, stop, stopLocalPlaylistAudio],
+  );
+
+  const handleAddLocalSongToPlaylist = useCallback(
+    async (playlist: CustomSharedPlaylist) => {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: ['audio/*'],
+        copyToCacheDirectory: false,
+      });
+      if (res.canceled || !res.assets?.[0]) return;
+      const picked = res.assets[0];
+      const devKey = myDeviceId ?? 'local-device';
+      const refId = `local-${Date.now().toString(36)}`;
+      const localRef: LocalAudioTrackRef = {
+        id: refId,
+        title: (picked.name || 'Local Song').replace(/\.[^.]+$/, ''),
+        artist: 'Local Device Audio',
+        durationSec: 0,
+        localUriByDeviceId: { [devKey]: picked.uri },
+      };
+      await saveCustomPlaylist({
+        id: playlist.id,
+        name: playlist.name,
+        trackIds: [...playlist.trackIds, refId],
+        localRefs: [...playlist.localRefs, localRef],
+      });
+    },
+    [myDeviceId, saveCustomPlaylist],
+  );
 
   const queuedIdSet = useMemo(() => new Set(upNextQueue), [upNextQueue]);
 
@@ -847,6 +941,153 @@ function AarusMelodyScreenContent() {
             onPlayPlaylistTrack={(id) => playTrack(id)}
           />
 
+          {/* Our Playlist Studio (integrated into Aaru's Melody without a competing player) */}
+          <View style={[styles.memoryBox, { gap: 10 }]}>
+            <View style={styles.sectionTopRow}>
+              <Text style={styles.memoryHeading}>Our Playlist Studio</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setEditingPlaylistId(null);
+                  setPlaylistNameDraft('');
+                  setPlaylistModalOpen(true);
+                }}
+                style={styles.clearLink}
+              >
+                <Text style={styles.clearLinkTxt}>+ New Playlist</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.statsMini}>
+              Named mixes shared across Anup &amp; Arya. Local files are flagged honestly per phone until transferred.
+            </Text>
+            {customPlaylists.length === 0 ? (
+              <TouchableOpacity
+                onPress={() =>
+                  void saveCustomPlaylist({
+                    name: 'Our Late Night Favorites',
+                    trackIds: favoriteTrackIds.length > 0 ? favoriteTrackIds : [currentTrackId],
+                  })
+                }
+                style={[styles.filterPill, { alignSelf: 'flex-start', paddingHorizontal: 14 }]}
+              >
+                <Text style={styles.filterPillTxt}>Create Playlist from Favorites</Text>
+              </TouchableOpacity>
+            ) : (
+              customPlaylists.map((pl) => (
+                <View
+                  key={pl.id}
+                  style={{
+                    padding: 12,
+                    borderRadius: 14,
+                    backgroundColor: 'rgba(255,255,255,0.04)',
+                    borderWidth: 1,
+                    borderColor: 'rgba(255,255,255,0.1)',
+                    gap: 8,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={{ color: '#FFF8F4', fontSize: 14, fontWeight: '800', flex: 1 }} numberOfLines={1}>
+                      {pl.name} ({pl.trackIds.length})
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setEditingPlaylistId(pl.id);
+                        setPlaylistNameDraft(pl.name);
+                        setPlaylistModalOpen(true);
+                      }}
+                    >
+                      <Text style={{ color: '#F5D28A', fontSize: 11.5, fontWeight: '800' }}>Rename</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => void handleAddLocalSongToPlaylist(pl)}>
+                      <Text style={{ color: '#7DD3FC', fontSize: 11.5, fontWeight: '800' }}>+ Local</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() =>
+                        void saveCustomPlaylist({
+                          id: pl.id,
+                          name: pl.name,
+                          trackIds: Array.from(new Set([...pl.trackIds, currentTrackId])),
+                          localRefs: pl.localRefs,
+                        })
+                      }
+                    >
+                      <Text style={{ color: '#5EEAD4', fontSize: 11.5, fontWeight: '800' }}>+ Current</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() =>
+                        Alert.alert('Delete Playlist?', pl.name, [
+                          { text: 'Cancel', style: 'cancel' },
+                          { text: 'Delete', style: 'destructive', onPress: () => void deleteCustomPlaylist(pl.id) },
+                        ])
+                      }
+                    >
+                      <Text style={{ color: '#FCA5A5', fontSize: 11.5, fontWeight: '700' }}>Del</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {pl.trackIds.map((tid, idx) => {
+                    const catalogTrack = tracks.find((t) => t.id === tid);
+                    const localRef = pl.localRefs.find((r) => r.id === tid);
+                    const avail = resolvePlaylistTrackAvailability({
+                      trackId: tid,
+                      catalogTrackIds: catalogIdSet,
+                      localRefs: pl.localRefs,
+                      currentDeviceId: myDeviceId,
+                    });
+                    const titleLabel = catalogTrack?.title ?? localRef?.title ?? tid;
+                    const isLocalActive = localPlayingId === tid;
+                    return (
+                      <View
+                        key={`${pl.id}-${tid}-${idx}`}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 3 }}
+                      >
+                        <TouchableOpacity
+                          onPress={() => handlePlayCustomEntry(pl, tid)}
+                          style={{ flex: 1 }}
+                        >
+                          <Text style={{ color: avail.status === 'available' ? '#FFF4FA' : '#C9A2C2', fontSize: 12.5, fontWeight: '700' }} numberOfLines={1}>
+                            {isLocalActive ? '⏸ ' : '▶ '}
+                            {titleLabel}
+                          </Text>
+                          {avail.status === 'partner_local_only' ? (
+                            <Text style={{ color: '#F59E0B', fontSize: 10.5 }}>
+                              Local audio on partner phone only
+                            </Text>
+                          ) : null}
+                        </TouchableOpacity>
+                        {idx > 0 ? (
+                          <TouchableOpacity
+                            onPress={() =>
+                              void saveCustomPlaylist({
+                                id: pl.id,
+                                name: pl.name,
+                                trackIds: moveTrackInPlaylist(pl.trackIds, idx, idx - 1),
+                                localRefs: pl.localRefs,
+                              })
+                            }
+                          >
+                            <Text style={{ color: '#D8B7D1', fontSize: 12, paddingHorizontal: 4 }}>↑</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                        <TouchableOpacity
+                          onPress={() =>
+                            void saveCustomPlaylist({
+                              id: pl.id,
+                              name: pl.name,
+                              trackIds: pl.trackIds.filter((x) => x !== tid),
+                              localRefs: pl.localRefs,
+                            })
+                          }
+                        >
+                          <Text style={{ color: '#FCA5A5', fontSize: 12, paddingHorizontal: 4 }}>×</Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })}
+                </View>
+              ))
+            )}
+          </View>
+
           <View style={styles.memoryBox}>
             <View style={styles.sectionTopRow}>
               <Text style={styles.memoryHeading}>Note for &quot;{displayCurrentTrack.title}&quot;</Text>
@@ -949,6 +1190,51 @@ function AarusMelodyScreenContent() {
                   style={[styles.memorySaveBtn, { flex: 1 }]}
                 >
                   <Text style={styles.memorySaveTxt}>Save Info</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
+
+        <Modal
+          visible={playlistModalOpen}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setPlaylistModalOpen(false)}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={{ flex: 1, backgroundColor: 'rgba(8,2,16,0.82)', justifyContent: 'center', padding: 18 }}
+          >
+            <View style={[styles.memoryBox, { backgroundColor: '#19062C', borderColor: 'rgba(245,210,138,0.45)', gap: 10 }]}>
+              <Text style={styles.sectionHeading}>
+                {editingPlaylistId ? 'Rename Shared Playlist' : 'New Shared Playlist'}
+              </Text>
+              <TextInput
+                value={playlistNameDraft}
+                onChangeText={setPlaylistNameDraft}
+                placeholder="Playlist title (e.g. Moonlight Drive)"
+                placeholderTextColor="rgba(220,184,210,0.45)"
+                style={styles.memoryInput}
+              />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <TouchableOpacity onPress={() => setPlaylistModalOpen(false)} style={[styles.filterPill, { flex: 1 }]}>
+                  <Text style={styles.filterPillTxt}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    const existingPl = editingPlaylistId ? customPlaylists.find((p) => p.id === editingPlaylistId) : undefined;
+                    void saveCustomPlaylist({
+                      id: editingPlaylistId ?? undefined,
+                      name: playlistNameDraft.trim() || 'Our Custom Mix',
+                      trackIds: existingPl?.trackIds ?? (favoriteTrackIds.length > 0 ? favoriteTrackIds : [currentTrackId]),
+                      localRefs: existingPl?.localRefs,
+                    });
+                    setPlaylistModalOpen(false);
+                  }}
+                  style={[styles.memorySaveBtn, { flex: 1, height: 38 }]}
+                >
+                  <Text style={styles.memorySaveTxt}>Save Playlist</Text>
                 </TouchableOpacity>
               </View>
             </View>

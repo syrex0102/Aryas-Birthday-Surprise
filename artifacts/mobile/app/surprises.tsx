@@ -15,15 +15,30 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import {
+  RecordingPresets,
+  getRecordingPermissionsAsync,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PrivateContentGate from '@/modules/private-vault/PrivateContentGate';
 import PrivateVaultImage from '@/modules/private-vault/PrivateVaultImage';
 import { usePrivateContent } from '@/modules/private-vault/PrivateAccessContext';
+import { useOptionalPrivateSpace } from '@/context/PrivateSpaceContext';
+import { pauseActiveForegroundAudio } from '@/context/AudioCoordinator';
+import { EncryptedMediaViewer } from '@/components/features/EncryptedMediaViewer';
 import { useTwoPersonFeatures } from '@/hooks/useTwoPersonFeatures';
+import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
+import { registerSharedMediaAsset } from '@/services/media/sharedMediaManager';
 import PillSegmentedTabs from '@/components/ui/PillSegmentedTabs';
 import { CoupleAvatarSeal } from '@/components/privacy/CoupleAvatarSeal';
 import { getSanctuaryPillPalette, useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import { triggerGentleHaptic } from '@/utils/haptics';
+import type { ChatAttachmentMeta } from '@/services/sync/privateSpaceModel';
 import {
   resolveSurpriseStatus,
   type SurpriseBoxItem,
@@ -59,9 +74,9 @@ function resolveWrapStyle(id?: SurpriseWrapStyleId): WrapStyleDef {
   return WRAP_STYLES.find((w) => w.id === id) ?? WRAP_STYLES[0];
 }
 
-function formatUnlockCountdown(iso?: string | null): string {
+function formatUnlockCountdown(iso?: string | null, trustedNowMs = Date.now()): string {
   if (!iso) return 'Ready anytime';
-  const diff = Date.parse(iso) - Date.now();
+  const diff = Date.parse(iso) - trustedNowMs;
   if (!Number.isFinite(diff) || diff <= 0) return 'Ready to unwrap!';
   const minsTotal = Math.floor(diff / 60_000);
   const days = Math.floor(minsTotal / 1440);
@@ -72,20 +87,33 @@ function formatUnlockCountdown(iso?: string | null): string {
   return `Unlocks in ${Math.max(1, mins)}m`;
 }
 
+const MAX_SURPRISE_PHOTO_BYTES = 20 * 1024 * 1024;
+const MAX_SURPRISE_VIDEO_BYTES = 45 * 1024 * 1024;
+
 function SurpriseBoxContent() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const theme = useSanctuaryTheme();
   const pillPalette = getSanctuaryPillPalette(theme);
   const { galleryItems } = usePrivateContent();
-  const { myRole, surprises, createSurprise, openSurprise, withdrawSurprise } =
-    useTwoPersonFeatures();
+  const privateSpace = useOptionalPrivateSpace();
+  const {
+    myRole,
+    surprises,
+    getTrustedNowMs,
+    createSurprise,
+    openSurprise,
+    withdrawSurprise,
+  } = useTwoPersonFeatures();
 
   const [tab, setTab] = useState<'inbox' | 'sent'>('inbox');
   const [composeOpen, setComposeOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [openingItem, setOpeningItem] = useState<SurpriseBoxItem | null>(null);
   const [viewing, setViewing] = useState<SurpriseBoxItem | null>(null);
 
   const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [secretBody, setSecretBody] = useState('');
   const [wrapStyle, setWrapStyle] = useState<SurpriseWrapStyleId>('rose-velvet');
   const [scheduleMode, setScheduleMode] = useState<'now' | '6h' | '24h' | 'custom'>('now');
@@ -93,11 +121,27 @@ function SurpriseBoxContent() {
   const [customHour, setCustomHour] = useState(20);
   const [customMinute, setCustomMinute] = useState(0);
   const [pickedPhotoId, setPickedPhotoId] = useState<number | null>(null);
+  const [pickedLocalMedia, setPickedLocalMedia] = useState<{
+    uri: string;
+    fileName: string;
+    mimeType: string;
+    kind: 'photo' | 'video' | 'audio';
+    sizeBytes?: number;
+  } | null>(null);
+  const [existingAttachment, setExistingAttachment] = useState<ChatAttachmentMeta | null>(null);
+  const [existingAttachmentKind, setExistingAttachmentKind] = useState<'photo' | 'video' | 'audio' | null>(null);
+  const [linkedLetterNo, setLinkedLetterNo] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recState = useAudioRecorderState(recorder);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const emptyPulse = useRef(new Animated.Value(0)).current;
   const revealScale = useRef(new Animated.Value(0.85)).current;
+  const unwrapAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     const loop = Animated.loop(
@@ -116,32 +160,79 @@ function SurpriseBoxContent() {
     Animated.spring(revealScale, { toValue: 1, friction: 6, tension: 80, useNativeDriver: USE_NATIVE }).start();
   }, [revealScale, viewing]);
 
+  useEffect(() => {
+    if (!openingItem) return;
+    let active = true;
+    unwrapAnim.setValue(0);
+    Animated.timing(unwrapAnim, {
+      toValue: 1,
+      duration: 850,
+      useNativeDriver: USE_NATIVE,
+    }).start(({ finished }) => {
+      if (active && finished) {
+        const revealed = openingItem;
+        setOpeningItem(null);
+        setViewing(revealed);
+      }
+    });
+    const fallbackTimer = setTimeout(() => {
+      if (active) {
+        setOpeningItem((cur) => {
+          if (cur) setViewing(cur);
+          return null;
+        });
+      }
+    }, 1050);
+    return () => {
+      active = false;
+      clearTimeout(fallbackTimer);
+    };
+  }, [openingItem, unwrapAnim]);
+
+  const trustedNowMs = getTrustedNowMs();
+
   const showToast = (msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2600);
+    setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2800);
   };
 
   const visibleList = useMemo(() => {
     return surprises
-      .filter((s) => (tab === 'inbox' ? s.toRole === myRole : s.fromRole === myRole))
+      .filter((s) => (tab === 'inbox' ? s.toRole === myRole && !s.isDraft : s.fromRole === myRole))
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   }, [myRole, surprises, tab]);
 
   const resolvedScheduleIso = useMemo(() => {
     if (scheduleMode === 'now') return null;
-    if (scheduleMode === '6h') return new Date(Date.now() + 6 * 3600_000).toISOString();
-    if (scheduleMode === '24h') return new Date(Date.now() + 24 * 3600_000).toISOString();
-    const target = new Date();
+    if (scheduleMode === '6h') return new Date(trustedNowMs + 6 * 3600_000).toISOString();
+    if (scheduleMode === '24h') return new Date(trustedNowMs + 24 * 3600_000).toISOString();
+    const target = new Date(trustedNowMs);
     target.setDate(target.getDate() + Math.max(0, customDays));
     target.setHours(customHour, customMinute, 0, 0);
-    if (target.getTime() <= Date.now() + 60_000) {
+    if (target.getTime() <= trustedNowMs + 60_000) {
       target.setDate(target.getDate() + 1);
     }
     return target.toISOString();
-  }, [customDays, customHour, customMinute, scheduleMode]);
+  }, [customDays, customHour, customMinute, scheduleMode, trustedNowMs]);
+
+  const resetComposer = () => {
+    setEditingId(null);
+    setTitle('');
+    setDescription('');
+    setSecretBody('');
+    setWrapStyle('rose-velvet');
+    setScheduleMode('now');
+    setPickedPhotoId(null);
+    setPickedLocalMedia(null);
+    setExistingAttachment(null);
+    setExistingAttachmentKind(null);
+    setLinkedLetterNo('');
+    setUploadStatus(null);
+    setFormError(null);
+  };
 
   const handleOpenComposeWithIdea = (idea?: (typeof QUICK_IDEA_PROMPTS)[number]) => {
-    setFormError(null);
+    resetComposer();
     if (idea) {
       setTitle(idea.title);
       setSecretBody(idea.prompt);
@@ -149,35 +240,180 @@ function SurpriseBoxContent() {
     setComposeOpen(true);
   };
 
-  const handleCreate = async () => {
+  const handleEditSurprise = (item: SurpriseBoxItem) => {
+    resetComposer();
+    setEditingId(item.id);
+    setTitle(item.title);
+    setDescription(item.description ?? '');
+    setSecretBody(item.secretBody ?? '');
+    setWrapStyle(item.wrapStyle ?? 'rose-velvet');
+    setPickedPhotoId(item.mediaPhotoId ?? null);
+    setExistingAttachment(item.mediaAttachment ?? null);
+    setExistingAttachmentKind(item.mediaKind ?? null);
+    setLinkedLetterNo(item.linkedMemory?.id ?? '');
+    setComposeOpen(true);
+  };
+
+  const handleToggleSurpriseVoice = async () => {
+    setFormError(null);
+    if (recState.isRecording) {
+      await recorder.stop();
+      const uri = recorder.uri;
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+        interruptionMode: 'doNotMix',
+      }).catch(() => undefined);
+      if (uri) {
+        setPickedLocalMedia({
+          uri,
+          fileName: `surprise-voice-${Date.now()}.m4a`,
+          mimeType: 'audio/m4a',
+          kind: 'audio',
+        });
+        setExistingAttachment(null);
+        setExistingAttachmentKind(null);
+      }
+      return;
+    }
+    const granted = await requestWithPremiumPrompt(
+      'microphone',
+      async () => (await getRecordingPermissionsAsync()).granted,
+      async () => (await requestRecordingPermissionsAsync()).granted,
+    );
+    if (!granted) {
+      setFormError('Microphone permission is required to record a surprise voice note.');
+      return;
+    }
+    pauseActiveForegroundAudio();
+    await setAudioModeAsync({
+      allowsRecording: true,
+      playsInSilentMode: true,
+      shouldPlayInBackground: false,
+      interruptionMode: 'doNotMix',
+    }).catch(() => undefined);
+    await recorder.prepareToRecordAsync();
+    recorder.record();
+  };
+
+  const handlePickPrivateMedia = async () => {
+    setFormError(null);
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setFormError('Photo library permission is needed to attach private media.');
+        return;
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        quality: 0.9,
+      });
+      if (res.canceled || !res.assets?.[0]) return;
+      const asset = res.assets[0];
+      const isVideo = asset.type === 'video' || (asset.mimeType ?? '').startsWith('video/');
+      const sizeBytes = asset.fileSize ?? 0;
+      const maxBytes = isVideo ? MAX_SURPRISE_VIDEO_BYTES : MAX_SURPRISE_PHOTO_BYTES;
+      if (sizeBytes > maxBytes) {
+        setFormError(
+          isVideo
+            ? 'Selected video exceeds the 45 MB private encryption limit.'
+            : 'Selected photo exceeds the 20 MB private encryption limit.',
+        );
+        return;
+      }
+      setPickedLocalMedia({
+        uri: asset.uri,
+        fileName: asset.fileName ?? `surprise-${Date.now()}.${isVideo ? 'mp4' : 'jpg'}`,
+        mimeType: asset.mimeType ?? (isVideo ? 'video/mp4' : 'image/jpeg'),
+        kind: isVideo ? 'video' : 'photo',
+        sizeBytes,
+      });
+      setExistingAttachment(null);
+      setExistingAttachmentKind(null);
+    } catch {
+      setFormError('Could not open media selector on this device.');
+    }
+  };
+
+  const handleSave = async (asDraft: boolean) => {
     if (!title.trim()) {
       setFormError('Add a visible gift label (without spoiling the secret!).');
       return;
     }
-    if (!secretBody.trim()) {
-      setFormError('Write your hidden surprise note inside the box.');
+    if (!asDraft && !secretBody.trim() && !pickedPhotoId && !pickedLocalMedia && !existingAttachment) {
+      setFormError('Write your hidden note or attach a private memory.');
       return;
     }
     setFormError(null);
-    await createSurprise({
-      title: title.trim(),
-      secretBody: secretBody.trim(),
-      mediaPhotoId: pickedPhotoId,
-      wrapStyle,
-      unlockAtIso: resolvedScheduleIso,
-    });
-    triggerGentleHaptic('success');
-    setTitle('');
-    setSecretBody('');
-    setPickedPhotoId(null);
-    setScheduleMode('now');
-    setComposeOpen(false);
-    setTab('sent');
-    showToast('Surprise wrapped & sealed ✓');
+    setSubmitting(true);
+    try {
+      let mediaAttachment = existingAttachment;
+      let mediaKind = existingAttachmentKind;
+      if (pickedLocalMedia) {
+        if (!privateSpace?.uploadEncryptedAttachmentFile) {
+          throw new Error('Unlock your private vault to encrypt and upload media.');
+        }
+        setUploadStatus(`Encrypting & uploading ${pickedLocalMedia.kind}…`);
+        mediaAttachment = await privateSpace.uploadEncryptedAttachmentFile({
+          localUri: pickedLocalMedia.uri,
+          fileName: pickedLocalMedia.fileName,
+          mimeType: pickedLocalMedia.mimeType,
+          isImage: pickedLocalMedia.kind === 'photo',
+        });
+        mediaKind = pickedLocalMedia.kind;
+        await registerSharedMediaAsset({
+          kind: pickedLocalMedia.kind === 'video' ? 'video' : pickedLocalMedia.kind === 'audio' ? 'audio' : 'photo',
+          title: title.trim() || pickedLocalMedia.fileName,
+          fileName: pickedLocalMedia.fileName,
+          mimeType: pickedLocalMedia.mimeType,
+          byteSize: mediaAttachment.sizeBytes ?? pickedLocalMedia.sizeBytes ?? 0,
+          sha256: '',
+          deviceId: privateSpace.identity?.deviceId ?? 'local',
+          localUri: pickedLocalMedia.uri,
+          storageMode: 'app_private_vault',
+        }).catch(() => undefined);
+      }
+      const linkedNo = Number(linkedLetterNo.trim());
+      const linkedMemory =
+        Number.isInteger(linkedNo) && linkedNo >= 1 && linkedNo <= 1550
+          ? { kind: 'letter' as const, id: String(linkedNo), label: `Love Letter #${linkedNo}` }
+          : null;
+      setUploadStatus(asDraft ? 'Saving draft…' : 'Sealing & syncing surprise…');
+      const synced = await createSurprise({
+        id: editingId ?? undefined,
+        title: title.trim(),
+        description: description.trim() || undefined,
+        secretBody: secretBody.trim(),
+        mediaPhotoId: pickedPhotoId,
+        mediaAttachment,
+        mediaKind,
+        linkedMemory,
+        wrapStyle,
+        unlockAtIso: resolvedScheduleIso,
+        isDraft: asDraft,
+      });
+      triggerGentleHaptic('success');
+      resetComposer();
+      setComposeOpen(false);
+      setTab('sent');
+      showToast(
+        asDraft
+          ? 'Draft saved privately ✓'
+          : synced
+            ? 'Surprise wrapped, encrypted & synced ✓'
+            : 'Saved locally — connect network to deliver',
+      );
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to seal surprise right now.');
+    } finally {
+      setSubmitting(false);
+      setUploadStatus(null);
+    }
   };
 
   const handleOpenTap = async (item: SurpriseBoxItem) => {
-    const status = resolveSurpriseStatus(item, myRole, Date.now());
+    const status = resolveSurpriseStatus(item, myRole, trustedNowMs);
     if (status === 'scheduled') {
       const unlockStr = item.unlockAtIso
         ? new Date(item.unlockAtIso).toLocaleString([], {
@@ -196,6 +432,8 @@ function SurpriseBoxContent() {
     if (status === 'ready') {
       triggerGentleHaptic('success');
       await openSurprise(item);
+      setOpeningItem(item);
+      return;
     }
     setViewing(item);
   };
@@ -295,7 +533,7 @@ function SurpriseBoxContent() {
         ) : (
           <View style={{ gap: 12 }}>
             {visibleList.map((item) => {
-              const status = resolveSurpriseStatus(item, myRole, Date.now());
+              const status = resolveSurpriseStatus(item, myRole, trustedNowMs);
               const isLocked = status === 'scheduled';
               const wStyle = resolveWrapStyle(item.wrapStyle);
               return (
@@ -333,7 +571,7 @@ function SurpriseBoxContent() {
                       </View>
                       {item.unlockAtIso ? (
                         <Text style={[styles.unlockTxt, { color: theme.goldAccent }]}>
-                          {isLocked ? formatUnlockCountdown(item.unlockAtIso) : `Unlocked ${new Date(item.unlockAtIso).toLocaleDateString()}`}
+                          {isLocked ? formatUnlockCountdown(item.unlockAtIso, trustedNowMs) : `Unlocked ${new Date(item.unlockAtIso).toLocaleDateString()}`}
                         </Text>
                       ) : (
                         <Text style={[styles.unlockTxt, { color: theme.textMuted }]}>Anytime Gift</Text>
@@ -357,17 +595,25 @@ function SurpriseBoxContent() {
                     </View>
 
                     {tab === 'sent' && !item.openedAtIso && (
-                      <TouchableOpacity
-                        onPress={() =>
-                          Alert.alert('Withdraw Surprise?', item.title, [
-                            { text: 'Keep', style: 'cancel' },
-                            { text: 'Withdraw', style: 'destructive', onPress: () => void withdrawSurprise(item.id) },
-                          ])
-                        }
-                        style={{ alignSelf: 'flex-end' }}
-                      >
-                        <Text style={[styles.withdrawTxt, { color: theme.dangerText }]}>Withdraw Before Open</Text>
-                      </TouchableOpacity>
+                      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 14 }}>
+                        <TouchableOpacity onPress={() => handleEditSurprise(item)}>
+                          <Text style={[styles.withdrawTxt, { color: theme.accentChipText }]}>
+                            {item.isDraft ? 'Resume Draft' : 'Edit'}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() =>
+                            Alert.alert('Withdraw Surprise?', item.title, [
+                              { text: 'Keep', style: 'cancel' },
+                              { text: 'Withdraw', style: 'destructive', onPress: () => void withdrawSurprise(item.id) },
+                            ])
+                          }
+                        >
+                          <Text style={[styles.withdrawTxt, { color: theme.dangerText }]}>
+                            {item.isDraft ? 'Discard' : 'Withdraw Before Open'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
                     )}
                   </View>
                 </TouchableOpacity>
@@ -376,6 +622,51 @@ function SurpriseBoxContent() {
           </View>
         )}
       </ScrollView>
+
+      {/* Gift Ribbon Unwrap Animation Modal (non-blocking skip fallback) */}
+      <Modal
+        visible={Boolean(openingItem)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (openingItem) {
+            const cur = openingItem;
+            setOpeningItem(null);
+            setViewing(cur);
+          }
+        }}
+      >
+        <View style={[styles.modalBackdrop, { backgroundColor: 'rgba(11, 2, 22, 0.92)' }]}>
+          <Animated.View
+            style={{
+              alignItems: 'center',
+              gap: 16,
+              transform: [
+                { scale: unwrapAnim.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0.85, 1.08, 1] }) },
+              ],
+            }}
+          >
+            <CoupleAvatarSeal
+              size={84}
+              accentHex={resolveWrapStyle(openingItem?.wrapStyle).accent}
+              animate
+            />
+            <Text style={[styles.modalTitle, { color: '#FFF7ED' }]}>Unwrapping Your Surprise…</Text>
+            <TouchableOpacity
+              onPress={() => {
+                if (openingItem) {
+                  const cur = openingItem;
+                  setOpeningItem(null);
+                  setViewing(cur);
+                }
+              }}
+              style={[styles.ideaChip, { backgroundColor: 'rgba(255,255,255,0.14)', borderColor: '#F5D28A' }]}
+            >
+              <Text style={{ color: '#F5D28A', fontSize: 12, fontWeight: '800' }}>Open Immediately</Text>
+            </TouchableOpacity>
+          </Animated.View>
+        </View>
+      </Modal>
 
       {/* Open / Unwrap Surprise Modal (respects timeLocked strictly!) */}
       <Modal visible={Boolean(viewing)} transparent animationType="fade" onRequestClose={() => setViewing(null)}>
@@ -392,11 +683,23 @@ function SurpriseBoxContent() {
           >
             <CoupleAvatarSeal size={56} accentHex={resolveWrapStyle(viewing?.wrapStyle).accent} />
             <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>{viewing?.title}</Text>
+            {!viewing?.timeLocked && viewing?.description ? (
+              <Text style={[styles.unlockTxt, { color: theme.accentChipText, textAlign: 'center' }]}>
+                {viewing.description}
+              </Text>
+            ) : null}
             <Text style={[styles.revealBody, { color: theme.textSecondary }]}>
               {viewing?.timeLocked
                 ? 'Sealed securely on server until unlock date.'
                 : viewing?.secretBody || 'Unwrapped!'}
             </Text>
+            {!viewing?.timeLocked && viewing?.mediaAttachment ? (
+              <EncryptedMediaViewer
+                attachment={viewing.mediaAttachment}
+                kind={viewing.mediaKind}
+                height={180}
+              />
+            ) : null}
             {viewing?.mediaPhotoId && !viewing.timeLocked ? (
               (() => {
                 const mem = galleryItems.find((g) => g.id === viewing.mediaPhotoId);
@@ -410,6 +713,20 @@ function SurpriseBoxContent() {
                   </View>
                 ) : null;
               })()
+            ) : null}
+            {viewing?.linkedMemory && !viewing.timeLocked ? (
+              <TouchableOpacity
+                onPress={() => {
+                  setViewing(null);
+                  router.push('/(tabs)/letters' as never);
+                }}
+                style={[styles.styleChip, { backgroundColor: theme.accentSoftBg, borderColor: theme.accentBorder }]}
+              >
+                <Ionicons name="book-outline" size={14} color={theme.accentPrimary} />
+                <Text style={[styles.styleChipTxt, { color: theme.accentChipText }]}>
+                  Linked Memory: {viewing.linkedMemory.label}
+                </Text>
+              </TouchableOpacity>
             ) : null}
             <TouchableOpacity
               onPress={() => setViewing(null)}
@@ -452,7 +769,7 @@ function SurpriseBoxContent() {
                       {title.trim() || 'Your Surprise Label Preview'}
                     </Text>
                     <Text style={[styles.unlockTxt, { color: theme.textSecondary }]}>
-                      {selectedWrap.label} · {resolvedScheduleIso ? formatUnlockCountdown(resolvedScheduleIso) : 'Unlocks right away'}
+                      {selectedWrap.label} · {resolvedScheduleIso ? formatUnlockCountdown(resolvedScheduleIso, trustedNowMs) : 'Unlocks right away'}
                     </Text>
                   </View>
                 </View>
@@ -470,6 +787,15 @@ function SurpriseBoxContent() {
                 placeholder="Visible cover label (no spoilers!)"
                 placeholderTextColor={theme.placeholderText}
                 maxLength={65}
+                style={[styles.input, { backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder, color: theme.textPrimary }]}
+              />
+
+              <TextInput
+                value={description}
+                onChangeText={setDescription}
+                placeholder="Optional note / subtitle inside box…"
+                placeholderTextColor={theme.placeholderText}
+                maxLength={90}
                 style={[styles.input, { backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder, color: theme.textPrimary }]}
               />
 
@@ -597,6 +923,68 @@ function SurpriseBoxContent() {
                 )}
               </View>
 
+              {/* Private Encrypted Photo/Video/Voice Picker */}
+              <View style={{ gap: 6 }}>
+                <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>Private Encrypted Media Attachment</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <TouchableOpacity
+                    disabled={submitting}
+                    onPress={() => void handlePickPrivateMedia()}
+                    style={[styles.styleChip, { backgroundColor: theme.surfaceInput, borderColor: theme.borderSubtle }]}
+                  >
+                    <Ionicons name="lock-closed" size={14} color={theme.accentPrimary} />
+                    <Text style={[styles.styleChipTxt, { color: theme.textPrimary }]}>
+                      {pickedLocalMedia
+                        ? `${pickedLocalMedia.kind.toUpperCase()}: ${pickedLocalMedia.fileName}`
+                        : existingAttachment
+                          ? `Encrypted ${existingAttachmentKind ?? 'media'} attached`
+                          : 'Choose Photo / Video'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    disabled={submitting}
+                    onPress={() => void handleToggleSurpriseVoice()}
+                    style={[
+                      styles.styleChip,
+                      {
+                        backgroundColor: recState.isRecording ? '#EF444428' : theme.surfaceInput,
+                        borderColor: recState.isRecording ? '#EF4444' : theme.borderSubtle,
+                      },
+                    ]}
+                  >
+                    <Ionicons name={recState.isRecording ? 'stop' : 'mic-outline'} size={14} color={recState.isRecording ? '#EF4444' : theme.accentPrimary} />
+                    <Text style={[styles.styleChipTxt, { color: theme.textPrimary }]}>
+                      {recState.isRecording ? 'Stop Voice' : 'Record Voice'}
+                    </Text>
+                  </TouchableOpacity>
+                  {(pickedLocalMedia || existingAttachment) && (
+                    <TouchableOpacity
+                      onPress={() => {
+                        setPickedLocalMedia(null);
+                        setExistingAttachment(null);
+                        setExistingAttachmentKind(null);
+                      }}
+                    >
+                      <Text style={{ color: theme.dangerText, fontSize: 12, fontWeight: '700' }}>Remove</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                <TextInput
+                  value={linkedLetterNo}
+                  onChangeText={setLinkedLetterNo}
+                  placeholder="Optional: link Love Letter # (1–1550)"
+                  placeholderTextColor={theme.placeholderText}
+                  keyboardType="number-pad"
+                  maxLength={4}
+                  style={[styles.input, { backgroundColor: theme.surfaceInput, borderColor: theme.surfaceInputBorder, color: theme.textPrimary }]}
+                />
+                {uploadStatus ? (
+                  <Text style={{ color: theme.accentChipText, fontSize: 11.5, fontWeight: '700' }}>
+                    {uploadStatus}
+                  </Text>
+                ) : null}
+              </View>
+
               {/* Optional Photo Memory Attachment */}
               {galleryItems.length > 0 && (
                 <View style={{ gap: 6 }}>
@@ -628,18 +1016,22 @@ function SurpriseBoxContent() {
                 </View>
               )}
 
-              <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
                 <TouchableOpacity
-                  onPress={() => setComposeOpen(false)}
+                  disabled={submitting}
+                  onPress={() => void handleSave(true)}
                   style={[styles.modalGhostBtn, { flex: 1, backgroundColor: theme.surfaceInput }]}
                 >
-                  <Text style={[styles.modalGhostTxt, { color: theme.textSecondary }]}>Cancel</Text>
+                  <Text style={[styles.modalGhostTxt, { color: theme.textSecondary }]}>Save Draft</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  onPress={() => void handleCreate()}
-                  style={[styles.modalPrimaryBtn, { flex: 1.4, backgroundColor: theme.accentGradient[0] }]}
+                  disabled={submitting}
+                  onPress={() => void handleSave(false)}
+                  style={[styles.modalPrimaryBtn, { flex: 1.4, backgroundColor: theme.accentGradient[0], opacity: submitting ? 0.65 : 1 }]}
                 >
-                  <Text style={[styles.modalPrimaryTxt, { color: theme.textOnAccent }]}>Seal &amp; Send</Text>
+                  <Text style={[styles.modalPrimaryTxt, { color: theme.textOnAccent }]}>
+                    {submitting ? 'Sealing…' : editingId ? 'Update & Seal' : 'Seal & Send'}
+                  </Text>
                 </TouchableOpacity>
               </View>
             </ScrollView>

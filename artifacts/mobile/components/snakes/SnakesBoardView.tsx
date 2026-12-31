@@ -32,6 +32,7 @@ interface SnakesBoardViewProps {
   players: SnakesPlayer[];
   movingPlayerId?: string | null;
   slideKind?: 'ladder' | 'snake' | null;
+  colorOverrides?: Record<string, { main: string; accent: string }>;
   size: number;
 }
 
@@ -197,6 +198,7 @@ const SmoothSnakesToken = React.memo(function SmoothSnakesToken({
   tokenSize,
   isMoving,
   slideKind,
+  colorOverride,
 }: {
   player: SnakesPlayer;
   targetX: number;
@@ -204,6 +206,7 @@ const SmoothSnakesToken = React.memo(function SmoothSnakesToken({
   tokenSize: number;
   isMoving: boolean;
   slideKind: 'ladder' | 'snake' | null;
+  colorOverride?: { main: string; accent: string };
 }) {
   const tx = useSharedValue(targetX);
   const ty = useSharedValue(targetY);
@@ -264,9 +267,9 @@ const SmoothSnakesToken = React.memo(function SmoothSnakesToken({
         />
       )}
       <PinTokenSvg
-        color={player.color}
+        color={colorOverride?.main ?? player.color}
         darkColor="#0F172A"
-        lightColor={player.accent}
+        lightColor={colorOverride?.accent ?? player.accent}
         size={tokenSize}
         showBaseRing
         selected={isMoving}
@@ -279,6 +282,7 @@ export const SnakesBoardView = React.memo(function SnakesBoardView({
   players,
   movingPlayerId = null,
   slideKind = null,
+  colorOverrides,
   size,
 }: SnakesBoardViewProps) {
   const pxPerUnit = size / VIEW_TOTAL;
@@ -333,6 +337,7 @@ export const SnakesBoardView = React.memo(function SnakesBoardView({
           tokenSize={item.tokenSize}
           isMoving={item.isMoving}
           slideKind={item.isMoving ? slideKind : null}
+          colorOverride={colorOverrides?.[item.player.id]}
         />
       ))}
     </View>

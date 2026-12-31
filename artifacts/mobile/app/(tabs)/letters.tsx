@@ -20,7 +20,6 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Reanimated, { scrollTo, useAnimatedRef } from 'react-native-reanimated';
 import AppIcon from '@/components/AppIcon';
 import { CoupleAvatarSeal } from '@/components/privacy/CoupleAvatarSeal';
 import PillSegmentedTabs, { SECTION_TAB_PALETTES } from '@/components/ui/PillSegmentedTabs';
@@ -275,6 +274,7 @@ const LettersListHeader = React.memo(function LettersListHeader({
   openedLettersCount,
   receivedBouquetsCount,
   onOpenFlowerStudio,
+  onOpenReadingActivity,
   theme,
 }: {
   totalCount: number;
@@ -293,6 +293,7 @@ const LettersListHeader = React.memo(function LettersListHeader({
   openedLettersCount: number;
   receivedBouquetsCount: number;
   onOpenFlowerStudio: () => void;
+  onOpenReadingActivity: () => void;
   theme: SanctuaryThemeTokens;
 }) {
   const progressSummary = useMemo(
@@ -390,6 +391,26 @@ const LettersListHeader = React.memo(function LettersListHeader({
             ]}
           />
         </View>
+        <TouchableOpacity
+          onPress={onOpenReadingActivity}
+          activeOpacity={0.82}
+          accessibilityRole="button"
+          accessibilityLabel="Open Letters & Shayari Reading Activity Dashboard"
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginTop: 8,
+            paddingTop: 8,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: goalCardBorder,
+          }}
+        >
+          <Text style={{ fontSize: 11.5, fontWeight: '700', color: accentColor }}>
+            View Reading Activity & Read Receipts
+          </Text>
+          <AppIcon name="chevron-right" size={14} color={accentColor} />
+        </TouchableOpacity>
       </View>
 
       {/* Velvet Search Bar */}
@@ -591,20 +612,13 @@ function LettersScreenContent() {
   const [selected, setSelected] = useState<{ letter: LoveLetter; isSurprise: boolean } | null>(null);
   const [listContentHeight, setListContentHeight] = useState(0);
   const [listViewportHeight, setListViewportHeight] = useState(0);
-  const listRef = useAnimatedRef<FlatList<LoveLetter>>();
+  const listRef = useRef<FlatList<LoveLetter>>(null);
   const scrollbarRef = useRef<DraggableScrollBarHandle | null>(null);
   const scrollToOffset = useCallback(
     (offset: number) => {
       listRef.current?.scrollToOffset({ offset, animated: false });
     },
-    [listRef],
-  );
-  const scrollToOnUI = useCallback(
-    (offset: number) => {
-      'worklet';
-      scrollTo(listRef, 0, offset, false);
-    },
-    [listRef],
+    [],
   );
   const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollbarRef.current?.setScrollOffset(event.nativeEvent.contentOffset.y);
@@ -822,6 +836,7 @@ function LettersScreenContent() {
         openedLettersCount={openedLetterIds.length}
         receivedBouquetsCount={receivedGifts.length}
         onOpenFlowerStudio={() => router.push('/flower-studio' as Href)}
+        onOpenReadingActivity={() => router.push('/reading-activity?tab=letter' as Href)}
         search={search}
         onChangeSearch={setSearch}
         onClearSearch={handleClearSearch}
@@ -883,7 +898,7 @@ function LettersScreenContent() {
 
   return (
     <View style={styles.root}>
-      <Reanimated.FlatList<LoveLetter>
+      <FlatList<LoveLetter>
         ref={listRef}
         style={[styles.list, WEB_SCROLL_PERF_STYLE]}
         data={filteredLetters}
@@ -893,11 +908,11 @@ function LettersScreenContent() {
         onMomentumScrollEnd={handleListScroll}
         onScrollEndDrag={handleListScroll}
         scrollEventThrottle={16}
-        initialNumToRender={isLowEndAndroid ? 8 : 12}
-        maxToRenderPerBatch={isLowEndAndroid ? 8 : 14}
-        updateCellsBatchingPeriod={24}
-        windowSize={isLowEndAndroid ? 7 : 13}
-        removeClippedSubviews={Platform.OS === 'android'}
+        initialNumToRender={isLowEndAndroid ? 10 : 14}
+        maxToRenderPerBatch={isLowEndAndroid ? 10 : 16}
+        updateCellsBatchingPeriod={16}
+        windowSize={isLowEndAndroid ? 9 : 13}
+        removeClippedSubviews={false}
         overScrollMode="never"
         keyExtractor={(letter) => letter.id.toString()}
         numColumns={2}
@@ -950,7 +965,6 @@ function LettersScreenContent() {
           contentHeight={listContentHeight}
           viewportHeight={listViewportHeight}
           onScrollTo={scrollToOffset}
-          scrollToOnUI={scrollToOnUI}
           accessibilityLabel="Scroll through letters"
         />
       )}

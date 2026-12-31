@@ -237,7 +237,7 @@ async function sendGameInvitePush(
           body: `Tap to join ${params.label}.`,
           sound: prefs.sound === false ? undefined : 'default',
           priority: 'high',
-          channelId: 'private_messages',
+          channelId: 'private-messages',
           ttl: 90,
           data: {
             type: 'game_invite',

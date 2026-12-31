@@ -182,7 +182,7 @@ function CardMatchScreenContent() {
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette('cardmatch');
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
   const arcade = useCarrom();
   const privateSpace = useOptionalPrivateSpace();
@@ -274,7 +274,7 @@ function CardMatchScreenContent() {
           expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('mem'),
           payload: {
-            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
+            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync('cardmatch')),
             nextTurnSeat: next.turn,
             finished: next.phase === 'gameover',
             winnerSeat,
@@ -325,7 +325,7 @@ function CardMatchScreenContent() {
       activeRoomRef.current = res.room;
       setActiveRoom(res.room);
       const roomPal = extractRoomMatchPalette(res.room);
-      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'cardmatch' });
       if (Array.isArray(res.room.state_json?.cards)) {
         lastRemoteSeqRef.current = res.room.seq;
         setState(res.room.state_json as unknown as MemoryGameState);
@@ -339,7 +339,7 @@ function CardMatchScreenContent() {
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
       const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev }, 'cardmatch');
       const liveRoom = activeRoomRef.current;
       arcade.sendPaletteChange({
         type: 'palette_changed',
@@ -377,7 +377,7 @@ function CardMatchScreenContent() {
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           const roomPal = extractRoomMatchPalette(res.room);
-          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'cardmatch' });
           if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.cards)) {
             lastRemoteSeqRef.current = res.room.seq;
             setState(res.room.state_json as unknown as MemoryGameState);
@@ -436,7 +436,7 @@ function CardMatchScreenContent() {
         : '6x6';
     setGridId(validGrid);
     const roomPal = extractRoomMatchPalette(room);
-    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id, gameType: 'cardmatch' });
     const rs = room.state_json as unknown as MemoryGameState;
     if (rs && Array.isArray(rs.cards) && rs.cards.length >= 16) {
       setState(rs);

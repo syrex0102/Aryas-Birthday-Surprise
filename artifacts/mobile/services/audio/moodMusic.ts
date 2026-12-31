@@ -21,14 +21,14 @@ export const MOOD_CATEGORIES: readonly MoodCategoryDef[] = [
     label: 'Late Night',
     subtitle: 'Soft whispers after midnight',
     accent: '#C084FC',
-    trackIds: ['romantic_mashup', 'raatan-lambiyan', 'teri_aahatein', 'alfaaz', 'reflections', 'soch_na_sake', 'sweater_weather'],
+    trackIds: ['romantic_mashup', 'raatan-lambiyan', 'teri_aahatein', 'alfaaz', 'reflections', 'soch_na_sake', 'sweater_weather', 'those_eyes_sped_up', 'dandelions'],
   },
   {
     id: 'heartbeats',
     label: 'Heartbeats',
     subtitle: 'Our signature love themes',
     accent: '#FF4B9E',
-    trackIds: ['sab-tere', 'aakhri_saans_ho', 'heeriye', 'apna-bana-le', 'jvke_her', 'perfect'],
+    trackIds: ['sab-tere', 'aakhri_saans_ho', 'heeriye', 'apna-bana-le', 'jvke_her', 'perfect', 'those_eyes_sped_up', 'dandelions'],
   },
   {
     id: 'sunset_drive',

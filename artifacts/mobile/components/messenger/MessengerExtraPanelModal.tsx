@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Linking,
   Modal,
   Platform,
   ScrollView,
@@ -20,6 +21,14 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+import {
+  ANDROID_NOTIFICATION_CHANNEL_NOTE,
+  DEFAULT_EVENT_SOUND_ID,
+  DEFAULT_MESSAGE_SOUND_ID,
+  NOTIFICATION_SOUND_PRESETS,
+} from '@/services/notifications/notificationSoundCatalog';
+import { getNotificationPreviewSource } from '@/services/notifications/notificationSoundAssets';
 import { usePrivateAccess } from '@/modules/private-vault/PrivateAccessContext';
 import { PrivateVault } from '@/modules/private-vault/src';
 import { ensureAppSubdirectory } from '@/services/storage/safeFilePaths';
@@ -52,6 +61,7 @@ interface MessengerExtraPanelModalProps {
   chatWallpaperId: string;
   customWallpaperUri: string | null;
   notificationSoundId: string;
+  eventSoundId?: string;
   notificationPrivacyMode: NotificationPrivacyMode;
   sendConfirmationEnabled: boolean;
   presenceVisible: boolean;
@@ -59,6 +69,8 @@ interface MessengerExtraPanelModalProps {
   quietHours: { enabled: boolean; startHour: number; endHour: number };
   onSetWallpaper: (id: string, customUri?: string | null) => void;
   onSetNotificationSound: (id: string) => void;
+  onSetEventSound?: (id: string) => void;
+  onOpenCallRingtones?: () => void;
   onSetNotificationPrivacyMode: (mode: NotificationPrivacyMode) => void;
   onSetSendConfirmation: (enabled: boolean) => void;
   onSetPresenceVisible: (enabled: boolean) => void;
@@ -80,6 +92,7 @@ export function MessengerExtraPanelModal({
   chatWallpaperId,
   customWallpaperUri,
   notificationSoundId,
+  eventSoundId = DEFAULT_EVENT_SOUND_ID,
   notificationPrivacyMode,
   sendConfirmationEnabled,
   presenceVisible,
@@ -87,6 +100,8 @@ export function MessengerExtraPanelModal({
   quietHours,
   onSetWallpaper,
   onSetNotificationSound,
+  onSetEventSound,
+  onOpenCallRingtones,
   onSetNotificationPrivacyMode,
   onSetSendConfirmation,
   onSetPresenceVisible,
@@ -107,7 +122,54 @@ export function MessengerExtraPanelModal({
   const [timelineDate, setTimelineDate] = useState<string | null>(null);
   const [backupPassphrase, setBackupPassphrase] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
+  const [previewingSoundId, setPreviewingSoundId] = useState<string | null>(null);
+  const soundPlayerRef = useRef<AudioPlayer | null>(null);
+  const soundTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [themeCategory, setThemeCategory] = useState<'all' | 'romantic' | 'cosmic' | 'nature' | 'luxury'>('all');
+
+  const stopSoundPreview = () => {
+    if (soundTimerRef.current) {
+      clearTimeout(soundTimerRef.current);
+      soundTimerRef.current = null;
+    }
+    if (soundPlayerRef.current) {
+      try {
+        soundPlayerRef.current.pause();
+        soundPlayerRef.current.remove();
+      } catch {
+        // Ignore cleanup failure
+      }
+      soundPlayerRef.current = null;
+    }
+    setPreviewingSoundId(null);
+  };
+
+  useEffect(() => {
+    if (!visible) stopSoundPreview();
+    return () => stopSoundPreview();
+  }, [visible]);
+
+  const toggleSoundPreview = (soundId: string) => {
+    if (previewingSoundId === soundId) {
+      stopSoundPreview();
+      return;
+    }
+    stopSoundPreview();
+    const src = getNotificationPreviewSource(soundId);
+    if (!src) {
+      Alert.alert('Silent Preset', 'No sound plays in Silent mode.');
+      return;
+    }
+    try {
+      const player = createAudioPlayer(src);
+      soundPlayerRef.current = player;
+      player.play();
+      setPreviewingSoundId(soundId);
+      soundTimerRef.current = setTimeout(() => stopSoundPreview(), 3200);
+    } catch {
+      Alert.alert('Preview Unavailable', 'Could not play preview tone on this device.');
+    }
+  };
 
   const filteredThemes = useMemo(() => {
     if (themeCategory === 'all') return CHAT_WALLPAPERS;
@@ -599,21 +661,113 @@ export function MessengerExtraPanelModal({
               })()}
 
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Notification Sound & Lock Screen Privacy</Text>
-                {NOTIFICATION_SOUNDS.map((snd) => (
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={styles.cardTitle}>Notification Sounds &amp; Channels</Text>
                   <TouchableOpacity
-                    key={snd.id}
-                    onPress={() => onSetNotificationSound(snd.id)}
-                    style={[styles.choiceRow, notificationSoundId === snd.id && styles.choiceRowActive]}
+                    onPress={() => {
+                      stopSoundPreview();
+                      onSetNotificationSound(DEFAULT_MESSAGE_SOUND_ID);
+                      onSetEventSound?.(DEFAULT_EVENT_SOUND_ID);
+                    }}
                   >
-                    <Text style={styles.choiceTxt}>{snd.label}</Text>
-                    <Ionicons
-                      name={notificationSoundId === snd.id ? 'checkmark-circle' : 'ellipse-outline'}
-                      size={18}
-                      color="#FF8CCB"
-                    />
+                    <Text style={{ color: '#F5D28A', fontSize: 11.5, fontWeight: '800' }}>Reset Default</Text>
                   </TouchableOpacity>
-                ))}
+                </View>
+
+                <Text style={{ color: '#FF9CD0', fontSize: 11.5, fontWeight: '800', marginTop: 4 }}>
+                  Messages Channel Sound
+                </Text>
+                {NOTIFICATION_SOUND_PRESETS.map((snd) => {
+                  const active = notificationSoundId === snd.id;
+                  const playing = previewingSoundId === `msg-${snd.id}`;
+                  return (
+                    <View key={`msg-${snd.id}`} style={[styles.choiceRow, active && styles.choiceRowActive]}>
+                      <TouchableOpacity
+                        onPress={() => onSetNotificationSound(snd.id)}
+                        style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                      >
+                        <Ionicons
+                          name={active ? 'checkmark-circle' : 'ellipse-outline'}
+                          size={18}
+                          color="#FF8CCB"
+                        />
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.choiceTxt}>{snd.label}</Text>
+                          <Text style={{ color: '#9D7BA4', fontSize: 10.5 }}>{snd.description}</Text>
+                        </View>
+                      </TouchableOpacity>
+                      {snd.androidRawSound ? (
+                        <TouchableOpacity
+                          onPress={() => toggleSoundPreview(snd.id)}
+                          accessibilityLabel={`Preview ${snd.label}`}
+                          style={{ padding: 6 }}
+                        >
+                          <Ionicons name={playing ? 'stop-circle' : 'volume-high'} size={18} color="#F5D28A" />
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  );
+                })}
+
+                {onSetEventSound ? (
+                  <>
+                    <Text style={{ color: '#F5D28A', fontSize: 11.5, fontWeight: '800', marginTop: 6 }}>
+                      Special Events Channel (Surprises, Hugs &amp; Date Night)
+                    </Text>
+                    {NOTIFICATION_SOUND_PRESETS.map((snd) => {
+                      const active = eventSoundId === snd.id;
+                      return (
+                        <TouchableOpacity
+                          key={`evt-${snd.id}`}
+                          onPress={() => onSetEventSound(snd.id)}
+                          style={[styles.choiceRow, active && styles.choiceRowActive]}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                            <Ionicons
+                              name={active ? 'checkmark-circle' : 'ellipse-outline'}
+                              size={18}
+                              color="#F5D28A"
+                            />
+                            <Text style={styles.choiceTxt}>{snd.label}</Text>
+                          </View>
+                          {snd.androidRawSound ? (
+                            <TouchableOpacity onPress={() => toggleSoundPreview(snd.id)} style={{ padding: 6 }}>
+                              <Ionicons name="volume-high" size={17} color="#FF9CD0" />
+                            </TouchableOpacity>
+                          ) : null}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </>
+                ) : null}
+
+                {onOpenCallRingtones ? (
+                  <TouchableOpacity
+                    onPress={onOpenCallRingtones}
+                    style={[styles.choiceRow, { marginTop: 4, borderColor: 'rgba(245,210,138,0.4)' }]}
+                  >
+                    <Text style={styles.choiceTxt}>Configure Incoming Call Ringtone →</Text>
+                    <Ionicons name="call-outline" size={17} color="#5EEAD4" />
+                  </TouchableOpacity>
+                ) : null}
+
+                <Text style={{ color: '#BFA3C6', fontSize: 10.5, lineHeight: 15, marginTop: 4 }}>
+                  {ANDROID_NOTIFICATION_CHANNEL_NOTE}
+                </Text>
+                {Platform.OS === 'android' ? (
+                  <TouchableOpacity
+                    onPress={() => void Linking.openSettings().catch(() => undefined)}
+                    style={{ alignSelf: 'flex-start', paddingVertical: 4 }}
+                  >
+                    <Text style={{ color: '#7DD3FC', fontSize: 11.5, fontWeight: '800' }}>
+                      Open Android Notification Settings →
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+
+                <Text style={{ color: '#5EEAD4', fontSize: 11.5, fontWeight: '800', marginTop: 8 }}>
+                  Lock Screen Privacy
+                </Text>
                 {(['generic', 'sender_only', 'preview'] as const).map((m) => (
                   <TouchableOpacity
                     key={m}

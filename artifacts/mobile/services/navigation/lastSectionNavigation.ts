@@ -43,6 +43,26 @@ const VALID_STACK_ROUTES = [
   '/connect4',
   '/cardmatch',
   '/tictactoe',
+  '/flower-studio',
+  '/mystery-envelope',
+  '/constellation',
+  '/scrapbook',
+  '/heartbeat',
+  '/date-night',
+  '/shared-canvas',
+  '/keepsakes',
+  '/reading-activity',
+  '/transfer-manager',
+  '/storage-dashboard',
+  '/device-dashboard',
+  '/cinema',
+  '/message-bottle',
+  '/photo-studio',
+  '/special-calendar',
+  '/time-capsule',
+  '/memory-map',
+  '/mood-lights',
+  '/relationship-museum',
 ] as const;
 
 const VALID_STACK_SET = new Set<string>(VALID_STACK_ROUTES);
@@ -141,6 +161,15 @@ export async function loadLastTabRoute(): Promise<TabRouteName> {
 
 export function getCachedLastTabRoute(): TabRouteName | null {
   return memoryCachedLastTab;
+}
+
+export function clearSessionNavigationMemory(): void {
+  memoryCachedLastTab = null;
+  loadedOnce = true;
+  memoryCachedAppRoute = null;
+  appRouteLoadedOnce = true;
+  void AsyncStorage.removeItem(LAST_SECTION_STORAGE_KEY).catch(() => undefined);
+  void AsyncStorage.removeItem(LAST_APP_ROUTE_STORAGE_KEY).catch(() => undefined);
 }
 
 export async function saveLastTabRoute(routeName: string): Promise<TabRouteName> {

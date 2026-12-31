@@ -14,9 +14,13 @@ import {
   updateCustomHabit,
 } from '../diaryHabits.ts';
 import {
+  computeEventCountdownDays,
   getCalendarMonthMeta,
   getEventsForDate,
+  getNextOccurrenceYmd,
+  isEventActiveOnDate,
   isValidYmd,
+  mergeSyncedCalendarEvents,
   removeCalendarEventFromList,
   sanitizeCalendarEvents,
   upsertCalendarEventInList,
@@ -151,4 +155,33 @@ test('backup payload checksum validates and merges custom habits and calendar ev
   assert.equal(merged.diaryHabits?.habits.some((h) => h.label === 'Habit A'), true);
   assert.equal(merged.diaryHabits?.habits.some((h) => h.label === 'Habit B'), true);
   assert.equal(merged.diaryCalendarEvents?.length, 2);
+});
+
+test('Special Moments calendar handles repeat rules, leap years, UTC countdowns, and synced merge', () => {
+  const yearly = upsertCalendarEventInList([], {
+    dateYmd: '2024-02-29',
+    title: 'Leap Year Promise',
+    category: 'anniversary',
+    repeatRule: 'yearly',
+    authorRole: 'primary',
+  }).events[0];
+
+  assert.equal(isEventActiveOnDate(yearly, '2026-02-28'), true);
+  assert.equal(getNextOccurrenceYmd(yearly, '2026-02-20'), '2026-02-28');
+  assert.equal(computeEventCountdownDays(yearly, '2026-02-20'), 8);
+
+  const monthly31 = upsertCalendarEventInList([], {
+    dateYmd: '2026-01-31',
+    title: 'Monthly Date Check-in',
+    category: 'milestone',
+    repeatRule: 'monthly',
+  }).events[0];
+  assert.equal(isEventActiveOnDate(monthly31, '2026-02-28'), true);
+
+  const localCopy = [{ ...yearly, notificationId: 'local-notif-1', rev: 1 }];
+  const remoteNewer = [{ ...yearly, title: 'Updated Promise', notificationId: null, rev: 2, updatedAt: '2026-12-31T10:00:00.000Z' }];
+  const merged = mergeSyncedCalendarEvents(localCopy, remoteNewer, new Set());
+  assert.equal(merged[0].title, 'Updated Promise');
+  // Local reminder ID is preserved so syncing from partner never duplicates reminders
+  assert.equal(merged[0].notificationId, 'local-notif-1');
 });

@@ -105,7 +105,7 @@ function AirHockeyScreenContent() {
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette('airhockey');
 
   const [mode, setMode] = useState<AirHockeyMode>('ai');
   const [difficulty, setDifficulty] = useState<AirHockeyDifficulty>('medium');
@@ -197,7 +197,7 @@ function AirHockeyScreenContent() {
       const liveRoom = roomRef.current;
       const id = privateSpace?.identity;
       if (!liveRoom || !id?.vaultId || !id.deviceId) return;
-      const curPal = getMatchPalettePrefsSync();
+      const curPal = getMatchPalettePrefsSync('airhockey');
       const stateWithPal = attachMatchPalette(next as unknown as Record<string, unknown>, curPal);
       void sendGameRoomActionWithRetry({
         vaultId: id.vaultId,
@@ -237,7 +237,7 @@ function AirHockeyScreenContent() {
       roomRef.current = res.room;
       setActiveRoom(res.room);
       const roomPal = extractRoomMatchPalette(res.room);
-      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'airhockey' });
       const remote = res.room.state_json as unknown as AirHockeyState | undefined;
       if (remote && remote.puck && Array.isArray(remote.scores)) {
         const safeRemote: AirHockeyState =
@@ -254,7 +254,7 @@ function AirHockeyScreenContent() {
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
       const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev }, 'airhockey');
       const liveRoom = roomRef.current;
       arcade.sendPaletteChange({
         type: 'palette_changed',
@@ -326,7 +326,7 @@ function AirHockeyScreenContent() {
           roomRef.current = res.room;
           setActiveRoom(res.room);
           const roomPal = extractRoomMatchPalette(res.room);
-          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'airhockey' });
           const rs = res.room.state_json as unknown as AirHockeyState | undefined;
           if (
             seatRef.current === 1 &&
@@ -571,7 +571,7 @@ function AirHockeyScreenContent() {
     recordedWinRef.current = false;
     lastRoomSeqRef.current = room.seq;
     const roomPal = extractRoomMatchPalette(room);
-    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id, gameType: 'airhockey' });
     const rs = room.state_json as unknown as AirHockeyState;
     if (rs && rs.puck && Array.isArray(rs.scores)) {
       setState(rs);
@@ -826,7 +826,7 @@ function AirHockeyScreenContent() {
             <Rect x={0} y={0} width={TABLE_W} height={TABLE_H} rx={44} fill={rinkTheme.tableColors[0]} stroke="#38BDF8" strokeWidth={10} />
             <Line x1={12} y1={TABLE_H / 2} x2={TABLE_W - 12} y2={TABLE_H / 2} stroke="#38BDF8" strokeWidth={5} opacity={0.55} />
             <Circle cx={TABLE_W / 2} cy={TABLE_H / 2} r={140} fill="none" stroke="#38BDF8" strokeWidth={5} opacity={0.5} />
-            <Circle cx={TABLE_W / 2} cy={TABLE_H / 2} r={16} fill={matchPalette.queen.outerGoldRing} />
+            <Circle cx={TABLE_W / 2} cy={TABLE_H / 2} r={16} fill="#38BDF8" opacity={0.85} />
             {/* Goal mouths */}
             <Rect x={GOAL_LEFT} y={-8} width={GOAL_W} height={32} rx={10} fill={topAccent} opacity={0.85} />
             <Circle cx={TABLE_W / 2} cy={0} r={GOAL_W / 2} fill="none" stroke={topAccent} strokeWidth={4} opacity={0.5} />

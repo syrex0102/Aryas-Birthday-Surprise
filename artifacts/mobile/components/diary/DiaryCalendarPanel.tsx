@@ -19,12 +19,15 @@ import { useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import {
   CALENDAR_CATEGORY_META,
   getCalendarMonthMeta,
-  getEventsForDate,
   removeCalendarEventFromList,
   upsertCalendarEventInList,
   type DiaryCalendarCategory,
   type DiaryCalendarEvent,
 } from '@/services/diary/diaryCalendarEvents';
+import {
+  isEventActiveOnDate,
+  type CalendarRepeatRule,
+} from '@/services/diary/diaryCalendarModel';
 import { scheduleCalendarEventReminder } from '@/services/diary/diaryReminder';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
@@ -75,6 +78,7 @@ export function DiaryCalendarPanel({
   const [evDesc, setEvDesc] = useState('');
   const [evTime, setEvTime] = useState('');
   const [evCategory, setEvCategory] = useState<DiaryCalendarCategory>('memory');
+  const [evRepeat, setEvRepeat] = useState<CalendarRepeatRule>('none');
   const [evReminder, setEvReminder] = useState(false);
 
   const meta = useMemo(() => getCalendarMonthMeta(monthOffset), [monthOffset]);
@@ -97,7 +101,7 @@ export function DiaryCalendarPanel({
   );
 
   const selectedEvents = useMemo(
-    () => getEventsForDate(events, selectedYmd),
+    () => events.filter((ev) => isEventActiveOnDate(ev, selectedYmd)),
     [events, selectedYmd],
   );
 
@@ -116,6 +120,7 @@ export function DiaryCalendarPanel({
     setEvDesc('');
     setEvTime('');
     setEvCategory('memory');
+    setEvRepeat('none');
     setEvReminder(false);
     setFormOpen(true);
   };
@@ -126,6 +131,7 @@ export function DiaryCalendarPanel({
     setEvDesc(ev.description ?? '');
     setEvTime(ev.timeLabel ?? '');
     setEvCategory(ev.category);
+    setEvRepeat(ev.repeatRule ?? 'none');
     setEvReminder(Boolean(ev.reminderEnabled));
     setFormOpen(true);
   };
@@ -142,6 +148,7 @@ export function DiaryCalendarPanel({
       description: evDesc,
       timeLabel: evTime,
       category: evCategory,
+      repeatRule: evRepeat,
       reminderEnabled: evReminder,
     });
     const notificationId = await scheduleCalendarEventReminder(saved);
@@ -231,7 +238,8 @@ export function DiaryCalendarPanel({
           const dayNum = idx + 1;
           const dYmd = `${meta.ym}-${String(dayNum).padStart(2, '0')}`;
           const hasEntry = entryDatesSet.has(dYmd);
-          const hasEvent = eventDatesSet.has(dYmd);
+          const hasEvent =
+            eventDatesSet.has(dYmd) || events.some((ev) => isEventActiveOnDate(ev, dYmd));
           const hasHabit = (habitsState.completedByDate[dYmd]?.length ?? 0) > 0;
           const isToday = dYmd === todayYmd;
           const isSelected = dYmd === selectedYmd && sheetVisible;
@@ -391,6 +399,23 @@ export function DiaryCalendarPanel({
                       },
                     ]}
                   />
+                  <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                    {(['none', 'weekly', 'monthly', 'yearly'] as const).map((r) => (
+                      <TouchableOpacity
+                        key={r}
+                        onPress={() => setEvRepeat(r)}
+                        style={[
+                          styles.catChip,
+                          { backgroundColor: theme.surfaceInput, borderColor: evRepeat === r ? theme.accentPrimary : theme.borderSubtle },
+                          evRepeat === r && { backgroundColor: theme.accentSoftBg },
+                        ]}
+                      >
+                        <Text style={{ color: evRepeat === r ? theme.accentChipText : theme.textSecondary, fontSize: 11, fontWeight: '700' }}>
+                          {r === 'none' ? 'Once' : r[0].toUpperCase() + r.slice(1)}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
                   <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
                     <TextInput
                       value={evTime}

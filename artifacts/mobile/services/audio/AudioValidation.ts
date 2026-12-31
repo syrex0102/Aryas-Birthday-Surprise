@@ -43,6 +43,8 @@ const VALID_TRACK_IDS = new Set<TrackId>([
   'soch_na_sake',
   'tenu_sang_rakhna',
   'sweater_weather',
+  'those_eyes_sped_up',
+  'dandelions',
 ]);
 
 function isValidTrackId(value: unknown): value is TrackId {

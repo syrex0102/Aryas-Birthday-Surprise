@@ -33,6 +33,11 @@ const NETWORK_SECURITY_CONFIG_XML = `<?xml version="1.0" encoding="utf-8"?>
       <certificates src="system" />
     </trust-anchors>
   </base-config>
+  <!-- Permit local loopback proxy strictly for Media3 progressive local chunk streaming; all network traffic stays TLS -->
+  <domain-config cleartextTrafficPermitted="true">
+    <domain includeSubdomains="false">127.0.0.1</domain>
+    <domain includeSubdomains="false">localhost</domain>
+  </domain-config>
   <debug-overrides>
     <trust-anchors>
       <certificates src="system" />

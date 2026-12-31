@@ -10,11 +10,16 @@ import {
   computeListenTargetPositionSec,
   computeLocalDelayUntilExecutionMs,
   computeScheduledExecuteAtMs,
+  createOrUpdateCustomPlaylist,
   formatSyncHealthLabel,
+  mergeCustomSharedPlaylists,
   mergeSharedPlaylists,
+  moveTrackInPlaylist,
   parseMusicPlaybackPayload,
   parseMusicPlaylistPayload,
   pickPartnerPlayback,
+  PLAYLIST_STUDIO_RECORD_TYPE,
+  resolvePlaylistTrackAvailability,
   selectBestClockOffsetMs,
   shouldAcceptListenSync,
   shouldRemoteWinSimultaneousSync,
@@ -340,5 +345,70 @@ test('NTP clock calibration, scheduled playback delay, drift rate-nudge, and Fin
       finalePlayerVisible: false,
     }),
     true,
+  );
+});
+
+test('Playlist Studio creates, reorders, merges local file refs, and honestly marks partner-only audio', () => {
+  const { playlists, saved } = createOrUpdateCustomPlaylist([], {
+    name: 'Monsoon Drive',
+    trackIds: ['sab-tere', 'dandelions', 'local-dev-a-1'],
+    localRefs: [
+      {
+        id: 'local-dev-a-1',
+        title: 'Voice Guitar Clip',
+        artist: 'Anup',
+        durationSec: 45,
+        localUriByDeviceId: { 'dev-a': 'file:///audio/clip.m4a' },
+      },
+    ],
+    authorRole: 'primary',
+  });
+  assert.equal(playlists.length, 1);
+  assert.deepEqual(moveTrackInPlaylist(saved.trackIds, 0, 2), ['dandelions', 'local-dev-a-1', 'sab-tere']);
+
+  const merged = mergeCustomSharedPlaylists(playlists, [
+    {
+      id: saved.id,
+      recordType: PLAYLIST_STUDIO_RECORD_TYPE,
+      ownerDeviceId: 'dev-b',
+      ownerRole: 'paired',
+      deletedAt: null,
+      updatedAt: '2026-12-31T15:00:00.000Z',
+      data: {
+        ...saved,
+        rev: 2,
+        updatedAtIso: '2026-12-31T15:00:00.000Z',
+        localRefs: [
+          {
+            id: 'local-dev-b-2',
+            title: 'Arya Piano Note',
+            artist: 'Arya',
+            durationSec: 32,
+            localUriByDeviceId: { 'dev-b': 'file:///audio/piano.m4a' },
+          },
+        ],
+      },
+    },
+  ]);
+
+  assert.equal(merged[0].localRefs.length, 2);
+  const catalogSet = new Set(['sab-tere', 'dandelions']);
+  assert.equal(
+    resolvePlaylistTrackAvailability({
+      trackId: 'dandelions',
+      catalogTrackIds: catalogSet,
+      localRefs: merged[0].localRefs,
+      currentDeviceId: 'dev-a',
+    }).status,
+    'available',
+  );
+  assert.equal(
+    resolvePlaylistTrackAvailability({
+      trackId: 'local-dev-b-2',
+      catalogTrackIds: catalogSet,
+      localRefs: merged[0].localRefs,
+      currentDeviceId: 'dev-a',
+    }).status,
+    'partner_local_only',
   );
 });

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Animated,
+  AppState,
   Easing,
   Modal,
   NativeScrollEvent,
@@ -54,9 +55,11 @@ export default function LetterReaderModal({
   const {
     getLetterTheme,
     getLetterProgress,
+    getLetterReceiptStatus,
     setLetterTheme,
     recordLetterOpened,
     recordLetterContentDisplayed,
+    recordLetterReadCompleted,
     saveReadingProgress,
     resetReadingProgress,
   } = useLettersExperience();
@@ -68,6 +71,8 @@ export default function LetterReaderModal({
   const sheetOpacity = useRef(new Animated.Value(0)).current;
   const sheetTranslateY = useRef(new Animated.Value(18)).current;
   const displayedRecordedForRef = useRef<number | null>(null);
+  const readRecordedForRef = useRef<number | null>(null);
+  const shortReadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sheetScale = useRef(new Animated.Value(0.985)).current;
   const closingRef = useRef(false);
   const scrollRef = useRef<ScrollViewInstance | null>(null);
@@ -80,6 +85,29 @@ export default function LetterReaderModal({
   const activeThemeId = getLetterTheme(letter.id);
   const palette = getLetterThemePalette(activeThemeId);
   const savedProgress = getLetterProgress(letter.id);
+  const receiptStatus = getLetterReceiptStatus(letter.id);
+  const isMarkedRead = receiptStatus === 'read';
+
+  const markAsReadOnce = useCallback(() => {
+    if (readRecordedForRef.current === letter.id) return;
+    readRecordedForRef.current = letter.id;
+    if (shortReadTimerRef.current) {
+      clearTimeout(shortReadTimerRef.current);
+      shortReadTimerRef.current = null;
+    }
+    recordLetterReadCompleted(letter.id);
+    saveReadingProgress(letter.id, Math.max(latestScrollRef.current.offset, 1), 1, true);
+    setLiveRatio(1);
+  }, [letter.id, recordLetterReadCompleted, saveReadingProgress]);
+
+  useEffect(() => {
+    return () => {
+      if (shortReadTimerRef.current) {
+        clearTimeout(shortReadTimerRef.current);
+        shortReadTimerRef.current = null;
+      }
+    };
+  }, [letter.id]);
 
   useEffect(() => {
     recordLetterOpened(letter.id);
@@ -127,6 +155,28 @@ export default function LetterReaderModal({
     [letter.content, letter.id, phase, recordLetterContentDisplayed, tryRestoreSavedScroll],
   );
 
+  // For short letters that do not need scrolling, wait for sustained foreground display OR explicit "Mark as Read" button.
+  useEffect(() => {
+    if (phase !== 'reading' || isMarkedRead) return;
+    const isShortNonScrollable =
+      contentHeightRef.current > 0 &&
+      viewportHeightRef.current > 0 &&
+      contentHeightRef.current <= viewportHeightRef.current + 28;
+    if (!isShortNonScrollable) return;
+    if (shortReadTimerRef.current) clearTimeout(shortReadTimerRef.current);
+    shortReadTimerRef.current = setTimeout(() => {
+      if (AppState.currentState === 'active' && !closingRef.current) {
+        markAsReadOnce();
+      }
+    }, 4500);
+    return () => {
+      if (shortReadTimerRef.current) {
+        clearTimeout(shortReadTimerRef.current);
+        shortReadTimerRef.current = null;
+      }
+    };
+  }, [isMarkedRead, markAsReadOnce, phase, liveRatio]);
+
   const handleReaderContentSize = useCallback(
     (_w: number, height: number) => {
       contentHeightRef.current = height;
@@ -142,13 +192,17 @@ export default function LetterReaderModal({
         0,
         event.nativeEvent.contentSize.height - event.nativeEvent.layoutMeasurement.height,
       );
-      const ratio = maxOffset > 8 ? Math.min(1, Math.max(0, y / maxOffset)) : 1;
+      const ratio = maxOffset > 28 ? Math.min(1, Math.max(0, y / maxOffset)) : 0;
       latestScrollRef.current = { offset: y, ratio };
-      const displayRatio = savedProgress?.completed ? Math.max(ratio, 1) : ratio;
+      const displayRatio = isMarkedRead || savedProgress?.completed ? 1 : ratio;
       setLiveRatio((prev) => (Math.abs(prev - displayRatio) >= 0.02 || displayRatio === 1 ? displayRatio : prev));
-      saveReadingProgress(letter.id, y, ratio, false);
+      saveReadingProgress(letter.id, y, displayRatio, false);
+      // Reaching end of scrollable letter marks Read; stopping halfway leaves status Opened.
+      if (maxOffset > 28 && ratio >= 0.95) {
+        markAsReadOnce();
+      }
     },
-    [letter.id, saveReadingProgress, savedProgress?.completed],
+    [isMarkedRead, letter.id, markAsReadOnce, saveReadingProgress, savedProgress?.completed],
   );
 
   const handleSelectTheme = useCallback(
@@ -402,10 +456,35 @@ export default function LetterReaderModal({
 
                   <View style={styles.progressStatusRow}>
                     <Text style={[styles.progressBadgeText, { color: palette.mutedColor }]}>
-                      {savedProgress?.completed || liveRatio >= 0.96
-                        ? 'Finished'
-                        : `${Math.round(liveRatio * 100)}% read`}
+                      {isMarkedRead
+                        ? 'Read ✓'
+                        : savedProgress?.completed || liveRatio >= 0.96
+                          ? 'Finished'
+                          : liveRatio > 0.03
+                            ? `Opened · ${Math.round(liveRatio * 100)}%`
+                            : 'Opened'}
                     </Text>
+                    {!isMarkedRead && (
+                      <TouchableOpacity
+                        onPress={() => {
+                          if (Platform.OS !== 'web') void Haptics.selectionAsync().catch(() => undefined);
+                          markAsReadOnce();
+                        }}
+                        style={[
+                          styles.resetProgressBtn,
+                          {
+                            backgroundColor: palette.actionBg,
+                            borderColor: palette.accentColor,
+                          },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Mark this letter as read"
+                      >
+                        <Text style={[styles.resetProgressText, { color: palette.accentColor }]}>
+                          Mark as Read
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                     {(liveRatio > 0.03 || savedProgress?.completed) && (
                       <TouchableOpacity
                         onPress={handleResetProgress}
@@ -493,6 +572,29 @@ export default function LetterReaderModal({
                   <Text style={[styles.modalFooterText, { color: palette.accentColor }]}>
                     With all my love
                   </Text>
+                  {!isMarkedRead ? (
+                    <TouchableOpacity
+                      onPress={() => {
+                        if (Platform.OS !== 'web') void Haptics.selectionAsync().catch(() => undefined);
+                        markAsReadOnce();
+                      }}
+                      style={[
+                        styles.markReadFooterBtn,
+                        { backgroundColor: palette.actionBg, borderColor: palette.accentColor },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Complete reading and mark letter as read"
+                    >
+                      <AppIcon name="check-circle" size={14} color={palette.accentColor} />
+                      <Text style={[styles.markReadFooterText, { color: palette.accentColor }]}>
+                        Mark Letter as Read
+                      </Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={[styles.readConfirmedFooter, { color: palette.mutedColor }]}>
+                      ✓ Marked as Read
+                    </Text>
+                  )}
                 </View>
               </ScrollView>
             </LinearGradient>
@@ -717,5 +819,24 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     fontFamily: SERIF,
     fontWeight: '600',
+  },
+  markReadFooterBtn: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  markReadFooterText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  readConfirmedFooter: {
+    marginTop: 10,
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

@@ -44,6 +44,7 @@ export default React.memo(function PersistentMiniPlayer({
     isLoading,
     trackSources,
     togglePlayPause,
+    stop,
     next,
     openFullPlayer,
     finalePlayerVisible,
@@ -182,6 +183,16 @@ export default React.memo(function PersistentMiniPlayer({
               accessibilityLabel="Next song"
             >
               <AppIcon name="skip-forward" size={14} color={theme.textPrimary} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => void stop()}
+              style={[styles.nextBtn, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Stop and close music player"
+            >
+              <AppIcon name="stop" size={12} color={theme.dangerText} />
             </TouchableOpacity>
 
             <TouchableOpacity

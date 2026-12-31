@@ -24,6 +24,7 @@ import { CallManagerProvider } from '@/services/calls/CallManagerContext';
 import { CallOverlay } from '@/components/messenger/CallOverlay';
 import { AppDialogHost } from '@/components/AppDialogHost';
 import { SharedMusicSyncCoordinator } from '@/components/audio/SharedMusicSyncCoordinator';
+import { MediaBridgeRuntimeHost } from '@/components/features/MediaBridgeRuntimeHost';
 import { ProfileAvatarSyncCoordinator } from '@/services/profile/profileAvatarSync';
 import { CarromProvider } from '@/context/CarromContext';
 import { CarromInviteBanner } from '@/components/carrom/CarromInviteBanner';
@@ -177,6 +178,34 @@ function RootLayoutNav() {
         />
         <Stack.Screen
           name="surprises"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="mystery-envelope"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="constellation"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="scrapbook"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="heartbeat"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="date-night"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="shared-canvas"
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="keepsakes"
           options={{ headerShown: false, animation: 'slide_from_right' }}
         />
         <Stack.Screen
@@ -335,6 +364,7 @@ export default function RootLayout() {
                                     <RootLayoutNav />
                                   </ErrorBoundary>
                                   <SharedMusicSyncCoordinator />
+                                  <MediaBridgeRuntimeHost />
                                   <ProfileAvatarSyncCoordinator />
                                   <CarromInviteBanner />
                                   <CallOverlay />

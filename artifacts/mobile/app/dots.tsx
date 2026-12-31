@@ -113,7 +113,7 @@ function DotsScreenContent() {
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette('dots');
   const lineColors = [
     getReadablePaletteAccent(matchPalette.p1Color, 'light'),
     getReadablePaletteAccent(matchPalette.p2Color, 'light'),
@@ -236,7 +236,7 @@ function DotsScreenContent() {
       activeRoomRef.current = res.room;
       setActiveRoom(res.room);
       const roomPal = extractRoomMatchPalette(res.room);
-      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'dots' });
       if (Array.isArray(res.room.state_json?.hEdges)) {
         lastRemoteSeqRef.current = res.room.seq;
         setState(res.room.state_json as unknown as DotsGameState);
@@ -250,7 +250,7 @@ function DotsScreenContent() {
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
       const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev }, 'dots');
       const liveRoom = activeRoomRef.current;
       arcade.sendPaletteChange({
         type: 'palette_changed',
@@ -289,7 +289,7 @@ function DotsScreenContent() {
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           const roomPal = extractRoomMatchPalette(res.room);
-          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'dots' });
           if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.hEdges)) {
             lastRemoteSeqRef.current = res.room.seq;
             setState(res.room.state_json as unknown as DotsGameState);
@@ -322,7 +322,7 @@ function DotsScreenContent() {
     const n: 4 | 5 | 6 = grid === 4 || grid === 5 ? grid : 6;
     setDotsCount(n);
     const roomPal = extractRoomMatchPalette(room);
-    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id, gameType: 'dots' });
     const rs = room.state_json as unknown as DotsGameState;
     if (rs && Array.isArray(rs.hEdges) && Array.isArray(rs.vEdges)) {
       setState(rs);
@@ -419,7 +419,7 @@ function DotsScreenContent() {
           expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('dots'),
           payload: {
-            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
+            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync('dots')),
             nextTurnSeat: next.turn,
             finished: next.phase === 'gameover',
             winnerSeat,
@@ -552,18 +552,33 @@ function DotsScreenContent() {
 
           {/* Visual mini board preview */}
           <View style={styles.previewBanner}>
-            <View style={styles.previewBadgeBlue}>
-              <Text style={styles.previewBadgeNum}>0</Text>
+            <View style={[styles.previewBadgeBlue, { borderColor: lineColors[0] }]}>
+              <Text style={[styles.previewBadgeNum, { color: lineColors[0] }]}>0</Text>
             </View>
             <View style={styles.previewMid}>
               <Text style={styles.previewTitle}>Claim boxes · Chain extra turns!</Text>
               <Text style={styles.previewSub}>
-                Blue (Anup) vs Coral (Arya) · Tap any white line to play
+                Anup vs Arya · {matchPalette.preset.label} · Tap any white line to play
               </Text>
             </View>
-            <View style={styles.previewBadgeRed}>
-              <Text style={styles.previewBadgeNumRed}>0</Text>
+            <View style={[styles.previewBadgeRed, { borderColor: lineColors[1] }]}>
+              <Text style={[styles.previewBadgeNumRed, { color: lineColors[1] }]}>0</Text>
             </View>
+          </View>
+
+          <View style={{ marginBottom: 10 }}>
+            <MatchPalettePicker
+              compact
+              gameType="dots"
+              paletteId={matchPaletteId}
+              swapped={matchPaletteSwapped}
+              p1Label="Anup"
+              p2Label="Arya"
+              onSelectPalette={(pid, sw) => {
+                setLocalMatchPalette(pid, sw);
+                void saveMatchPalettePrefs({ paletteId: pid, swapped: sw }, 'dots');
+              }}
+            />
           </View>
 
           <Text style={styles.sectionLabel}>Match Mode</Text>
@@ -1133,7 +1148,7 @@ function DotsScreenContent() {
                 : `All boxes filled · Won by ${margin} ${margin === 1 ? 'point' : 'points'}!`}
             </Text>
             <View style={{ flexDirection: 'row', gap: 12, width: '100%', justifyContent: 'center', marginVertical: 4 }}>
-              <View style={{ alignItems: 'center', flex: 1, paddingVertical: 10, borderRadius: 14, backgroundColor: state.winner === 0 ? '#E0F2FE' : '#FFFFFF', borderWidth: 2, borderColor: state.winner === 0 ? lineColors[0] : 'transparent' }}>
+              <View style={{ alignItems: 'center', flex: 1, paddingVertical: 10, borderRadius: 14, backgroundColor: state.winner === 0 ? `${lineColors[0]}1F` : '#FFFFFF', borderWidth: 2, borderColor: state.winner === 0 ? lineColors[0] : 'transparent' }}>
                 <Text style={{ fontSize: 11, fontWeight: '900', color: '#475569' }}>{state.playerNames[0].toUpperCase()}</Text>
                 <Text style={{ fontSize: 28, fontWeight: '900', color: lineColors[0] }}>{state.scores[0]}</Text>
                 {state.winner !== 'draw' && (
@@ -1142,7 +1157,7 @@ function DotsScreenContent() {
                   </Text>
                 )}
               </View>
-              <View style={{ alignItems: 'center', flex: 1, paddingVertical: 10, borderRadius: 14, backgroundColor: state.winner === 1 ? '#FEE2E2' : '#FFFFFF', borderWidth: 2, borderColor: state.winner === 1 ? lineColors[1] : 'transparent' }}>
+              <View style={{ alignItems: 'center', flex: 1, paddingVertical: 10, borderRadius: 14, backgroundColor: state.winner === 1 ? `${lineColors[1]}1F` : '#FFFFFF', borderWidth: 2, borderColor: state.winner === 1 ? lineColors[1] : 'transparent' }}>
                 <Text style={{ fontSize: 11, fontWeight: '900', color: '#475569' }}>{state.playerNames[1].toUpperCase()}</Text>
                 <Text style={{ fontSize: 28, fontWeight: '900', color: lineColors[1] }}>{state.scores[1]}</Text>
                 {state.winner !== 'draw' && (

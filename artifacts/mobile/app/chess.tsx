@@ -112,7 +112,7 @@ function ChessScreenContent() {
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette('chess');
 
   const [timeControl, setTimeControl] = useState<ChessTimeControlId>('rapid10');
   const [mode, setMode] = useState<'online' | 'ai' | 'local'>('ai');
@@ -190,7 +190,7 @@ function ChessScreenContent() {
       const liveRoom = roomRef.current;
       const id = privateSpace?.identity;
       if (!liveRoom || !id?.vaultId || !id.deviceId) return;
-      const curPal = getMatchPalettePrefsSync();
+      const curPal = getMatchPalettePrefsSync('chess');
       const stateWithPal = attachMatchPalette(next as unknown as Record<string, unknown>, curPal);
       arcade.broadcastGameState('chess', liveRoom.id, { kind: 'state', state: stateWithPal });
       void sendGameRoomActionWithRetry({
@@ -237,7 +237,7 @@ function ChessScreenContent() {
       roomRef.current = res.room;
       setActiveRoom(res.room);
       const roomPal = extractRoomMatchPalette(res.room);
-      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'chess' });
       const remote = res.room.state_json as unknown as ChessGameState | undefined;
       if (remote && Array.isArray(remote.board)) {
         setPendingPromo(null);
@@ -253,7 +253,7 @@ function ChessScreenContent() {
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
       const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev }, 'chess');
       const liveRoom = roomRef.current;
       arcade.sendPaletteChange({
         type: 'palette_changed',
@@ -311,7 +311,7 @@ function ChessScreenContent() {
           setOpponentOfflineSec(res.opponentOfflineSec);
           setActiveRoom(res.room);
           const roomPal = extractRoomMatchPalette(res.room);
-          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'chess' });
           const remote = res.room.state_json as unknown as ChessGameState;
           if (remote && Array.isArray(remote.board) && (!stateRef.current || remote.seq > stateRef.current.seq)) {
             setPendingPromo(null);
@@ -497,7 +497,7 @@ function ChessScreenContent() {
     recordedWinRef.current = false;
     matchStartedAtRef.current = Date.now();
     const roomPal = extractRoomMatchPalette(room);
-    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id, gameType: 'chess' });
     const remote = room.state_json as unknown as ChessGameState;
     if (remote && Array.isArray(remote.board)) {
       setState(remote);

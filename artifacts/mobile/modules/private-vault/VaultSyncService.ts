@@ -155,11 +155,107 @@ export function isVaultSyncConfigured() {
   return Boolean(url && anonKey);
 }
 
+const EDGE_ACTION_TIMEOUT_MS = 28_000;
+
+function extractSupabaseHost(): string {
+  const { url } = resolveSupabaseConfig();
+  try {
+    return url ? new URL(url).host : 'zihqtkwwrehfuxoujzsb.supabase.co';
+  } catch {
+    return 'supabase.co';
+  }
+}
+
+export function classifySyncConnectivityError(
+  error: unknown,
+): 'dns' | 'offline' | 'timeout' | 'auth' | 'revoked' | 'server' | 'unknown' {
+  const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  if (!msg) return 'unknown';
+  if (msg.includes('device_revoked') || msg.includes('removed by the primary')) return 'revoked';
+  if (
+    msg.includes('unknownhostexception') ||
+    msg.includes('unable to resolve host') ||
+    msg.includes('eai_again') ||
+    msg.includes('enotfound') ||
+    msg.includes('dns')
+  ) {
+    return 'dns';
+  }
+  if (
+    msg.includes('network request failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('offline') ||
+    msg.includes('failed to send a request to the edge function')
+  ) {
+    return 'offline';
+  }
+  if (msg.includes('timed out') || msg.includes('timeout') || msg.includes('aborted')) {
+    return 'timeout';
+  }
+  if (msg.includes('401') || msg.includes('authentication') || msg.includes('jwt')) {
+    return 'auth';
+  }
+  if (msg.includes('502') || msg.includes('503') || msg.includes('504')) {
+    return 'server';
+  }
+  return 'unknown';
+}
+
+function formatConnectivityError(rawMessage: string): string {
+  const kind = classifySyncConnectivityError(rawMessage);
+  if (kind === 'dns') {
+    const host = extractSupabaseHost();
+    return `Cannot resolve sync server (${host}). Check your internet, disable ad-blocking Private DNS/VPN, and retry. (${rawMessage})`;
+  }
+  return rawMessage;
+}
+
+function isRetryableNetworkFailure(error: unknown): boolean {
+  const kind = classifySyncConnectivityError(error);
+  return kind === 'dns' || kind === 'offline' || kind === 'timeout';
+}
+
+async function resilientSupabaseFetch(
+  input: Parameters<typeof fetch>[0],
+  init?: Parameters<typeof fetch>[1],
+): Promise<Response> {
+  const maxAttempts = 3;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const callerSignal = init?.signal;
+    if (callerSignal?.aborted) {
+      throw new Error('Request cancelled.');
+    }
+    const controller = new AbortController();
+    const onCallerAbort = () => controller.abort();
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), EDGE_ACTION_TIMEOUT_MS);
+    try {
+      return await fetch(input, { ...init, signal: controller.signal });
+    } catch (error) {
+      lastError = error;
+      if (attempt < maxAttempts - 1 && !callerSignal?.aborted && isRetryableNetworkFailure(error)) {
+        const delayMs = attempt === 0 ? 350 : 850;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Network request failed.');
+}
+
 function getClient() {
   const { url, anonKey } = resolveSupabaseConfig();
   if (!url || !anonKey) throw new Error('Secure pairing and sync are not configured for this build.');
   if (!client) {
     client = createClient(url, anonKey, {
+      global: {
+        fetch: resilientSupabaseFetch as typeof fetch,
+      },
       auth: {
         storage: createChunkedSecureStorage(),
         autoRefreshToken: true,
@@ -171,6 +267,13 @@ function getClient() {
   return client;
 }
 
+export async function resetVaultAuthSession(): Promise<void> {
+  sessionReady = null;
+  if (client) {
+    await client.auth.signOut({ scope: 'local' }).catch(() => undefined);
+  }
+}
+
 async function ensureAnonymousSession(supabase: SupabaseClient) {
   if (!sessionReady) {
     sessionReady = (async () => {
@@ -180,13 +283,21 @@ async function ensureAnonymousSession(supabase: SupabaseClient) {
         await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
       }
 
-      const result = await supabase.auth.signInAnonymously();
-      if (result.error) {
-        throw new Error(`A private device session could not be created: ${result.error.message}`);
+      let lastErrMessage = '';
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const result = await supabase.auth.signInAnonymously();
+        if (!result.error && result.data.session) return;
+        if (!result.error && !result.data.session) {
+          throw new Error('The sync service did not return a device session.');
+        }
+        lastErrMessage = result.error?.message ?? 'Session error';
+        if (attempt === 0 && isRetryableNetworkFailure(lastErrMessage)) {
+          await new Promise((resolve) => setTimeout(resolve, 450));
+          continue;
+        }
+        throw new Error(`A private device session could not be created: ${formatConnectivityError(lastErrMessage)}`);
       }
-      if (!result.data.session) {
-        throw new Error('The sync service did not return a device session.');
-      }
+      throw new Error(`A private device session could not be created: ${formatConnectivityError(lastErrMessage)}`);
     })().catch((error: unknown) => {
       sessionReady = null;
       throw error;
@@ -229,32 +340,52 @@ export async function getNativeCallActionAuth(): Promise<{
   };
 }
 
-async function extractInvokeErrorInfo(error: unknown): Promise<{ message: string; status: number | null }> {
-  const context = (
-    error as {
-      context?: {
-        status?: number;
-        clone?: () => { json?: () => Promise<unknown> };
-        json?: () => Promise<unknown>;
-      };
-    } | null
-  )?.context;
-  const status = typeof context?.status === 'number' ? context.status : null;
-  if (context && typeof context.json === 'function') {
+async function extractInvokeErrorInfo(error: unknown): Promise<{ message: string; status: number | null; isFetchError: boolean }> {
+  const errObj = error as {
+    name?: unknown;
+    message?: unknown;
+    context?: {
+      status?: number;
+      message?: unknown;
+      clone?: () => { json?: () => Promise<unknown> };
+      json?: () => Promise<unknown>;
+    } | Error | null;
+  } | null;
+  const rawContext = errObj?.context;
+  const status = rawContext && typeof (rawContext as { status?: unknown }).status === 'number'
+    ? (rawContext as { status: number }).status
+    : null;
+  if (rawContext && typeof (rawContext as { json?: unknown }).json === 'function') {
     try {
-      const target = typeof context.clone === 'function' ? context.clone() : context;
+      const target = typeof (rawContext as { clone?: unknown }).clone === 'function'
+        ? (rawContext as { clone: () => { json?: () => Promise<unknown> } }).clone()
+        : (rawContext as { json: () => Promise<unknown> });
       if (target && typeof target.json === 'function') {
         const payload = (await target.json()) as { error?: unknown } | null;
         if (payload && typeof payload.error === 'string' && payload.error.trim().length > 0) {
-          return { message: payload.error, status };
+          return { message: payload.error, status, isFetchError: false };
         }
       }
     } catch {
-      // Ignore non-JSON error responses and fall through to error.message.
+      // Ignore non-JSON error responses and fall through to underlying context/message.
     }
   }
-  const message = error instanceof Error ? error.message : 'Unknown error';
-  return { message: `Private-vault service request failed: ${message}`, status };
+  const innerCtxMsg =
+    rawContext instanceof Error
+      ? rawContext.message
+      : rawContext && typeof (rawContext as { message?: unknown }).message === 'string'
+        ? String((rawContext as { message: string }).message)
+        : '';
+  const outerMsg = error instanceof Error ? error.message : 'Unknown error';
+  const combined = innerCtxMsg && !outerMsg.includes(innerCtxMsg) ? `${outerMsg}: ${innerCtxMsg}` : outerMsg;
+  const isFetchError =
+    errObj?.name === 'FunctionsFetchError' ||
+    isRetryableNetworkFailure(combined);
+  return {
+    message: `Private-vault service request failed: ${formatConnectivityError(combined)}`,
+    status,
+    isFetchError,
+  };
 }
 
 function isRecoverableAuthFailure(action: string, message: string, status: number | null): boolean {
@@ -314,8 +445,6 @@ async function attemptSessionRecovery(supabase: SupabaseClient, forceNewAnonSess
   return activeRecoveryPromise;
 }
 
-const EDGE_ACTION_TIMEOUT_MS = 30_000;
-
 async function callEdgeActionOnce<T>(
   supabase: SupabaseClient,
   action: string,
@@ -326,7 +455,7 @@ async function callEdgeActionOnce<T>(
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeoutId = setTimeout(() => {
       reject(new Error('Sync request timed out. Check your network connection and retry.'));
-    }, EDGE_ACTION_TIMEOUT_MS);
+    }, EDGE_ACTION_TIMEOUT_MS + 2000);
   });
   try {
     return await Promise.race([
@@ -346,15 +475,21 @@ async function callEdgeAction<T>(
   values: Record<string, unknown>,
   functionName = 'private-vault',
 ) {
-  // Cold-start edge requests can take longer than the old 18s limit. Retry one
-  // timeout once so a slow first sync on app launch does not show an error.
+  // Retry transient DNS/network/timeout once so a temporary carrier hiccup recovers automatically.
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await callEdgeActionOnce<T>(supabase, action, values, functionName);
+      const res = await callEdgeActionOnce<T>(supabase, action, values, functionName);
+      if (res.error && attempt === 0) {
+        const info = await extractInvokeErrorInfo(res.error);
+        if (info.isFetchError) {
+          await new Promise((resolve) => setTimeout(resolve, 450));
+          continue;
+        }
+      }
+      return res;
     } catch (err) {
-      const isTimeout = err instanceof Error && err.message.toLowerCase().includes('timed out');
-      if (attempt === 0 && isTimeout) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
+      if (attempt === 0 && isRetryableNetworkFailure(err)) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
         continue;
       }
       throw err;
@@ -622,9 +757,28 @@ export type SharedRecordType =
   | 'diary_meta'
   | 'messenger_reaction'
   | 'messenger_reminder'
+  | 'arya_snap'
   | 'profile_avatar'
   | 'music_playback'
-  | 'music_playlist';
+  | 'music_playlist'
+  | 'constellation_star'
+  | 'scrapbook_page'
+  | 'heartbeat_pulse'
+  | 'date_night_session'
+  | 'mystery_envelope'
+  | 'voice_memory'
+  | 'video_memory'
+  | 'shared_canvas'
+  | 'virtual_hug'
+  | 'bottle_message'
+  | 'capsule_entry'
+  | 'calendar_event'
+  | 'memory_map_pin'
+  | 'mood_light_state'
+  | 'playlist_studio'
+  | 'media_asset_meta'
+  | 'cinema_session'
+  | 'read_receipt_mirror';
 
 export interface RemoteSharedRecordRow {
   record_type: SharedRecordType;
@@ -1052,7 +1206,10 @@ export async function subscribePrivateSpaceChannel(
     onListenSync?: (payloadCiphertext: string) => void;
     onCarromEvent?: (payloadCiphertext: string) => void;
     onCallEnded?: (payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => void;
+    onHeartbeat?: (payload: { senderId: string; kind: 'heartbeat' | 'hug' | 'date_night'; timestamp?: number; note?: string }) => void;
+    onCanvasStroke?: (payloadCiphertext: string) => void;
     onConnected?: () => void;
+    onChannelStatus?: (status: string) => void;
   },
 ): Promise<{
   sendTyping: (deviceId: string, typing: boolean) => void;
@@ -1060,6 +1217,8 @@ export async function subscribePrivateSpaceChannel(
   sendListenSync: (payloadCiphertext: string) => void;
   sendCarromEvent: (payloadCiphertext: string) => void;
   sendCallEnded: (payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => void;
+  sendHeartbeat: (payload: { senderId: string; kind: 'heartbeat' | 'hug' | 'date_night'; timestamp?: number; note?: string }) => void;
+  sendCanvasStroke: (payloadCiphertext: string) => void;
   unsubscribe: () => void;
 } | null> {
   if (!isVaultSyncConfigured()) return null;
@@ -1130,8 +1289,34 @@ export async function subscribePrivateSpaceChannel(
     }
   });
 
+  channel.on('broadcast', { event: 'heartbeat' }, (msg) => {
+    const payload = msg?.payload as Record<string, unknown> | undefined;
+    const senderId = typeof payload?.senderId === 'string' ? payload.senderId : '';
+    const rawKind = payload?.kind;
+    const kind =
+      rawKind === 'hug' || rawKind === 'date_night' || rawKind === 'heartbeat'
+        ? rawKind
+        : 'heartbeat';
+    if (senderId && handlers.onHeartbeat) {
+      handlers.onHeartbeat({
+        senderId,
+        kind,
+        timestamp: typeof payload?.timestamp === 'number' ? payload.timestamp : undefined,
+        note: typeof payload?.note === 'string' ? payload.note : undefined,
+      });
+    }
+  });
+
+  channel.on('broadcast', { event: 'canvas_stroke' }, (msg) => {
+    const cipher = typeof msg?.payload?.c === 'string' ? msg.payload.c : '';
+    if (cipher && handlers.onCanvasStroke) {
+      handlers.onCanvasStroke(cipher);
+    }
+  });
+
   let subscribedOnce = false;
   channel.subscribe((status) => {
+    handlers.onChannelStatus?.(status);
     if (status === 'SUBSCRIBED') {
       handlers.onConnected?.();
       if (subscribedOnce) {
@@ -1187,10 +1372,44 @@ export async function subscribePrivateSpaceChannel(
         })
         .catch(() => undefined);
     },
+    sendHeartbeat: (payload: { senderId: string; kind: 'heartbeat' | 'hug' | 'date_night'; timestamp?: number; note?: string }) => {
+      void channel
+        .send({
+          type: 'broadcast',
+          event: 'heartbeat',
+          payload,
+        })
+        .catch(() => undefined);
+    },
+    sendCanvasStroke: (payloadCiphertext: string) => {
+      void channel
+        .send({
+          type: 'broadcast',
+          event: 'canvas_stroke',
+          payload: { c: payloadCiphertext },
+        })
+        .catch(() => undefined);
+    },
     unsubscribe: () => {
       void supabase.removeChannel(channel).catch(() => undefined);
     },
   };
+}
+
+export async function notifyPartnerEvent(
+  vaultId: string,
+  deviceId: string,
+  eventId: string,
+  eventKind: 'surprise_unlocked' | 'heartbeat_hug' | 'date_night',
+  route: string,
+) {
+  return invokeFunction<{ notified: boolean }>('notify-partner-event', {
+    vaultId,
+    deviceId,
+    eventId,
+    eventKind,
+    route,
+  });
 }
 
 export async function fetchReadingProgress(vaultId: string, deviceId: string) {
@@ -1212,6 +1431,42 @@ export async function markReadingProgress(
     itemIds: number[];
     count: number;
   }>('progress-mark', { vaultId, deviceId, category, itemIds });
+}
+
+export interface RemoteReadReceiptRow {
+  content_type: 'letter' | 'shayari';
+  content_item_id: number;
+  viewer_user_id: string;
+  viewer_role: 'primary' | 'paired';
+  first_opened_at: string;
+  last_opened_at: string;
+  read_at: string | null;
+  updated_at: string;
+}
+
+export async function recordReadingReceipts(
+  vaultId: string,
+  deviceId: string,
+  receipts: Array<{
+    contentType: 'letter' | 'shayari';
+    contentItemId: number;
+    firstOpenedAt: string;
+    lastOpenedAt: string;
+    readAt: string | null;
+  }>,
+) {
+  return invokeFunction<{ receipts: RemoteReadReceiptRow[] }>('reading-receipt-record', {
+    vaultId,
+    deviceId,
+    receipts,
+  });
+}
+
+export async function fetchReadingReceipts(vaultId: string, deviceId: string) {
+  return invokeFunction<{
+    receipts: RemoteReadReceiptRow[];
+    viewerRole: 'primary' | 'paired';
+  }>('reading-receipts-list', { vaultId, deviceId });
 }
 
 export async function fetchCallIceConfig(vaultId: string, deviceId: string) {
@@ -1367,6 +1622,8 @@ export type PushNotificationPrefs = {
   preview: 'generic' | 'sender_only' | 'preview';
   sound: boolean;
   vibrate: boolean;
+  messageChannelId?: string;
+  eventChannelId?: string;
 };
 
 export async function registerRemotePushToken(

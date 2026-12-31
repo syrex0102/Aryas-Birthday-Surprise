@@ -78,7 +78,120 @@ interface NativeAaruAudioSystem {
     deviceId: string,
   ) => Promise<boolean>;
   clearCallActionAuth?: () => Promise<boolean>;
+  inspectMediaUri?: (uriStr: string) => Promise<{
+    accessible: boolean;
+    byteSize: number;
+    displayName?: string | null;
+    mimeType?: string | null;
+    durationMs: number;
+    width: number;
+    height: number;
+  }>;
+  takePersistableMediaPermission?: (uriStr: string, writable: boolean) => Promise<boolean>;
+  hashMediaUriSha256?: (uriStr: string) => Promise<{ sha256Hex: string; byteSize: number }>;
+  readMediaChunkBase64?: (
+    uriStr: string,
+    offset: number,
+    length: number,
+  ) => Promise<{ bytesRead: number; base64: string; sha256Hex: string }>;
+  writeStagingMediaChunk?: (
+    transferId: string,
+    offset: number,
+    base64Data: string,
+    expectedChunkSha256: string | null,
+  ) => Promise<{ ok: boolean; error?: string; bytesWritten?: number; sha256Hex?: string; tempUri?: string }>;
+  finalizeStagingMedia?: (
+    transferId: string,
+    targetTreeUri: string | null,
+    privateSubfolder: string | null,
+    fileName: string,
+    mimeType: string,
+    expectedSha256: string,
+    expectedSize: number,
+    collisionMode: 'skip' | 'keep_both' | 'overwrite',
+  ) => Promise<{
+    ok: boolean;
+    skipped?: boolean;
+    error?: string;
+    destinationUri?: string;
+    sha256Hex?: string;
+    byteSize?: number;
+  }>;
+  cleanupMediaStaging?: (transferId: string | null) => Promise<{ removedCount: number; freedBytes: number }>;
+  getStorageOverview?: (treeUriStr: string | null) => Promise<{
+    internalFreeBytes: number;
+    internalTotalBytes: number;
+    cacheBytes: number;
+    stagingTempBytes: number;
+    appMediaVaultBytes: number;
+    safAccessible: boolean;
+    safFileCount: number;
+  }>;
+  getLocalWifiIpAddress?: () => Promise<string | null>;
+  startLanTransferServer?: (
+    keyBase64: string,
+    transferId: string,
+  ) => Promise<{ port: number; host?: string | null }>;
+  stopLanTransferServer?: () => Promise<boolean>;
+  probeLanTransferEndpoint?: (
+    host: string,
+    port: number,
+    keyBase64: string,
+    transferId: string,
+  ) => Promise<boolean>;
+  sendMediaChunkOverLan?: (
+    host: string,
+    port: number,
+    keyBase64: string,
+    transferId: string,
+    uriStr: string,
+    chunkIndex: number,
+    offset: number,
+    length: number,
+  ) => Promise<{ ok: boolean; error?: string; bytesSent?: number; sha256Hex?: string }>;
+  startLoopbackMediaProxy?: (
+    proxyId: string,
+    uriStr: string,
+    mimeType: string,
+    totalBytes: number,
+    token: string,
+  ) => Promise<string>;
+  stopLoopbackMediaProxy?: (proxyId: string) => Promise<boolean>;
   startNetworkMonitoring?: () => Promise<boolean>;
+  registerHostStreamSource?: (streamId: string, uriStr: string) => Promise<boolean>;
+  unregisterHostStreamSource?: (streamId: string) => Promise<boolean>;
+  startRemoteStreamProxy?: (
+    proxyId: string,
+    mimeType: string,
+    totalBytes: number,
+    token: string,
+    streamId: string,
+    lanHost: string | null,
+    lanPort: number,
+    lanKeyBase64: string | null,
+  ) => Promise<string>;
+  fulfillRemoteRangeRequest?: (requestId: string, base64Data: string) => Promise<boolean>;
+  failRemoteRangeRequest?: (requestId: string, errorMsg: string) => Promise<boolean>;
+  composePhotoStudioImage?: (params: {
+    slots: Array<{ uri: string; rotationDeg: number; zoom: number }>;
+    layoutId: string;
+    backgroundHex: string;
+    frameColorHex: string;
+    frameWidth: number;
+    cornerRadius: number;
+    colorMatrix: readonly number[];
+    captionText: string;
+    captionColorHex: string;
+    outputFileName: string;
+    targetTreeUri: string | null;
+  }) => Promise<{
+    ok: boolean;
+    uri: string;
+    localCacheUri: string;
+    fileName: string;
+    byteSize: number;
+    savedLocation: string;
+  }>;
   stopNetworkMonitoring?: () => Promise<boolean>;
   isPipSupported?: () => Promise<boolean>;
   setAutoEnterCallPip?: (enabled: boolean, isVideo: boolean) => Promise<boolean>;
@@ -645,5 +758,241 @@ export const AaruAudioSystem = {
         error: err instanceof Error ? err.message : 'On-device translation failed.',
       };
     }
+  },
+
+  async inspectMediaUri(uriStr: string) {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.inspectMediaUri !== 'function') return null;
+    return mod.inspectMediaUri(uriStr).catch(() => null);
+  },
+
+  async takePersistableMediaPermission(uriStr: string, writable = false): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.takePersistableMediaPermission !== 'function') return false;
+    return mod.takePersistableMediaPermission(uriStr, writable).catch(() => false);
+  },
+
+  async hashMediaUriSha256(uriStr: string) {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.hashMediaUriSha256 !== 'function') return null;
+    return mod.hashMediaUriSha256(uriStr).catch(() => null);
+  },
+
+  async readMediaChunkBase64(uriStr: string, offset: number, length: number) {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.readMediaChunkBase64 !== 'function') return null;
+    return mod.readMediaChunkBase64(uriStr, offset, length);
+  },
+
+  async writeStagingMediaChunk(
+    transferId: string,
+    offset: number,
+    base64Data: string,
+    expectedChunkSha256: string | null,
+  ) {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.writeStagingMediaChunk !== 'function') return null;
+    return mod.writeStagingMediaChunk(transferId, offset, base64Data, expectedChunkSha256);
+  },
+
+  async finalizeStagingMedia(params: {
+    transferId: string;
+    targetTreeUri: string | null;
+    privateSubfolder?: string | null;
+    fileName: string;
+    mimeType: string;
+    expectedSha256: string;
+    expectedSize: number;
+    collisionMode: 'skip' | 'keep_both' | 'overwrite';
+  }) {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.finalizeStagingMedia !== 'function') return null;
+    return mod.finalizeStagingMedia(
+      params.transferId,
+      params.targetTreeUri,
+      params.privateSubfolder ?? null,
+      params.fileName,
+      params.mimeType,
+      params.expectedSha256,
+      params.expectedSize,
+      params.collisionMode,
+    );
+  },
+
+  async cleanupMediaStaging(transferId: string | null = null) {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.cleanupMediaStaging !== 'function') return { removedCount: 0, freedBytes: 0 };
+    return mod.cleanupMediaStaging(transferId).catch(() => ({ removedCount: 0, freedBytes: 0 }));
+  },
+
+  async getStorageOverview(treeUriStr: string | null) {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.getStorageOverview !== 'function') return null;
+    return mod.getStorageOverview(treeUriStr).catch(() => null);
+  },
+
+  async getLocalWifiIpAddress(): Promise<string | null> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.getLocalWifiIpAddress !== 'function') return null;
+    return mod.getLocalWifiIpAddress().catch(() => null);
+  },
+
+  async startLanTransferServer(keyBase64: string, transferId: string) {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.startLanTransferServer !== 'function') return null;
+    return mod.startLanTransferServer(keyBase64, transferId).catch(() => null);
+  },
+
+  async stopLanTransferServer(): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.stopLanTransferServer !== 'function') return false;
+    return mod.stopLanTransferServer().catch(() => false);
+  },
+
+  async probeLanTransferEndpoint(host: string, port: number, keyBase64: string, transferId: string): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.probeLanTransferEndpoint !== 'function') return false;
+    return mod.probeLanTransferEndpoint(host, port, keyBase64, transferId).catch(() => false);
+  },
+
+  async sendMediaChunkOverLan(params: {
+    host: string;
+    port: number;
+    keyBase64: string;
+    transferId: string;
+    uriStr: string;
+    chunkIndex: number;
+    offset: number;
+    length: number;
+  }) {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.sendMediaChunkOverLan !== 'function') return null;
+    return mod.sendMediaChunkOverLan(
+      params.host,
+      params.port,
+      params.keyBase64,
+      params.transferId,
+      params.uriStr,
+      params.chunkIndex,
+      params.offset,
+      params.length,
+    );
+  },
+
+  async startLoopbackMediaProxy(params: {
+    proxyId: string;
+    uriStr: string;
+    mimeType: string;
+    totalBytes: number;
+    token: string;
+  }): Promise<string | null> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.startLoopbackMediaProxy !== 'function') return null;
+    return mod
+      .startLoopbackMediaProxy(params.proxyId, params.uriStr, params.mimeType, params.totalBytes, params.token)
+      .catch(() => null);
+  },
+
+  async stopLoopbackMediaProxy(proxyId: string): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.stopLoopbackMediaProxy !== 'function') return false;
+    return mod.stopLoopbackMediaProxy(proxyId).catch(() => false);
+  },
+
+  async registerHostStreamSource(streamId: string, uriStr: string): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.registerHostStreamSource !== 'function') return false;
+    return mod.registerHostStreamSource(streamId, uriStr).catch(() => false);
+  },
+
+  async unregisterHostStreamSource(streamId: string): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.unregisterHostStreamSource !== 'function') return false;
+    return mod.unregisterHostStreamSource(streamId).catch(() => false);
+  },
+
+  async startRemoteStreamProxy(params: {
+    proxyId: string;
+    mimeType: string;
+    totalBytes: number;
+    token: string;
+    streamId: string;
+    lanHost: string | null;
+    lanPort: number;
+    lanKeyBase64: string | null;
+  }): Promise<string | null> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.startRemoteStreamProxy !== 'function') return null;
+    return mod
+      .startRemoteStreamProxy(
+        params.proxyId,
+        params.mimeType,
+        params.totalBytes,
+        params.token,
+        params.streamId,
+        params.lanHost,
+        params.lanPort,
+        params.lanKeyBase64,
+      )
+      .catch(() => null);
+  },
+
+  async fulfillRemoteRangeRequest(requestId: string, base64Data: string): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.fulfillRemoteRangeRequest !== 'function') return false;
+    return mod.fulfillRemoteRangeRequest(requestId, base64Data).catch(() => false);
+  },
+
+  async failRemoteRangeRequest(requestId: string, errorMsg: string): Promise<boolean> {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.failRemoteRangeRequest !== 'function') return false;
+    return mod.failRemoteRangeRequest(requestId, errorMsg).catch(() => false);
+  },
+
+  subscribeRemoteRangeRequests(
+    listener: (ev: {
+      proxyId: string;
+      streamId: string;
+      requestId: string;
+      offset: number;
+      length: number;
+    }) => void,
+  ): () => void {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.addListener !== 'function') return () => {};
+    const sub = mod.addListener('onRemoteRangeRequest', (event) => {
+      if (!event?.requestId) return;
+      listener({
+        proxyId: String(event.proxyId ?? ''),
+        streamId: String(event.streamId ?? ''),
+        requestId: String(event.requestId),
+        offset: Number(event.offset ?? 0),
+        length: Number(event.length ?? 0),
+      });
+    });
+    return () => {
+      try {
+        sub.remove();
+      } catch {
+      }
+    };
+  },
+
+  async composePhotoStudioImage(params: {
+    slots: Array<{ uri: string; rotationDeg: number; zoom: number }>;
+    layoutId: string;
+    backgroundHex: string;
+    frameColorHex: string;
+    frameWidth: number;
+    cornerRadius: number;
+    colorMatrix: readonly number[];
+    captionText: string;
+    captionColorHex: string;
+    outputFileName: string;
+    targetTreeUri: string | null;
+  }) {
+    const mod = getNativeModule();
+    if (!mod || typeof mod.composePhotoStudioImage !== 'function') return null;
+    return mod.composePhotoStudioImage(params);
   },
 };

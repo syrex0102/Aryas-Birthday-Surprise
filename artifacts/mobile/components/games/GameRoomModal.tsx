@@ -97,7 +97,7 @@ export function GameRoomModal({
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette(gameType);
 
   const refreshRooms = useCallback(async () => {
     if (!vaultId || !deviceId) return;
@@ -129,7 +129,7 @@ export function GameRoomModal({
           if (!alive) return;
           setActiveRoom(res.room);
           const roomPalette = extractRoomMatchPalette(res.room);
-          if (roomPalette) applyRoomPaletteIfNewer(roomPalette, { roomId: res.room.id });
+          if (roomPalette) applyRoomPaletteIfNewer(roomPalette, { roomId: res.room.id, gameType });
           if (res.room.status === 'playing') {
             onEnterMatch(res.room, res.seat);
           } else if (res.room.status === 'abandoned') {
@@ -149,7 +149,7 @@ export function GameRoomModal({
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
       const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev }, gameType);
       // Instant E2EE broadcast
       void privateSpace
         ?.broadcastCarromEvent({
@@ -175,7 +175,7 @@ export function GameRoomModal({
           .catch(() => undefined);
       }
     },
-    [activeRoom, deviceId, privateSpace, setLocalMatchPalette, vaultId],
+    [activeRoom, deviceId, gameType, privateSpace, setLocalMatchPalette, vaultId],
   );
 
   const handleCreate = async () => {
@@ -238,7 +238,7 @@ export function GameRoomModal({
       setMySeat(res.seat);
       const roomPalette = extractRoomMatchPalette(res.room);
       if (roomPalette) {
-        applyRoomPaletteIfNewer(roomPalette, { roomId: res.room.id });
+        applyRoomPaletteIfNewer(roomPalette, { roomId: res.room.id, gameType });
       }
       if (res.room.status === 'playing') {
         onEnterMatch(res.room, res.seat);

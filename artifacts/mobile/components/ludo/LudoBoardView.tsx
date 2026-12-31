@@ -13,6 +13,13 @@ import {
 import { PinTokenSvg } from '@/components/games/WhiteDice';
 import { useAdaptivePerformance } from '@/modules/adaptive-performance';
 
+export interface LudoColorOverride {
+  main: string;
+  dark: string;
+  light: string;
+  tint?: string;
+}
+
 interface LudoBoardViewProps {
   tokens: LudoToken[];
   movableIds: ReadonlySet<string>;
@@ -20,6 +27,7 @@ interface LudoBoardViewProps {
   hoppingTokenId?: string | null;
   selectedTokenId?: string | null;
   fxEvent?: { key: number; kind: 'capture' | 'safe' | 'home'; row: number; col: number; color: LudoColor } | null;
+  colorOverrides?: Partial<Record<LudoColor, LudoColorOverride>>;
   size: number;
   onPressToken: (tokenId: string) => void;
 }
@@ -44,9 +52,17 @@ export const LUDO_CLASSIC_HEX: Record<LudoColor, { main: string; dark: string; l
   blue: { main: '#2563EB', dark: '#1E3A8A', light: '#93C5FD', tint: '#DBEAFE' },
 };
 
-const StaticLudoBoard = React.memo(function StaticLudoBoard({ size }: { size: number }) {
+const StaticLudoBoard = React.memo(function StaticLudoBoard({
+  size,
+  colorOverrides,
+}: {
+  size: number;
+  colorOverrides?: Partial<Record<LudoColor, LudoColorOverride>>;
+}) {
+  const resolveColor = (color: LudoColor) => colorOverrides?.[color] ?? LUDO_CLASSIC_HEX[color];
   const renderYard = (color: LudoColor, r0: number, c0: number) => {
-    const pal = LUDO_CLASSIC_HEX[color];
+    const pal = resolveColor(color);
+    const tintFill = pal.tint ?? LUDO_CLASSIC_HEX[color].tint;
     const x = c0 * CELL;
     const y = r0 * CELL;
     return (
@@ -61,7 +77,7 @@ const StaticLudoBoard = React.memo(function StaticLudoBoard({ size }: { size: nu
           [x + 410, y + 410],
         ].map(([cx, cy], i) => (
           <G key={`slot-${color}-${i}`}>
-            <Circle cx={cx} cy={cy} r={62} fill={pal.tint} stroke={pal.main} strokeWidth={8} />
+            <Circle cx={cx} cy={cy} r={62} fill={tintFill} stroke={pal.main} strokeWidth={8} />
             <Circle cx={cx} cy={cy} r={44} fill={pal.main} />
             <Circle cx={cx} cy={cy} r={34} fill="none" stroke="#FFFFFF" strokeWidth={3} opacity={0.45} />
           </G>
@@ -111,7 +127,7 @@ const StaticLudoBoard = React.memo(function StaticLudoBoard({ size }: { size: nu
             y={r * CELL}
             width={CELL}
             height={CELL}
-            fill={LUDO_CLASSIC_HEX[color].main}
+            fill={resolveColor(color).main}
             stroke="#475569"
             strokeWidth={3.5}
           />
@@ -124,13 +140,13 @@ const StaticLudoBoard = React.memo(function StaticLudoBoard({ size }: { size: nu
         const isYellowStart = idx === 26;
         const isBlueStart = idx === 39;
         const fill = isRedStart
-          ? LUDO_CLASSIC_HEX.red.main
+          ? resolveColor('red').main
           : isGreenStart
-            ? LUDO_CLASSIC_HEX.green.main
+            ? resolveColor('green').main
             : isYellowStart
-              ? LUDO_CLASSIC_HEX.yellow.main
+              ? resolveColor('yellow').main
               : isBlueStart
-                ? LUDO_CLASSIC_HEX.blue.main
+                ? resolveColor('blue').main
                 : '#FFFFFF';
         const isSafeStar = LUDO_SAFE_INDICES.has(idx);
         return (
@@ -149,15 +165,15 @@ const StaticLudoBoard = React.memo(function StaticLudoBoard({ size }: { size: nu
         );
       })}
 
-      {renderEntryArrow(0 * CELL, 7 * CELL, LUDO_CLASSIC_HEX.green.main, 'right')}
-      {renderEntryArrow(7 * CELL, 0 * CELL, LUDO_CLASSIC_HEX.yellow.main, 'down')}
-      {renderEntryArrow(14 * CELL, 7 * CELL, LUDO_CLASSIC_HEX.blue.main, 'left')}
-      {renderEntryArrow(7 * CELL, 14 * CELL, LUDO_CLASSIC_HEX.red.main, 'up')}
+      {renderEntryArrow(0 * CELL, 7 * CELL, resolveColor('green').main, 'right')}
+      {renderEntryArrow(7 * CELL, 0 * CELL, resolveColor('yellow').main, 'down')}
+      {renderEntryArrow(14 * CELL, 7 * CELL, resolveColor('blue').main, 'left')}
+      {renderEntryArrow(7 * CELL, 14 * CELL, resolveColor('red').main, 'up')}
 
-      <Polygon points="600,600 900,600 750,750" fill={LUDO_CLASSIC_HEX.yellow.main} stroke="#334155" strokeWidth={3} />
-      <Polygon points="900,600 900,900 750,750" fill={LUDO_CLASSIC_HEX.blue.main} stroke="#334155" strokeWidth={3} />
-      <Polygon points="600,900 900,900 750,750" fill={LUDO_CLASSIC_HEX.red.main} stroke="#334155" strokeWidth={3} />
-      <Polygon points="600,600 600,900 750,750" fill={LUDO_CLASSIC_HEX.green.main} stroke="#334155" strokeWidth={3} />
+      <Polygon points="600,600 900,600 750,750" fill={resolveColor('yellow').main} stroke="#334155" strokeWidth={3} />
+      <Polygon points="900,600 900,900 750,750" fill={resolveColor('blue').main} stroke="#334155" strokeWidth={3} />
+      <Polygon points="600,900 900,900 750,750" fill={resolveColor('red').main} stroke="#334155" strokeWidth={3} />
+      <Polygon points="600,600 600,900 750,750" fill={resolveColor('green').main} stroke="#334155" strokeWidth={3} />
       <Circle cx={750} cy={750} r={34} fill="#FFFFFF" stroke="#334155" strokeWidth={5} />
       <Polygon points={STAR_POINTS(750, 750, 22, 9)} fill="#FACC15" stroke="#B45309" strokeWidth={2.5} />
     </Svg>
@@ -172,6 +188,7 @@ export const LudoBoardView = React.memo(function LudoBoardView({
   hoppingTokenId = null,
   selectedTokenId = null,
   fxEvent = null,
+  colorOverrides,
   size,
   onPressToken,
 }: LudoBoardViewProps) {
@@ -321,7 +338,7 @@ export const LudoBoardView = React.memo(function LudoBoardView({
 
       {/* Native GPU-aligned Tokens + Exact Touch Hitboxes */}
       {positioned.map(({ token, centerX, centerY, stackCount, movableStackTokens }) => {
-        const pal = LUDO_CLASSIC_HEX[token.color] ?? LUDO_COLORS[token.color];
+        const pal = colorOverrides?.[token.color] ?? LUDO_CLASSIC_HEX[token.color] ?? LUDO_COLORS[token.color];
         const isMovable = movableIds.has(token.id);
         const isSelected = selectedTokenId === token.id;
         const isHopping = hoppingTokenId === token.id;
@@ -459,7 +476,7 @@ export const LudoBoardView = React.memo(function LudoBoardView({
             <Text style={styles.pickerTitle}>Choose Token</Text>
             <View style={styles.pickerRow}>
               {stackPicker.tokens.map((t) => {
-                const pal = LUDO_CLASSIC_HEX[t.color];
+                const pal = colorOverrides?.[t.color] ?? LUDO_CLASSIC_HEX[t.color];
                 return (
                   <Pressable
                     key={t.id}

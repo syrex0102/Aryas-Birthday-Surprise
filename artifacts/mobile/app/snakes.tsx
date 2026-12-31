@@ -104,7 +104,7 @@ function SnakesScreenContent() {
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette('snakes');
   const { appForeground, tier } = useAdaptivePerformance();
   const privateSpace = useOptionalPrivateSpace();
   const inviteMatchId = typeof params.matchId === 'string' && params.matchId ? params.matchId : null;
@@ -313,7 +313,7 @@ function SnakesScreenContent() {
       activeRoomRef.current = res.room;
       setActiveRoom(res.room);
       const roomPal = extractRoomMatchPalette(res.room);
-      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'snakes' });
       if (Array.isArray(res.room.state_json?.players)) {
         clearTimers();
         isAnimatingRef.current = false;
@@ -333,7 +333,7 @@ function SnakesScreenContent() {
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
       const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev }, 'snakes');
       const liveRoom = activeRoomRef.current;
       arcade.sendPaletteChange({
         type: 'palette_changed',
@@ -372,7 +372,7 @@ function SnakesScreenContent() {
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           const roomPal = extractRoomMatchPalette(res.room);
-          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'snakes' });
           if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.players) && !isAnimatingRef.current) {
             lastRemoteSeqRef.current = res.room.seq;
             setGameState(res.room.state_json as unknown as SnakesGameState);
@@ -465,7 +465,7 @@ function SnakesScreenContent() {
     recordedWinRef.current = false;
     lastRemoteSeqRef.current = room.seq;
     const roomPal = extractRoomMatchPalette(room);
-    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id, gameType: 'snakes' });
     const rs = room.state_json as unknown as SnakesGameState;
     if (rs && Array.isArray(rs.players) && rs.players.length > 0) {
       setGameState(rs);
@@ -557,7 +557,7 @@ function SnakesScreenContent() {
               expectedSeq: moveRoom.seq,
               idempotencyKey: makeIdempotencyKey('snakes-move'),
               payload: {
-                nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
+                nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync('snakes')),
                 nextTurnSeat: next.turnIndex === 1 ? 1 : 0,
                 finished: next.phase === 'gameover',
                 winnerSeat: next.phase === 'gameover' ? (next.winner?.id === 'p1' ? 1 : 0) : null,
@@ -760,6 +760,20 @@ function SnakesScreenContent() {
           players={displayPlayers ?? gameState.players}
           movingPlayerId={movingPlayerId}
           slideKind={slideKind}
+          colorOverrides={
+            isTwoPlayerMode && gameState.players.length === 2
+              ? {
+                  [gameState.players[0].id]: {
+                    main: getReadablePaletteAccent(matchPalette.p1Color, 'dark'),
+                    accent: matchPalette.p1Color.highlight,
+                  },
+                  [gameState.players[1].id]: {
+                    main: getReadablePaletteAccent(matchPalette.p2Color, 'dark'),
+                    accent: matchPalette.p2Color.highlight,
+                  },
+                }
+              : undefined
+          }
           size={boardSize}
         />
 
@@ -782,7 +796,21 @@ function SnakesScreenContent() {
               activeOpacity={0.86}
               style={[styles.diceCard, canRoll && styles.diceCardActive]}
             >
-              <PinTokenSvg color={activePlayer.color} darkColor="#0F172A" lightColor={activePlayer.accent} size={32} showBaseRing={false} />
+              <PinTokenSvg
+                color={
+                  isTwoPlayerMode
+                    ? getReadablePaletteAccent(gameState.turnIndex === 0 ? matchPalette.p1Color : matchPalette.p2Color, 'dark')
+                    : activePlayer.color
+                }
+                darkColor="#0F172A"
+                lightColor={
+                  isTwoPlayerMode
+                    ? (gameState.turnIndex === 0 ? matchPalette.p1Color : matchPalette.p2Color).highlight
+                    : activePlayer.accent
+                }
+                size={32}
+                showBaseRing={false}
+              />
               <View style={styles.creamDiceBox}>
                 <WhiteDice
                   value={gameState.lastDice ?? diceFace}

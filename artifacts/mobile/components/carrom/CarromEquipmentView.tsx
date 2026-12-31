@@ -31,7 +31,6 @@ import {
 
 const GEAR_TABS: Array<{ id: EquipmentTab; label: string }> = [
   { id: 'strikers', label: 'Strikers' },
-  { id: 'pucks', label: 'Pucks' },
   { id: 'trails', label: 'Trails' },
   { id: 'pockets', label: 'Pockets' },
 ];
@@ -45,13 +44,13 @@ const RARITY_ORDER: Record<string, number> = {
 
 interface CarromEquipmentViewProps {
   equipment: CarromEquipmentState;
-  /** 'powers' shows only Powers; 'gear' shows Strikers/Pucks/Trails/Pockets. */
+  /** 'powers' shows only Powers; 'gear' shows Strikers/Trails/Pockets. */
   section?: 'powers' | 'gear';
   onEquipStriker: (id: string) => void;
   onUpgradeStriker: (id: string) => void;
   onEquipPower: (id: string) => void;
   onUnlockPowerFree: (id: string) => void;
-  onEquipPuck: (id: string) => void;
+  onEquipPuck?: (id: string) => void;
   onEquipTrail: (id: string) => void;
   onEquipPocket: (id: string) => void;
 }
@@ -63,7 +62,6 @@ export function CarromEquipmentView({
   onUpgradeStriker,
   onEquipPower,
   onUnlockPowerFree,
-  onEquipPuck,
   onEquipTrail,
   onEquipPocket,
 }: CarromEquipmentViewProps) {
@@ -74,7 +72,7 @@ export function CarromEquipmentView({
   useEffect(() => {
     if (section === 'powers') {
       setActiveTab('powers');
-    } else if (activeTab === 'powers') {
+    } else if (activeTab === 'powers' || activeTab === 'pucks') {
       setActiveTab('strikers');
     }
   }, [activeTab, section]);
@@ -124,7 +122,7 @@ export function CarromEquipmentView({
           <PillSegmentedTabs
             value={activeTab}
             onChange={(next) => {
-              if (next === 'strikers' || next === 'pucks' || next === 'trails' || next === 'pockets') {
+              if (next === 'strikers' || next === 'trails' || next === 'pockets') {
                 setActiveTab(next);
               }
             }}
@@ -143,7 +141,7 @@ export function CarromEquipmentView({
       {infoTip && section === 'gear' && (
         <View style={styles.infoStrip}>
           <Text style={styles.infoStripText}>
-            All strikers, pucks, trails and pocket effects are free to equip and upgrade!
+            Strikers boost Force & Aim, Trails & Pockets render live on board. Change Puck & Queen colors in Play → Puck & Queen Style!
           </Text>
         </View>
       )}
@@ -337,40 +335,6 @@ export function CarromEquipmentView({
               })}
             </View>
           </>
-        )}
-
-        {/* PUCKS TAB (Screenshot 5) */}
-        {activeTab === 'pucks' && (
-          <View style={styles.grid3}>
-            {CARROM_PUCKS.map((pk) => {
-              const isEquipped = equipment.equippedPuckId === pk.id;
-              const meta = RARITY_META[pk.rarity];
-              return (
-                <TouchableOpacity
-                  key={pk.id}
-                  activeOpacity={0.86}
-                  onPress={() => onEquipPuck(pk.id)}
-                  style={[
-                    styles.cardOuter,
-                    { borderColor: isEquipped ? '#4ADE80' : meta.border },
-                    isEquipped && styles.usingBorder,
-                  ]}
-                >
-                  <LinearGradient colors={meta.cardBg} style={styles.puckCard}>
-                    {isEquipped && (
-                      <View style={styles.usingBadge}>
-                        <Text style={styles.usingBadgeText}>USING</Text>
-                      </View>
-                    )}
-                    <Text style={styles.cardName} numberOfLines={1}>{pk.name}</Text>
-                    <Text style={styles.cardRarity}>{meta.label}</Text>
-                    <PuckClusterSvg puck={pk} size={78} />
-                    <Text style={styles.freeLabel}>{isEquipped ? 'EQUIPPED' : 'SELECT'}</Text>
-                  </LinearGradient>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
         )}
 
         {/* TRAILS TAB (Screenshots 3 & 4) */}

@@ -1,3 +1,9 @@
+import type {
+  ContentReadReceipt,
+  ReadingContentType,
+  ReceiptViewerRole,
+} from './readingReceiptsModel.ts';
+
 export const LETTER_THEME_IDS = ['plum', 'parchment', 'rose', 'midnight', 'ivory'] as const;
 export type LetterThemeId = (typeof LETTER_THEME_IDS)[number];
 
@@ -27,6 +33,7 @@ export interface LetterExperienceState {
   openedShayariIds: number[];
   pendingLetterSyncIds: number[];
   pendingShayariSyncIds: number[];
+  receipts: Record<string, ContentReadReceipt>;
 }
 
 export const MAX_RECENTLY_OPENED_LETTERS = 18;
@@ -42,6 +49,7 @@ export function createEmptyLetterExperienceState(): LetterExperienceState {
     openedShayariIds: [],
     pendingLetterSyncIds: [],
     pendingShayariSyncIds: [],
+    receipts: {},
   };
 }
 
@@ -128,6 +136,38 @@ export function parseLetterExperienceState(raw: string | null): LetterExperience
   const pendingLetterSyncIds = normalizeBoundedUniqueIds(obj.pendingLetterSyncIds, MAX_UNIQUE_LETTERS);
   const pendingShayariSyncIds = normalizeBoundedUniqueIds(obj.pendingShayariSyncIds, MAX_UNIQUE_SHAYARI);
 
+  const receipts: Record<string, ContentReadReceipt> = {};
+  if (obj.receipts && typeof obj.receipts === 'object' && !Array.isArray(obj.receipts)) {
+    for (const [rawKey, rawVal] of Object.entries(obj.receipts as Record<string, unknown>)) {
+      if (!rawVal || typeof rawVal !== 'object') continue;
+      const r = rawVal as Record<string, unknown>;
+      const contentType: ReadingContentType | null =
+        r.contentType === 'letter' || r.contentType === 'shayari' ? r.contentType : null;
+      const contentItemId = Number(r.contentItemId);
+      const viewerRole: ReceiptViewerRole = r.viewerRole === 'primary' ? 'primary' : 'paired';
+      const firstOpenedAt = typeof r.firstOpenedAt === 'string' && r.firstOpenedAt ? r.firstOpenedAt : null;
+      if (!contentType || !isValidLetterIdNumber(contentItemId) || contentItemId > MAX_UNIQUE_LETTERS || !firstOpenedAt) {
+        continue;
+      }
+      const key = `${viewerRole}:${contentType}:${contentItemId}`;
+      const existing = receipts[rawKey] ?? receipts[key];
+      const readAt = typeof r.readAt === 'string' && r.readAt ? r.readAt : (existing?.readAt ?? null);
+      receipts[key] = {
+        contentType,
+        contentItemId,
+        viewerRole,
+        viewerUserId: typeof r.viewerUserId === 'string' ? r.viewerUserId : null,
+        firstOpenedAt: existing?.firstOpenedAt && Date.parse(existing.firstOpenedAt) < Date.parse(firstOpenedAt)
+          ? existing.firstOpenedAt
+          : firstOpenedAt,
+        lastOpenedAt: typeof r.lastOpenedAt === 'string' && r.lastOpenedAt ? r.lastOpenedAt : firstOpenedAt,
+        readAt,
+        updatedAt: typeof r.updatedAt === 'string' && r.updatedAt ? r.updatedAt : firstOpenedAt,
+        syncState: r.syncState === 'synced' ? 'synced' : 'pending',
+      };
+    }
+  }
+
   return {
     themesByLetterId,
     recentlyOpened,
@@ -136,6 +176,7 @@ export function parseLetterExperienceState(raw: string | null): LetterExperience
     openedShayariIds,
     pendingLetterSyncIds,
     pendingShayariSyncIds,
+    receipts,
   };
 }
 

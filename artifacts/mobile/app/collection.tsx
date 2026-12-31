@@ -112,7 +112,7 @@ function CollectionScreenContent() {
           <Ionicons name="disc" size={22} color="#F4C97A" />
           <View style={{ flex: 1 }}>
             <Text style={styles.carromLinkTitle}>Carrom Gear & Powers</Text>
-            <Text style={styles.carromLinkSub}>Open your existing strikers, pucks, trails & pockets</Text>
+            <Text style={styles.carromLinkSub}>Open your Strikers, Trails, Pockets &amp; Powers</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="#F4C97A" />
         </TouchableOpacity>

@@ -8,14 +8,15 @@
  * are NEVER surfaced in shared views unless `visibility === 'shared'`.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { LocalDiaryEntry, PairRole } from '../sync/privateSpaceModel.ts';
+import type { ChatAttachmentMeta, LocalDiaryEntry, PairRole } from '../sync/privateSpaceModel.ts';
 import type { DecryptedSharedFeatureRecord } from '../../context/PrivateSpaceContext.tsx';
 
 export type JourneyEventKind = 'milestone' | 'diary' | 'scrapbook' | 'bucket' | 'memory';
 export type BucketCategory = 'Dates' | 'Travel' | 'Home' | 'Milestones' | 'Creative';
 export type BucketStatus = 'active' | 'completed' | 'archived';
-export type ScrapbookLayout = 'editorial' | 'grid' | 'polaroid';
-export type SurpriseStatus = 'scheduled' | 'ready' | 'opened' | 'withdrawn';
+export type ScrapbookLayout = 'editorial' | 'grid' | 'polaroid' | 'collage';
+export type SurpriseStatus = 'draft' | 'scheduled' | 'ready' | 'opened' | 'withdrawn';
+export type WaxSealColorId = 'crimson' | 'gold' | 'plum' | 'rose' | 'midnight';
 
 export interface JourneyMilestone {
   id: string;
@@ -62,13 +63,43 @@ export interface ScrapbookPage {
   id: string;
   title: string;
   caption: string;
+  notes?: string;
   dateYmd: string;
   coverPhotoId: number | null;
   photoIds: number[];
+  mediaAttachments?: ChatAttachmentMeta[];
+  sketchJson?: string | null;
   layout: ScrapbookLayout;
   stickers: string[];
+  visibility?: 'shared' | 'private';
+  orderIndex?: number;
   linkedDiaryId?: string | null;
   linkedMilestoneId?: string | null;
+  authorRole: PairRole;
+  rev: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConstellationStarItem {
+  id: string;
+  title: string;
+  note: string;
+  dateYmd: string;
+  xPct: number;
+  yPct: number;
+  brightness: 'soft' | 'bright' | 'north';
+  tint: string;
+  visibility: 'shared' | 'private';
+  photoId?: number | null;
+  mediaAttachment?: ChatAttachmentMeta | null;
+  linkedMemory?: {
+    kind: 'photo' | 'letter' | 'shayari' | 'voice' | 'video' | 'cinema';
+    id: string;
+    label: string;
+    photoId?: number | null;
+  } | null;
+  connectedToIds: string[];
   authorRole: PairRole;
   rev: number;
   createdAt: string;
@@ -96,8 +127,19 @@ export type SurpriseWrapStyleId =
 export interface SurpriseBoxItem {
   id: string;
   title: string;
+  description?: string;
   secretBody?: string;
   mediaPhotoId?: number | null;
+  mediaAttachment?: ChatAttachmentMeta | null;
+  mediaKind?: 'photo' | 'video' | 'audio' | null;
+  linkedMemory?: {
+    kind: 'photo' | 'letter' | 'shayari' | 'voice' | 'video' | 'cinema';
+    id: string;
+    label: string;
+    photoId?: number | null;
+  } | null;
+  recipientName?: string | null;
+  senderName?: string | null;
   wrapStyle?: SurpriseWrapStyleId;
   fromRole: PairRole;
   toRole: PairRole;
@@ -105,6 +147,29 @@ export interface SurpriseBoxItem {
   openedAtIso: string | null;
   withdrawnAtIso: string | null;
   timeLocked?: boolean;
+  isDraft?: boolean;
+  rev: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MysteryEnvelopeItem {
+  id: string;
+  title: string;
+  secretBody?: string;
+  mediaPhotoId?: number | null;
+  mediaAttachment?: ChatAttachmentMeta | null;
+  mediaKind?: 'photo' | 'video' | null;
+  waxColor?: WaxSealColorId;
+  recipientName?: string | null;
+  senderName?: string | null;
+  fromRole: PairRole;
+  toRole: PairRole;
+  unlockAtIso: string | null;
+  openedAtIso: string | null;
+  withdrawnAtIso: string | null;
+  timeLocked?: boolean;
+  isDraft?: boolean;
   rev: number;
   createdAt: string;
   updatedAt: string;
@@ -114,8 +179,10 @@ export interface TwoPersonLocalState {
   milestones: JourneyMilestone[];
   bucketItems: BucketItem[];
   scrapbooks: ScrapbookPage[];
+  constellationStars: ConstellationStarItem[];
   galleryMemories: Record<number, GalleryMemoryMeta>;
   surprises: SurpriseBoxItem[];
+  mysteryEnvelopes: MysteryEnvelopeItem[];
   openedSurpriseIds: string[];
 }
 
@@ -126,8 +193,10 @@ export function createEmptyTwoPersonState(): TwoPersonLocalState {
     milestones: [],
     bucketItems: [],
     scrapbooks: [],
+    constellationStars: [],
     galleryMemories: {},
     surprises: [],
+    mysteryEnvelopes: [],
     openedSurpriseIds: [],
   };
 }
@@ -164,9 +233,15 @@ export function sanitizeTwoPersonState(raw: unknown): TwoPersonLocalState {
     scrapbooks: Array.isArray(r.scrapbooks)
       ? r.scrapbooks.filter((s): s is ScrapbookPage => Boolean(s && typeof s.id === 'string' && Array.isArray(s.photoIds)))
       : [],
+    constellationStars: Array.isArray(r.constellationStars)
+      ? r.constellationStars.filter((c): c is ConstellationStarItem => Boolean(c && typeof c.id === 'string' && typeof c.title === 'string'))
+      : [],
     galleryMemories,
     surprises: Array.isArray(r.surprises)
       ? r.surprises.filter((s): s is SurpriseBoxItem => Boolean(s && typeof s.id === 'string' && typeof s.title === 'string'))
+      : [],
+    mysteryEnvelopes: Array.isArray(r.mysteryEnvelopes)
+      ? r.mysteryEnvelopes.filter((e): e is MysteryEnvelopeItem => Boolean(e && typeof e.id === 'string' && typeof e.title === 'string'))
       : [],
     openedSurpriseIds: Array.isArray(r.openedSurpriseIds)
       ? Array.from(new Set(r.openedSurpriseIds.filter((id): id is string => typeof id === 'string')))
@@ -226,8 +301,12 @@ export function extractSharedFeatureCollections(
   deletedBucketIds: Set<string>;
   scrapbooks: ScrapbookPage[];
   deletedScrapbookIds: Set<string>;
+  constellationStars: ConstellationStarItem[];
+  deletedStarIds: Set<string>;
   surprises: SurpriseBoxItem[];
   deletedSurpriseIds: Set<string>;
+  mysteryEnvelopes: MysteryEnvelopeItem[];
+  deletedEnvelopeIds: Set<string>;
   galleryMemories: Record<number, GalleryMemoryMeta>;
 } {
   const milestones: JourneyMilestone[] = [];
@@ -236,10 +315,29 @@ export function extractSharedFeatureCollections(
   const deletedBucketIds = new Set<string>();
   const scrapbooks: ScrapbookPage[] = [];
   const deletedScrapbookIds = new Set<string>();
+  const constellationStars: ConstellationStarItem[] = [];
+  const deletedStarIds = new Set<string>();
   const surprises: SurpriseBoxItem[] = [];
   const deletedSurpriseIds = new Set<string>();
+  const mysteryEnvelopes: MysteryEnvelopeItem[] = [];
+  const deletedEnvelopeIds = new Set<string>();
   const galleryMemories: Record<number, GalleryMemoryMeta> = {};
   const openedSet = new Set(openedSurpriseIds);
+
+  const validWrapStyles: ReadonlySet<string> = new Set([
+    'rose-velvet',
+    'pastel-blush',
+    'starlight-gold',
+    'lavender-dream',
+    'midnight-plum',
+  ]);
+  const validWaxColors: ReadonlySet<string> = new Set([
+    'crimson',
+    'gold',
+    'plum',
+    'rose',
+    'midnight',
+  ]);
 
   for (const rec of sharedRecords) {
     if (rec.recordType === 'milestone') {
@@ -248,17 +346,30 @@ export function extractSharedFeatureCollections(
         else if (rec.data && typeof rec.data.title === 'string') {
           bucketItems.push(rec.data as unknown as BucketItem);
         }
+      } else if (rec.id.startsWith('cs-')) {
+        if (rec.deletedAt) deletedStarIds.add(rec.id);
+        else if (rec.data && typeof rec.data.title === 'string') {
+          const star = rec.data as unknown as ConstellationStarItem;
+          if (star.visibility !== 'private') constellationStars.push(star);
+        }
       } else if (rec.id.startsWith('jm-')) {
         if (rec.deletedAt) deletedMilestoneIds.add(rec.id);
         else if (rec.data && typeof rec.data.title === 'string') {
           milestones.push(rec.data as unknown as JourneyMilestone);
         }
       }
-    } else if (rec.recordType === 'memory_moment') {
-      if (rec.id.startsWith('sb-')) {
+    } else if (rec.recordType === 'constellation_star') {
+      if (rec.deletedAt) deletedStarIds.add(rec.id);
+      else if (rec.data && typeof rec.data.title === 'string') {
+        const star = rec.data as unknown as ConstellationStarItem;
+        if (star.visibility !== 'private') constellationStars.push(star);
+      }
+    } else if (rec.recordType === 'memory_moment' || rec.recordType === 'scrapbook_page') {
+      if (rec.id.startsWith('sb-') || rec.recordType === 'scrapbook_page') {
         if (rec.deletedAt) deletedScrapbookIds.add(rec.id);
         else if (rec.data && Array.isArray((rec.data as { photoIds?: unknown }).photoIds)) {
-          scrapbooks.push(rec.data as unknown as ScrapbookPage);
+          const sb = rec.data as unknown as ScrapbookPage;
+          if (sb.visibility !== 'private') scrapbooks.push(sb);
         }
       } else if (rec.id.startsWith('gm-') && !rec.deletedAt && rec.data) {
         const gm = rec.data as unknown as GalleryMemoryMeta;
@@ -266,30 +377,94 @@ export function extractSharedFeatureCollections(
           galleryMemories[gm.photoId] = gm;
         }
       }
-    } else if (rec.recordType === 'open_when' && rec.id.startsWith('sx-')) {
-      if (rec.deletedAt) {
-        deletedSurpriseIds.add(rec.id);
-      } else {
-        const d = (rec.data ?? {}) as Record<string, unknown>;
-        surprises.push({
-          id: rec.id,
-          title: typeof d.title === 'string' && d.title.trim() ? d.title : 'A Secret Surprise For You',
-          // Never expose body/photo when server says timeLocked is true!
-          secretBody: rec.timeLocked ? undefined : typeof d.secretBody === 'string' ? d.secretBody : undefined,
-          mediaPhotoId: rec.timeLocked ? null : typeof d.mediaPhotoId === 'number' ? d.mediaPhotoId : null,
-          fromRole: rec.ownerRole,
-          toRole: rec.ownerRole === 'primary' ? 'paired' : 'primary',
-          unlockAtIso: rec.unlockAt ?? (typeof d.unlockAtIso === 'string' ? d.unlockAtIso : null),
-          openedAtIso:
-            openedSet.has(rec.id) || typeof d.openedAtIso === 'string'
-              ? (typeof d.openedAtIso === 'string' ? d.openedAtIso : rec.updatedAt)
-              : null,
-          withdrawnAtIso: typeof d.withdrawnAtIso === 'string' ? d.withdrawnAtIso : null,
-          timeLocked: rec.timeLocked,
-          rev: typeof d.rev === 'number' ? d.rev : 1,
-          createdAt: typeof d.createdAt === 'string' ? d.createdAt : rec.updatedAt,
-          updatedAt: rec.updatedAt,
-        });
+    } else if (rec.recordType === 'open_when' || rec.recordType === 'mystery_envelope') {
+      if (rec.id.startsWith('env-') || rec.recordType === 'mystery_envelope') {
+        if (rec.deletedAt) {
+          deletedEnvelopeIds.add(rec.id);
+        } else {
+          const d = (rec.data ?? {}) as Record<string, unknown>;
+          const waxColor =
+            typeof d.waxColor === 'string' && validWaxColors.has(d.waxColor)
+              ? (d.waxColor as WaxSealColorId)
+              : 'crimson';
+          mysteryEnvelopes.push({
+            id: rec.id,
+            title: typeof d.title === 'string' && d.title.trim() ? d.title : 'A Sealed Envelope',
+            secretBody: rec.timeLocked ? undefined : typeof d.secretBody === 'string' ? d.secretBody : undefined,
+            mediaPhotoId: rec.timeLocked ? null : typeof d.mediaPhotoId === 'number' ? d.mediaPhotoId : null,
+            mediaAttachment:
+              rec.timeLocked || !d.mediaAttachment || typeof d.mediaAttachment !== 'object'
+                ? null
+                : (d.mediaAttachment as ChatAttachmentMeta),
+            mediaKind:
+              rec.timeLocked
+                ? null
+                : d.mediaKind === 'video' || d.mediaKind === 'photo'
+                  ? d.mediaKind
+                  : null,
+            waxColor,
+            recipientName: typeof d.recipientName === 'string' ? d.recipientName : null,
+            senderName: typeof d.senderName === 'string' ? d.senderName : null,
+            fromRole: rec.ownerRole,
+            toRole: rec.ownerRole === 'primary' ? 'paired' : 'primary',
+            unlockAtIso: rec.unlockAt ?? (typeof d.unlockAtIso === 'string' ? d.unlockAtIso : null),
+            openedAtIso:
+              openedSet.has(rec.id) || typeof d.openedAtIso === 'string'
+                ? (typeof d.openedAtIso === 'string' ? d.openedAtIso : rec.updatedAt)
+                : null,
+            withdrawnAtIso: typeof d.withdrawnAtIso === 'string' ? d.withdrawnAtIso : null,
+            timeLocked: rec.timeLocked,
+            rev: typeof d.rev === 'number' ? d.rev : 1,
+            createdAt: typeof d.createdAt === 'string' ? d.createdAt : rec.updatedAt,
+            updatedAt: rec.updatedAt,
+          });
+        }
+      } else if (rec.id.startsWith('sx-')) {
+        if (rec.deletedAt) {
+          deletedSurpriseIds.add(rec.id);
+        } else {
+          const d = (rec.data ?? {}) as Record<string, unknown>;
+          const wrapStyle =
+            typeof d.wrapStyle === 'string' && validWrapStyles.has(d.wrapStyle)
+              ? (d.wrapStyle as SurpriseWrapStyleId)
+              : 'rose-velvet';
+          surprises.push({
+            id: rec.id,
+            title: typeof d.title === 'string' && d.title.trim() ? d.title : 'A Secret Surprise For You',
+            description: rec.timeLocked ? undefined : typeof d.description === 'string' ? d.description : undefined,
+            secretBody: rec.timeLocked ? undefined : typeof d.secretBody === 'string' ? d.secretBody : undefined,
+            mediaPhotoId: rec.timeLocked ? null : typeof d.mediaPhotoId === 'number' ? d.mediaPhotoId : null,
+            mediaAttachment:
+              rec.timeLocked || !d.mediaAttachment || typeof d.mediaAttachment !== 'object'
+                ? null
+                : (d.mediaAttachment as ChatAttachmentMeta),
+            mediaKind:
+              rec.timeLocked
+                ? null
+                : d.mediaKind === 'video' || d.mediaKind === 'photo' || d.mediaKind === 'audio'
+                  ? d.mediaKind
+                  : null,
+            linkedMemory:
+              rec.timeLocked || !d.linkedMemory || typeof d.linkedMemory !== 'object'
+                ? null
+                : (d.linkedMemory as SurpriseBoxItem['linkedMemory']),
+            recipientName: typeof d.recipientName === 'string' ? d.recipientName : null,
+            senderName: typeof d.senderName === 'string' ? d.senderName : null,
+            wrapStyle,
+            fromRole: rec.ownerRole,
+            toRole: rec.ownerRole === 'primary' ? 'paired' : 'primary',
+            unlockAtIso: rec.unlockAt ?? (typeof d.unlockAtIso === 'string' ? d.unlockAtIso : null),
+            openedAtIso:
+              openedSet.has(rec.id) || typeof d.openedAtIso === 'string'
+                ? (typeof d.openedAtIso === 'string' ? d.openedAtIso : rec.updatedAt)
+                : null,
+            withdrawnAtIso: typeof d.withdrawnAtIso === 'string' ? d.withdrawnAtIso : null,
+            timeLocked: rec.timeLocked,
+            rev: typeof d.rev === 'number' ? d.rev : 1,
+            createdAt: typeof d.createdAt === 'string' ? d.createdAt : rec.updatedAt,
+            updatedAt: rec.updatedAt,
+          });
+        }
       }
     }
   }
@@ -301,22 +476,27 @@ export function extractSharedFeatureCollections(
     deletedBucketIds,
     scrapbooks,
     deletedScrapbookIds,
+    constellationStars,
+    deletedStarIds,
     surprises,
     deletedSurpriseIds,
+    mysteryEnvelopes,
+    deletedEnvelopeIds,
     galleryMemories,
   };
 }
 
 /**
- * Resolve exact Surprise Box state using server/trusted time where supplied.
- * Locked surprises NEVER expose `secretBody` or `mediaPhotoId` to the recipient.
+ * Resolve exact Surprise Box / Mystery Envelope state using server/trusted time where supplied.
+ * Locked items NEVER expose protected contents or media to the recipient.
  */
 export function resolveSurpriseStatus(
-  item: SurpriseBoxItem,
+  item: Pick<SurpriseBoxItem, 'withdrawnAtIso' | 'isDraft' | 'openedAtIso' | 'timeLocked' | 'unlockAtIso' | 'toRole'>,
   viewerRole: PairRole,
   trustedNowMs: number,
 ): SurpriseStatus {
   if (item.withdrawnAtIso) return 'withdrawn';
+  if (item.isDraft) return 'draft';
   if (item.openedAtIso) return 'opened';
   if (item.timeLocked) return 'scheduled';
   if (item.unlockAtIso && viewerRole === item.toRole) {
@@ -382,6 +562,20 @@ export function buildJourneyTimeline(params: {
       dateYmd: completedYmd,
       photoId: b.linkedPhotoId ?? null,
       authorLabel: b.completedBy === 'paired' ? 'Arya' : 'Anup',
+    });
+  }
+
+  for (const sb of params.scrapbooks ?? []) {
+    if (sb.visibility !== 'shared') continue;
+    out.push({
+      id: `tl-sb-${sb.id}`,
+      sourceId: sb.id,
+      kind: 'scrapbook',
+      title: sb.title || 'Scrapbook Page',
+      subtitle: sb.caption || sb.notes || `${sb.photoIds.length} treasured memory photo(s)`,
+      dateYmd: sb.dateYmd,
+      photoId: sb.coverPhotoId ?? sb.photoIds[0] ?? null,
+      authorLabel: sb.authorRole === 'primary' ? 'Anup' : 'Arya',
     });
   }
 

@@ -92,6 +92,14 @@ export const BUNDLED_SOUNDTRACK_ASSETS: Record<TrackId, BundledTrackAssets> = {
     audioAsset: require('../../assets/audio/sweater_weather.mp3'),
     artworkAsset: require('../../assets/artwork/sweater-weather.png'),
   },
+  those_eyes_sped_up: {
+    audioAsset: require('../../assets/audio/those_eyes_sped_up.m4a'),
+    artworkAsset: require('../../assets/artwork/those-eyes-sped-up.png'),
+  },
+  dandelions: {
+    audioAsset: require('../../assets/audio/dandelions.m4a'),
+    artworkAsset: require('../../assets/artwork/dandelions.png'),
+  },
 };
 
 export const CELEBRATION_PIANO_ASSET: number = require('../../assets/audio/happy-birthday-piano.wav');

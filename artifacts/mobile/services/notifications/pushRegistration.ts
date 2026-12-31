@@ -11,6 +11,7 @@ import {
 } from '@/modules/private-vault/VaultSyncService';
 import { AaruAudioSystem } from '@/modules/aaru-audio-system/src';
 import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
+import { NOTIFICATION_SOUND_PRESETS } from '@/services/notifications/notificationSoundCatalog';
 
 export type { PushNotificationPrefs };
 
@@ -43,6 +44,8 @@ function makeRegistrationFingerprint(
     prefs.preview,
     prefs.sound ? '1' : '0',
     prefs.vibrate ? '1' : '0',
+    prefs.messageChannelId ?? 'private-messages',
+    prefs.eventChannelId ?? 'romantic-events',
   ].join('|');
 }
 
@@ -66,14 +69,25 @@ export function getExpoPushProjectId(): string | null {
 
 export async function ensureAndroidNotificationChannels(): Promise<void> {
   if (Platform.OS !== 'android') return;
-  await Notifications.setNotificationChannelAsync('private-messages', {
-    name: 'Private Messages',
-    importance: Notifications.AndroidImportance.HIGH,
-    sound: 'default',
-    vibrationPattern: [0, 250, 250, 250],
-    lightColor: '#FF1493',
-    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
-  }).catch(() => undefined);
+  for (const preset of NOTIFICATION_SOUND_PRESETS) {
+    await Notifications.setNotificationChannelAsync(preset.messageChannelId, {
+      name: `Private Messages · ${preset.label}`,
+      importance: Notifications.AndroidImportance.HIGH,
+      sound: preset.androidRawSound ?? null,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#FF1493',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+    }).catch(() => undefined);
+
+    await Notifications.setNotificationChannelAsync(preset.eventChannelId, {
+      name: `Special Moments · ${preset.label}`,
+      importance: Notifications.AndroidImportance.HIGH,
+      sound: preset.androidRawSound ?? null,
+      vibrationPattern: [0, 220, 140, 220],
+      lightColor: '#F5D28A',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+    }).catch(() => undefined);
+  }
   await Notifications.setNotificationChannelAsync('incoming-calls', {
     name: 'Incoming Calls',
     importance: Notifications.AndroidImportance.MAX,

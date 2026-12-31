@@ -90,17 +90,22 @@ test('Paint Studio airbrush interpolates densely across fast long pointer spans 
   assert.equal(hasMidDots, true, 'Midpoint spray particles missing along fast swipe segment');
 });
 
-test('Track #12 keeps id romantic_mashup with updated title Ik Vaari Aa and all 21 artwork PNGs exist under 80 KB', () => {
+test('Track #12 keeps id romantic_mashup with updated title Ik Vaari Aa and all 23 artwork PNGs exist under 80 KB', () => {
   const track12 = getTrackById('romantic_mashup');
   assert.equal(track12.order, 12);
   assert.equal(track12.title, 'Ik Vaari Aa');
 
-  assert.equal(SOUNDTRACK_TRACKS.length, 21);
+  assert.equal(SOUNDTRACK_TRACKS.length, 23);
   for (const track of SOUNDTRACK_TRACKS) {
     const artPath = path.join(mobileRoot, 'assets', 'artwork', track.artworkFilename);
     assert.equal(fs.existsSync(artPath), true, `Missing artwork file: ${track.artworkFilename}`);
     const stat = fs.statSync(artPath);
     assert.ok(stat.size > 1000 && stat.size < 80_000, `Unexpected size for ${track.artworkFilename}: ${stat.size}`);
+    if (track.id === 'dandelions') {
+      const bytes = fs.readFileSync(artPath);
+      assert.equal(bytes.readUInt32BE(16), 192, 'dandelions.png width must be 192');
+      assert.equal(bytes.readUInt32BE(20), 192, 'dandelions.png height must be 192');
+    }
   }
 });
 

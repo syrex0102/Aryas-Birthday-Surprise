@@ -80,7 +80,7 @@ function Connect4ScreenContent() {
     paletteId: matchPaletteId,
     swapped: matchPaletteSwapped,
     setPalette: setLocalMatchPalette,
-  } = useMatchPalette();
+  } = useMatchPalette('connect4');
   const discColors = [matchPalette.p1Color.primary, matchPalette.p2Color.primary] as const;
   const discBorders = [matchPalette.p1Color.hudBorder, matchPalette.p2Color.hudBorder] as const;
   const params = useLocalSearchParams<{ matchId?: string; mode?: string; seat?: string }>();
@@ -190,7 +190,7 @@ function Connect4ScreenContent() {
       activeRoomRef.current = res.room;
       setActiveRoom(res.room);
       const roomPal = extractRoomMatchPalette(res.room);
-      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+      if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'connect4' });
       if (Array.isArray(res.room.state_json?.board)) {
         lastRemoteSeqRef.current = res.room.seq;
         setState(res.room.state_json as unknown as C4GameState);
@@ -204,7 +204,7 @@ function Connect4ScreenContent() {
     (nextId: TunedPuckPaletteId, nextSwapped: boolean) => {
       const rev = Date.now();
       setLocalMatchPalette(nextId, nextSwapped);
-      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev });
+      void saveMatchPalettePrefs({ paletteId: nextId, swapped: nextSwapped, rev }, 'connect4');
       const liveRoom = activeRoomRef.current;
       arcade.sendPaletteChange({
         type: 'palette_changed',
@@ -243,7 +243,7 @@ function Connect4ScreenContent() {
           activeRoomRef.current = res.room;
           setActiveRoom(res.room);
           const roomPal = extractRoomMatchPalette(res.room);
-          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id });
+          if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: res.room.id, gameType: 'connect4' });
           if (res.room.seq > lastRemoteSeqRef.current && Array.isArray(res.room.state_json?.board)) {
             lastRemoteSeqRef.current = res.room.seq;
             setState(res.room.state_json as unknown as C4GameState);
@@ -273,7 +273,7 @@ function Connect4ScreenContent() {
     recordedRef.current = false;
     lastRemoteSeqRef.current = room.seq;
     const roomPal = extractRoomMatchPalette(room);
-    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id });
+    if (roomPal) applyRoomPaletteIfNewer(roomPal, { roomId: room.id, gameType: 'connect4' });
     const rs = room.state_json as unknown as C4GameState;
     if (rs && Array.isArray(rs.board) && rs.board.length === C4_ROWS) {
       setState(rs);
@@ -318,7 +318,7 @@ function Connect4ScreenContent() {
           expectedSeq: liveRoom.seq,
           idempotencyKey: makeIdempotencyKey('c4'),
           payload: {
-            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync()),
+            nextState: attachMatchPalette(next as unknown as Record<string, unknown>, getMatchPalettePrefsSync('connect4')),
             nextTurnSeat: next.turn,
             finished: next.phase === 'gameover',
             winnerSeat,

@@ -24,6 +24,7 @@ const SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif';
 const FILTERS: Array<{ id: 'all' | JourneyEventKind; label: string }> = [
   { id: 'all', label: 'Everything' },
   { id: 'milestone', label: 'Milestones' },
+  { id: 'scrapbook', label: 'Scrapbook' },
   { id: 'diary', label: 'Shared Diary' },
   { id: 'bucket', label: 'Bucket Wins' },
   { id: 'memory', label: 'Memories' },
@@ -32,7 +33,7 @@ const FILTERS: Array<{ id: 'all' | JourneyEventKind; label: string }> = [
 const KIND_BADGES: Record<JourneyEventKind, { label: string; color: string }> = {
   milestone: { label: 'MILESTONE', color: '#F5D28A' },
   diary: { label: 'SHARED DIARY', color: '#F472B6' },
-  scrapbook: { label: 'MEMORY', color: '#C084FC' },
+  scrapbook: { label: 'SCRAPBOOK PAGE', color: '#C084FC' },
   bucket: { label: 'BUCKET GOAL', color: '#34D399' },
   memory: { label: 'GALLERY NOTE', color: '#38BDF8' },
 };
@@ -98,6 +99,9 @@ function JourneyContent() {
         return;
       case 'memory':
         router.push('/(tabs)/gallery' as never);
+        return;
+      case 'scrapbook':
+        router.push('/scrapbook' as never);
         return;
       case 'milestone':
         openEdit(entry);

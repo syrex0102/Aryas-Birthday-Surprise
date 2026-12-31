@@ -41,7 +41,7 @@ const DraggableScrollBar = forwardRef(
     const dragStartTop = useSharedValue(0);
     const isDragging = useSharedValue(false);
     const thumbScale = useSharedValue(1);
-    const visibilityOpacity = useSharedValue(0);
+    const visibilityOpacity = useSharedValue(0.56);
     const lastScrollDispatchTs = useSharedValue(0);
 
     const isDraggingRef = useRef(false);
@@ -91,9 +91,9 @@ const DraggableScrollBar = forwardRef(
         hideTimer.current = setTimeout(() => {
           hideTimer.current = null;
           if (!isDraggingRef.current) {
-            visibilityOpacity.value = withTiming(0, { duration: 260, easing: Easing.inOut(Easing.quad) });
+            visibilityOpacity.value = withTiming(0.52, { duration: 280, easing: Easing.inOut(Easing.quad) });
           }
-        }, 1250);
+        }, 1400);
       }
     }, [visibilityOpacity]);
 
@@ -185,7 +185,7 @@ const DraggableScrollBar = forwardRef(
 
     const panGesture = useMemo(
       () => Gesture.Pan()
-        .minDistance(0)
+        .minDistance(2)
         .onStart((event) => {
           isDragging.value = true;
           thumbScale.value = 1.25;
@@ -280,9 +280,9 @@ const styles = StyleSheet.create({
   container: {
     position: 'absolute',
     top: 136,
-    right: 3,
+    right: 2,
     bottom: 104,
-    width: 20,
+    width: 28,
     zIndex: 12,
     alignItems: 'center',
   },
@@ -298,19 +298,19 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 4,
     bottom: 4,
-    left: 8.5,
+    left: 12.5,
     width: 3,
     borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.14)',
   },
   thumb: {
     position: 'absolute',
-    left: 6.5,
-    width: 7,
-    borderRadius: 4,
+    left: 9.5,
+    width: 9,
+    borderRadius: 5,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 224, 240, 0.72)',
-    backgroundColor: 'rgba(244, 114, 182, 0.72)',
+    borderColor: 'rgba(255, 224, 240, 0.85)',
+    backgroundColor: 'rgba(244, 114, 182, 0.84)',
   },
 });
 

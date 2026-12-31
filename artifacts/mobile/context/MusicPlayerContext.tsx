@@ -524,8 +524,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
       try {
         lockScreenAttachedPlayerRef.current = player;
         player.setActiveForLockScreen(true, metadata, {
-          showSeekBackward: true,
-          showSeekForward: true,
+          showSeekBackward: false,
+          showSeekForward: false,
           showPreviousTrack: true,
           showNextTrack: true,
         });
@@ -552,8 +552,8 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
         if (validArtworkUrl) {
           try {
             player.setActiveForLockScreen(true, baseMetadata, {
-              showSeekBackward: true,
-              showSeekForward: true,
+              showSeekBackward: false,
+              showSeekForward: false,
               showPreviousTrack: true,
               showNextTrack: true,
             });
@@ -1252,7 +1252,11 @@ export function MusicPlayerProvider({ children }: { children: React.ReactNode })
               lastStatTickAtRef.current = tickNow;
               const nextStats = recordListeningProgressSeconds(stateRef.current.listeningStats, elapsedSec);
               stateRef.current.listeningStats = nextStats;
-              setListeningStats(nextStats);
+              // Flush React stats state every 15s (or on pause/stop) instead of invalidating the
+              // entire MusicPlayerContext every second during playback.
+              if (Math.floor(nextStats.totalListeningSec) % 15 === 0) {
+                setListeningStats(nextStats);
+              }
             }
           } else {
             lastStatTickAtRef.current = tickNow;

@@ -261,7 +261,7 @@ const INITIAL_CALL_STATE: ActiveCallUiState = {
 const CallManagerContext = createContext<CallManagerContextValue | undefined>(undefined);
 
 export function CallManagerProvider({ children }: { children: React.ReactNode }) {
-  const { unlocked, registerActiveCallSession, runWithSystemPermissionPrompt, unlockForActiveCall } =
+  const { unlocked, ready: vaultReady, registerActiveCallSession, runWithSystemPermissionPrompt, unlockForActiveCall } =
     usePrivateAccess();
   const {
     identity,
@@ -300,6 +300,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   } | null>(null);
   const callActionBusyRef = useRef(false);
   const incomingActionTokenRef = useRef(0);
+  const outgoingActionTokenRef = useRef(0);
+  const lastIceServersRef = useRef<IceServerEntry[]>([]);
   const callUnlockRequestedRef = useRef(false);
   const activeCallRowRef = useRef<RemoteCallSessionRow | null>(null);
   const ringTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -330,6 +332,10 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   callIdRef.current = callState.callId;
   callTypeRef.current = callState.callType;
   directionRef.current = callState.direction;
+  const audioRouteRef = useRef<CallAudioRoute>(callState.audioRoute);
+  audioRouteRef.current = callState.audioRoute;
+  const isInPipRef = useRef<boolean>(callState.isInPipMode);
+  isInPipRef.current = callState.isInPipMode;
 
   const stopHardwareAndConnection = useCallback((options?: { deferChannelCloseMs?: number }) => {
     const deferMs = options?.deferChannelCloseMs ?? 0;
@@ -490,17 +496,27 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       syncService(AppState.currentState === 'active');
     }, 15 * 60 * 1000);
 
+    let backgroundPauseTimer: ReturnType<typeof setTimeout> | null = null;
     const appSub = AppState.addEventListener('change', (nextState) => {
+      if (backgroundPauseTimer) {
+        clearTimeout(backgroundPauseTimer);
+        backgroundPauseTimer = null;
+      }
       if (nextState !== 'active') {
-        if (callState.callType === 'video' && !callState.isInPipMode && localStreamRef.current) {
-          for (const track of localStreamRef.current.getVideoTracks()) {
-            if (track.enabled) {
-              cameraPausedByBackgroundRef.current = true;
-              track.enabled = false;
+        // Defer pausing local video briefly so Android PiP transition (onPipModeChanged) wins cleanly.
+        backgroundPauseTimer = setTimeout(() => {
+          backgroundPauseTimer = null;
+          if (AppState.currentState === 'active') return;
+          if (callTypeRef.current === 'video' && !isInPipRef.current && localStreamRef.current) {
+            for (const track of localStreamRef.current.getVideoTracks()) {
+              if (track.enabled) {
+                cameraPausedByBackgroundRef.current = true;
+                track.enabled = false;
+              }
             }
           }
-        }
-        syncService(false);
+          syncService(false);
+        }, 160);
       } else {
         if (cameraPausedByBackgroundRef.current && localStreamRef.current) {
           cameraPausedByBackgroundRef.current = false;
@@ -513,6 +529,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
     });
 
     return () => {
+      if (backgroundPauseTimer) clearTimeout(backgroundPauseTimer);
       clearInterval(renewTimer);
       appSub.remove();
     };
@@ -657,10 +674,15 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
   // Lock/revoke cleanup
   useEffect(() => {
     if (!unlocked && phaseRef.current !== 'idle') {
+      const staleId = callIdRef.current;
+      if (staleId) {
+        broadcastInstantCallEnded({ callId: staleId, reason: 'vault_locked' });
+      }
+      outgoingActionTokenRef.current += 1;
       stopHardwareAndConnection();
       setCallState(INITIAL_CALL_STATE);
     }
-  }, [stopHardwareAndConnection, unlocked]);
+  }, [broadcastInstantCallEnded, stopHardwareAndConnection, unlocked]);
 
   // Tick real connected talk time strictly from server/connection start timestamp
   useEffect(() => {
@@ -807,6 +829,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       }
 
       incomingActionTokenRef.current += 1;
+      outgoingActionTokenRef.current += 1;
       callActionBusyRef.current = false;
       pendingCallActionRef.current = null;
       activeCallRowRef.current = null;
@@ -887,14 +910,16 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           const refreshed = await fetchCallIceConfig(identity.vaultId, identity.deviceId).catch(() => null);
           if (refreshed) {
             nextServers = refreshed.iceServers;
+            lastIceServersRef.current = refreshed.iceServers;
             turnConfiguredRef.current = refreshed.turnConfigured;
             turnExpiresAtRef.current = refreshed.expiresAtIso ?? null;
           }
         }
         if (nextServers || decision.preferRelayFallback) {
-          const cfg = buildRtcConfiguration(nextServers ?? [], {
+          const effectiveServers = nextServers ?? lastIceServersRef.current;
+          const cfg = buildRtcConfiguration(effectiveServers, {
             extraStunUrls: getConfiguredExtraStunUrls(),
-            forceRelay: decision.preferRelayFallback,
+            forceRelay: decision.preferRelayFallback && effectiveServers.length > 0,
           });
           if (typeof pc.setConfiguration === 'function') {
             pc.setConfiguration(cfg);
@@ -913,6 +938,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           const envelopes = await wrapSignalPayloadForDevices(
             utf8ToBase64(JSON.stringify({ sdp: restartOffer.sdp, type: restartOffer.type, iceRestart: true })),
             buildCallSignalAad(identity.vaultId, callId, 'renegotiate'),
+            undefined,
+            { tolerateMissingPartner: true },
           );
           await sendRemoteCallSignal(identity.vaultId, identity.deviceId, {
             callId,
@@ -1098,6 +1125,9 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
             disconnectTimeoutRef.current = null;
           }
           iceRestartAttemptsRef.current = 0;
+          if (Platform.OS === 'android') {
+            void AaruAudioSystem.setCallAudioRoute(audioRouteRef.current).catch(() => undefined);
+          }
           if (phaseRef.current !== 'connected') {
             void updateRemoteCallState(identity.vaultId, identity.deviceId, {
               callId,
@@ -1253,6 +1283,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       const participantName = resolveCallParticipantName(targetRole, pairIdentity, authorsByDeviceId);
       const callId = createCallUuid();
       const initialRoute: CallAudioRoute = callType === 'video' ? 'speaker' : 'earpiece';
+      const callToken = ++outgoingActionTokenRef.current;
 
       handledSignalIdsRef.current.clear();
       pendingIceRef.current = [];
@@ -1270,6 +1301,22 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         cameraEnabled: callType === 'video',
       });
 
+      const releaseCancelledOutgoingStream = (stream: InstanceType<WebRtcRuntime['MediaStream']> | null) => {
+        if (!stream) return;
+        for (const t of stream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            // Ignore
+          }
+        }
+        try {
+          stream.release();
+        } catch {
+          // Ignore
+        }
+      };
+
       try {
         // Start TURN/ICE config fetch, native memory read, and ephemeral call key
         // creation together so the offer reaches the partner as fast as possible.
@@ -1278,6 +1325,9 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           fetchCallIceConfig(identity.vaultId, identity.deviceId),
           PrivateVault.generateRandomKeyBase64(),
         ]);
+        if (outgoingActionTokenRef.current !== callToken || (phaseRef.current as string) !== 'initiating') {
+          return { ok: false, error: 'Call cancelled.' };
+        }
         deviceRamMbRef.current = memInfo.deviceMemoryMb;
         const adaptiveProfile = selectAdaptiveCallMediaProfile({
           totalRamMb: memInfo.deviceMemoryMb,
@@ -1293,13 +1343,23 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
               : false,
         });
 
+        if (outgoingActionTokenRef.current !== callToken || (phaseRef.current as string) !== 'initiating') {
+          releaseCancelledOutgoingStream(localStream);
+          return { ok: false, error: 'Call cancelled.' };
+        }
+
+        lastIceServersRef.current = iceConfig.iceServers;
         turnConfiguredRef.current = iceConfig.turnConfigured;
         turnExpiresAtRef.current = iceConfig.expiresAtIso ?? null;
 
         callKeyRef.current = callKeyBase64;
         localStreamRef.current = localStream;
-        // Native audio routing runs in parallel; it must not delay the SDP offer.
-        void AaruAudioSystem.setCallAudioRoute(initialRoute).catch(() => undefined);
+        await AaruAudioSystem.setCallAudioRoute(initialRoute).catch(() => undefined);
+
+        if (outgoingActionTokenRef.current !== callToken || (phaseRef.current as string) !== 'initiating') {
+          stopHardwareAndConnection();
+          return { ok: false, error: 'Call cancelled.' };
+        }
 
         const pc = setupPeerConnection(webrtc, iceConfig.iceServers, callId, callType);
         for (const track of localStream.getTracks()) {
@@ -1319,12 +1379,22 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
           offerToReceiveAudio: true,
           offerToReceiveVideo: callType === 'video',
         });
+        if (outgoingActionTokenRef.current !== callToken || !pcRef.current) {
+          stopHardwareAndConnection();
+          return { ok: false, error: 'Call cancelled.' };
+        }
         await pc.setLocalDescription(offer);
 
         const offerEnvelopes = await wrapSignalPayloadForDevices(
           utf8ToBase64(JSON.stringify({ sdp: offer.sdp, type: offer.type, callKeyBase64 })),
           buildCallSignalAad(identity.vaultId, callId, 'offer'),
+          undefined,
+          { tolerateMissingPartner: true },
         );
+        if (outgoingActionTokenRef.current !== callToken || !pcRef.current) {
+          stopHardwareAndConnection();
+          return { ok: false, error: 'Call cancelled.' };
+        }
         const offerCiphertext = utf8ToBase64(
           JSON.stringify({
             v: 2,
@@ -1491,15 +1561,34 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
         return;
       }
 
+      lastIceServersRef.current = iceConfig.iceServers;
       turnConfiguredRef.current = iceConfig.turnConfigured;
       turnExpiresAtRef.current = iceConfig.expiresAtIso ?? null;
 
-      const offerSignal = signalBatch.signals.find((s) => s.signal_kind === 'offer');
+      let activeSignals = signalBatch.signals;
+      let offerSignal = activeSignals.find((s) => s.signal_kind === 'offer');
+      if (!offerSignal) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        if (incomingActionTokenRef.current !== actionToken) {
+          for (const track of localStream.getTracks()) {
+            try { track.stop(); } catch { /* Ignore */ }
+          }
+          abortAccept();
+          return;
+        }
+        const retryBatch = await listRemoteCallSignals(identity.vaultId, identity.deviceId, {
+          callId: incomingRow.id,
+        }).catch(() => null);
+        if (retryBatch) {
+          activeSignals = retryBatch.signals;
+          offerSignal = activeSignals.find((s) => s.signal_kind === 'offer');
+        }
+      }
       if (!offerSignal) {
         throw new Error('Encrypted call offer signal has already expired.');
       }
 
-      for (const s of signalBatch.signals) {
+      for (const s of activeSignals) {
         handledSignalIdsRef.current.add(s.id);
         lastSignalCursorRef.current = s.created_at;
       }
@@ -1519,8 +1608,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       callKeyRef.current = offerJson.callKeyBase64;
 
       localStreamRef.current = localStream;
-      // Native audio routing runs in parallel; answering must not wait for it.
-      void AaruAudioSystem.setCallAudioRoute(initialRoute).catch(() => undefined);
+      await AaruAudioSystem.setCallAudioRoute(initialRoute).catch(() => undefined);
 
       remoteCallReadyRef.current = true;
       const pc = setupPeerConnection(webrtc, iceConfig.iceServers, incomingRow.id, callType);
@@ -1533,7 +1621,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
 
       await pc.setRemoteDescription(new webrtc.RTCSessionDescription({ sdp: offerJson.sdp, type: offerJson.type } as never));
 
-      for (const s of signalBatch.signals) {
+      for (const s of activeSignals) {
         if (s.signal_kind !== 'ice') continue;
         try {
           const icePlain = await PrivateVault.decryptTextWithKey(
@@ -1565,6 +1653,11 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       const answerEnvelopes = await wrapSignalPayloadForDevices(
         utf8ToBase64(JSON.stringify({ sdp: answer.sdp, type: answer.type })),
         buildCallSignalAad(identity.vaultId, incomingRow.id, 'answer'),
+        undefined,
+        {
+          onlyDeviceIds: incomingRow.caller_device_id ? [incomingRow.caller_device_id] : undefined,
+          tolerateMissingPartner: true,
+        },
       );
       const answerCiphertext = utf8ToBase64(
         JSON.stringify({
@@ -1880,6 +1973,8 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
                   const ansEnvelopes = await wrapSignalPayloadForDevices(
                     utf8ToBase64(JSON.stringify({ sdp: renAnswer.sdp, type: renAnswer.type })),
                     buildCallSignalAad(identity.vaultId, activeCallId, 'answer'),
+                    undefined,
+                    { tolerateMissingPartner: true },
                   );
                   await sendRemoteCallSignal(identity.vaultId, identity.deviceId, {
                     callId: activeCallId,
@@ -2061,7 +2156,11 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       }
       // Retry the direct biometric unlock until the vault is ready and open.
       const current = pendingCallActionRef.current;
+      if (current?.action === 'answer') {
+        void AaruAudioSystem.stopIncomingCallRing().catch(() => undefined);
+      }
       if (
+        vaultReady &&
         current &&
         (current.action === 'answer' || current.action === 'open') &&
         !unlocked &&
@@ -2083,7 +2182,7 @@ export function CallManagerProvider({ children }: { children: React.ReactNode })
       cancelled = true;
       sub.remove();
     };
-  }, [unlocked, unlockForActiveCall]);
+  }, [unlocked, unlockForActiveCall, vaultReady]);
 
   // Apply a pending Answer/Decline/Open action once the ringing call is known.
   useEffect(() => {

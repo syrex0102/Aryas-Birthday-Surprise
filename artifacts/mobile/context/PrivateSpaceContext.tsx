@@ -13,6 +13,11 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
 import { requestWithPremiumPrompt } from '@/services/permissions/premiumPermissionPrompt';
+import { triggerCelebration } from '@/services/features/celebrationBus';
+import {
+  DEFAULT_EVENT_SOUND_ID,
+  resolveNotificationSoundPreset,
+} from '@/services/notifications/notificationSoundCatalog';
 import {
   ensureAndroidNotificationChannels,
   isPushRegistrationInFlight,
@@ -47,6 +52,7 @@ import {
   fetchSignalPreKeyBundle,
   isVaultSyncConfigured,
   listSharedRecords,
+  notifyPartnerEvent,
   pinEncryptedChatMessage,
   pingPresence,
   registerSignalDeviceKeys,
@@ -87,6 +93,7 @@ import {
   validatePermanentDisplayName,
   type ChatAttachmentMeta,
   type ChatContactCardPayload,
+  type ChatMessageEffectId,
   type ChatMessageKind,
   type ChatPlaintextPayload,
   type ChatPollPayload,
@@ -179,6 +186,13 @@ export interface LiveListenSyncPayload {
   origin?: 'live' | 'persisted';
 }
 
+export interface PartnerPulsePayload {
+  senderId: string;
+  kind: 'heartbeat' | 'hug' | 'date_night';
+  timestamp?: number;
+  note?: string;
+}
+
 interface PrivateSpaceContextValue {
   isLoaded: boolean;
   identity: DeviceIdentity | null;
@@ -208,6 +222,7 @@ interface PrivateSpaceContextValue {
   chatWallpaperId: string;
   customWallpaperUri: string | null;
   notificationSoundId: string;
+  eventSoundId: string;
   sendConfirmationEnabled: boolean;
   presenceVisible: boolean;
   readReceiptsEnabled: boolean;
@@ -252,6 +267,7 @@ interface PrivateSpaceContextValue {
       contactCard?: ChatContactCardPayload | null;
       postcard?: ChatPostcardPayload | null;
       capsuleUnlockAt?: string | null;
+      effect?: ChatMessageEffectId | null;
       /** Encrypt only for this remote device (plus this device). */
       targetDeviceId?: string | null;
     },
@@ -296,6 +312,7 @@ interface PrivateSpaceContextValue {
   setPrivacyHideHomePreview: (hidden: boolean) => void;
   setChatWallpaper: (wallpaperId: string, customUri?: string | null) => void;
   setNotificationSound: (soundId: string) => void;
+  setEventSound: (soundId: string) => void;
   setSendConfirmationEnabled: (enabled: boolean) => void;
   setPresenceVisible: (visible: boolean) => void;
   setReadReceiptsEnabled: (enabled: boolean) => void;
@@ -329,6 +346,7 @@ interface PrivateSpaceContextValue {
     plaintextBase64: string,
     associatedData: string,
     onlyRole?: PairRole,
+    options?: { onlyDeviceIds?: string[]; tolerateMissingPartner?: boolean },
   ) => Promise<Array<{ recipientDeviceId: string; ciphertextType: number; ciphertext: string }>>;
   registerCallSignalListener: (listener: () => void) => () => void;
   registerCallEndedListener: (
@@ -341,6 +359,19 @@ interface PrivateSpaceContextValue {
   broadcastListenSync: (payload: LiveListenSyncPayload, persist?: boolean) => Promise<void>;
   registerCarromEventListener: (listener: (payload: Record<string, unknown>) => void) => () => void;
   broadcastCarromEvent: (payload: Record<string, unknown>) => Promise<void>;
+  peerSyncSchemaVersion: number | null;
+  registerBridgeSignalListener: (listener: (payload: Record<string, unknown>) => void) => () => void;
+  broadcastBridgeSignal: (payload: Record<string, unknown>) => Promise<void>;
+  getTrustedNowMs: () => number;
+  sendPartnerPulse: (kind: 'heartbeat' | 'hug' | 'date_night', note?: string) => void;
+  registerPartnerPulseListener: (listener: (payload: PartnerPulsePayload) => void) => () => void;
+  broadcastCanvasStroke: (payload: Record<string, unknown>) => Promise<void>;
+  registerCanvasStrokeListener: (listener: (payload: Record<string, unknown>) => void) => () => void;
+  sendPartnerFeatureNotification: (
+    eventId: string,
+    eventKind: 'surprise_unlocked' | 'heartbeat_hug' | 'date_night',
+    route: string,
+  ) => Promise<void>;
 }
 
 const PrivateSpaceContext = createContext<PrivateSpaceContextValue | undefined>(undefined);
@@ -619,14 +650,18 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     if (!unlocked || !identity || (identity.role !== 'primary' && identity.role !== 'paired')) return;
     let cancelled = false;
+    const msgPreset = resolveNotificationSoundPreset(snapshot.notificationSoundId);
+    const evtPreset = resolveNotificationSoundPreset(snapshot.eventSoundId ?? DEFAULT_EVENT_SOUND_ID);
     const prefs: PushNotificationPrefs = {
       messages: !snapshot.conversationMuted,
       calls: true,
       preview: snapshot.notificationPrivacyMode,
       sound: snapshot.notificationSoundId !== 'silent',
       vibrate: true,
+      messageChannelId: msgPreset.messageChannelId,
+      eventChannelId: evtPreset.eventChannelId,
     };
-    const prefsKey = `${identity.vaultId}:${identity.deviceId}:${prefs.messages}:${prefs.preview}:${prefs.sound}`;
+    const prefsKey = `${identity.vaultId}:${identity.deviceId}:${prefs.messages}:${prefs.preview}:${prefs.sound}:${prefs.messageChannelId}:${prefs.eventChannelId}`;
 
     // Skip repeated push work across effect re-runs, foreground resumes, and listener echoes.
     const syncPushToken = (reason: 'mount' | 'prefs' | 'foreground' | 'token-event') => {
@@ -681,6 +716,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     snapshot.conversationMuted,
     snapshot.notificationPrivacyMode,
     snapshot.notificationSoundId,
+    snapshot.eventSoundId,
     unlocked,
   ]);
   const activeDevicesRef = useRef<RemotePairDevice[]>([]);
@@ -705,9 +741,12 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     sendListenSync: (payloadCiphertext: string) => void;
     sendCarromEvent: (payloadCiphertext: string) => void;
     sendCallEnded: (payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => void;
+    sendHeartbeat: (payload: { senderId: string; kind: 'heartbeat' | 'hug' | 'date_night'; timestamp?: number; note?: string }) => void;
+    sendCanvasStroke: (payloadCiphertext: string) => void;
     unsubscribe: () => void;
   } | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const draftPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const callSignalListenersRef = useRef<Set<() => void>>(new Set());
   const callEndedListenersRef = useRef<
     Set<(payload: { callId: string; senderId: string; reason?: string; timestamp?: number }) => void>
@@ -715,21 +754,47 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   const spaceTableListenersRef = useRef<Set<(table: string) => void>>(new Set());
   const listenSyncListenersRef = useRef<Set<(payload: LiveListenSyncPayload) => void>>(new Set());
   const carromEventListenersRef = useRef<Set<(payload: Record<string, unknown>) => void>>(new Set());
+  const bridgeSignalListenersRef = useRef<Set<(payload: Record<string, unknown>) => void>>(new Set());
+  const [peerSyncSchemaVersion, setPeerSyncSchemaVersion] = useState<number | null>(null);
+  const partnerPulseListenersRef = useRef<Set<(payload: PartnerPulsePayload) => void>>(new Set());
+  const canvasStrokeListenersRef = useRef<Set<(payload: Record<string, unknown>) => void>>(new Set());
+  const serverTimeOffsetMsRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (draftPersistTimerRef.current) {
+        clearTimeout(draftPersistTimerRef.current);
+        draftPersistTimerRef.current = null;
+      }
     };
   }, []);
 
   const persistSnapshot = useCallback((next: PrivateSpaceLocalSnapshot, vaultId?: string) => {
+    if (draftPersistTimerRef.current) {
+      clearTimeout(draftPersistTimerRef.current);
+      draftPersistTimerRef.current = null;
+    }
     const vid = vaultId ?? identityRef.current?.vaultId;
     if (!vid) return;
     void savePrivateSpaceSnapshot(vid, next).catch((err) => {
       console.warn('Could not persist private space cache:', err);
     });
   }, []);
+
+  const scheduleDraftPersist = useCallback(
+    (next: PrivateSpaceLocalSnapshot) => {
+      if (draftPersistTimerRef.current) {
+        clearTimeout(draftPersistTimerRef.current);
+      }
+      draftPersistTimerRef.current = setTimeout(() => {
+        draftPersistTimerRef.current = null;
+        persistSnapshot(next);
+      }, 650);
+    },
+    [persistSnapshot],
+  );
 
   const updateSnapshot = useCallback(
     (updater: (prev: PrivateSpaceLocalSnapshot) => PrivateSpaceLocalSnapshot, shouldPersist = true) => {
@@ -1021,6 +1086,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
           contactCard: parsed.contactCard ?? null,
           postcard: parsed.postcard ?? null,
           capsuleUnlockAt: parsed.capsuleUnlockAt ?? null,
+          effect: parsed.effect ?? null,
           decryptionError: null,
           deliveredTo: row.delivered_to ?? {},
           readBy: row.read_by ?? {},
@@ -1217,6 +1283,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
                 contactCard: msg.contactCard ?? null,
                 postcard: msg.postcard ?? null,
                 capsuleUnlockAt: msg.capsuleUnlockAt ?? null,
+                effect: msg.effect ?? null,
               };
               const envelopes = await buildSignalEnvelopes(
                 vaultId,
@@ -1968,6 +2035,10 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
             listSharedRecords(id.vaultId, id.deviceId),
             fetchCallHistory(id.vaultId, id.deviceId),
           ]);
+          const srvMs = Date.parse(sharedRes.serverTime);
+          if (Number.isFinite(srvMs)) {
+            serverTimeOffsetMsRef.current = srvMs - Date.now();
+          }
           const parsedRecords: DecryptedSharedFeatureRecord[] = [];
           for (const row of sharedRes.records) {
             let decData: Record<string, unknown> | null = null;
@@ -2236,12 +2307,41 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
               const parsed = JSON.parse(rawJson) as Record<string, unknown>;
               const senderDev =
                 typeof parsed?.senderDeviceId === 'string' ? parsed.senderDeviceId : '';
-              if (
-                parsed &&
-                typeof parsed.kind === 'string' &&
-                senderDev.toLowerCase() !== devIdentity.deviceId.toLowerCase()
-              ) {
+              if (senderDev.toLowerCase() === devIdentity.deviceId.toLowerCase()) return;
+              if (typeof parsed?.syncSchemaVersion === 'number') {
+                setPeerSyncSchemaVersion(parsed.syncSchemaVersion);
+              }
+              if (parsed?.__bridge === true) {
+                bridgeSignalListenersRef.current.forEach((cb) => cb(parsed));
+                return;
+              }
+              if (parsed && typeof parsed.kind === 'string') {
                 carromEventListenersRef.current.forEach((cb) => cb(parsed));
+              }
+            })
+            .catch(() => undefined);
+        },
+        onHeartbeat: (payload) => {
+          if (payload.senderId.toLowerCase() === devIdentity.deviceId.toLowerCase()) return;
+          partnerPulseListenersRef.current.forEach((cb) => cb(payload));
+          if (payload.kind === 'hug') {
+            triggerCelebration({
+              id: `hug-${payload.senderId}-${payload.timestamp ?? Date.now()}`,
+              title: 'Warm Virtual Hug',
+              subtitle: payload.note?.trim() || 'Your partner sent you a warm hug',
+              accent: '#FF6BB5',
+            });
+          }
+        },
+        onCanvasStroke: (payloadCiphertext) => {
+          const aad = `arya-canvas-sync:${devIdentity.vaultId.toLowerCase()}`;
+          void decryptV2OrLegacySharedPayload(payloadCiphertext, devIdentity.deviceId, aad)
+            .then((rawJson) => {
+              const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+              const senderDev =
+                typeof parsed?.senderDeviceId === 'string' ? parsed.senderDeviceId : '';
+              if (parsed && senderDev.toLowerCase() !== devIdentity.deviceId.toLowerCase()) {
+                canvasStrokeListenersRef.current.forEach((cb) => cb(parsed));
               }
             })
             .catch(() => undefined);
@@ -2604,9 +2704,17 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
 
   const setDiaryDraft = useCallback(
     (draft: PrivateSpaceLocalSnapshot['diaryDraft']) => {
-      updateSnapshot((prev) => ({ ...prev, diaryDraft: draft }));
+      const prev = snapshotRef.current;
+      const next = { ...prev, diaryDraft: draft };
+      snapshotRef.current = next;
+      setSnapshot(next);
+      if (!draft) {
+        persistSnapshot(next);
+      } else {
+        scheduleDraftPersist(next);
+      }
     },
-    [updateSnapshot],
+    [persistSnapshot, scheduleDraftPersist],
   );
 
   const toggleDiaryBookmark = useCallback(
@@ -2653,6 +2761,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         contactCard?: ChatContactCardPayload | null;
         postcard?: ChatPostcardPayload | null;
         capsuleUnlockAt?: string | null;
+        effect?: ChatMessageEffectId | null;
         targetDeviceId?: string | null;
       },
     ) => {
@@ -2685,6 +2794,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
         contactCard: extras?.contactCard ?? null,
         postcard: extras?.postcard ?? null,
         capsuleUnlockAt: extras?.capsuleUnlockAt ?? null,
+        effect: extras?.effect ?? null,
         deliveredTo: {},
         readBy: {},
         deletedAt: null,
@@ -3147,9 +3257,18 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
 
   const setChatDraft = useCallback(
     (draft: string) => {
-      updateSnapshot((prev) => ({ ...prev, chatDraft: draft }));
+      const prev = snapshotRef.current;
+      if (prev.chatDraft === draft) return;
+      const next = { ...prev, chatDraft: draft };
+      snapshotRef.current = next;
+      setSnapshot(next);
+      if (!draft) {
+        persistSnapshot(next);
+      } else {
+        scheduleDraftPersist(next);
+      }
     },
-    [updateSnapshot],
+    [persistSnapshot, scheduleDraftPersist],
   );
 
   const setChatDraftAttachments = useCallback(
@@ -3270,6 +3389,13 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   const setNotificationSound = useCallback(
     (soundId: string) => {
       updateSnapshot((prev) => ({ ...prev, notificationSoundId: soundId }));
+    },
+    [updateSnapshot],
+  );
+
+  const setEventSound = useCallback(
+    (soundId: string) => {
+      updateSnapshot((prev) => ({ ...prev, eventSoundId: soundId }));
     },
     [updateSnapshot],
   );
@@ -3503,6 +3629,121 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
     [buildSignalEnvelopes, unlocked],
   );
 
+  const registerBridgeSignalListener = useCallback(
+    (listener: (payload: Record<string, unknown>) => void) => {
+      bridgeSignalListenersRef.current.add(listener);
+      return () => {
+        bridgeSignalListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  const broadcastBridgeSignal = useCallback(
+    async (payload: Record<string, unknown>) => {
+      const devId = identityRef.current;
+      if (!devId || !isVaultSyncConfigured() || !unlocked) return;
+      const aad = `arya-carrom-sync:${devId.vaultId.toLowerCase()}`;
+      const dek = await PrivateVault.generateRandomKeyBase64();
+      const enriched = {
+        ...payload,
+        __bridge: true,
+        syncSchemaVersion: 1,
+        senderDeviceId: devId.deviceId,
+        sentAtMs: Date.now(),
+      };
+      const ct = await PrivateVault.encryptTextWithKey(JSON.stringify(enriched), dek, aad);
+      const envelopes = await buildSignalEnvelopes(devId.vaultId, devId.deviceId, dek, aad);
+      const encoded = utf8ToBase64(
+        JSON.stringify({
+          v: 2,
+          senderDeviceId: devId.deviceId,
+          ct,
+          envelopes,
+        }),
+      );
+      channelRef.current?.sendCarromEvent(encoded);
+    },
+    [buildSignalEnvelopes, unlocked],
+  );
+
+  const getTrustedNowMs = useCallback(() => Date.now() + serverTimeOffsetMsRef.current, []);
+
+  const sendPartnerPulse = useCallback(
+    (kind: 'heartbeat' | 'hug' | 'date_night', note?: string) => {
+      const devId = identityRef.current;
+      if (!devId || !unlocked) return;
+      channelRef.current?.sendHeartbeat({
+        senderId: devId.deviceId,
+        kind,
+        timestamp: Date.now(),
+        note,
+      });
+    },
+    [unlocked],
+  );
+
+  const registerPartnerPulseListener = useCallback(
+    (listener: (payload: PartnerPulsePayload) => void) => {
+      partnerPulseListenersRef.current.add(listener);
+      return () => {
+        partnerPulseListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  const registerCanvasStrokeListener = useCallback(
+    (listener: (payload: Record<string, unknown>) => void) => {
+      canvasStrokeListenersRef.current.add(listener);
+      return () => {
+        canvasStrokeListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  const broadcastCanvasStroke = useCallback(
+    async (payload: Record<string, unknown>) => {
+      const devId = identityRef.current;
+      if (!devId || !isVaultSyncConfigured() || !unlocked) return;
+      const aad = `arya-canvas-sync:${devId.vaultId.toLowerCase()}`;
+      const dek = await PrivateVault.generateRandomKeyBase64();
+      const enriched = {
+        ...payload,
+        senderDeviceId: devId.deviceId,
+        sentAtMs: Date.now(),
+      };
+      const ct = await PrivateVault.encryptTextWithKey(JSON.stringify(enriched), dek, aad);
+      const envelopes = await buildSignalEnvelopes(devId.vaultId, devId.deviceId, dek, aad);
+      const encoded = utf8ToBase64(
+        JSON.stringify({
+          v: 2,
+          senderDeviceId: devId.deviceId,
+          ct,
+          envelopes,
+        }),
+      );
+      channelRef.current?.sendCanvasStroke(encoded);
+    },
+    [buildSignalEnvelopes, unlocked],
+  );
+
+  const sendPartnerFeatureNotification = useCallback(
+    async (
+      eventId: string,
+      eventKind: 'surprise_unlocked' | 'heartbeat_hug' | 'date_night',
+      route: string,
+    ) => {
+      const devId = identityRef.current;
+      if (!devId || !isVaultSyncConfigured() || !unlocked) return;
+      await notifyPartnerEvent(devId.vaultId, devId.deviceId, eventId, eventKind, route).catch(
+        () => undefined,
+      );
+    },
+    [unlocked],
+  );
+
   const deleteSharedFeature = useCallback(
     async (recordType: SharedRecordType, id: string) => {
       const devId = identityRef.current;
@@ -3687,18 +3928,21 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
   }, [syncNow, unlocked]);
 
   const wrapSignalPayloadForDevices = useCallback(
-    async (plaintextBase64: string, associatedData: string, onlyRole?: PairRole) => {
+    async (
+      plaintextBase64: string,
+      associatedData: string,
+      onlyRole?: PairRole,
+      options?: { onlyDeviceIds?: string[]; tolerateMissingPartner?: boolean },
+    ) => {
       const id = identityRef.current;
       if (!unlocked || !id) {
         throw new Error('Private Vault is locked.');
       }
-      return buildSignalEnvelopes(
-        id.vaultId,
-        id.deviceId,
-        plaintextBase64,
-        associatedData,
-        onlyRole ? { onlyRoles: [onlyRole] } : undefined,
-      );
+      return buildSignalEnvelopes(id.vaultId, id.deviceId, plaintextBase64, associatedData, {
+        ...(onlyRole ? { onlyRoles: [onlyRole] } : {}),
+        ...(options?.onlyDeviceIds ? { onlyDeviceIds: options.onlyDeviceIds } : {}),
+        ...(options?.tolerateMissingPartner ? { tolerateMissingPartner: true } : {}),
+      });
     },
     [buildSignalEnvelopes, unlocked],
   );
@@ -3819,6 +4063,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       chatWallpaperId: snapshot.chatWallpaperId ?? 'midnight-velvet',
       customWallpaperUri: snapshot.customWallpaperUri ?? null,
       notificationSoundId: snapshot.notificationSoundId ?? 'chime-soft',
+      eventSoundId: snapshot.eventSoundId ?? DEFAULT_EVENT_SOUND_ID,
       sendConfirmationEnabled: Boolean(snapshot.sendConfirmationEnabled),
       presenceVisible: snapshot.presenceVisible ?? true,
       readReceiptsEnabled: snapshot.readReceiptsEnabled ?? true,
@@ -3862,6 +4107,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       setPrivacyHideHomePreview,
       setChatWallpaper,
       setNotificationSound,
+      setEventSound,
       setSendConfirmationEnabled,
       setPresenceVisible,
       setReadReceiptsEnabled,
@@ -3891,13 +4137,30 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       broadcastListenSync,
       registerCarromEventListener,
       broadcastCarromEvent,
+      peerSyncSchemaVersion,
+      registerBridgeSignalListener,
+      broadcastBridgeSignal,
+      getTrustedNowMs,
+      sendPartnerPulse,
+      registerPartnerPulseListener,
+      broadcastCanvasStroke,
+      registerCanvasStrokeListener,
+      sendPartnerFeatureNotification,
     }),
     [
       addDiaryComment,
       addDiaryPartnerAddition,
+      broadcastCanvasStroke,
       broadcastCarromEvent,
+      broadcastBridgeSignal,
+      peerSyncSchemaVersion,
       broadcastInstantCallEnded,
       broadcastListenSync,
+      getTrustedNowMs,
+      registerCanvasStrokeListener,
+      registerPartnerPulseListener,
+      sendPartnerFeatureNotification,
+      sendPartnerPulse,
       callHistory,
       callStats,
       changedIdentityDevices,
@@ -3934,6 +4197,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       registerSpaceTableListener,
       livePresenceByDeviceId,
       registerCarromEventListener,
+      registerBridgeSignalListener,
       registerListenSyncListener,
       resolveDiaryConflictKeepBoth,
       restoreDiaryVersion,
@@ -3953,6 +4217,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       setMyDisplayName,
       setNotificationPrivacyMode,
       setNotificationSound,
+      setEventSound,
       setPresenceVisible,
       setPrivacyHideHomePreview,
       setQuietHours,
@@ -3975,6 +4240,7 @@ export function PrivateSpaceProvider({ children }: { children: React.ReactNode }
       snapshot.myPermanentNameLocked,
       snapshot.notificationPrivacyMode,
       snapshot.notificationSoundId,
+      snapshot.eventSoundId,
       snapshot.personalStickers,
       snapshot.presenceVisible,
       snapshot.quietHours,

@@ -146,6 +146,7 @@ function MessengerWorkspace() {
     chatWallpaperId,
     customWallpaperUri,
     notificationSoundId,
+    eventSoundId,
     sendConfirmationEnabled,
     presenceVisible,
     readReceiptsEnabled,
@@ -158,6 +159,8 @@ function MessengerWorkspace() {
     syncNow,
     sendChatMessage,
     sendAttachmentMessage,
+    sendPartnerPulse,
+    sendPartnerFeatureNotification,
     downloadAttachmentMedia,
     editChatMessage,
     pinChatMessage,
@@ -177,6 +180,7 @@ function MessengerWorkspace() {
     setPrivacyHideHomePreview,
     setChatWallpaper,
     setNotificationSound,
+    setEventSound,
     setSendConfirmationEnabled,
     setPresenceVisible,
     setReadReceiptsEnabled,
@@ -230,6 +234,10 @@ function MessengerWorkspace() {
   const [extraPanelOpen, setExtraPanelOpen] = useState(false);
   const [extraPanelInitialTab, setExtraPanelInitialTab] = useState<'gallery' | 'saved' | 'timeline' | 'customize' | 'backup'>('gallery');
   const [emojiStripOpen, setEmojiStripOpen] = useState(false);
+  const [effectStripOpen, setEffectStripOpen] = useState(false);
+  const [selectedEffect, setSelectedEffect] = useState<
+    import('@/services/sync/privateSpaceModel').ChatMessageEffectId | null
+  >(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [inChatQuery, setInChatQuery] = useState('');
   const [searchFilterKind, setSearchFilterKind] = useState<ChatFilterKind>('all');
@@ -759,9 +767,14 @@ function MessengerWorkspace() {
           setChatDraftAttachments([]);
           setSendingAttachment(false);
         } else {
-          await sendChatMessage(trimmed, replyTarget, { targetDeviceId: activeChatTargetId });
+          await sendChatMessage(trimmed, replyTarget, {
+            effect: selectedEffect,
+            targetDeviceId: activeChatTargetId,
+          });
         }
         setComposerText('');
+        setSelectedEffect(null);
+        setEffectStripOpen(false);
         setChatDraft('');
         setReplyTarget(null);
         isNearBottomRef.current = true;
@@ -1548,6 +1561,40 @@ function MessengerWorkspace() {
               </View>
             ) : null}
 
+            {/* Optional Visual Message Effect Picker (no extra latency or body mutation) */}
+            {effectStripOpen ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingBottom: 6, flexWrap: 'wrap' }}>
+                {(
+                  [
+                    { id: null, label: 'None' },
+                    { id: 'hearts', label: '❤️ Hearts' },
+                    { id: 'sparkles', label: '✨ Sparkles' },
+                    { id: 'glow', label: '🌟 Glow' },
+                    { id: 'confetti', label: '🎉 Confetti' },
+                    { id: 'anniversary', label: '💍 Anniversary' },
+                  ] as const
+                ).map((ef) => {
+                  const active = selectedEffect === ef.id;
+                  return (
+                    <TouchableOpacity
+                      key={ef.label}
+                      onPress={() => setSelectedEffect(ef.id)}
+                      style={{
+                        paddingHorizontal: 9,
+                        paddingVertical: 4,
+                        borderRadius: 10,
+                        backgroundColor: active ? 'rgba(255,107,181,0.28)' : 'rgba(255,255,255,0.08)',
+                        borderWidth: 1,
+                        borderColor: active ? '#FF6BB5' : 'rgba(255,255,255,0.14)',
+                      }}
+                    >
+                      <Text style={{ color: '#FFEBF6', fontSize: 11, fontWeight: '800' }}>{ef.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : null}
+
             {/* Composer */}
             <View style={[styles.composerBar, { paddingBottom: Math.max(insets.bottom, 8) + 6 }]}>
               <TouchableOpacity
@@ -1569,6 +1616,17 @@ function MessengerWorkspace() {
                 accessibilityLabel="Quick emojis"
               >
                 <Ionicons name="happy-outline" size={20} color="#FF9CD0" />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setEffectStripOpen((v) => !v)}
+                style={[
+                  styles.attachBtn,
+                  selectedEffect && { backgroundColor: 'rgba(255, 107, 181, 0.25)', borderColor: '#FF6BB5' },
+                ]}
+                accessibilityLabel="Message visual effects"
+              >
+                <Ionicons name="sparkles-outline" size={19} color={selectedEffect ? '#FDE68A' : '#FF9CD0'} />
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -1835,6 +1893,20 @@ function MessengerWorkspace() {
             targetDeviceId: activeChatTargetId,
           })
         }
+        onSendVirtualHug={() => {
+          sendPartnerPulse?.('hug', 'Sent from Private Chat');
+          void sendPartnerFeatureNotification?.(
+            `hug-chat-${Date.now()}`,
+            'heartbeat_hug',
+            '/heartbeat',
+          );
+          void sendChatMessage('🫂 Sent you a warm Virtual Hug', replyTarget, {
+            effect: 'hearts',
+            targetDeviceId: activeChatTargetId,
+          });
+        }}
+        onOpenSharedCanvas={() => router.push('/shared-canvas' as never)}
+        onOpenVoiceVideoKeepsakes={() => router.push('/keepsakes' as never)}
       />
 
       {/* Fullscreen Private Image & Video Preview Modal */}
@@ -1953,6 +2025,7 @@ function MessengerWorkspace() {
         chatWallpaperId={chatWallpaperId}
         customWallpaperUri={customWallpaperUri}
         notificationSoundId={notificationSoundId}
+        eventSoundId={eventSoundId}
         notificationPrivacyMode={notificationPrivacyMode}
         sendConfirmationEnabled={sendConfirmationEnabled}
         presenceVisible={presenceVisible}
@@ -1960,6 +2033,11 @@ function MessengerWorkspace() {
         quietHours={quietHours}
         onSetWallpaper={setChatWallpaper}
         onSetNotificationSound={setNotificationSound}
+        onSetEventSound={setEventSound}
+        onOpenCallRingtones={() => {
+          setExtraPanelOpen(false);
+          router.push('/call-settings' as never);
+        }}
         onSetNotificationPrivacyMode={setNotificationPrivacyMode}
         onSetSendConfirmation={setSendConfirmationEnabled}
         onSetPresenceVisible={setPresenceVisible}
