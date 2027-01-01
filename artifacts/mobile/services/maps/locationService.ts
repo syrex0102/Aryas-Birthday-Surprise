@@ -1,3 +1,4 @@
+import { Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import {
   buildAccuracyCirclePolygon,
@@ -12,7 +13,31 @@ import {
   type LocationFixResult,
   type LocationLookupStatus,
 } from './locationHelpers';
-import { openAndroidLocationSettings } from '@/modules/google-street-view';
+export async function openSystemLocationSettings(): Promise<boolean> {
+  if (Platform.OS === 'android') {
+    try {
+      await Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS');
+      return true;
+    } catch {
+      // Fallback to app settings if OEM blocks direct location-source intent
+    }
+  }
+  try {
+    await Linking.openSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function openAppSettings(): Promise<boolean> {
+  try {
+    await Linking.openSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export {
   buildAccuracyCirclePolygon,
@@ -27,10 +52,6 @@ export {
   type LocationFixResult,
   type LocationLookupStatus,
 };
-
-export async function openSystemLocationSettings(): Promise<boolean> {
-  return openAndroidLocationSettings();
-}
 
 export async function inspectLocationActivationState(): Promise<LocationActivationState> {
   try {

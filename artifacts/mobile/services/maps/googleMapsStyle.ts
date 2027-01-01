@@ -1,4 +1,8 @@
-import type { MapStyleElement } from 'react-native-maps';
+export interface MapStyleElement {
+  featureType?: string;
+  elementType?: string;
+  stylers: object[];
+}
 
 /**
  * Custom Velvet Dark (midnight-purple & rose-pink) style for Google Maps SDK for Android

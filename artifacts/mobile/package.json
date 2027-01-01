@@ -83,7 +83,6 @@
     "expo-video": "~58.0.14",
     "react": "catalog:",
     "react-native": "0.88.2",
-    "react-native-maps": "1.29.11",
     "react-native-qrcode-svg": "6.3.60",
     "react-native-webrtc": "155.0.2"
   }

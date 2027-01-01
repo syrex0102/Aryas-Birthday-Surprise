@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   AppState,
   Image,
@@ -16,28 +17,17 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import Constants from 'expo-constants';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import GoogleMapView, {
-  Circle as GoogleCircle,
-  Marker as GoogleMarker,
-  PROVIDER_GOOGLE,
-  type Camera as GoogleCamera,
-  type LongPressEvent as GoogleLongPressEvent,
-  type MapPressEvent as GoogleMapPressEvent,
-  type PoiClickEvent as GooglePoiClickEvent,
-  type Region as GoogleRegion,
-} from 'react-native-maps';
 import {
-  Camera as MapLibreCamera,
+  Camera,
   GeoJSONSource,
   Layer,
   Map as MapLibreMap,
-  Marker as MapLibreMarker,
-  type CameraRef as MapLibreCameraRef,
-  type MapRef as MapLibreMapRef,
+  Marker,
+  type CameraRef,
+  type MapRef,
   type PressEvent,
   type PressEventWithFeatures,
   type ViewStateChangeEvent,
@@ -64,7 +54,6 @@ import {
   MEMORY_MAP_PRESETS,
   type MapVisualMode,
 } from '@/services/maps/memoryMapStyle';
-import { resolveGoogleMapPropsForStyle } from '@/services/maps/googleMapsStyle';
 import {
   extractSelectedFeatureInfo,
   reverseGeocodeCoordinate,
@@ -77,6 +66,7 @@ import {
   fetchForegroundDeviceLocation,
   getLocationStatusMessage,
   inspectLocationActivationState,
+  openAppSettings,
   openSystemLocationSettings,
   subscribeForegroundHeading,
   type CurrentLocationSnapshot,
@@ -84,22 +74,10 @@ import {
   type LocationLookupStatus,
 } from '@/services/maps/locationService';
 import {
-  checkGoogleStreetViewCoverage,
-  type StreetViewCheckResult,
-} from '@/services/maps/googleStreetViewService';
-import {
   fetchNearbyStreetLevelImagery,
   fetchStreetLevelStep,
   type StreetLevelPhoto,
 } from '@/services/maps/streetLevelService';
-import {
-  getGoogleMapsConfigDiagnostics,
-  GoogleStreetViewPanorama,
-  openAppDetailsSettings,
-  type GoogleMapsConfigDiagnostics,
-  type PanoramaCameraChangePayload,
-  type PanoramaChangeEventPayload,
-} from '@/modules/google-street-view';
 import { getSanctuaryPillPalette, useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 import { triggerGentleHaptic } from '@/utils/haptics';
 
@@ -134,27 +112,6 @@ interface ActiveSpotSheet {
   isBuildingOrPoi: boolean;
 }
 
-function zoomToLatitudeDelta(zoom: number): number {
-  const safe = Math.max(1, Math.min(20, zoom));
-  return Math.max(0.0008, Math.min(120, 360 / Math.pow(2, safe)));
-}
-
-function latitudeDeltaToZoom(latDelta: number): number {
-  if (!Number.isFinite(latDelta) || latDelta <= 0) return 4.2;
-  return Math.max(1.2, Math.min(20, Math.log2(360 / latDelta)));
-}
-
-function readExtraGoogleMapsApiKey(): string {
-  const extra = Constants.expoConfig?.extra as
-    | { googleMapsApiKey?: unknown }
-    | undefined;
-  if (typeof extra?.googleMapsApiKey === 'string' && extra.googleMapsApiKey.trim()) {
-    return extra.googleMapsApiKey.trim();
-  }
-  const envKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
-  return typeof envKey === 'string' ? envKey.trim() : '';
-}
-
 function MemoryMapContent() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -165,26 +122,14 @@ function MemoryMapContent() {
   const privateSpace = useOptionalPrivateSpace();
   const { loaded, mapPins, upsertMapPin, deleteMapPin } = useExpansionFeatures();
 
-  const googleMapRef = useRef<GoogleMapView | null>(null);
-  const mapLibreRef = useRef<MapLibreMapRef | null>(null);
-  const mapLibreCameraRef = useRef<MapLibreCameraRef | null>(null);
+  const mapRef = useRef<MapRef | null>(null);
+  const cameraRef = useRef<CameraRef | null>(null);
   const headingUnsubRef = useRef<(() => void) | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const skipNextDebounceRef = useRef(false);
   const sessionDismissedPromptRef = useRef(false);
   const awaitingSettingsReturnRef = useRef(false);
-
   const pulseAnim = useRef(new Animated.Value(1)).current;
-
-  const googleMapsApiKey = useMemo(() => readExtraGoogleMapsApiKey(), []);
-  const [nativeDiag, setNativeDiag] = useState<GoogleMapsConfigDiagnostics | null>(null);
-
-  const hasGoogleMapsRuntime = useMemo(() => {
-    if (Platform.OS !== 'android') return false;
-    const keyConfigured = Boolean(googleMapsApiKey) || Boolean(nativeDiag?.hasManifestApiKey);
-    const playServicesOk = nativeDiag ? nativeDiag.googlePlayServicesAvailable : true;
-    return keyConfigured && playServicesOk;
-  }, [googleMapsApiKey, nativeDiag]);
 
   const [viewMode, setViewMode] = useState<'map' | 'list'>('map');
   const [regionId, setRegionId] = useState<'india' | 'world'>('india');
@@ -213,7 +158,7 @@ function MemoryMapContent() {
   const [activationState, setActivationState] = useState<LocationActivationState | null>(null);
   const [activationFeedbackMsg, setActivationFeedbackMsg] = useState<string | null>(null);
 
-  // Verified place search (Google Places if configured, else OSM Nominatim)
+  // Verified place search (OpenStreetMap Nominatim)
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchStatusMsg, setSearchStatusMsg] = useState<string | null>(null);
@@ -226,38 +171,18 @@ function MemoryMapContent() {
   );
   const [emptyHintDismissed, setEmptyHintDismissed] = useState(false);
 
-  // Google Street View state + native panorama viewer
-  const [streetCheck, setStreetCheck] = useState<StreetViewCheckResult | null>(null);
-  const [streetStatusModalOpen, setStreetStatusModalOpen] = useState(false);
+  // Open Panoramax street imagery viewer state
+  const [streetChecking, setStreetChecking] = useState(false);
   const [streetViewerOpen, setStreetViewerOpen] = useState(false);
-  const [streetTargetCoord, setStreetTargetCoord] = useState<{
-    latitude: number;
-    longitude: number;
-    panoId: string | null;
-    radiusMeters: number;
-    title: string;
-  } | null>(null);
-  const [streetLiveMeta, setStreetLiveMeta] = useState<PanoramaChangeEventPayload | null>(null);
-  const [streetLiveCam, setStreetLiveCam] = useState<PanoramaCameraChangePayload | null>(null);
-  const [streetNativeUnavailable, setStreetNativeUnavailable] = useState(false);
-  const [streetNativeErrorMsg, setStreetNativeErrorMsg] = useState<string | null>(null);
-  // Keyless open Panoramax fallback viewer state (when Option 2 / no Google key is active)
-  const [openStreetModalOpen, setOpenStreetModalOpen] = useState(false);
-  const [openStreetPhotos, setOpenStreetPhotos] = useState<StreetLevelPhoto[]>([]);
-  const [openStreetIndex, setOpenStreetIndex] = useState(0);
-  const [activeOpenStreetPhoto, setActiveOpenStreetPhoto] = useState<StreetLevelPhoto | null>(null);
-  const [openStreetStepLoading, setOpenStreetStepLoading] = useState(false);
-  const [openStreetZoomScale, setOpenStreetZoomScale] = useState(1);
-  const savedCameraBeforeStreetRef = useRef<{
-    center: [number, number];
-    zoom: number;
-    bearing: number;
-    pitch: number;
-  } | null>(null);
+  const [streetPhotos, setStreetPhotos] = useState<StreetLevelPhoto[]>([]);
+  const [streetIndex, setStreetIndex] = useState(0);
+  const [activeStreetPhoto, setActiveStreetPhoto] = useState<StreetLevelPhoto | null>(null);
+  const [streetStepLoading, setStreetStepLoading] = useState(false);
+  const [streetZoomScale, setStreetZoomScale] = useState(1);
 
-  // Saved Pin Detail & Compose/Edit Modal
   const [selectedPin, setSelectedPin] = useState<MemoryMapPin | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [placeLabel, setPlaceLabel] = useState('');
@@ -273,19 +198,9 @@ function MemoryMapContent() {
 
   const isOffline = privateSpace?.connectionState === 'offline';
 
-  const fallbackMapStyle = useMemo(() => buildMapStyleForMode(mapVisualMode), [mapVisualMode]);
-  const googleMapProps = useMemo(
-    () => resolveGoogleMapPropsForStyle(mapVisualMode),
-    [mapVisualMode],
-  );
+  const mapStyle = useMemo(() => buildMapStyleForMode(mapVisualMode), [mapVisualMode]);
   const zoomRange = useMemo(() => getZoomRangeForMapMode(mapVisualMode), [mapVisualMode]);
-  const attributionText = useMemo(
-    () =>
-      hasGoogleMapsRuntime
-        ? 'Map data © Google Maps Platform'
-        : getAttributionForMapMode(mapVisualMode),
-    [hasGoogleMapsRuntime, mapVisualMode],
-  );
+  const attributionText = useMemo(() => getAttributionForMapMode(mapVisualMode), [mapVisualMode]);
 
   const accuracyCircleGeoJson = useMemo(() => {
     if (!deviceLocation) return EMPTY_GEOJSON;
@@ -319,54 +234,22 @@ function MemoryMapContent() {
     return () => loop.stop();
   }, [activationModalOpen, pulseAnim]);
 
-  // Load native Google Maps config diagnostics once
   useEffect(() => {
-    let active = true;
-    void getGoogleMapsConfigDiagnostics().then((diag) => {
-      if (active) setNativeDiag(diag);
+    setMapVisualMode((prev) => {
+      if (prev === 'standard' || prev === 'moonlight') {
+        return theme.isLight ? 'moonlight' : 'standard';
+      }
+      return prev;
     });
+  }, [theme.isLight]);
+
+  useEffect(() => {
     return () => {
-      active = false;
+      headingUnsubRef.current?.();
+      headingUnsubRef.current = null;
+      searchAbortRef.current?.abort();
     };
   }, []);
-
-  // Unified camera animation across Google Maps SDK and MapLibre fallback
-  const animateMapCamera = useCallback(
-    (
-      target: {
-        center: [number, number];
-        zoom: number;
-        bearing?: number;
-        pitch?: number;
-      },
-      duration = 750,
-    ) => {
-      const bearing = target.bearing ?? 0;
-      const pitch = target.pitch ?? 0;
-      if (hasGoogleMapsRuntime && googleMapRef.current) {
-        const cam: Partial<GoogleCamera> = {
-          center: { latitude: target.center[1], longitude: target.center[0] },
-          zoom: target.zoom,
-          heading: bearing,
-          pitch,
-        };
-        googleMapRef.current.animateCamera(cam, { duration });
-      } else if (mapLibreCameraRef.current) {
-        mapLibreCameraRef.current.flyTo({
-          center: target.center,
-          zoom: target.zoom,
-          bearing,
-          pitch,
-          duration,
-        });
-      }
-      setCurrentCenter(target.center);
-      setCurrentZoom(target.zoom);
-      setCurrentBearing(bearing);
-      setCurrentPitch(pitch);
-    },
-    [hasGoogleMapsRuntime],
-  );
 
   const startForegroundHeadingWatch = useCallback(async () => {
     headingUnsubRef.current?.();
@@ -405,22 +288,20 @@ function MemoryMapContent() {
         setActivationModalOpen(false);
         awaitingSettingsReturnRef.current = false;
         setViewMode('map');
-        animateMapCamera(
-          {
-            center: [res.snapshot.longitude, res.snapshot.latitude],
-            zoom: 16.0,
-            bearing: 0,
-            pitch: mapVisualMode === 'three_d' ? 50 : 20,
-          },
-          900,
-        );
+        cameraRef.current?.flyTo({
+          center: [res.snapshot.longitude, res.snapshot.latitude],
+          zoom: 15.8,
+          bearing: 0,
+          pitch: mapVisualMode === 'three_d' ? 50 : 20,
+          duration: 900,
+        });
         triggerGentleHaptic('success');
         return;
       }
 
       if (res.permanentlyDenied) {
         setActivationFeedbackMsg(
-          'Location permission is permanently denied. Open App Settings to allow foreground access, or tap Not Now to continue exploring.',
+          'Location permission is disabled in Android App Settings. Tap Open App Settings below to grant access, or tap Not Now to continue manually.',
         );
         setActivationModalOpen(true);
         return;
@@ -428,7 +309,7 @@ function MemoryMapContent() {
 
       if (res.needsSystemSettings) {
         setActivationFeedbackMsg(
-          'Device Location is turned off in Android Settings. Tap Open Android Settings below to enable it, then return to this screen.',
+          'Device Location is turned off in Android Settings. Tap Open Android Location Settings below, enable Location, then return to the app.',
         );
         setActivationModalOpen(true);
         return;
@@ -436,7 +317,7 @@ function MemoryMapContent() {
 
       if (res.status === 'permission_denied') {
         setActivationFeedbackMsg(
-          'Current location cannot be shown without foreground permission. The map and manual Memory Pins stay ready to use.',
+          'Current location cannot be shown without permission. India View, World View, and manual Memory Pins remain ready.',
         );
         return;
       }
@@ -445,18 +326,16 @@ function MemoryMapContent() {
         setActivationFeedbackMsg(res.message);
       }
     },
-    [animateMapCamera, mapVisualMode, startForegroundHeadingWatch],
+    [mapVisualMode, startForegroundHeadingWatch],
   );
 
-  // Initial foreground location check on mount (no silent background tracking, non-nagging popup)
+  // Check foreground permission & Android location services cleanly on opening Memory Map
   useEffect(() => {
     let active = true;
     void inspectLocationActivationState().then((state) => {
       if (!active) return;
       setActivationState(state);
-      if (!state.needsActivationPrompt) {
-        setLocationStatus('idle');
-      } else if (!sessionDismissedPromptRef.current) {
+      if (state.needsActivationPrompt && !sessionDismissedPromptRef.current) {
         setActivationModalOpen(true);
       }
     });
@@ -465,7 +344,7 @@ function MemoryMapContent() {
     };
   }, []);
 
-  // Automatically recheck permission + location services when returning from Android Settings
+  // Automatically recheck permissions & location services when user returns from Android Settings
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active' || !awaitingSettingsReturnRef.current) return;
@@ -486,33 +365,7 @@ function MemoryMapContent() {
     return () => sub.remove();
   }, [runLiveFixAndCenter]);
 
-  useEffect(() => {
-    setMapVisualMode((prev) => {
-      if (prev === 'standard' || prev === 'moonlight') {
-        return theme.isLight ? 'moonlight' : 'standard';
-      }
-      return prev;
-    });
-  }, [theme.isLight]);
-
-  useEffect(() => {
-    return () => {
-      headingUnsubRef.current?.();
-      headingUnsubRef.current = null;
-      searchAbortRef.current?.abort();
-    };
-  }, []);
-
-  const googleOpts = useMemo(
-    () => ({
-      googleMapsApiKey,
-      packageName: nativeDiag?.packageName,
-      certSha1: nativeDiag?.signingSha1Hex,
-    }),
-    [googleMapsApiKey, nativeDiag],
-  );
-
-  // Debounced search
+  // Debounced live place search while typing
   useEffect(() => {
     if (skipNextDebounceRef.current) {
       skipNextDebounceRef.current = false;
@@ -537,7 +390,6 @@ function MemoryMapContent() {
         q,
         regionId === 'india' ? 'in' : undefined,
         ctrl.signal,
-        googleOpts,
       ).then((res) => {
         if (res.status === 'aborted') return;
         setSearching(false);
@@ -553,7 +405,7 @@ function MemoryMapContent() {
     }, 420);
 
     return () => clearTimeout(timer);
-  }, [googleOpts, regionId, searchQuery]);
+  }, [regionId, searchQuery]);
 
   const handleCurrentLocationTap = useCallback(async () => {
     triggerGentleHaptic('selection');
@@ -567,54 +419,45 @@ function MemoryMapContent() {
     setActivationModalOpen(true);
   }, [runLiveFixAndCenter]);
 
-  const flyToPreset = useCallback(
-    (nextRegion: 'india' | 'world') => {
-      setRegionId(nextRegion);
-      const preset = MEMORY_MAP_PRESETS[nextRegion];
-      animateMapCamera(
-        {
-          center: preset.center,
-          zoom: preset.zoom,
-          bearing: 0,
-          pitch: 0,
-        },
-        850,
-      );
-    },
-    [animateMapCamera],
-  );
+  const flyToPreset = useCallback((nextRegion: 'india' | 'world') => {
+    setRegionId(nextRegion);
+    const preset = MEMORY_MAP_PRESETS[nextRegion];
+    cameraRef.current?.flyTo({
+      center: preset.center,
+      zoom: preset.zoom,
+      bearing: 0,
+      pitch: 0,
+      duration: 850,
+    });
+  }, []);
 
   const flyToPin = useCallback(
-    (pin: MemoryMapPin, zoom = 15.2) => {
+    (pin: MemoryMapPin, zoom = 15) => {
       setViewMode('map');
       setSelectedPin(null);
       setTimeout(() => {
-        animateMapCamera(
-          {
-            center: [pin.longitude, pin.latitude],
-            zoom,
-            bearing: 0,
-            pitch: mapVisualMode === 'three_d' ? 50 : 28,
-          },
-          850,
-        );
+        cameraRef.current?.flyTo({
+          center: [pin.longitude, pin.latitude],
+          zoom,
+          bearing: 0,
+          pitch: mapVisualMode === 'three_d' ? 50 : 28,
+          duration: 850,
+        });
       }, 70);
     },
-    [animateMapCamera, mapVisualMode],
+    [mapVisualMode],
   );
 
   const handleRecenterCamera = useCallback(() => {
     triggerGentleHaptic('selection');
     if (deviceLocation && isValidMapCoordinate(deviceLocation.latitude, deviceLocation.longitude)) {
-      animateMapCamera(
-        {
-          center: [deviceLocation.longitude, deviceLocation.latitude],
-          zoom: Math.max(currentZoom, 15.5),
-          bearing: 0,
-          pitch: mapVisualMode === 'three_d' ? 50 : currentPitch,
-        },
-        650,
-      );
+      cameraRef.current?.flyTo({
+        center: [deviceLocation.longitude, deviceLocation.latitude],
+        zoom: Math.max(currentZoom, 15.2),
+        bearing: 0,
+        pitch: mapVisualMode === 'three_d' ? 50 : currentPitch,
+        duration: 650,
+      });
       setLocationBannerMsg(
         deviceLocation.isCached
           ? 'Recentered on cached device fix'
@@ -628,13 +471,6 @@ function MemoryMapContent() {
       return;
     }
     if (sortedPins.length > 1) {
-      if (hasGoogleMapsRuntime && googleMapRef.current) {
-        googleMapRef.current.fitToCoordinates(
-          sortedPins.map((p) => ({ latitude: p.latitude, longitude: p.longitude })),
-          { edgePadding: { top: 96, right: 64, bottom: 96, left: 64 }, animated: true },
-        );
-        return;
-      }
       let west = sortedPins[0].longitude;
       let east = sortedPins[0].longitude;
       let south = sortedPins[0].latitude;
@@ -645,7 +481,11 @@ function MemoryMapContent() {
         if (p.latitude < south) south = p.latitude;
         if (p.latitude > north) north = p.latitude;
       }
-      mapLibreCameraRef.current?.fitBounds([west, south, east, north], {
+      if (east - west < 0.002 && north - south < 0.002) {
+        flyToPin(sortedPins[0], 14.5);
+        return;
+      }
+      cameraRef.current?.fitBounds([west, south, east, north], {
         padding: { top: 80, right: 64, bottom: 96, left: 64 },
         duration: 750,
       });
@@ -655,13 +495,11 @@ function MemoryMapContent() {
     setLocationBannerMsg('Location is not active yet — tap Current Location or Enable Location.');
     flyToPreset(regionId);
   }, [
-    animateMapCamera,
     currentPitch,
     currentZoom,
     deviceLocation,
     flyToPin,
     flyToPreset,
-    hasGoogleMapsRuntime,
     mapVisualMode,
     regionId,
     sortedPins,
@@ -672,77 +510,41 @@ function MemoryMapContent() {
       triggerGentleHaptic('selection');
       setMapVisualMode(mode);
       if (mode === 'three_d') {
-        animateMapCamera(
-          {
-            center: currentCenter,
-            zoom: Math.max(currentZoom, 15.6),
-            bearing: currentBearing,
-            pitch: 55,
-          },
-          600,
-        );
+        cameraRef.current?.easeTo({
+          center: currentCenter,
+          zoom: Math.max(currentZoom, 15.2),
+          bearing: currentBearing,
+          pitch: 52,
+          duration: 600,
+        });
       } else if ((mode === 'satellite' || mode === 'hybrid') && currentZoom > 18.5) {
-        animateMapCamera(
-          {
-            center: currentCenter,
-            zoom: 18.5,
-            bearing: currentBearing,
-            pitch: currentPitch,
-          },
-          320,
-        );
+        cameraRef.current?.zoomTo(18.5, { duration: 320 });
       }
     },
-    [animateMapCamera, currentBearing, currentCenter, currentPitch, currentZoom],
+    [currentBearing, currentCenter, currentZoom],
   );
 
   const handleTogglePitch3D = useCallback(() => {
     triggerGentleHaptic('selection');
-    const nextPitch = currentPitch > 15 ? 0 : 55;
-    animateMapCamera(
-      {
-        center: currentCenter,
-        zoom: nextPitch > 0 ? Math.max(currentZoom, 14.5) : currentZoom,
-        bearing: currentBearing,
-        pitch: nextPitch,
-      },
-      450,
-    );
-  }, [animateMapCamera, currentBearing, currentCenter, currentPitch, currentZoom]);
+    const nextPitch = currentPitch > 15 ? 0 : 52;
+    cameraRef.current?.easeTo({
+      center: currentCenter,
+      zoom: nextPitch > 0 ? Math.max(currentZoom, 14.2) : currentZoom,
+      bearing: currentBearing,
+      pitch: nextPitch,
+      duration: 450,
+    });
+  }, [currentBearing, currentCenter, currentPitch, currentZoom]);
 
-  const handleMapLibreRegionChange = useCallback(
-    (ev: NativeSyntheticEvent<ViewStateChangeEvent>) => {
-      const state = ev.nativeEvent;
-      if (Number.isFinite(state.zoom)) setCurrentZoom(state.zoom);
-      if (Number.isFinite(state.bearing)) setCurrentBearing(state.bearing);
-      if (Number.isFinite(state.pitch)) setCurrentPitch(state.pitch);
-      if (Array.isArray(state.center) && state.center.length === 2) {
-        setCurrentCenter([state.center[0], state.center[1]]);
-      }
-    },
-    [],
-  );
-
-  const handleGoogleRegionChangeComplete = useCallback(
-    async (region: GoogleRegion) => {
-      setCurrentCenter([region.longitude, region.latitude]);
-      if (googleMapRef.current) {
-        try {
-          const cam = await googleMapRef.current.getCamera();
-          if (typeof cam.zoom === 'number' && Number.isFinite(cam.zoom)) setCurrentZoom(cam.zoom);
-          if (typeof cam.heading === 'number' && Number.isFinite(cam.heading)) {
-            setCurrentBearing(cam.heading);
-          }
-          if (typeof cam.pitch === 'number' && Number.isFinite(cam.pitch)) setCurrentPitch(cam.pitch);
-          return;
-        } catch {
-          // Fallback to delta zoom estimation
-        }
-      }
-      setCurrentZoom(latitudeDeltaToZoom(region.latitudeDelta));
-    },
-    [],
-  );
+  const handleRegionChange = useCallback((ev: NativeSyntheticEvent<ViewStateChangeEvent>) => {
+    const state = ev.nativeEvent;
+    if (Number.isFinite(state.zoom)) setCurrentZoom(state.zoom);
+    if (Number.isFinite(state.bearing)) setCurrentBearing(state.bearing);
+    if (Number.isFinite(state.pitch)) setCurrentPitch(state.pitch);
+    if (Array.isArray(state.center) && state.center.length === 2) {
+      setCurrentCenter([state.center[0], state.center[1]]);
+    }
+  }, []);
 
   const handleSearchPlaces = useCallback(async () => {
     const q = searchQuery.trim();
@@ -760,7 +562,6 @@ function MemoryMapContent() {
       q,
       regionId === 'india' ? 'in' : undefined,
       ctrl.signal,
-      googleOpts,
     );
     if (res.status === 'aborted') return;
     setSearching(false);
@@ -768,9 +569,9 @@ function MemoryMapContent() {
     if (res.status === 'offline') {
       setSearchStatusMsg('Place search requires an internet connection.');
     } else if (res.status === 'empty') {
-      setSearchStatusMsg('No matching verified places found.');
+      setSearchStatusMsg('No matching verified places found. Try a city, road, or landmark.');
     }
-  }, [googleOpts, regionId, searchQuery]);
+  }, [regionId, searchQuery]);
 
   const handlePickSearchResult = useCallback(
     (place: GeocodedPlaceResult) => {
@@ -790,79 +591,18 @@ function MemoryMapContent() {
         sourceLabel: place.source,
         isBuildingOrPoi: true,
       });
-      animateMapCamera(
-        {
-          center: [place.longitude, place.latitude],
-          zoom: place.roadOrFeature ? 16.2 : 12.4,
-          bearing: 0,
-          pitch: mapVisualMode === 'three_d' ? 52 : 28,
-        },
-        900,
-      );
-    },
-    [animateMapCamera, mapVisualMode],
-  );
-
-  // Google Maps POI Click
-  const handleGooglePoiClick = useCallback(
-    async (ev: GooglePoiClickEvent) => {
-      if (searchResults.length > 0) setSearchResults([]);
-      const coord = ev.nativeEvent?.coordinate;
-      if (!coord || !isValidMapCoordinate(coord.latitude, coord.longitude)) return;
-      triggerGentleHaptic('selection');
-      const name = ev.nativeEvent.name?.trim() || 'Selected Google Place';
-      setActiveSpot({
-        latitude: coord.latitude,
-        longitude: coord.longitude,
-        title: name,
-        subtitle: `${coord.latitude.toFixed(5)}, ${coord.longitude.toFixed(5)}`,
-        categoryLabel: 'Google Maps Place / POI',
-        heightNote: null,
-        sourceLabel: 'Google Maps Platform',
-        isBuildingOrPoi: true,
-      });
-      const rev = await reverseGeocodeCoordinate(coord.latitude, coord.longitude, googleOpts);
-      setActiveSpot((prev) => {
-        if (!prev || Math.abs(prev.latitude - coord.latitude) > 0.0001) return prev;
-        return {
-          ...prev,
-          subtitle: rev.fullDisplayName ?? prev.subtitle,
-        };
+      cameraRef.current?.flyTo({
+        center: [place.longitude, place.latitude],
+        zoom: place.roadOrFeature ? 16.0 : 12.2,
+        bearing: 0,
+        pitch: mapVisualMode === 'three_d' ? 50 : 28,
+        duration: 900,
       });
     },
-    [googleOpts, searchResults.length],
+    [mapVisualMode],
   );
 
-  const handleCoordinateLongPress = useCallback(
-    async (lat: number, lng: number) => {
-      if (!isValidMapCoordinate(lat, lng)) return;
-      triggerGentleHaptic('selection');
-      setHighlightedFootprint(null);
-      setActiveSpot({
-        latitude: lat,
-        longitude: lng,
-        title: 'Checking verified place name…',
-        subtitle: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
-        categoryLabel: 'Selected Map Location',
-        heightNote: null,
-        sourceLabel: 'Coordinates Only',
-        isBuildingOrPoi: false,
-      });
-      const rev = await reverseGeocodeCoordinate(lat, lng, googleOpts);
-      setActiveSpot((prev) => {
-        if (!prev || Math.abs(prev.latitude - lat) > 0.0001) return prev;
-        return {
-          ...prev,
-          title: rev.shortLabel,
-          subtitle: rev.fullDisplayName ?? `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
-          sourceLabel: rev.source,
-        };
-      });
-    },
-    [googleOpts],
-  );
-
-  const handleMapLibreTap = useCallback(
+  const handleMapTap = useCallback(
     async (ev: NativeSyntheticEvent<PressEvent | PressEventWithFeatures>) => {
       if (searchResults.length > 0) setSearchResults([]);
       const coords = ev.nativeEvent?.lngLat;
@@ -872,7 +612,7 @@ function MemoryMapContent() {
       if (!isValidMapCoordinate(lat, lng)) return;
 
       let featureSummary: SelectedMapFeatureSummary | null = null;
-      if (Array.isArray(point) && point.length === 2 && mapLibreRef.current) {
+      if (Array.isArray(point) && point.length === 2 && mapRef.current) {
         try {
           const queryLayers =
             mapVisualMode === 'satellite'
@@ -881,7 +621,7 @@ function MemoryMapContent() {
               ? ['building', 'poi_landmarks', 'highway_name_other', 'highway_major_inner']
               : ['building-3d', 'building', 'poi_landmarks', 'highway_name_other'];
           if (queryLayers.length > 0) {
-            const rendered = await mapLibreRef.current.queryRenderedFeatures(point, {
+            const rendered = await mapRef.current.queryRenderedFeatures(point, {
               layers: queryLayers,
             });
             featureSummary = extractSelectedFeatureInfo(rendered as unknown[], lat, lng);
@@ -917,7 +657,7 @@ function MemoryMapContent() {
         isBuildingOrPoi: true,
       });
 
-      const rev = await reverseGeocodeCoordinate(lat, lng, googleOpts);
+      const rev = await reverseGeocodeCoordinate(lat, lng);
       setActiveSpot((prev) => {
         if (!prev || Math.abs(prev.latitude - lat) > 0.0001) return prev;
         return {
@@ -928,172 +668,103 @@ function MemoryMapContent() {
           subtitle: rev.fullDisplayName ?? `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
           sourceLabel:
             featureSummary?.title && rev.status === 'ok'
-              ? `OpenFreeMap + ${rev.source}`
+              ? 'OpenFreeMap + OSM Nominatim'
               : rev.source,
         };
       });
     },
-    [activeSpot, googleOpts, mapVisualMode, searchResults.length],
+    [activeSpot, mapVisualMode, searchResults.length],
   );
 
-  const launchNativeStreetViewer = useCallback(
-    (lat: number, lng: number, panoId: string | null, radiusMeters: number, label: string) => {
-      savedCameraBeforeStreetRef.current = {
-        center: currentCenter,
-        zoom: currentZoom,
-        bearing: currentBearing,
-        pitch: currentPitch,
-      };
-      setStreetLiveMeta(null);
-      setStreetLiveCam(null);
-      setStreetNativeUnavailable(false);
-      setStreetNativeErrorMsg(null);
-      setStreetTargetCoord({
+  const handleMapLongPress = useCallback(
+    async (ev: NativeSyntheticEvent<PressEvent | PressEventWithFeatures>) => {
+      const coords = ev.nativeEvent?.lngLat;
+      if (!Array.isArray(coords) || coords.length < 2) return;
+      const [lng, lat] = coords;
+      if (!isValidMapCoordinate(lat, lng)) return;
+      triggerGentleHaptic('selection');
+      setHighlightedFootprint(null);
+      setActiveSpot({
         latitude: lat,
         longitude: lng,
-        panoId,
-        radiusMeters,
-        title: label,
+        title: 'Checking verified address…',
+        subtitle: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        categoryLabel: 'Pinned Map Spot',
+        heightNote: null,
+        sourceLabel: 'Coordinates Only',
+        isBuildingOrPoi: false,
       });
-      setStreetStatusModalOpen(false);
-      setStreetViewerOpen(true);
+      const rev = await reverseGeocodeCoordinate(lat, lng);
+      setActiveSpot((prev) => {
+        if (!prev || Math.abs(prev.latitude - lat) > 0.0001) return prev;
+        return {
+          ...prev,
+          title: rev.shortLabel,
+          subtitle: rev.fullDisplayName ?? `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+          sourceLabel: rev.source,
+        };
+      });
     },
-    [currentBearing, currentCenter, currentPitch, currentZoom],
+    [],
   );
 
-  const handleCloseStreetViewer = useCallback(() => {
-    setStreetViewerOpen(false);
-    const saved = savedCameraBeforeStreetRef.current;
-    if (saved) {
-      setTimeout(() => {
-        animateMapCamera(saved, 400);
-      }, 60);
-    }
-  }, [animateMapCamera]);
-
-  // Street-level coverage detection: Google Street View when configured, open Panoramax catalog when Option 2 (no billing/key)
-  const handleCheckAndOpenStreetView = useCallback(
-    async (targetLat?: number, targetLng?: number, label?: string) => {
+  const handleOpenStreetLevel = useCallback(
+    async (targetLat?: number, targetLng?: number) => {
       const lat = targetLat ?? activeSpot?.latitude ?? selectedPin?.latitude ?? currentCenter[1];
       const lng = targetLng ?? activeSpot?.longitude ?? selectedPin?.longitude ?? currentCenter[0];
-      const placeTitle = label ?? activeSpot?.title ?? selectedPin?.placeLabel ?? 'Selected Spot';
       if (!isValidMapCoordinate(lat, lng)) return;
-
       triggerGentleHaptic('selection');
       setSelectedPin(null);
+      setStreetChecking(true);
+      const result = await fetchNearbyStreetLevelImagery(lat, lng);
+      setStreetChecking(false);
 
-      const diag = nativeDiag ?? (await getGoogleMapsConfigDiagnostics());
-      if (diag && !nativeDiag) setNativeDiag(diag);
-
-      const hasGoogleKey = Boolean(googleMapsApiKey) || Boolean(diag?.hasManifestApiKey);
-
-      setStreetCheck({
-        status: 'checking',
-        requestedLatitude: lat,
-        requestedLongitude: lng,
-        panoId: null,
-        panoLatitude: null,
-        panoLongitude: null,
-        distanceMeters: null,
-        copyright: null,
-        captureDate: null,
-        message: hasGoogleKey
-          ? 'Checking Google Street View coverage…'
-          : 'Searching open Panoramax street imagery nearby…',
-        searchRadiusMeters: 50,
-        canOpenNativeViewer: false,
-      });
-      setStreetStatusModalOpen(true);
-
-      if (!hasGoogleKey) {
-        const pxRes = await fetchNearbyStreetLevelImagery(lat, lng);
-        if (pxRes.status === 'available' && pxRes.selected) {
-          setStreetStatusModalOpen(false);
-          setOpenStreetPhotos(pxRes.photos);
-          setOpenStreetIndex(0);
-          setActiveOpenStreetPhoto(pxRes.selected);
-          setOpenStreetZoomScale(1);
-          setOpenStreetModalOpen(true);
-          return;
-        }
-        setStreetCheck({
-          status: pxRes.status === 'offline' ? 'network_error' : 'no_coverage',
-          requestedLatitude: lat,
-          requestedLongitude: lng,
-          panoId: null,
-          panoLatitude: null,
-          panoLongitude: null,
-          distanceMeters: null,
-          copyright: null,
-          captureDate: null,
-          message:
-            pxRes.status === 'offline'
-              ? pxRes.message
-              : `${pxRes.message} (Google Street View requires a Google Cloud Billing API key.)`,
-          searchRadiusMeters: 900,
-          canOpenNativeViewer: false,
-        });
+      if (result.status !== 'available' || !result.selected) {
+        Alert.alert(
+          result.status === 'offline' ? 'Street Imagery Unreachable' : 'No Open Street Imagery Here',
+          result.message,
+        );
         return;
       }
 
-      const checkRes = await checkGoogleStreetViewCoverage({
-        latitude: lat,
-        longitude: lng,
-        apiKey: googleMapsApiKey,
-        hasManifestKey: Boolean(diag?.hasManifestApiKey),
-        packageName: diag?.packageName,
-        certSha1: diag?.signingSha1Hex,
-      });
-      setStreetCheck(checkRes);
-
-      if (checkRes.status === 'available' && checkRes.canOpenNativeViewer) {
-        launchNativeStreetViewer(
-          checkRes.panoLatitude ?? lat,
-          checkRes.panoLongitude ?? lng,
-          checkRes.panoId,
-          checkRes.searchRadiusMeters,
-          placeTitle,
-        );
-      }
+      setStreetPhotos(result.photos);
+      setStreetIndex(0);
+      setActiveStreetPhoto(result.selected);
+      setStreetZoomScale(1);
+      setStreetViewerOpen(true);
     },
-    [activeSpot, currentCenter, googleMapsApiKey, launchNativeStreetViewer, nativeDiag, selectedPin],
+    [activeSpot, currentCenter, selectedPin],
   );
 
-  const handleStepOpenStreetPhoto = useCallback(
+  const handleStepStreetPhoto = useCallback(
     async (direction: 'prev' | 'next') => {
-      if (!activeOpenStreetPhoto || openStreetStepLoading) return;
+      if (!activeStreetPhoto || streetStepLoading) return;
       const targetUrl =
-        direction === 'next' ? activeOpenStreetPhoto.nextItemUrl : activeOpenStreetPhoto.prevItemUrl;
+        direction === 'next' ? activeStreetPhoto.nextItemUrl : activeStreetPhoto.prevItemUrl;
       if (targetUrl) {
-        setOpenStreetStepLoading(true);
+        setStreetStepLoading(true);
         const stepped = await fetchStreetLevelStep(
           targetUrl,
           activeSpot?.latitude ?? currentCenter[1],
           activeSpot?.longitude ?? currentCenter[0],
         );
-        setOpenStreetStepLoading(false);
+        setStreetStepLoading(false);
         if (stepped) {
-          setActiveOpenStreetPhoto(stepped);
-          setOpenStreetZoomScale(1);
+          setActiveStreetPhoto(stepped);
+          setStreetZoomScale(1);
           return;
         }
       }
-      if (openStreetPhotos.length > 1) {
+
+      if (streetPhotos.length > 1) {
         const delta = direction === 'next' ? 1 : -1;
-        const nextIdx = (openStreetIndex + delta + openStreetPhotos.length) % openStreetPhotos.length;
-        setOpenStreetIndex(nextIdx);
-        setActiveOpenStreetPhoto(openStreetPhotos[nextIdx]);
-        setOpenStreetZoomScale(1);
+        const nextIdx = (streetIndex + delta + streetPhotos.length) % streetPhotos.length;
+        setStreetIndex(nextIdx);
+        setActiveStreetPhoto(streetPhotos[nextIdx]);
+        setStreetZoomScale(1);
       }
     },
-    [
-      activeOpenStreetPhoto,
-      activeSpot,
-      currentCenter,
-      openStreetIndex,
-      openStreetPhotos,
-      openStreetStepLoading,
-    ],
+    [activeSpot, activeStreetPhoto, currentCenter, streetIndex, streetPhotos, streetStepLoading],
   );
 
   const openEditor = (
@@ -1142,21 +813,33 @@ function MemoryMapContent() {
     const lat = Number(latStr);
     const lng = Number(lngStr);
     if (!isValidMapCoordinate(lat, lng)) {
-      setSearchStatusMsg('Enter valid latitude and longitude first.');
+      Alert.alert('Invalid Coordinates', 'Enter valid latitude and longitude first.');
       return;
     }
     setResolvingAddress(true);
-    const outcome = await reverseGeocodeCoordinate(lat, lng, googleOpts);
+    const outcome = await reverseGeocodeCoordinate(lat, lng);
     setResolvingAddress(false);
     if (outcome.status === 'ok') {
       setPlaceLabel(outcome.shortLabel);
+    } else {
+      Alert.alert(
+        'Place Name Unavailable',
+        'OpenStreetMap address lookup could not verify a street name here or you are offline. Keeping coordinates only.',
+      );
     }
   };
 
   const handleSavePin = async () => {
     const lat = Number(latStr);
     const lng = Number(lngStr);
-    if (!title.trim() || !isValidMapCoordinate(lat, lng)) return;
+    if (!title.trim()) {
+      Alert.alert('Title Needed', 'Give this special place memory a title.');
+      return;
+    }
+    if (!isValidMapCoordinate(lat, lng)) {
+      Alert.alert('Invalid Coordinates', 'Latitude must be -90..90 and longitude -180..180.');
+      return;
+    }
     setSaving(true);
     try {
       await upsertMapPin({
@@ -1176,15 +859,13 @@ function MemoryMapContent() {
       setActiveSpot(null);
       setHighlightedFootprint(null);
       if (viewMode === 'map') {
-        animateMapCamera(
-          {
-            center: [lng, lat],
-            zoom: Math.max(currentZoom, 14.5),
-            bearing: 0,
-            pitch: mapVisualMode === 'three_d' ? 50 : 24,
-          },
-          850,
-        );
+        cameraRef.current?.flyTo({
+          center: [lng, lat],
+          zoom: Math.max(currentZoom, 14.2),
+          bearing: 0,
+          pitch: mapVisualMode === 'three_d' ? 50 : 24,
+          duration: 850,
+        });
       }
     } finally {
       setSaving(false);
@@ -1248,7 +929,6 @@ function MemoryMapContent() {
         </View>
       )}
 
-      {/* Map View / Accessible List Switcher */}
       {!isFullscreen && (
         <View style={styles.tabsStrip}>
           <PillSegmentedTabs
@@ -1267,349 +947,184 @@ function MemoryMapContent() {
 
       {viewMode === 'map' ? (
         <View style={styles.mapStage}>
-          {hasGoogleMapsRuntime ? (
-            /* PRIMARY ANDROID PROVIDER: Google Maps SDK (`PROVIDER_GOOGLE`) */
-            <GoogleMapView
-              ref={googleMapRef}
-              provider={PROVIDER_GOOGLE}
-              style={StyleSheet.absoluteFill}
-              mapType={googleMapProps.mapType}
-              customMapStyle={googleMapProps.customMapStyle}
-              showsBuildings={googleMapProps.showsBuildings}
-              showsIndoors
-              showsCompass={false}
-              showsMyLocationButton={false}
-              showsUserLocation={false}
-              pitchEnabled
-              rotateEnabled
-              zoomEnabled
-              scrollEnabled
-              initialRegion={{
-                latitude: MEMORY_MAP_PRESETS.india.center[1],
-                longitude: MEMORY_MAP_PRESETS.india.center[0],
-                latitudeDelta: zoomToLatitudeDelta(MEMORY_MAP_PRESETS.india.zoom),
-                longitudeDelta: zoomToLatitudeDelta(MEMORY_MAP_PRESETS.india.zoom),
+          <MapLibreMap
+            key={`map-${mapStyleKey}`}
+            ref={mapRef}
+            style={StyleSheet.absoluteFill}
+            mapStyle={mapStyle}
+            light={{
+              anchor: 'viewport',
+              color: mapVisualMode === 'moonlight' ? '#FFF1F2' : '#FBCFE8',
+              intensity: mapVisualMode === 'three_d' ? 0.55 : 0.4,
+              position: [1.5, 195, 42],
+            }}
+            dragPan
+            touchZoom
+            doubleTapZoom
+            doubleTapHoldZoom
+            touchRotate
+            touchPitch
+            compass={false}
+            scaleBar={false}
+            attribution={false}
+            logo={false}
+            preferredFramesPerSecond={120}
+            onWillStartLoadingMap={() => setMapLoading(true)}
+            onDidFinishLoadingMap={() => {
+              setMapLoading(false);
+              setMapError(null);
+            }}
+            onDidFinishRenderingFrame={() => {
+              if (mapLoading) setMapLoading(false);
+            }}
+            onDidFailLoadingMap={() => {
+              setMapLoading(false);
+              setMapError('Unable to load map tiles. Check internet connection.');
+            }}
+            onRegionIsChanging={handleRegionChange}
+            onRegionDidChange={handleRegionChange}
+            onPress={(ev) => void handleMapTap(ev)}
+            onLongPress={(ev) => void handleMapLongPress(ev)}
+          >
+            <Camera
+              ref={cameraRef}
+              minZoom={zoomRange.minZoom}
+              maxZoom={zoomRange.maxZoom}
+              initialViewState={{
+                center: MEMORY_MAP_PRESETS.india.center,
+                zoom: MEMORY_MAP_PRESETS.india.zoom,
+                bearing: 0,
+                pitch: 0,
               }}
-              onMapReady={() => {
-                setMapLoading(false);
-                setMapError(null);
-              }}
-              onRegionChangeComplete={(reg) => void handleGoogleRegionChangeComplete(reg)}
-              onPress={(ev: GoogleMapPressEvent) => {
-                if (searchResults.length > 0) setSearchResults([]);
-                if (ev.nativeEvent?.action === 'marker-press') return;
-                if (activeSpot) setActiveSpot(null);
-              }}
-              onPoiClick={(ev) => void handleGooglePoiClick(ev)}
-              onLongPress={(ev: GoogleLongPressEvent) => {
-                const c = ev.nativeEvent?.coordinate;
-                if (c) void handleCoordinateLongPress(c.latitude, c.longitude);
-              }}
-            >
-              {deviceLocation &&
-              deviceLocation.accuracyMeters != null &&
-              deviceLocation.accuracyMeters > 2 ? (
-                <GoogleCircle
-                  center={{
-                    latitude: deviceLocation.latitude,
-                    longitude: deviceLocation.longitude,
-                  }}
-                  radius={deviceLocation.accuracyMeters}
-                  fillColor="rgba(59, 130, 246, 0.16)"
-                  strokeColor="rgba(96, 165, 250, 0.78)"
-                  strokeWidth={1.5}
-                />
-              ) : null}
+            />
 
-              {deviceLocation ? (
-                <GoogleMarker
-                  coordinate={{
-                    latitude: deviceLocation.latitude,
-                    longitude: deviceLocation.longitude,
-                  }}
-                  anchor={{ x: 0.5, y: 0.5 }}
-                  tracksViewChanges={activeHeading !== null}
-                  onPress={() =>
-                    setLocationBannerMsg(
-                      getLocationStatusMessage('location_found', deviceLocation),
-                    )
-                  }
-                >
-                  <View style={styles.userLocWrap}>
-                    {activeHeading !== null ? (
-                      <View
-                        style={[
-                          styles.userHeadingCone,
-                          { transform: [{ rotate: `${activeHeading}deg` }] },
-                        ]}
-                      >
-                        <View style={styles.userHeadingPointer} />
-                      </View>
-                    ) : null}
-                    <View style={styles.userLocHalo}>
-                      <View style={styles.userLocDot} />
-                    </View>
-                  </View>
-                </GoogleMarker>
-              ) : null}
-
-              {activeSpot ? (
-                <GoogleMarker
-                  coordinate={{
-                    latitude: activeSpot.latitude,
-                    longitude: activeSpot.longitude,
-                  }}
-                  anchor={{ x: 0.5, y: 1 }}
-                  onPress={() =>
-                    openEditor(undefined, {
-                      lat: activeSpot.latitude,
-                      lng: activeSpot.longitude,
-                      label: activeSpot.title,
-                    })
-                  }
-                >
-                  <View style={styles.candidateMarkerWrap}>
-                    <View style={styles.candidateHead}>
-                      <Ionicons
-                        name={activeSpot.isBuildingOrPoi ? 'business' : 'add'}
-                        size={13}
-                        color="#FFFFFF"
-                      />
-                    </View>
-                    <View style={styles.candidateStem} />
-                  </View>
-                </GoogleMarker>
-              ) : null}
-
-              {sortedPins.map((pin) => {
-                const selected = selectedPin?.id === pin.id;
-                return (
-                  <GoogleMarker
-                    key={pin.id}
-                    coordinate={{ latitude: pin.latitude, longitude: pin.longitude }}
-                    anchor={{ x: 0.5, y: 1 }}
-                    tracksViewChanges={selected}
-                    onPress={() => setSelectedPin(pin)}
-                  >
-                    <View style={styles.pinMarkerWrap}>
-                      <View
-                        style={[
-                          styles.pinLabelPill,
-                          {
-                            borderColor: pin.tint,
-                            backgroundColor: selected ? pin.tint : 'rgba(18, 6, 36, 0.9)',
-                          },
-                        ]}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.pinLabelTxt,
-                            { color: selected ? '#140524' : '#F8EBFF' },
-                          ]}
-                        >
-                          {pin.title}
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.pinDotOuter,
-                          { backgroundColor: `${pin.tint}45`, borderColor: pin.tint },
-                        ]}
-                      >
-                        <View style={[styles.pinDotInner, { backgroundColor: pin.tint }]} />
-                      </View>
-                    </View>
-                  </GoogleMarker>
-                );
-              })}
-            </GoogleMapView>
-          ) : (
-            /* UNCONFIGURED GOOGLE KEY FALLBACK: OpenFreeMap / Esri MapLibre canvas (honestly badged) */
-            <MapLibreMap
-              key={`map-${mapStyleKey}`}
-              ref={mapLibreRef}
-              style={StyleSheet.absoluteFill}
-              mapStyle={fallbackMapStyle}
-              light={{
-                anchor: 'viewport',
-                color: mapVisualMode === 'moonlight' ? '#FFF1F2' : '#FBCFE8',
-                intensity: mapVisualMode === 'three_d' ? 0.55 : 0.4,
-                position: [1.5, 195, 42],
-              }}
-              dragPan
-              touchZoom
-              doubleTapZoom
-              doubleTapHoldZoom
-              touchRotate
-              touchPitch
-              compass={false}
-              scaleBar={false}
-              attribution={false}
-              logo={false}
-              preferredFramesPerSecond={120}
-              onWillStartLoadingMap={() => setMapLoading(true)}
-              onDidFinishLoadingMap={() => {
-                setMapLoading(false);
-                setMapError(null);
-              }}
-              onDidFinishRenderingFrame={() => {
-                if (mapLoading) setMapLoading(false);
-              }}
-              onDidFailLoadingMap={() => {
-                setMapLoading(false);
-                setMapError('Unable to load map tiles. Check internet connection.');
-              }}
-              onRegionIsChanging={handleMapLibreRegionChange}
-              onRegionDidChange={handleMapLibreRegionChange}
-              onPress={(ev) => void handleMapLibreTap(ev)}
-              onLongPress={(ev: NativeSyntheticEvent<PressEvent | PressEventWithFeatures>) => {
-                const coords = ev.nativeEvent?.lngLat;
-                if (Array.isArray(coords) && coords.length >= 2) {
-                  void handleCoordinateLongPress(coords[1], coords[0]);
-                }
-              }}
-            >
-              <MapLibreCamera
-                ref={mapLibreCameraRef}
-                minZoom={zoomRange.minZoom}
-                maxZoom={zoomRange.maxZoom}
-                initialViewState={{
-                  center: MEMORY_MAP_PRESETS.india.center,
-                  zoom: MEMORY_MAP_PRESETS.india.zoom,
-                  bearing: 0,
-                  pitch: 0,
-                }}
+            <GeoJSONSource id="loc-accuracy-src" data={accuracyCircleGeoJson}>
+              <Layer
+                id="loc-accuracy-fill"
+                type="fill"
+                paint={{ 'fill-color': '#3B82F6', 'fill-opacity': 0.16 }}
               />
+              <Layer
+                id="loc-accuracy-line"
+                type="line"
+                paint={{ 'line-color': '#60A5FA', 'line-width': 1.5, 'line-opacity': 0.72 }}
+              />
+            </GeoJSONSource>
 
-              <GeoJSONSource id="loc-accuracy-src" data={accuracyCircleGeoJson}>
-                <Layer
-                  id="loc-accuracy-fill"
-                  type="fill"
-                  paint={{ 'fill-color': '#3B82F6', 'fill-opacity': 0.16 }}
-                />
-                <Layer
-                  id="loc-accuracy-line"
-                  type="line"
-                  paint={{ 'line-color': '#60A5FA', 'line-width': 1.5, 'line-opacity': 0.72 }}
-                />
-              </GeoJSONSource>
+            <GeoJSONSource
+              id="selected-building-src"
+              data={highlightedFootprint ?? EMPTY_GEOJSON}
+            >
+              <Layer
+                id="selected-building-fill"
+                type="fill"
+                paint={{ 'fill-color': '#F472B6', 'fill-opacity': 0.34 }}
+              />
+              <Layer
+                id="selected-building-outline"
+                type="line"
+                paint={{ 'line-color': '#FBCFE8', 'line-width': 2.2 }}
+              />
+            </GeoJSONSource>
 
-              <GeoJSONSource
-                id="selected-building-src"
-                data={highlightedFootprint ?? EMPTY_GEOJSON}
+            {deviceLocation ? (
+              <Marker
+                id="device-current-location"
+                lngLat={[deviceLocation.longitude, deviceLocation.latitude]}
+                anchor="center"
+                onPress={() =>
+                  setLocationBannerMsg(
+                    getLocationStatusMessage('location_found', deviceLocation),
+                  )
+                }
               >
-                <Layer
-                  id="selected-building-fill"
-                  type="fill"
-                  paint={{ 'fill-color': '#F472B6', 'fill-opacity': 0.34 }}
-                />
-                <Layer
-                  id="selected-building-outline"
-                  type="line"
-                  paint={{ 'line-color': '#FBCFE8', 'line-width': 2.2 }}
-                />
-              </GeoJSONSource>
-
-              {deviceLocation ? (
-                <MapLibreMarker
-                  id="device-current-location"
-                  lngLat={[deviceLocation.longitude, deviceLocation.latitude]}
-                  anchor="center"
-                  onPress={() =>
-                    setLocationBannerMsg(
-                      getLocationStatusMessage('location_found', deviceLocation),
-                    )
-                  }
-                >
-                  <View style={styles.userLocWrap}>
-                    {activeHeading !== null ? (
-                      <View
-                        style={[
-                          styles.userHeadingCone,
-                          { transform: [{ rotate: `${activeHeading}deg` }] },
-                        ]}
-                      >
-                        <View style={styles.userHeadingPointer} />
-                      </View>
-                    ) : null}
-                    <View style={styles.userLocHalo}>
-                      <View style={styles.userLocDot} />
+                <View style={styles.userLocWrap}>
+                  {activeHeading !== null ? (
+                    <View
+                      style={[
+                        styles.userHeadingCone,
+                        { transform: [{ rotate: `${activeHeading}deg` }] },
+                      ]}
+                    >
+                      <View style={styles.userHeadingPointer} />
                     </View>
+                  ) : null}
+                  <View style={styles.userLocHalo}>
+                    <View style={styles.userLocDot} />
                   </View>
-                </MapLibreMarker>
-              ) : null}
+                </View>
+              </Marker>
+            ) : null}
 
-              {activeSpot ? (
-                <MapLibreMarker
-                  id="active-selected-spot"
-                  lngLat={[activeSpot.longitude, activeSpot.latitude]}
+            {activeSpot ? (
+              <Marker
+                id="active-selected-spot"
+                lngLat={[activeSpot.longitude, activeSpot.latitude]}
+                anchor="bottom"
+                onPress={() =>
+                  openEditor(undefined, {
+                    lat: activeSpot.latitude,
+                    lng: activeSpot.longitude,
+                    label: activeSpot.title,
+                  })
+                }
+              >
+                <View style={styles.candidateMarkerWrap}>
+                  <View style={styles.candidateHead}>
+                    <Ionicons
+                      name={activeSpot.isBuildingOrPoi ? 'business' : 'add'}
+                      size={13}
+                      color="#FFFFFF"
+                    />
+                  </View>
+                  <View style={styles.candidateStem} />
+                </View>
+              </Marker>
+            ) : null}
+
+            {sortedPins.map((pin) => {
+              const selected = selectedPin?.id === pin.id;
+              return (
+                <Marker
+                  key={pin.id}
+                  id={pin.id}
+                  lngLat={[pin.longitude, pin.latitude]}
                   anchor="bottom"
-                  onPress={() =>
-                    openEditor(undefined, {
-                      lat: activeSpot.latitude,
-                      lng: activeSpot.longitude,
-                      label: activeSpot.title,
-                    })
-                  }
+                  onPress={() => setSelectedPin(pin)}
                 >
-                  <View style={styles.candidateMarkerWrap}>
-                    <View style={styles.candidateHead}>
-                      <Ionicons
-                        name={activeSpot.isBuildingOrPoi ? 'business' : 'add'}
-                        size={13}
-                        color="#FFFFFF"
-                      />
+                  <View style={styles.pinMarkerWrap}>
+                    <View
+                      style={[
+                        styles.pinLabelPill,
+                        {
+                          borderColor: pin.tint,
+                          backgroundColor: selected ? pin.tint : 'rgba(18, 6, 36, 0.9)',
+                        },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.pinLabelTxt,
+                          { color: selected ? '#140524' : '#F8EBFF' },
+                        ]}
+                      >
+                        {pin.title}
+                      </Text>
                     </View>
-                    <View style={styles.candidateStem} />
+                    <View
+                      style={[
+                        styles.pinDotOuter,
+                        { backgroundColor: `${pin.tint}45`, borderColor: pin.tint },
+                      ]}
+                    >
+                      <View style={[styles.pinDotInner, { backgroundColor: pin.tint }]} />
+                    </View>
                   </View>
-                </MapLibreMarker>
-              ) : null}
-
-              {sortedPins.map((pin) => {
-                const selected = selectedPin?.id === pin.id;
-                return (
-                  <MapLibreMarker
-                    key={pin.id}
-                    id={pin.id}
-                    lngLat={[pin.longitude, pin.latitude]}
-                    anchor="bottom"
-                    onPress={() => setSelectedPin(pin)}
-                  >
-                    <View style={styles.pinMarkerWrap}>
-                      <View
-                        style={[
-                          styles.pinLabelPill,
-                          {
-                            borderColor: pin.tint,
-                            backgroundColor: selected ? pin.tint : 'rgba(18, 6, 36, 0.9)',
-                          },
-                        ]}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.pinLabelTxt,
-                            { color: selected ? '#140524' : '#F8EBFF' },
-                          ]}
-                        >
-                          {pin.title}
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.pinDotOuter,
-                          { backgroundColor: `${pin.tint}45`, borderColor: pin.tint },
-                        ]}
-                      >
-                        <View style={[styles.pinDotInner, { backgroundColor: pin.tint }]} />
-                      </View>
-                    </View>
-                  </MapLibreMarker>
-                );
-              })}
-            </MapLibreMap>
-          )}
+                </Marker>
+              );
+            })}
+          </MapLibreMap>
 
           {/* Top Floating HUD */}
           <View style={[styles.topOverlay, { top: topOverlayInset }]}>
@@ -1629,7 +1144,7 @@ function MemoryMapContent() {
                   value={searchQuery}
                   onChangeText={setSearchQuery}
                   onSubmitEditing={() => void handleSearchPlaces()}
-                  placeholder="Search road, place, shop, landmark…"
+                  placeholder="Search road, building, city, shop…"
                   placeholderTextColor="rgba(226, 201, 250, 0.65)"
                   returnKeyType="search"
                   style={styles.searchInputOverlayTxt}
@@ -1747,9 +1262,7 @@ function MemoryMapContent() {
                         {res.displayName}
                       </Text>
                     </View>
-                    <Text style={{ color: '#F5D28A', fontSize: 10, fontWeight: '700' }}>
-                      {res.source === 'Google Maps Platform' ? 'Google' : 'OSM'}
-                    </Text>
+                    <Text style={{ color: '#F5D28A', fontSize: 10, fontWeight: '700' }}>OSM</Text>
                   </TouchableOpacity>
                 ))}
               </View>
@@ -1804,34 +1317,34 @@ function MemoryMapContent() {
               </TouchableOpacity>
             ) : null}
 
-            {mapLoading && !hasGoogleMapsRuntime ? (
+            {mapLoading ? (
               <View style={styles.loadingPill}>
                 <ActivityIndicator size="small" color="#F472B6" />
-                <Text style={styles.loadingTxt}>Loading map & terrain…</Text>
+                <Text style={styles.loadingTxt}>
+                  {mapVisualMode === 'satellite' || mapVisualMode === 'hybrid'
+                    ? 'Loading satellite imagery…'
+                    : 'Loading 3D map & terrain…'}
+                </Text>
               </View>
             ) : null}
           </View>
 
-          {/* Right Floating Map Controls */}
-          <View style={[styles.floatingControls, { top: topOverlayInset + 104 }]}>
+          {/* Right Floating Control Rail */}
+          <View style={[styles.floatingControls, { top: topOverlayInset + 96 }]}>
             <TouchableOpacity
               onPress={() => void handleCurrentLocationTap()}
               style={[
                 styles.floatBtn,
                 deviceLocation && !deviceLocation.isCached ? styles.floatBtnActiveBlue : null,
               ]}
-              accessibilityLabel="Current location"
+              accessibilityLabel="Get current device location"
             >
               {locationStatus === 'requesting_permission' ||
               locationStatus === 'obtaining_location' ? (
                 <ActivityIndicator size="small" color="#38BDF8" />
               ) : (
                 <Ionicons
-                  name={
-                    activationState?.needsActivationPrompt
-                      ? 'locate-outline'
-                      : 'locate'
-                  }
+                  name={activationState?.needsActivationPrompt ? 'locate-outline' : 'locate'}
                   size={18}
                   color={activationState?.needsActivationPrompt ? '#F5D28A' : '#38BDF8'}
                 />
@@ -1848,15 +1361,13 @@ function MemoryMapContent() {
 
             <TouchableOpacity
               onPress={() =>
-                animateMapCamera(
-                  {
-                    center: currentCenter,
-                    zoom: currentZoom,
-                    bearing: 0,
-                    pitch: currentPitch,
-                  },
-                  340,
-                )
+                cameraRef.current?.easeTo({
+                  center: currentCenter,
+                  zoom: currentZoom,
+                  bearing: 0,
+                  pitch: currentPitch,
+                  duration: 340,
+                })
               }
               style={styles.floatBtn}
               accessibilityLabel="Reset compass north"
@@ -1879,7 +1390,7 @@ function MemoryMapContent() {
             <TouchableOpacity
               onPress={handleTogglePitch3D}
               style={[styles.floatBtn, currentPitch > 15 ? styles.floatBtnActivePink : null]}
-              accessibilityLabel="Toggle 2D and 3D perspective"
+              accessibilityLabel="Toggle 2D and 3D tilt"
             >
               <Text
                 style={{
@@ -1893,24 +1404,23 @@ function MemoryMapContent() {
             </TouchableOpacity>
 
             <TouchableOpacity
-              onPress={() => void handleCheckAndOpenStreetView()}
+              onPress={() => void handleOpenStreetLevel()}
+              disabled={streetChecking}
               style={styles.floatBtn}
-              accessibilityLabel="Open Google Street View"
+              accessibilityLabel="Explore street-level imagery nearby"
             >
-              <Ionicons name="walk-outline" size={17} color="#FBCFE8" />
+              {streetChecking ? (
+                <ActivityIndicator size="small" color="#F472B6" />
+              ) : (
+                <Ionicons name="walk-outline" size={17} color="#FBCFE8" />
+              )}
             </TouchableOpacity>
 
             <TouchableOpacity
               onPress={() =>
-                animateMapCamera(
-                  {
-                    center: currentCenter,
-                    zoom: Math.min(zoomRange.maxZoom, currentZoom + 1.4),
-                    bearing: currentBearing,
-                    pitch: currentPitch,
-                  },
-                  280,
-                )
+                cameraRef.current?.zoomTo(Math.min(zoomRange.maxZoom, currentZoom + 1.4), {
+                  duration: 280,
+                })
               }
               style={styles.floatBtn}
               accessibilityLabel="Zoom in"
@@ -1920,15 +1430,9 @@ function MemoryMapContent() {
 
             <TouchableOpacity
               onPress={() =>
-                animateMapCamera(
-                  {
-                    center: currentCenter,
-                    zoom: Math.max(zoomRange.minZoom, currentZoom - 1.4),
-                    bearing: currentBearing,
-                    pitch: currentPitch,
-                  },
-                  280,
-                )
+                cameraRef.current?.zoomTo(Math.max(zoomRange.minZoom, currentZoom - 1.4), {
+                  duration: 280,
+                })
               }
               style={styles.floatBtn}
               accessibilityLabel="Zoom out"
@@ -1949,7 +1453,7 @@ function MemoryMapContent() {
             </TouchableOpacity>
           </View>
 
-          {/* Bottom Sheet / Selected Place / Scale & Attribution */}
+          {/* Bottom Sheet / Selected Spot / Empty Pill + Scale & Attribution */}
           <View style={[styles.bottomOverlayWrap, { bottom: bottomOverlayInset }]}>
             {activeSpot ? (
               <View style={styles.bottomSheetCard}>
@@ -1997,18 +1501,21 @@ function MemoryMapContent() {
                   </TouchableOpacity>
                   <TouchableOpacity
                     onPress={() =>
-                      void handleCheckAndOpenStreetView(
-                        activeSpot.latitude,
-                        activeSpot.longitude,
-                        activeSpot.title,
-                      )
+                      void handleOpenStreetLevel(activeSpot.latitude, activeSpot.longitude)
                     }
+                    disabled={streetChecking}
                     style={[styles.sheetActionBtn, styles.sheetActionSecondary]}
                   >
-                    <Ionicons name="eye-outline" size={14} color="#FBCFE8" />
-                    <Text style={{ color: '#FBCFE8', fontSize: 12, fontWeight: '800' }}>
-                      Street View
-                    </Text>
+                    {streetChecking ? (
+                      <ActivityIndicator size="small" color="#FBCFE8" />
+                    ) : (
+                      <>
+                        <Ionicons name="eye-outline" size={14} color="#FBCFE8" />
+                        <Text style={{ color: '#FBCFE8', fontSize: 12, fontWeight: '800' }}>
+                          Street View
+                        </Text>
+                      </>
+                    )}
                   </TouchableOpacity>
                 </View>
               </View>
@@ -2016,7 +1523,7 @@ function MemoryMapContent() {
               <View style={styles.compactEmptyPill}>
                 <Ionicons name="location-outline" size={14} color="#F5D28A" />
                 <Text style={styles.compactEmptyTxt} numberOfLines={2}>
-                  No pins yet · Tap any place or long-press the map to drop a memory pin
+                  No pins yet · Tap any building or long-press the map to drop a memory pin
                 </Text>
                 <TouchableOpacity onPress={() => setEmptyHintDismissed(true)} style={{ padding: 2 }}>
                   <Ionicons name="close" size={14} color="#C4B5FD" />
@@ -2031,9 +1538,7 @@ function MemoryMapContent() {
                 </Text>
               </View>
               <TouchableOpacity
-                onPress={() => {
-                  if (!hasGoogleMapsRuntime) void mapLibreRef.current?.showAttribution();
-                }}
+                onPress={() => void mapRef.current?.showAttribution()}
                 style={styles.attrPill}
               >
                 <Text style={styles.attrTxt} numberOfLines={1}>
@@ -2141,10 +1646,7 @@ function MemoryMapContent() {
         <View style={styles.activationBackdrop}>
           <View style={styles.activationCard}>
             <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
-              <LinearGradient
-                colors={['#EC4899', '#8B5CF6']}
-                style={styles.activationIconOrb}
-              >
+              <LinearGradient colors={['#EC4899', '#8B5CF6']} style={styles.activationIconOrb}>
                 <Ionicons name="navigate" size={28} color="#FFFFFF" />
               </LinearGradient>
             </Animated.View>
@@ -2211,7 +1713,7 @@ function MemoryMapContent() {
                 <TouchableOpacity
                   onPress={() => {
                     awaitingSettingsReturnRef.current = true;
-                    void openAppDetailsSettings();
+                    void openAppSettings();
                   }}
                   style={styles.activationSettingsBtn}
                 >
@@ -2234,283 +1736,40 @@ function MemoryMapContent() {
         </View>
       </Modal>
 
-      {/* STREET VIEW COVERAGE DIAGNOSTIC / NEARBY PROMPT MODAL */}
+      {/* Open Panoramax Street-Level Photographic Viewer Modal */}
       <Modal
-        visible={streetStatusModalOpen && Boolean(streetCheck)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setStreetStatusModalOpen(false)}
-      >
-        <View style={styles.activationBackdrop}>
-          <View style={styles.activationCard}>
-            <View style={styles.diagIconBadge}>
-              {streetCheck?.status === 'checking' ? (
-                <ActivityIndicator size="small" color="#F472B6" />
-              ) : (
-                <Ionicons
-                  name={
-                    streetCheck?.status === 'nearby_available'
-                      ? 'walk'
-                      : streetCheck?.status === 'network_error'
-                      ? 'cloud-offline-outline'
-                      : streetCheck?.status === 'no_coverage'
-                      ? 'map-outline'
-                      : 'warning-outline'
-                  }
-                  size={24}
-                  color={
-                    streetCheck?.status === 'nearby_available'
-                      ? '#38BDF8'
-                      : streetCheck?.status === 'api_config_error' ||
-                        streetCheck?.status === 'billing_or_quota_error'
-                      ? '#F59E0B'
-                      : '#F472B6'
-                  }
-                />
-              )}
-            </View>
-
-            <Text style={styles.activationTitle}>
-              {streetCheck?.status === 'checking'
-                ? 'Checking Street View Coverage'
-                : streetCheck?.status === 'nearby_available'
-                ? 'Nearby Street View Found'
-                : streetCheck?.status === 'api_config_error'
-                ? 'Google API Configuration Required'
-                : streetCheck?.status === 'billing_or_quota_error'
-                ? 'Google Billing or Quota Issue'
-                : streetCheck?.status === 'network_error'
-                ? 'Network Error'
-                : 'No Street View Coverage'}
-            </Text>
-
-            <Text style={styles.activationDesc}>{streetCheck?.message}</Text>
-
-            {streetCheck?.status === 'api_config_error' ? (
-              <View style={styles.diagDetailsBox}>
-                <Text style={styles.diagDetailsTxt}>
-                  Package: {nativeDiag?.packageName ?? 'com.anupmandlik2.aryasbirthday'}
-                </Text>
-                <Text style={styles.diagDetailsTxt}>
-                  Manifest API Key: {nativeDiag?.hasManifestApiKey ? 'Present' : 'Missing'} · Play
-                  Services:{' '}
-                  {nativeDiag
-                    ? nativeDiag.googlePlayServicesAvailable
-                      ? 'Ready'
-                      : `Unavailable (${nativeDiag.googlePlayServicesCode})`
-                    : 'Not queried'}
-                </Text>
-                {nativeDiag?.signingSha1Hex ? (
-                  <Text style={styles.diagDetailsTxt} numberOfLines={2}>
-                    App Signing SHA-1: {nativeDiag.signingSha1Hex}
-                  </Text>
-                ) : null}
-                <Text style={styles.diagDetailsTxt}>
-                  Required in Google Cloud: Maps SDK for Android, Street View Static API, Geocoding/Places APIs, Billing active, and EXPO_PUBLIC_GOOGLE_MAPS_API_KEY set for EAS rebuild.
-                </Text>
-              </View>
-            ) : null}
-
-            <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
-              {streetCheck?.status === 'nearby_available' && streetCheck.panoLatitude != null && streetCheck.panoLongitude != null ? (
-                <TouchableOpacity
-                  onPress={() =>
-                    launchNativeStreetViewer(
-                      streetCheck.panoLatitude!,
-                      streetCheck.panoLongitude!,
-                      streetCheck.panoId,
-                      streetCheck.searchRadiusMeters,
-                      activeSpot?.title ?? 'Nearby Street View',
-                    )
-                  }
-                  style={[styles.ctaBtn, { flex: 1.4, backgroundColor: '#EC4899' }]}
-                >
-                  <Text style={{ color: '#FFFFFF', fontWeight: '900', fontSize: 13 }}>
-                    Open Street View
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-              <TouchableOpacity
-                onPress={() => setStreetStatusModalOpen(false)}
-                style={[styles.ctaBtn, { flex: 1, backgroundColor: 'rgba(139, 92, 246, 0.25)' }]}
-              >
-                <Text style={{ color: '#F8EBFF', fontWeight: '800', fontSize: 13 }}>Close</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* GENUINE GOOGLE STREET VIEW PANORAMA MODAL */}
-      <Modal
-        visible={streetViewerOpen && Boolean(streetTargetCoord)}
+        visible={streetViewerOpen && Boolean(activeStreetPhoto)}
         transparent={false}
         animationType="slide"
-        onRequestClose={handleCloseStreetViewer}
+        onRequestClose={() => setStreetViewerOpen(false)}
       >
         <View style={styles.streetModalRoot}>
-          {streetTargetCoord ? (
-            <GoogleStreetViewPanorama
-              style={StyleSheet.absoluteFill}
-              coordinate={{
-                latitude: streetTargetCoord.latitude,
-                longitude: streetTargetCoord.longitude,
-              }}
-              panoId={streetTargetCoord.panoId}
-              radiusMeters={streetTargetCoord.radiusMeters}
-              streetNamesEnabled
-              userNavigationEnabled
-              zoomGesturesEnabled
-              panningGesturesEnabled
-              onPanoramaChange={(ev) => {
-                const payload = ev.nativeEvent;
-                setStreetLiveMeta(payload);
-                setStreetNativeUnavailable(!payload.available);
-              }}
-              onPanoramaCameraChange={(ev) => {
-                setStreetLiveCam(ev.nativeEvent);
-              }}
-              onPanoramaError={(ev) => {
-                setStreetNativeErrorMsg(
-                  ev.nativeEvent?.message || 'Google Street View viewer initialization failed.',
-                );
-              }}
-            />
-          ) : null}
-
-          {/* Overlay if native StreetViewPanoramaView reports no panorama or init error */}
-          {(streetNativeUnavailable || streetNativeErrorMsg) && (
-            <View style={styles.streetNativeEmptyOverlay}>
-              <Ionicons name="alert-circle-outline" size={34} color="#F472B6" />
-              <Text style={styles.activationTitle}>
-                {streetNativeErrorMsg ? 'Viewer Initialization Error' : 'No Panorama Available'}
-              </Text>
-              <Text style={styles.activationDesc}>
-                {streetNativeErrorMsg ??
-                  'Google Street View SDK found no outdoor panorama within this search radius.'}
-              </Text>
-              <TouchableOpacity
-                onPress={handleCloseStreetViewer}
-                style={[styles.ctaBtn, { backgroundColor: '#EC4899', paddingHorizontal: 20 }]}
-              >
-                <Text style={{ color: '#FFFFFF', fontWeight: '900' }}>Return to Map</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Top Bar */}
-          <View
-            style={[
-              styles.streetTopBar,
-              { paddingTop: Math.max(insets.top, 12) + 4 },
-            ]}
-          >
+          <View style={[styles.streetTopBar, { paddingTop: Math.max(insets.top, 14) + 4 }]}>
             <TouchableOpacity
-              onPress={handleCloseStreetViewer}
+              onPress={() => setStreetViewerOpen(false)}
               style={styles.hudCircleBtn}
-              accessibilityLabel="Close Google Street View"
+              accessibilityLabel="Close street viewer"
             >
               <Ionicons name="close" size={20} color="#FFFFFF" />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>
               <Text style={{ color: '#F472B6', fontSize: 10.5, fontWeight: '800' }}>
-                GOOGLE STREET VIEW
-              </Text>
-              <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' }} numberOfLines={1}>
-                {streetTargetCoord?.title}
-              </Text>
-            </View>
-            {streetLiveCam ? (
-              <View style={styles.streetBearingPill}>
-                <Ionicons name="compass" size={13} color="#F5D28A" />
-                <Text style={{ color: '#F5D28A', fontSize: 11, fontWeight: '800' }}>
-                  {Math.round(((streetLiveCam.bearing % 360) + 360) % 360)}°
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          {/* Bottom Bar */}
-          <View
-            style={[
-              styles.streetBottomBar,
-              { paddingBottom: Math.max(insets.bottom, 14) + 6 },
-            ]}
-          >
-            <View style={styles.streetNavRow}>
-              <TouchableOpacity
-                onPress={() => {
-                  const lat = streetLiveMeta?.latitude ?? streetTargetCoord?.latitude;
-                  const lng = streetLiveMeta?.longitude ?? streetTargetCoord?.longitude;
-                  if (lat == null || lng == null) return;
-                  setStreetViewerOpen(false);
-                  openEditor(undefined, {
-                    lat,
-                    lng,
-                    label: streetTargetCoord?.title ?? 'Street Memory',
-                  });
-                }}
-                style={[styles.streetStepBtn, { backgroundColor: '#EC4899', borderColor: '#EC4899' }]}
-              >
-                <Ionicons name="pin" size={15} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '900' }}>
-                  Pin This Street Spot
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={handleCloseStreetViewer} style={styles.streetStepBtn}>
-                <Ionicons name="map-outline" size={15} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' }}>
-                  Back to Map
-                </Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.streetCreditTxt} numberOfLines={1}>
-              Drag to look 360° · Pinch to zoom · Tap street arrows to walk ·{' '}
-              {streetCheck?.copyright ?? '© Google Street View'}
-            </Text>
-          </View>
-        </View>
-      </Modal>
-
-      {/* OPEN PANORAMAX STREET IMAGERY MODAL (Keyless 100% Free Catalog) */}
-      <Modal
-        visible={openStreetModalOpen && Boolean(activeOpenStreetPhoto)}
-        transparent={false}
-        animationType="slide"
-        onRequestClose={() => setOpenStreetModalOpen(false)}
-      >
-        <View style={styles.streetModalRoot}>
-          <View
-            style={[
-              styles.streetTopBar,
-              { paddingTop: Math.max(insets.top, 12) + 4 },
-            ]}
-          >
-            <TouchableOpacity
-              onPress={() => setOpenStreetModalOpen(false)}
-              style={styles.hudCircleBtn}
-              accessibilityLabel="Close street imagery"
-            >
-              <Ionicons name="close" size={20} color="#FFFFFF" />
-            </TouchableOpacity>
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: '#F472B6', fontSize: 10.5, fontWeight: '800' }}>
-                {activeOpenStreetPhoto?.source.toUpperCase()}
+                {activeStreetPhoto?.source.toUpperCase()}
               </Text>
               <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' }} numberOfLines={1}>
                 {activeSpot?.title ??
-                  (activeOpenStreetPhoto
-                    ? `${activeOpenStreetPhoto.latitude.toFixed(5)}, ${activeOpenStreetPhoto.longitude.toFixed(5)}`
+                  (activeStreetPhoto
+                    ? `${activeStreetPhoto.latitude.toFixed(5)}, ${activeStreetPhoto.longitude.toFixed(5)}`
                     : 'Street Photo')}
               </Text>
             </View>
             <TouchableOpacity
-              onPress={() => setOpenStreetZoomScale((z) => (z > 1.2 ? 1 : 2))}
+              onPress={() => setStreetZoomScale((z) => (z > 1.2 ? 1 : 2))}
               style={styles.hudCircleBtn}
               accessibilityLabel="Zoom street photo"
             >
               <Ionicons
-                name={openStreetZoomScale > 1.2 ? 'contract-outline' : 'search-outline'}
+                name={streetZoomScale > 1.2 ? 'contract-outline' : 'search-outline'}
                 size={18}
                 color="#FFFFFF"
               />
@@ -2525,10 +1784,10 @@ function MemoryMapContent() {
             contentContainerStyle={{ alignItems: 'center', justifyContent: 'center' }}
             style={{ flex: 1 }}
           >
-            {activeOpenStreetPhoto ? (
+            {activeStreetPhoto ? (
               <Image
-                source={{ uri: activeOpenStreetPhoto.imageUrl }}
-                style={{ width: winW * openStreetZoomScale, height: '100%' }}
+                source={{ uri: activeStreetPhoto.imageUrl }}
+                style={{ width: winW * streetZoomScale, height: '100%' }}
                 resizeMode="contain"
               />
             ) : null}
@@ -2537,13 +1796,13 @@ function MemoryMapContent() {
           <View
             style={[
               styles.streetBottomBar,
-              { paddingBottom: Math.max(insets.bottom, 14) + 6 },
+              { paddingBottom: Math.max(insets.bottom, 16) + 8 },
             ]}
           >
             <View style={styles.streetNavRow}>
               <TouchableOpacity
-                onPress={() => void handleStepOpenStreetPhoto('prev')}
-                disabled={openStreetStepLoading}
+                onPress={() => void handleStepStreetPhoto('prev')}
+                disabled={streetStepLoading}
                 style={styles.streetStepBtn}
               >
                 <Ionicons name="arrow-back" size={16} color="#FFFFFF" />
@@ -2554,11 +1813,11 @@ function MemoryMapContent() {
 
               <TouchableOpacity
                 onPress={() => {
-                  if (!activeOpenStreetPhoto) return;
-                  setOpenStreetModalOpen(false);
+                  if (!activeStreetPhoto) return;
+                  setStreetViewerOpen(false);
                   openEditor(undefined, {
-                    lat: activeOpenStreetPhoto.latitude,
-                    lng: activeOpenStreetPhoto.longitude,
+                    lat: activeStreetPhoto.latitude,
+                    lng: activeStreetPhoto.longitude,
                     label: activeSpot?.title ?? 'Street Memory',
                   });
                 }}
@@ -2571,11 +1830,11 @@ function MemoryMapContent() {
               </TouchableOpacity>
 
               <TouchableOpacity
-                onPress={() => void handleStepOpenStreetPhoto('next')}
-                disabled={openStreetStepLoading}
+                onPress={() => void handleStepStreetPhoto('next')}
+                disabled={streetStepLoading}
                 style={styles.streetStepBtn}
               >
-                {openStreetStepLoading ? (
+                {streetStepLoading ? (
                   <ActivityIndicator size="small" color="#F472B6" />
                 ) : (
                   <>
@@ -2588,16 +1847,16 @@ function MemoryMapContent() {
               </TouchableOpacity>
             </View>
 
-            {activeOpenStreetPhoto ? (
+            {activeStreetPhoto ? (
               <Text style={styles.streetCreditTxt} numberOfLines={2}>
-                {activeOpenStreetPhoto.azimuthDeg !== null
-                  ? `Heading ${Math.round(activeOpenStreetPhoto.azimuthDeg)}° · `
+                {activeStreetPhoto.azimuthDeg !== null
+                  ? `Heading ${Math.round(activeStreetPhoto.azimuthDeg)}° · `
                   : ''}
-                {activeOpenStreetPhoto.capturedAtIso
-                  ? `Captured ${activeOpenStreetPhoto.capturedAtIso.slice(0, 10)} · `
+                {activeStreetPhoto.capturedAtIso
+                  ? `Captured ${activeStreetPhoto.capturedAtIso.slice(0, 10)} · `
                   : ''}
-                {activeOpenStreetPhoto.producer ? `Photo by ${activeOpenStreetPhoto.producer} · ` : ''}
-                {activeOpenStreetPhoto.license ?? 'Open License'}
+                {activeStreetPhoto.producer ? `Photo by ${activeStreetPhoto.producer} · ` : ''}
+                {activeStreetPhoto.license ?? 'Open License'}
               </Text>
             ) : null}
           </View>
@@ -2659,40 +1918,40 @@ function MemoryMapContent() {
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
-                  if (selectedPin) {
-                    void handleCheckAndOpenStreetView(
-                      selectedPin.latitude,
-                      selectedPin.longitude,
-                      selectedPin.title,
-                    );
-                  }
+                  const target = selectedPin;
+                  if (!target) return;
+                  Alert.alert('Remove Pin?', target.title, [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Delete',
+                      style: 'destructive',
+                      onPress: () => {
+                        setSelectedPin(null);
+                        void deleteMapPin(target.id);
+                      },
+                    },
+                  ]);
                 }}
-                style={[styles.ctaBtn, { flex: 1.2, backgroundColor: theme.accentSoftBg }]}
+                style={[styles.ctaBtn, { flex: 1, backgroundColor: theme.dangerTint }]}
               >
-                <Text style={{ color: theme.accentPrimary, fontWeight: '800', fontSize: 12 }}>
-                  Street View
+                <Text style={{ color: theme.dangerText, fontWeight: '700', fontSize: 12.5 }}>
+                  Delete
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => selectedPin && openEditor(selectedPin)}
-                style={[styles.ctaBtn, { flex: 0.9, backgroundColor: theme.surfaceInput }]}
+                style={[styles.ctaBtn, { flex: 1, backgroundColor: theme.accentSoftBg }]}
               >
-                <Text style={{ color: theme.textPrimary, fontWeight: '800', fontSize: 12 }}>
+                <Text style={{ color: theme.accentChipText, fontWeight: '800', fontSize: 12.5 }}>
                   Edit
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={() => {
-                  if (selectedPin) {
-                    const target = selectedPin;
-                    setSelectedPin(null);
-                    void deleteMapPin(target.id);
-                  }
-                }}
-                style={[styles.ctaBtn, { flex: 0.9, backgroundColor: theme.dangerTint }]}
+                onPress={() => setSelectedPin(null)}
+                style={[styles.ctaBtn, { flex: 1, backgroundColor: theme.accentGradient[0] }]}
               >
-                <Text style={{ color: theme.dangerText, fontWeight: '700', fontSize: 12 }}>
-                  Delete
+                <Text style={{ color: theme.textOnAccent, fontWeight: '800', fontSize: 12.5 }}>
+                  Done
                 </Text>
               </TouchableOpacity>
             </View>
@@ -3082,17 +2341,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(192, 132, 252, 0.35)',
     marginHorizontal: 2,
   },
-  configNoticeBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    backgroundColor: 'rgba(30, 12, 56, 0.9)',
-    borderWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.4)',
-    borderRadius: 11,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
   searchMsgPill: {
     backgroundColor: 'rgba(18, 6, 36, 0.9)',
     paddingHorizontal: 10,
@@ -3250,12 +2498,7 @@ const styles = StyleSheet.create({
   },
   attrTxt: { color: 'rgba(248, 235, 255, 0.8)', fontSize: 9.5, fontWeight: '600' },
   userLocWrap: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
-  userHeadingCone: {
-    position: 'absolute',
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-  },
+  userHeadingCone: { position: 'absolute', width: 40, height: 40, alignItems: 'center' },
   userHeadingPointer: {
     width: 0,
     height: 0,
@@ -3403,26 +2646,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   activationNotNowTxt: { color: '#C4B5FD', fontSize: 13.5, fontWeight: '700' },
-  diagIconBadge: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: 'rgba(139, 92, 246, 0.22)',
-    borderWidth: 1,
-    borderColor: 'rgba(244, 114, 182, 0.4)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  diagDetailsBox: {
-    width: '100%',
-    backgroundColor: 'rgba(11, 3, 22, 0.72)',
-    borderWidth: 1,
-    borderColor: 'rgba(192, 132, 252, 0.25)',
-    borderRadius: 12,
-    padding: 10,
-    gap: 4,
-  },
-  diagDetailsTxt: { color: '#D8B4FE', fontSize: 11, lineHeight: 16 },
   card: { padding: 15, borderRadius: 18, borderWidth: 1, gap: 8 },
   cardTitle: { fontSize: 15.5, fontWeight: '800', fontFamily: SERIF },
   miniNavBtn: {
@@ -3492,57 +2715,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   streetModalRoot: { flex: 1, backgroundColor: '#070210' },
-  streetNativeEmptyOverlay: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(11, 3, 22, 0.92)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-    gap: 12,
-    zIndex: 15,
-  },
   streetTopBar: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 14,
     paddingBottom: 10,
-    backgroundColor: 'rgba(18, 6, 36, 0.85)',
+    backgroundColor: 'rgba(18, 6, 36, 0.94)',
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: 'rgba(192, 132, 252, 0.25)',
-    zIndex: 20,
-  },
-  streetBearingPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: 'rgba(18, 6, 36, 0.9)',
-    borderWidth: 1,
-    borderColor: 'rgba(245, 210, 138, 0.4)',
   },
   streetBottomBar: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(18, 6, 36, 0.88)',
+    backgroundColor: 'rgba(18, 6, 36, 0.95)',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(192, 132, 252, 0.3)',
     paddingHorizontal: 14,
-    paddingTop: 10,
-    gap: 7,
-    zIndex: 20,
+    paddingTop: 12,
+    gap: 8,
   },
   streetNavRow: { flexDirection: 'row', gap: 8 },
   streetStepBtn: {
@@ -3551,14 +2740,14 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'rgba(192, 132, 252, 0.38)',
-    backgroundColor: 'rgba(59, 25, 102, 0.65)',
+    backgroundColor: 'rgba(59, 25, 102, 0.55)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
   streetCreditTxt: {
-    color: 'rgba(226, 201, 250, 0.88)',
+    color: 'rgba(226, 201, 250, 0.85)',
     fontSize: 11,
     textAlign: 'center',
   },
