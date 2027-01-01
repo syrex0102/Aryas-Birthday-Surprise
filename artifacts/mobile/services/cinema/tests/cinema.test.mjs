@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { findActiveSubtitleCue, parseSrtContent } from '../srtParser.ts';
+import { findActiveSubtitleCue, parseSrtContent, parseSubtitleContent } from '../srtParser.ts';
 import {
   acceptCinemaCommand,
   evaluateCinemaDrift,
@@ -123,4 +123,28 @@ test('Cinema command acceptance and drift evaluation enforce epoch/seq ordering 
     }).action,
     'hard_seek',
   );
+});
+
+test('Subtitle parser supports anime .ASS/.SSA Dialogue lines and WebVTT cues', () => {
+  const ass = [
+    '[Script Info]',
+    'Title: Anime Episode 1',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: 0,0:00:05.12,0:00:08.50,Default,,0,0,0,,{\\i1}First anime line\\NSecond row{\\i0}',
+  ].join('\n');
+  const cues = parseSubtitleContent(ass, 'episode01.ass');
+  assert.equal(cues.length, 1);
+  assert.equal(cues[0].text, 'First anime line\nSecond row');
+  assert.equal(findActiveSubtitleCue(cues, 6.2)?.index, 1);
+
+  const vtt = [
+    'WEBVTT',
+    '',
+    '00:02.000 --> 00:04.500',
+    'Hello from VTT',
+  ].join('\n');
+  const vttCues = parseSubtitleContent(vtt, 'subs.vtt');
+  assert.equal(vttCues.length, 1);
+  assert.equal(vttCues[0].text, 'Hello from VTT');
 });

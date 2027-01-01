@@ -11,6 +11,7 @@ import {
   markChunkVerifiedInSession,
   sanitizeSafeMediaFilename,
   selectBestTransferTransport,
+  sliceByteRanges,
   transitionTransferSession,
 } from '../transferProtocol.ts';
 import {
@@ -170,4 +171,18 @@ test('Universal sync engine validates schemas, deduplicates eventIds, and saniti
   assert.equal(DOMAIN_CONFLICT_POLICIES.read_receipts, 'monotonic_non_downgrade');
   assert.equal(checkPeerSchemaCompatibility(99).requiresUpgrade, true);
   assert.equal(sanitizeSafeMediaFilename('../../etc/passwd'), 'passwd');
+});
+
+test('sliceByteRanges partitions multi-hundred-KB movie chunks into 48 KB WebRTC slices without gaps', () => {
+  const chunkLen = 512 * 1024;
+  const baseOffset = 1024 * 1024;
+  const slices = sliceByteRanges(baseOffset, chunkLen, 48 * 1024);
+  assert.equal(slices.length, 11);
+  assert.equal(slices[0].offset, baseOffset);
+  assert.equal(slices[0].length, 48 * 1024);
+  const covered = slices.reduce((sum, s) => sum + s.length, 0);
+  assert.equal(covered, chunkLen);
+  for (let i = 1; i < slices.length; i += 1) {
+    assert.equal(slices[i].offset, slices[i - 1].offset + slices[i - 1].length);
+  }
 });

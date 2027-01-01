@@ -630,8 +630,8 @@ internal object MediaBridgeHelper {
       val key = Base64.decode(keyBase64, Base64.DEFAULT)
       val safeLen = length.coerceIn(1, 256 * 1024)
       Socket().use { s ->
-        s.connect(InetSocketAddress(host, port), 2500)
-        s.soTimeout = 10_000
+        s.connect(InetSocketAddress(host, port), 900)
+        s.soTimeout = 8_000
         val dout = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
         val din = DataInputStream(BufferedInputStream(s.getInputStream()))
         dout.writeUTF("STREAM_PULL")
@@ -762,13 +762,18 @@ internal object MediaBridgeHelper {
       }
       val out = BufferedOutputStream(s.getOutputStream())
       out.write(headers.toByteArray(Charsets.US_ASCII))
-      val chunkSize = 192 * 1024
+      val chunkSize = 112 * 1024
+      var lanReachable = !lanHost.isNullOrBlank() && lanPort > 0 && !lanKeyBase64.isNullOrBlank()
       var cursor = start
       while (cursor <= end && fileLen > 0L) {
         val toRead = minOf(chunkSize.toLong(), end - cursor + 1).toInt()
         var chunkBytes: ByteArray? = null
-        if (!lanHost.isNullOrBlank() && lanPort > 0 && !lanKeyBase64.isNullOrBlank()) {
+        if (lanReachable && !lanHost.isNullOrBlank() && lanPort > 0 && !lanKeyBase64.isNullOrBlank()) {
           chunkBytes = pullRemoteStreamChunkOverLan(lanHost, lanPort, lanKeyBase64, streamId, cursor, toRead)
+          if (chunkBytes == null) {
+            // Over long distance / cellular, avoid retrying unreachable private LAN IP on every chunk.
+            lanReachable = false
+          }
         }
         if (chunkBytes == null) {
           val reqId = java.util.UUID.randomUUID().toString()

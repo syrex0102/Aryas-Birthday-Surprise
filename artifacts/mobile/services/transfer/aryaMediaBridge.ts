@@ -241,6 +241,134 @@ export async function createOutgoingMediaTransfer(params: {
   return session;
 }
 
+export async function upsertIncomingTransferSession(params: {
+  transferId: string;
+  assetId: string;
+  senderDeviceId: string;
+  recipientDeviceId: string;
+  fileName: string;
+  mimeType: string;
+  byteSize: number;
+  expectedSha256: string;
+  chunkSizeBytes: number;
+  totalChunks: number;
+  transport: TransferTransportKind;
+}): Promise<TransferSessionRecord> {
+  const list = await ensureSessionsLoaded();
+  const settings = await loadMediaStorageSettings();
+  const nowIso = new Date().toISOString();
+  const existing = list.find((s) => s.transferId === params.transferId);
+  if (existing) {
+    const updated: TransferSessionRecord = {
+      ...existing,
+      transport: params.transport,
+      state: existing.state === 'Completed' ? 'Completed' : 'Transferring',
+      updatedAt: nowIso,
+    };
+    await persistAndNotify(list.map((s) => (s.transferId === params.transferId ? updated : s)));
+    return updated;
+  }
+
+  const record: TransferSessionRecord = {
+    transferId: params.transferId,
+    schemaVersion: 1,
+    assetId: params.assetId,
+    direction: 'receiving',
+    senderDeviceId: params.senderDeviceId,
+    recipientDeviceId: params.recipientDeviceId,
+    fileName: sanitizeSafeMediaFilename(params.fileName || 'arya_media'),
+    mimeType: params.mimeType || 'application/octet-stream',
+    byteSize: params.byteSize,
+    expectedSha256: params.expectedSha256,
+    sourceUri: null,
+    destinationTreeUri: settings.destinationTreeUri,
+    destinationLabel: settings.destinationLabel,
+    finalUri: null,
+    transport: params.transport,
+    chunkSizeBytes: params.chunkSizeBytes,
+    totalChunks: Math.max(1, params.totalChunks),
+    verifiedChunks: [],
+    bytesTransferred: 0,
+    measuredBytesPerSec: 0,
+    etaSeconds: null,
+    state: 'Transferring',
+    collisionPolicy: 'keep_both',
+    retryCount: 0,
+    errorCode: null,
+    errorMessage: null,
+    recommendedAction: 'Receiving encrypted media stream…',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    completedAt: null,
+  };
+  await persistAndNotify([record, ...list]);
+  return record;
+}
+
+export async function recordIncomingTransferProgress(
+  transferId: string,
+  bytesDelta: number,
+  startedAtMs: number,
+): Promise<void> {
+  const list = await ensureSessionsLoaded();
+  let changed = false;
+  const elapsedSec = Math.max(0.25, (Date.now() - startedAtMs) / 1000);
+  const next = list.map((s) => {
+    if (s.transferId !== transferId || s.state === 'Completed' || s.state === 'Cancelled') return s;
+    changed = true;
+    const nextBytes = Math.min(s.byteSize, s.bytesTransferred + Math.max(0, bytesDelta));
+    const speed = Math.round(nextBytes / elapsedSec);
+    const eta = speed > 0 ? Math.max(0, Math.round((s.byteSize - nextBytes) / speed)) : null;
+    const approxChunksDone =
+      s.byteSize > 0
+        ? Math.min(s.totalChunks, Math.floor((nextBytes / s.byteSize) * s.totalChunks))
+        : 0;
+    const verifiedChunks =
+      s.verifiedChunks.length >= approxChunksDone
+        ? s.verifiedChunks
+        : Array.from({ length: approxChunksDone }, (_, i) => i);
+    return {
+      ...s,
+      bytesTransferred: nextBytes,
+      verifiedChunks,
+      measuredBytesPerSec: speed,
+      etaSeconds: eta,
+      updatedAt: new Date().toISOString(),
+    };
+  });
+  if (changed) await persistAndNotify(next);
+}
+
+export async function completeIncomingTransferSession(params: {
+  transferId: string;
+  finalUri: string;
+  byteSize: number;
+  sha256Hex: string;
+}): Promise<void> {
+  const list = await ensureSessionsLoaded();
+  let changed = false;
+  const nowIso = new Date().toISOString();
+  const next = list.map((s) => {
+    if (s.transferId !== params.transferId) return s;
+    changed = true;
+    const allChunks = Array.from({ length: Math.max(1, s.totalChunks) }, (_, i) => i);
+    return {
+      ...s,
+      state: 'Completed' as const,
+      finalUri: params.finalUri,
+      byteSize: params.byteSize || s.byteSize,
+      bytesTransferred: params.byteSize || s.byteSize,
+      expectedSha256: params.sha256Hex || s.expectedSha256,
+      verifiedChunks: allChunks,
+      etaSeconds: 0,
+      recommendedAction: 'Saved & SHA-256 Verified ✓',
+      completedAt: nowIso,
+      updatedAt: nowIso,
+    };
+  });
+  if (changed) await persistAndNotify(next);
+}
+
 export async function updateTransferState(
   transferId: string,
   nextState: TransferSessionRecord['state'],

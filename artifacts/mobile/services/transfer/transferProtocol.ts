@@ -253,3 +253,31 @@ export function formatByteSize(bytes: number): string {
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
+
+export interface ByteSliceRange {
+  offset: number;
+  length: number;
+}
+
+/**
+ * Splits a `[baseOffset, baseOffset + totalLen)` chunk cleanly into bounded sub-slices
+ * safe for WebRTC SCTP DataChannel frame limits without skipping trailing bytes.
+ */
+export function sliceByteRanges(
+  baseOffset: number,
+  totalLen: number,
+  maxSliceBytes = 48 * 1024,
+): ByteSliceRange[] {
+  const safeBase = Math.max(0, Math.floor(baseOffset));
+  const safeTotal = Math.max(0, Math.floor(totalLen));
+  const safeMax = Math.max(1024, Math.floor(maxSliceBytes));
+  if (safeTotal <= 0) return [];
+  const out: ByteSliceRange[] = [];
+  let cursor = 0;
+  while (cursor < safeTotal) {
+    const len = Math.min(safeMax, safeTotal - cursor);
+    out.push({ offset: safeBase + cursor, length: len });
+    cursor += len;
+  }
+  return out;
+}

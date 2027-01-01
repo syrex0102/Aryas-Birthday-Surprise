@@ -38,7 +38,7 @@ import {
   type CinemaPlaybackCommand,
   type CinemaSessionState,
 } from '@/services/cinema/cinemaSyncModel';
-import { findActiveSubtitleCue, parseSrtContent, type SrtCue } from '@/services/cinema/srtParser';
+import { findActiveSubtitleCue, parseSubtitleContent, type SrtCue } from '@/services/cinema/srtParser';
 import {
   createOutgoingMediaTransfer,
   pickSafCinemaDestinationFolder,
@@ -46,6 +46,7 @@ import {
 import {
   connectToCinemaRemoteStream,
   kickMediaBridgeQueue,
+  requestActiveCinemaStreamOffer,
   startHostingCinemaStream,
   stopHostingCinemaStream,
   subscribeIncomingCinemaStreamOffer,
@@ -88,9 +89,26 @@ function PrivateCinemaContent() {
   const [proxyStreamUrl, setProxyStreamUrl] = useState<string | null>(null);
   const [incomingStream, setIncomingStream] = useState<IncomingCinemaStreamOffer | null>(null);
   const [hostingStreamId, setHostingStreamId] = useState<string | null>(null);
-  const [remoteStreamTitle, setRemoteStreamTitle] = useState<string | null>(null);
+  const [remoteStreamMeta, setRemoteStreamMeta] = useState<{
+    streamId: string;
+    title: string;
+    byteSize: number;
+    sha256Hex: string;
+  } | null>(null);
   const [subTracks, setSubTracks] = useState<SubtitleTrack[]>([]);
   const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
+
+  const activeMediaIdentity = useMemo(
+    () =>
+      selectedItem
+        ? {
+            sha256Hex: selectedItem.sha256Hex,
+            byteSize: selectedItem.byteSize,
+            title: selectedItem.title,
+          }
+        : remoteStreamMeta,
+    [remoteStreamMeta, selectedItem],
+  );
 
   const videoViewRef = useRef<VideoView | null>(null);
   const seenCmdIdsRef = useRef<Set<string>>(new Set());
@@ -113,6 +131,7 @@ function PrivateCinemaContent() {
     });
     void loadMediaStorageSettings().then((s) => setFolderLabel(s.destinationLabel));
     const unsubOffer = subscribeIncomingCinemaStreamOffer(setIncomingStream);
+    void requestActiveCinemaStreamOffer();
     return () => {
       unsubOffer();
       void AaruAudioSystem.setScreenOrientation('unspecified');
@@ -164,7 +183,7 @@ function PrivateCinemaContent() {
 
   // Listen for inbound shared Cinema commands via existing encrypted shared records
   useEffect(() => {
-    if (cinemaMode === 'watch_alone' || !selectedItem) return;
+    if (cinemaMode === 'watch_alone' || !activeMediaIdentity) return;
     const latest = (privateSpace?.sharedRecords ?? [])
       .filter((r) => r.recordType === 'cinema_session' && !r.deletedAt && r.data)
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
@@ -174,7 +193,7 @@ function PrivateCinemaContent() {
     if (!remoteCmd || remoteCmd.senderDeviceId === deviceId) return;
 
     const matchCheck = verifyCinemaMediaMatch(
-      { sha256Hex: selectedItem.sha256Hex, byteSize: selectedItem.byteSize },
+      { sha256Hex: activeMediaIdentity.sha256Hex, byteSize: activeMediaIdentity.byteSize },
       { sha256Hex: remoteCmd.mediaSha256, byteSize: Number(latest.data.mediaByteSize ?? 0) },
     );
     if (!matchCheck.matched) {
@@ -190,9 +209,9 @@ function PrivateCinemaContent() {
         seq: 0,
         hostDeviceId: remoteCmd.senderDeviceId,
         mode: cinemaMode,
-        mediaSha256: selectedItem.sha256Hex,
-        mediaByteSize: selectedItem.byteSize,
-        mediaTitle: selectedItem.title,
+        mediaSha256: activeMediaIdentity.sha256Hex,
+        mediaByteSize: activeMediaIdentity.byteSize,
+        mediaTitle: activeMediaIdentity.title,
         isPlaying: false,
         anchorMediaTimeSec: 0,
         anchorSharedTimeMs: nowSharedMs,
@@ -244,17 +263,17 @@ function PrivateCinemaContent() {
       player.playbackRate = remoteCmd.playbackRate;
       setPlaybackRate(remoteCmd.playbackRate);
     }
-  }, [cinemaMode, deviceId, player, privateSpace, selectedItem]);
+  }, [activeMediaIdentity, cinemaMode, deviceId, player, privateSpace]);
 
   const emitSyncedCommand = useCallback(
     async (type: CinemaPlaybackCommand['type'], targetTimeSec: number, rate = playbackRate) => {
-      if (cinemaMode === 'watch_alone' || !selectedItem || !privateSpace?.upsertSharedFeature) return;
+      if (cinemaMode === 'watch_alone' || !activeMediaIdentity || !privateSpace?.upsertSharedFeature) return;
       const nowSharedMs = privateSpace.getTrustedNowMs();
       const nextSeq = seqRef.current + 1;
       seqRef.current = nextSeq;
       const cmd: CinemaPlaybackCommand = {
         commandId: Crypto.randomUUID(),
-        sessionId: `cinema:${selectedItem.sha256Hex.slice(0, 16)}`,
+        sessionId: `cinema:${activeMediaIdentity.sha256Hex.slice(0, 16)}`,
         epoch: 1,
         seq: nextSeq,
         senderDeviceId: deviceId,
@@ -262,18 +281,18 @@ function PrivateCinemaContent() {
         targetMediaTimeSec: Math.max(0, targetTimeSec),
         effectiveSharedTimeMs: nowSharedMs + 320,
         playbackRate: rate,
-        mediaSha256: selectedItem.sha256Hex,
+        mediaSha256: activeMediaIdentity.sha256Hex,
         createdAtMs: nowSharedMs,
         expiresAtMs: nowSharedMs + 15_000,
       };
       seenCmdIdsRef.current.add(cmd.commandId);
       await privateSpace.upsertSharedFeature('cinema_session', cmd.sessionId, {
         command: cmd,
-        mediaByteSize: selectedItem.byteSize,
-        mediaTitle: selectedItem.title,
+        mediaByteSize: activeMediaIdentity.byteSize,
+        mediaTitle: activeMediaIdentity.title,
       });
     },
-    [cinemaMode, deviceId, playbackRate, privateSpace, selectedItem],
+    [activeMediaIdentity, cinemaMode, deviceId, playbackRate, privateSpace],
   );
 
   const handleChooseFolder = async () => {
@@ -315,26 +334,27 @@ function PrivateCinemaContent() {
   };
 
   const handleImportSrt = async () => {
-    if (!selectedItem) return;
     const picked = await DocumentPicker.getDocumentAsync({
-      type: ['application/x-subrip', 'text/plain', '*/*'],
+      type: ['application/x-subrip', 'text/plain', 'text/vtt', '*/*'],
       copyToCacheDirectory: true,
     });
     if (picked.canceled || !picked.assets[0]) return;
     const f = picked.assets[0];
     const raw = await FileSystem.readAsStringAsync(f.uri).catch(() => '');
-    const cues = parseSrtContent(raw);
+    const cues = parseSubtitleContent(raw, f.name);
     if (cues.length === 0) {
-      Alert.alert('Subtitles', 'No valid SRT cues found in that file.');
+      Alert.alert('Subtitles', 'No valid .SRT, .VTT, or .ASS/.SSA subtitle lines found in that file.');
       return;
     }
     setSrtCues(cues);
     setSrtEnabled(true);
-    const next = library.map((x) =>
-      x.id === selectedItem.id ? { ...x, subtitleUri: f.uri, subtitleFileName: f.name } : x,
-    );
-    setLibrary(next);
-    await saveCinemaLibrary(next);
+    if (selectedItem) {
+      const next = library.map((x) =>
+        x.id === selectedItem.id ? { ...x, subtitleUri: f.uri, subtitleFileName: f.name } : x,
+      );
+      setLibrary(next);
+      await saveCinemaLibrary(next);
+    }
   };
 
   const handleRelinkVideo = async (item: CinemaLibraryItem) => {
@@ -375,12 +395,16 @@ function PrivateCinemaContent() {
       Alert.alert('Pair Required', 'Link both phones first to transfer movies via Arya Media Bridge.');
       return;
     }
+    const extFromUri = /\.([a-z0-9]{2,5})(?:\?|$)/i.exec(item.localUri)?.[1]?.toLowerCase();
+    const ext =
+      extFromUri ||
+      (item.mimeType.includes('matroska') ? 'mkv' : item.mimeType.includes('webm') ? 'webm' : item.mimeType.includes('quicktime') ? 'mov' : 'mp4');
     const asset = createMediaAssetRecord({
       assetId: item.assetId,
       ownerRole: myRole,
       deviceId,
       localUri: item.localUri,
-      fileName: `${item.title}.mp4`,
+      fileName: `${item.title}.${ext}`,
       mimeType: item.mimeType,
       byteSize: item.byteSize,
       sha256Hex: item.sha256Hex,
@@ -438,10 +462,15 @@ function PrivateCinemaContent() {
       return;
     }
     setSelectedItem(null);
-    setRemoteStreamTitle(offer.title);
+    setRemoteStreamMeta({
+      streamId: offer.streamId,
+      title: offer.title,
+      byteSize: offer.byteSize,
+      sha256Hex: offer.sha256Hex,
+    });
     setProxyStreamUrl(url);
     setCinemaMode('streaming_sync');
-    setSyncStatusMsg(`Streaming from partner (${offer.lanHost ? 'Wi-Fi Direct / P2P fallback' : 'Encrypted Bridge'})`);
+    setSyncStatusMsg(`Long-Distance Stream Ready (${offer.lanHost ? 'WebRTC P2P / LAN / Relay' : 'WebRTC P2P / Relay'})`);
     setPlaybackError(null);
   };
 
@@ -584,7 +613,7 @@ function PrivateCinemaContent() {
             <View style={styles.controlsPad}>
               <View style={styles.rowBetween}>
                 <Text style={[styles.nowTitle, { color: theme.textPrimary }]} numberOfLines={1}>
-                  {selectedItem?.title ?? remoteStreamTitle ?? 'Partner Live Stream'}
+                  {selectedItem?.title ?? remoteStreamMeta?.title ?? 'Partner Live Stream'}
                 </Text>
                 <Text style={[styles.timeTxt, { color: theme.textSecondary }]}>
                   {formatAudioTime(currentTimeSec)} / {formatAudioTime(durationSec)}
@@ -653,7 +682,7 @@ function PrivateCinemaContent() {
                   style={[styles.smallBtn, { borderColor: theme.accentBorder }]}
                 >
                   <Text style={[styles.smallBtnTxt, { color: theme.accentPrimary }]}>
-                    {selectedItem?.subtitleFileName ? `SRT: ${selectedItem.subtitleFileName}` : '+ Load .SRT Subtitles'}
+                    {selectedItem?.subtitleFileName ? `Sub: ${selectedItem.subtitleFileName}` : '+ Subtitles (.SRT/.ASS)'}
                   </Text>
                 </TouchableOpacity>
                 {subTracks.length > 0 && (
@@ -749,7 +778,7 @@ function PrivateCinemaContent() {
                     onPress={() => {
                       setCinemaMode('watch_alone');
                       setProxyStreamUrl(null);
-                      setRemoteStreamTitle(null);
+                      setRemoteStreamMeta(null);
                       setSyncStatusMsg('Watch Separately (Local Mode)');
                     }}
                     style={[styles.smallBtn, { borderColor: theme.borderSubtle }]}
