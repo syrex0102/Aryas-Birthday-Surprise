@@ -17,14 +17,60 @@ export interface GeocodedPlaceResult {
   latitude: number;
   longitude: number;
   category: string;
-  source: 'OpenStreetMap Nominatim';
+  source: 'Google Maps Platform' | 'OpenStreetMap Nominatim';
 }
 
 export interface ReverseGeocodeOutcome {
   status: 'ok' | 'unavailable' | 'offline';
   shortLabel: string;
   fullDisplayName: string | null;
-  source: 'OpenStreetMap Nominatim' | 'Coordinates Only';
+  source: 'Google Maps Platform' | 'OpenStreetMap Nominatim' | 'Coordinates Only';
+}
+
+export interface GoogleGeocodingOptions {
+  googleMapsApiKey?: string;
+  packageName?: string;
+  certSha1?: string | null;
+}
+
+export function parseGoogleGeocodeSearchPayload(raw: unknown): GeocodedPlaceResult[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const rec = raw as { status?: unknown; results?: unknown };
+  if (rec.status !== 'OK' || !Array.isArray(rec.results)) return [];
+  const out: GeocodedPlaceResult[] = [];
+  for (const item of rec.results) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Record<string, unknown>;
+    const geom = entry.geometry as { location?: { lat?: unknown; lng?: unknown } } | undefined;
+    const lat = Number(geom?.location?.lat);
+    const lng = Number(geom?.location?.lng);
+    const formattedAddress =
+      typeof entry.formatted_address === 'string' ? entry.formatted_address.trim() : '';
+    const placeName = typeof entry.name === 'string' ? entry.name.trim() : '';
+    const displayName =
+      placeName && formattedAddress && !formattedAddress.startsWith(placeName)
+        ? `${placeName}, ${formattedAddress}`
+        : formattedAddress || placeName;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !displayName) continue;
+
+    const parts = displayName.split(',').map((s) => s.trim()).filter(Boolean);
+    const shortLabel = placeName || parts.slice(0, 2).join(', ') || displayName;
+    const types = Array.isArray(entry.types) ? entry.types : [];
+
+    out.push({
+      placeId: typeof entry.place_id === 'string' ? entry.place_id : `${lat}:${lng}`,
+      displayName,
+      shortLabel,
+      roadOrFeature: parts[0] || null,
+      cityOrTown: parts[1] || null,
+      stateOrCountry: parts.slice(-2).join(', ') || null,
+      latitude: lat,
+      longitude: lng,
+      category: typeof types[0] === 'string' ? types[0] : 'place',
+      source: 'Google Maps Platform',
+    });
+  }
+  return out;
 }
 
 const NOMINATIM_HEADERS = {
@@ -235,9 +281,57 @@ export async function searchVerifiedPlaces(
   query: string,
   countryCodes?: string,
   externalSignal?: AbortSignal,
+  googleOpts?: GoogleGeocodingOptions,
 ): Promise<{ status: 'ok' | 'empty' | 'offline' | 'aborted'; results: GeocodedPlaceResult[] }> {
   const q = query.trim();
   if (q.length < 2) return { status: 'empty', results: [] };
+
+  const googleKey = googleOpts?.googleMapsApiKey?.trim() || '';
+  if (googleKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timer);
+        return { status: 'aborted', results: [] };
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (googleOpts?.packageName) headers['X-Android-Package'] = googleOpts.packageName;
+      if (googleOpts?.certSha1) headers['X-Android-Cert'] = googleOpts.certSha1;
+
+      const gp = new URLSearchParams({
+        query: q,
+        key: googleKey,
+        language: 'en',
+      });
+      if (countryCodes === 'in') gp.set('region', 'in');
+
+      const res = await fetch(
+        `https://maps.googleapis.com/maps/api/place/textsearch/json?${gp.toString()}`,
+        { headers, signal: controller.signal },
+      );
+      clearTimeout(timer);
+      if (res.ok) {
+        const gJson = (await res.json()) as { status?: string };
+        if (gJson?.status === 'OK') {
+          const parsed = parseGoogleGeocodeSearchPayload(gJson);
+          if (parsed.length > 0) return { status: 'ok', results: parsed };
+        } else if (gJson?.status === 'ZERO_RESULTS') {
+          return { status: 'empty', results: [] };
+        }
+      }
+    } catch {
+      clearTimeout(timer);
+      if (externalSignal?.aborted) return { status: 'aborted', results: [] };
+    } finally {
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
   const params = new URLSearchParams({
     q,
     format: 'jsonv2',
@@ -280,6 +374,7 @@ export async function searchVerifiedPlaces(
 export async function reverseGeocodeCoordinate(
   latitude: number,
   longitude: number,
+  googleOpts?: GoogleGeocodingOptions,
 ): Promise<ReverseGeocodeOutcome> {
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
     return {
@@ -289,6 +384,47 @@ export async function reverseGeocodeCoordinate(
       source: 'Coordinates Only',
     };
   }
+
+  const googleKey = googleOpts?.googleMapsApiKey?.trim() || '';
+  if (googleKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6500);
+    try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (googleOpts?.packageName) headers['X-Android-Package'] = googleOpts.packageName;
+      if (googleOpts?.certSha1) headers['X-Android-Cert'] = googleOpts.certSha1;
+
+      const gp = new URLSearchParams({
+        latlng: `${latitude.toFixed(6)},${longitude.toFixed(6)}`,
+        key: googleKey,
+        language: 'en',
+      });
+      const res = await fetch(
+        `https://maps.googleapis.com/maps/api/geocode/json?${gp.toString()}`,
+        { headers, signal: controller.signal },
+      );
+      clearTimeout(timer);
+      if (res.ok) {
+        const gJson = (await res.json()) as {
+          status?: string;
+          results?: Array<{ formatted_address?: string }>;
+        };
+        const firstAddr = gJson?.results?.[0]?.formatted_address?.trim();
+        if (gJson?.status === 'OK' && firstAddr) {
+          const parts = firstAddr.split(',').map((s) => s.trim()).filter(Boolean);
+          return {
+            status: 'ok',
+            shortLabel: parts.slice(0, 2).join(', ') || firstAddr,
+            fullDisplayName: firstAddr,
+            source: 'Google Maps Platform',
+          };
+        }
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
   const params = new URLSearchParams({
     lat: latitude.toFixed(6),
     lon: longitude.toFixed(6),

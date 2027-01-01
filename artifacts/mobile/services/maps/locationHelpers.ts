@@ -25,6 +25,18 @@ export interface LocationFixResult {
   status: LocationLookupStatus;
   snapshot: CurrentLocationSnapshot | null;
   message: string;
+  canAskAgain?: boolean;
+  permanentlyDenied?: boolean;
+  needsSystemSettings?: boolean;
+}
+
+export interface LocationActivationState {
+  granted: boolean;
+  canAskAgain: boolean;
+  servicesEnabled: boolean;
+  permanentlyDenied: boolean;
+  precisionScope: 'fine' | 'coarse' | 'none';
+  needsActivationPrompt: boolean;
 }
 
 const EARTH_RADIUS_METERS = 6378137;

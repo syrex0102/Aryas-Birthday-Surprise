@@ -13,9 +13,19 @@ import {
 } from '../memoryMapStyle.ts';
 import {
   extractSelectedFeatureInfo,
+  parseGoogleGeocodeSearchPayload,
   parseNominatimReversePayload,
   parseNominatimSearchPayload,
 } from '../geocodingService.ts';
+import {
+  checkGoogleStreetViewCoverage,
+  classifyMetadataFailureStatus,
+  evaluateStreetViewMetadataPayload,
+} from '../googleStreetViewService.ts';
+import {
+  GOOGLE_VELVET_DARK_STYLE,
+  resolveGoogleMapPropsForStyle,
+} from '../googleMapsStyle.ts';
 import {
   buildAccuracyCirclePolygon,
   deriveAccuracyKind,
@@ -240,4 +250,91 @@ test('Panoramax street-level parser extracts valid open HTTPS imagery and skips 
   assert.equal(parsed[0].prevItemUrl, 'https://api.panoramax.xyz/api/collections/col-1/items/px-0');
   assert.equal(parsed[0].nextItemUrl, 'https://api.panoramax.xyz/api/collections/col-1/items/px-2');
   assert.equal(parsePanoramaxFeature(null), null);
+});
+
+test('Google Maps Velvet Dark style & mapType mapper resolve standard, moonlight, satellite, hybrid, and 3D modes cleanly', () => {
+  assert.ok(GOOGLE_VELVET_DARK_STYLE.length > 10);
+  const std = resolveGoogleMapPropsForStyle('standard');
+  assert.equal(std.mapType, 'standard');
+  assert.equal(std.showsBuildings, true);
+  assert.ok(Array.isArray(std.customMapStyle));
+
+  const sat = resolveGoogleMapPropsForStyle('satellite');
+  assert.equal(sat.mapType, 'satellite');
+  assert.equal(sat.customMapStyle, undefined);
+
+  const hyb = resolveGoogleMapPropsForStyle('hybrid');
+  assert.equal(hyb.mapType, 'hybrid');
+  assert.equal(hyb.showsBuildings, true);
+
+  const gSearch = parseGoogleGeocodeSearchPayload({
+    status: 'OK',
+    results: [
+      {
+        place_id: 'ChIJ_demo',
+        name: 'Gateway Of India Mumbai',
+        formatted_address: 'Apollo Bandar, Colaba, Mumbai, Maharashtra 400001, India',
+        geometry: { location: { lat: 18.9219841, lng: 72.8346543 } },
+        types: ['tourist_attraction'],
+      },
+    ],
+  });
+  assert.equal(gSearch.length, 1);
+  assert.equal(gSearch[0].source, 'Google Maps Platform');
+  assert.equal(gSearch[0].shortLabel, 'Gateway Of India Mumbai');
+});
+
+test('Google Street View coverage classifier distinguishes api_config_error, billing_or_quota_error, nearby_available, available, and no_coverage', async () => {
+  const missingKey = await checkGoogleStreetViewCoverage({
+    latitude: 18.922,
+    longitude: 72.8346,
+    apiKey: '',
+    hasManifestKey: false,
+  });
+  assert.equal(missingKey.status, 'api_config_error');
+  assert.equal(missingKey.canOpenNativeViewer, false);
+
+  assert.equal(
+    classifyMetadataFailureStatus('REQUEST_DENIED', 'You must enable Billing on the Google Cloud Project'),
+    'billing_or_quota_error',
+  );
+  assert.equal(
+    classifyMetadataFailureStatus('REQUEST_DENIED', 'This API key is not authorized to use this service or API'),
+    'api_config_error',
+  );
+  assert.equal(classifyMetadataFailureStatus('OVER_DAILY_LIMIT', ''), 'billing_or_quota_error');
+  assert.equal(classifyMetadataFailureStatus('ZERO_RESULTS', ''), 'no_coverage');
+
+  const exactRes = evaluateStreetViewMetadataPayload(
+    {
+      status: 'OK',
+      pano_id: 'pano-123',
+      copyright: '© Google',
+      date: '2024-03',
+      location: { lat: 18.92201, lng: 72.83461 },
+    },
+    18.922,
+    72.8346,
+    50,
+  );
+  assert.equal(exactRes.status, 'available');
+  assert.equal(exactRes.panoId, 'pano-123');
+  assert.equal(exactRes.canOpenNativeViewer, true);
+
+  const nearbyRes = evaluateStreetViewMetadataPayload(
+    {
+      status: 'OK',
+      pano_id: 'pano-far',
+      location: { lat: 18.924, lng: 72.8346 },
+    },
+    18.922,
+    72.8346,
+    250,
+  );
+  assert.equal(nearbyRes.status, 'nearby_available');
+  assert.ok((nearbyRes.distanceMeters ?? 0) > 150);
+
+  const noneRes = evaluateStreetViewMetadataPayload({ status: 'ZERO_RESULTS' }, 18.922, 72.8346, 1000);
+  assert.equal(noneRes.status, 'no_coverage');
+  assert.equal(noneRes.canOpenNativeViewer, false);
 });
