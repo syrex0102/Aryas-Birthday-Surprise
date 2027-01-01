@@ -172,4 +172,11 @@ test('Memory Map coordinate validation, projection bounds, Mood Lights ordering,
   });
   assert.equal(halls.length, 5);
   assert.ok(halls[0].description.includes('1550'));
+  // Wing III preserves original gallery photo assetId references unchanged
+  const wing3 = halls.find((h) => h.id === 'gallery');
+  assert.equal(wing3?.exhibits[0]?.assetId, 'img-1');
+  // Wing IV separates Aaru's Melody Jukebox and Private Voice Vault exhibits cleanly
+  const wing4 = halls.find((h) => h.id === 'voices-melody');
+  assert.equal(wing4?.exhibits[0]?.id, 'ex-melody-hall');
+  assert.equal(wing4?.exhibits[1]?.id, 'ex-voice-hall');
 });

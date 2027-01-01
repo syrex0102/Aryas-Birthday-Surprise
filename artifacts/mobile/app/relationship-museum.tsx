@@ -26,6 +26,7 @@ import {
   isLowMemoryMuseumFallbackRecommended,
   type MuseumExhibitRef,
 } from '@/services/features/expansionFeaturesModel';
+import { MuseumSectionLogo } from '@/components/features/MuseumSectionLogos';
 import PillSegmentedTabs from '@/components/ui/PillSegmentedTabs';
 import { getSanctuaryPillPalette, useSanctuaryTheme } from '@/services/theme/sanctuaryThemeTokens';
 
@@ -129,26 +130,35 @@ function RelationshipMuseumContent() {
 
   return (
     <LinearGradient colors={bg} style={styles.root}>
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: Math.max(insets.top, 14) + 6,
+            borderBottomColor: theme.divider,
+          },
+        ]}
+      >
+        <TouchableOpacity
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)' as never))}
+          style={[styles.iconBtn, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}
+          accessibilityLabel="Back"
+        >
+          <Ionicons name="chevron-back" size={21} color={theme.textPrimary} />
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.eyebrow, { color: theme.goldAccent }]}>CURATED PRIVATE ARCHIVE</Text>
+          <Text style={[styles.title, { color: theme.textPrimary }]}>Relationship Museum</Text>
+        </View>
+      </View>
+
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingTop: Math.max(insets.top, 12) + 6, paddingBottom: Math.max(insets.bottom, 16) + 28 },
+          { paddingTop: 12, paddingBottom: Math.max(insets.bottom, 16) + 28 },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.header}>
-          <TouchableOpacity
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)' as never))}
-            style={[styles.iconBtn, { backgroundColor: theme.surfaceCard, borderColor: theme.borderSubtle }]}
-          >
-            <Ionicons name="chevron-back" size={21} color={theme.textPrimary} />
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.eyebrow, { color: theme.goldAccent }]}>CURATED PRIVATE ARCHIVE</Text>
-            <Text style={[styles.title, { color: theme.textPrimary }]}>Relationship Museum</Text>
-          </View>
-        </View>
-
         <PillSegmentedTabs
           value={mode}
           onChange={setMode}
@@ -180,7 +190,13 @@ function RelationshipMuseumContent() {
               },
             ]}
           >
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <MuseumSectionLogo
+                hallId={hall.id}
+                accentColor={hall.accentHex}
+                size={26}
+                badgeMode
+              />
               <View style={{ flex: 1 }}>
                 <Text style={{ color: hall.accentHex, fontSize: 10, fontWeight: '900', letterSpacing: 1.1 }}>
                   {hall.wingLabel}
@@ -200,7 +216,7 @@ function RelationshipMuseumContent() {
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 10, paddingTop: 4 }}
+                contentContainerStyle={{ gap: 12, paddingTop: 4 }}
               >
                 {hall.exhibits.map((ex, idx) => (
                   <TouchableOpacity
@@ -219,11 +235,24 @@ function RelationshipMuseumContent() {
                     {ex.assetId ? (
                       <PrivateVaultImage assetId={ex.assetId} style={styles.frameThumb} />
                     ) : (
-                      <View style={[styles.framePlaque, { backgroundColor: `${ex.accentColor}20` }]}>
-                        <Ionicons name="sparkles" size={22} color={ex.accentColor} />
+                      <View
+                        style={[
+                          styles.framePlaque,
+                          {
+                            backgroundColor: `${ex.accentColor}1A`,
+                            borderColor: `${ex.accentColor}38`,
+                          },
+                        ]}
+                      >
+                        <MuseumSectionLogo
+                          hallId={hall.id}
+                          exhibitId={ex.id}
+                          accentColor={ex.accentColor}
+                          size={42}
+                        />
                       </View>
                     )}
-                    <Text numberOfLines={1} style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '800' }}>
+                    <Text numberOfLines={2} style={[styles.exhibitTitle, { color: theme.textPrimary }]}>
                       {ex.title}
                     </Text>
                     <Text numberOfLines={2} style={{ color: theme.textSecondary, fontSize: 11.5, lineHeight: 16 }}>
@@ -240,9 +269,15 @@ function RelationshipMuseumContent() {
                     onPress={() => openExhibit(ex)}
                     style={[styles.listRow, { backgroundColor: theme.surfaceInput, borderColor: theme.borderSubtle }]}
                   >
-                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: ex.accentColor }} />
+                    <MuseumSectionLogo
+                      hallId={hall.id}
+                      exhibitId={ex.id}
+                      accentColor={ex.accentColor}
+                      size={22}
+                      badgeMode
+                    />
                     <View style={{ flex: 1 }}>
-                      <Text numberOfLines={1} style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '800' }}>
+                      <Text numberOfLines={1} style={{ color: theme.textPrimary, fontSize: 13.5, fontWeight: '800' }}>
                         {ex.title}
                       </Text>
                       <Text numberOfLines={1} style={{ color: theme.textSecondary, fontSize: 11.5 }}>
@@ -272,7 +307,14 @@ export default function RelationshipMuseumScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { paddingHorizontal: 16, gap: 12 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   iconBtn: { width: 38, height: 38, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   eyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
   title: { fontSize: 22, fontWeight: '900', fontFamily: SERIF },
@@ -280,8 +322,9 @@ const styles = StyleSheet.create({
   hallCard: { padding: 15, borderRadius: 20, borderWidth: 1, gap: 8 },
   hallTitle: { fontSize: 17, fontWeight: '900', fontFamily: SERIF },
   enterBtn: { paddingHorizontal: 11, height: 28, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  frame25d: { width: 158, padding: 11, borderRadius: 16, borderWidth: 1.2, gap: 6 },
+  frame25d: { width: 176, padding: 12, borderRadius: 16, borderWidth: 1.2, gap: 7 },
   frameThumb: { width: '100%', height: 84, borderRadius: 10 },
-  framePlaque: { width: '100%', height: 64, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  framePlaque: { width: '100%', height: 68, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  exhibitTitle: { fontSize: 13.5, fontWeight: '800', lineHeight: 17 },
   listRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, borderRadius: 12, borderWidth: 1 },
 });
