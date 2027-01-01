@@ -1,7 +1,24 @@
 import type { StyleSpecification } from '@maplibre/maplibre-gl-style-spec';
 
+export type MapVisualMode = 'standard' | 'moonlight' | 'satellite' | 'hybrid' | 'three_d';
+
 export const MEMORY_MAP_ATTRIBUTION =
   '© OpenFreeMap · © OpenMapTiles · Data © OpenStreetMap contributors';
+export const ESRI_IMAGERY_ATTRIBUTION =
+  'Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community';
+
+export function getAttributionForMapMode(mode: MapVisualMode): string {
+  if (mode === 'satellite') return ESRI_IMAGERY_ATTRIBUTION;
+  if (mode === 'hybrid') return `${ESRI_IMAGERY_ATTRIBUTION} · ${MEMORY_MAP_ATTRIBUTION}`;
+  return MEMORY_MAP_ATTRIBUTION;
+}
+
+export function getZoomRangeForMapMode(mode: MapVisualMode): { minZoom: number; maxZoom: number } {
+  if (mode === 'satellite' || mode === 'hybrid') {
+    return { minZoom: 1.2, maxZoom: 18.5 };
+  }
+  return { minZoom: 1.2, maxZoom: 19 };
+}
 
 export interface MapCameraPreset {
   id: 'india' | 'world';
@@ -69,20 +86,310 @@ const NAME_EXPRESSION = [
 ] as unknown[];
 
 /**
- * Romantic Midnight-Purple & Rose-Pink MapLibre Style Specification backed by
- * OpenFreeMap / OpenMapTiles open vector tiles (`https://tiles.openfreemap.org/planet`).
- * Zero API key, zero tracking, full road/building/place hierarchy.
+ * Builds a complete MapLibre v8 style specification for the selected mode:
+ * - standard: Romantic Midnight Velvet vector map with 3D buildings & hillshade
+ * - moonlight: Soft light lavender vector map with 3D buildings & hillshade
+ * - three_d: Enhanced 3D perspective city & terrain relief with taller depth contrast
+ * - satellite: Genuine Esri World Imagery aerial raster tiles (true color, no artificial purple wash)
+ * - hybrid: Genuine Esri World Imagery + OpenFreeMap roads, street names, and clickable building outlines
  */
-export function buildRomanticMapStyle(variant: 'midnight' | 'moonlight' = 'midnight'): StyleSpecification {
-  const isLight = variant === 'moonlight';
+export function buildMapStyleForMode(mode: MapVisualMode = 'standard'): StyleSpecification {
+  if (mode === 'satellite') {
+    return {
+      version: 8,
+      name: 'Arya True Satellite',
+      sources: {
+        esri_imagery: {
+          type: 'raster',
+          tiles: [
+            'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: ESRI_IMAGERY_ATTRIBUTION,
+        },
+      },
+      layers: [
+        {
+          id: 'background',
+          type: 'background',
+          paint: { 'background-color': '#090B12' },
+        },
+        {
+          id: 'esri-world-imagery',
+          type: 'raster',
+          source: 'esri_imagery',
+          paint: {
+            'raster-opacity': 1,
+            'raster-fade-duration': 200,
+          },
+        },
+      ],
+    };
+  }
 
-  const landBg = isLight ? '#F8F1FA' : '#120624';
-  const waterFill = isLight ? '#D9CEF2' : '#090318';
+  if (mode === 'hybrid') {
+    return {
+      version: 8,
+      name: 'Arya Satellite Hybrid',
+      sources: {
+        esri_imagery: {
+          type: 'raster',
+          tiles: [
+            'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: ESRI_IMAGERY_ATTRIBUTION,
+        },
+        openmaptiles: {
+          type: 'vector',
+          url: 'https://tiles.openfreemap.org/planet',
+        },
+      },
+      glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+      layers: [
+        {
+          id: 'background',
+          type: 'background',
+          paint: { 'background-color': '#090B12' },
+        },
+        {
+          id: 'esri-world-imagery',
+          type: 'raster',
+          source: 'esri_imagery',
+          paint: {
+            'raster-opacity': 1,
+            'raster-fade-duration': 200,
+          },
+        },
+        {
+          id: 'building',
+          type: 'fill',
+          source: 'openmaptiles',
+          'source-layer': 'building',
+          minzoom: 13.5,
+          filter: ['match', ['geometry-type'], ['Polygon', 'MultiPolygon'], true, false],
+          paint: {
+            'fill-color': 'rgba(244, 114, 182, 0.14)',
+            'fill-outline-color': 'rgba(244, 114, 182, 0.45)',
+          },
+        },
+        {
+          id: 'highway_minor',
+          type: 'line',
+          source: 'openmaptiles',
+          'source-layer': 'transportation',
+          minzoom: 12.5,
+          filter: [
+            'all',
+            ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false],
+            ['in', ['get', 'class'], ['literal', ['minor', 'service', 'track']]],
+          ],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': 'rgba(248, 250, 252, 0.58)',
+            'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 12.5, 0.8, 16, 4.2],
+          },
+        },
+        {
+          id: 'highway_major_casing',
+          type: 'line',
+          source: 'openmaptiles',
+          'source-layer': 'transportation',
+          minzoom: 7.5,
+          filter: [
+            'all',
+            ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false],
+            ['in', ['get', 'class'], ['literal', ['primary', 'secondary', 'tertiary', 'trunk']]],
+          ],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': 'rgba(15, 23, 42, 0.72)',
+            'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7.5, 1.8, 14, 6.2],
+          },
+        },
+        {
+          id: 'highway_major_inner',
+          type: 'line',
+          source: 'openmaptiles',
+          'source-layer': 'transportation',
+          minzoom: 7.5,
+          filter: [
+            'all',
+            ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false],
+            ['in', ['get', 'class'], ['literal', ['primary', 'secondary', 'tertiary', 'trunk']]],
+          ],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#FDE68A',
+            'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7.5, 1.0, 14, 4.0],
+            'line-opacity': 0.9,
+          },
+        },
+        {
+          id: 'highway_motorway_casing',
+          type: 'line',
+          source: 'openmaptiles',
+          'source-layer': 'transportation',
+          minzoom: 5,
+          filter: [
+            'all',
+            ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false],
+            ['==', ['get', 'class'], 'motorway'],
+          ],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': 'rgba(88, 28, 135, 0.85)',
+            'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 5, 1.6, 14, 7.6],
+          },
+        },
+        {
+          id: 'highway_motorway_inner',
+          type: 'line',
+          source: 'openmaptiles',
+          'source-layer': 'transportation',
+          minzoom: 5,
+          filter: [
+            'all',
+            ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false],
+            ['==', ['get', 'class'], 'motorway'],
+          ],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#F472B6',
+            'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 5, 0.9, 14, 4.8],
+          },
+        },
+        {
+          id: 'boundary_country',
+          type: 'line',
+          source: 'openmaptiles',
+          'source-layer': 'boundary',
+          filter: ['==', ['get', 'admin_level'], 2],
+          paint: {
+            'line-color': 'rgba(244, 114, 182, 0.72)',
+            'line-width': 1.5,
+          },
+        },
+        {
+          id: 'highway_name_other',
+          type: 'symbol',
+          source: 'openmaptiles',
+          'source-layer': 'transportation_name',
+          minzoom: 12.5,
+          filter: [
+            'all',
+            ['!=', ['get', 'class'], 'motorway'],
+            ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false],
+          ],
+          layout: {
+            'text-field': NAME_EXPRESSION as never,
+            'text-font': ['Noto Sans Regular'],
+            'text-size': 11,
+            'symbol-placement': 'line',
+          },
+          paint: { 'text-color': '#FFFFFF', 'text-halo-color': '#090414', 'text-halo-width': 1.8 },
+        },
+        {
+          id: 'poi_landmarks',
+          type: 'symbol',
+          source: 'openmaptiles',
+          'source-layer': 'poi',
+          minzoom: 14,
+          filter: ['match', ['geometry-type'], ['Point', 'MultiPoint'], true, false],
+          layout: {
+            'text-field': NAME_EXPRESSION as never,
+            'text-font': ['Noto Sans Regular'],
+            'text-size': 10.5,
+            'text-max-width': 8,
+            'text-optional': true,
+          },
+          paint: { 'text-color': '#FBCFE8', 'text-halo-color': '#090414', 'text-halo-width': 1.7 },
+        },
+        {
+          id: 'place_town',
+          type: 'symbol',
+          source: 'openmaptiles',
+          'source-layer': 'place',
+          minzoom: 7.5,
+          filter: [
+            'all',
+            ['match', ['geometry-type'], ['Point', 'MultiPoint'], true, false],
+            ['==', ['get', 'class'], 'town'],
+          ],
+          layout: {
+            'text-field': NAME_EXPRESSION as never,
+            'text-font': ['Noto Sans Regular'],
+            'text-size': 12,
+          },
+          paint: { 'text-color': '#FFFFFF', 'text-halo-color': '#090414', 'text-halo-width': 1.8 },
+        },
+        {
+          id: 'place_city',
+          type: 'symbol',
+          source: 'openmaptiles',
+          'source-layer': 'place',
+          minzoom: 3.5,
+          filter: [
+            'all',
+            ['match', ['geometry-type'], ['Point', 'MultiPoint'], true, false],
+            ['==', ['get', 'class'], 'city'],
+          ],
+          layout: {
+            'text-field': NAME_EXPRESSION as never,
+            'text-font': ['Noto Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 3.5, 11, 11, 15],
+          },
+          paint: { 'text-color': '#FFFFFF', 'text-halo-color': '#090414', 'text-halo-width': 2.0 },
+        },
+        {
+          id: 'place_country',
+          type: 'symbol',
+          source: 'openmaptiles',
+          'source-layer': 'place',
+          maxzoom: 6,
+          filter: [
+            'all',
+            ['match', ['geometry-type'], ['Point', 'MultiPoint'], true, false],
+            ['==', ['get', 'class'], 'country'],
+          ],
+          layout: {
+            'text-field': NAME_EXPRESSION as never,
+            'text-font': ['Noto Sans Regular'],
+            'text-size': 12,
+            'text-transform': 'uppercase',
+            'text-letter-spacing': 0.1,
+          },
+          paint: { 'text-color': '#FDE68A', 'text-halo-color': '#090414', 'text-halo-width': 1.8 },
+        },
+      ],
+    };
+  }
+
+  return buildRomanticMapStyle(
+    mode === 'moonlight' ? 'moonlight' : mode === 'three_d' ? 'three_d' : 'midnight',
+  );
+}
+
+/**
+ * Romantic Midnight-Purple & Rose-Pink MapLibre Style Specification backed by
+ * OpenFreeMap / OpenMapTiles open vector tiles (`https://tiles.openfreemap.org/planet`)
+ * plus AWS Mapzen Terrarium DEM hillshade & true OSM height-extruded 3D buildings.
+ */
+export function buildRomanticMapStyle(
+  variant: 'midnight' | 'moonlight' | 'three_d' = 'midnight',
+): StyleSpecification {
+  const isLight = variant === 'moonlight';
+  const isThreeD = variant === 'three_d';
+
+  const landBg = isLight ? '#F8F1FA' : isThreeD ? '#0E041D' : '#120624';
+  const waterFill = isLight ? '#D9CEF2' : '#080215';
   const parkFill = isLight ? '#E7F0EA' : '#1A1432';
   const woodFill = isLight ? '#DFECE4' : '#16112C';
   const residentialFill = isLight ? '#F2E7F7' : '#170B2D';
   const buildingFill = isLight ? '#E6D6F0' : '#261346';
-  const buildingLine = isLight ? '#C9B0DD' : '#4C2D82';
+  const buildingLine = isLight ? '#C9B0DD' : '#583496';
   const motorwayCasing = isLight ? '#BE185D' : '#4A1047';
   const motorwayInner = isLight ? '#EC4899' : '#F43F8C';
   const mainRoadCasing = isLight ? '#6D28D9' : '#271147';
@@ -99,12 +406,29 @@ export function buildRomanticMapStyle(variant: 'midnight' | 'moonlight' = 'midni
 
   return {
     version: 8,
-    name: isLight ? 'Arya Moonlight Lavender' : 'Arya Midnight Velvet',
+    name: isLight
+      ? 'Arya Moonlight Lavender'
+      : isThreeD
+      ? 'Arya 3D Architectural Velvet'
+      : 'Arya Midnight Velvet',
     sources: {
       openmaptiles: {
         type: 'vector',
         url: 'https://tiles.openfreemap.org/planet',
       },
+      terrarium_dem: {
+        type: 'raster-dem',
+        tiles: ['https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        maxzoom: 15,
+        encoding: 'terrarium',
+      },
+    },
+    light: {
+      anchor: 'viewport',
+      color: isLight ? '#FFF1F2' : '#FBCFE8',
+      intensity: isThreeD ? 0.52 : 0.38,
+      position: [1.5, 195, 42],
     },
     glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     layers: [
@@ -112,6 +436,19 @@ export function buildRomanticMapStyle(variant: 'midnight' | 'moonlight' = 'midni
         id: 'background',
         type: 'background',
         paint: { 'background-color': landBg },
+      },
+      {
+        id: 'terrain_hillshade',
+        type: 'hillshade',
+        source: 'terrarium_dem',
+        minzoom: 5,
+        maxzoom: 15,
+        paint: {
+          'hillshade-shadow-color': isLight ? '#A894C9' : '#05010E',
+          'hillshade-highlight-color': isLight ? '#FFF8FF' : '#5B2B9E',
+          'hillshade-accent-color': isLight ? '#D8B4FE' : '#EC4899',
+          'hillshade-exaggeration': isThreeD ? 0.52 : 0.28,
+        },
       },
       {
         id: 'landuse_residential',
@@ -168,7 +505,68 @@ export function buildRomanticMapStyle(variant: 'midnight' | 'moonlight' = 'midni
         paint: {
           'fill-color': buildingFill,
           'fill-outline-color': buildingLine,
-          'fill-opacity': ['interpolate', ['linear'], ['zoom'], 12.5, 0.25, 14.5, 0.88],
+          'fill-opacity': ['interpolate', ['linear'], ['zoom'], 12.5, 0.25, 14.5, 0.72],
+        },
+      },
+      {
+        id: 'building-3d',
+        type: 'fill-extrusion',
+        source: 'openmaptiles',
+        'source-layer': 'building',
+        minzoom: 13.5,
+        filter: [
+          'all',
+          ['match', ['geometry-type'], ['Polygon', 'MultiPolygon'], true, false],
+          ['!=', ['get', 'hide_3d'], true],
+        ],
+        paint: {
+          'fill-extrusion-color': isLight
+            ? [
+                'interpolate',
+                ['linear'],
+                ['coalesce', ['get', 'render_height'], 10],
+                5,
+                '#E5D4F2',
+                35,
+                '#D2B6EB',
+                90,
+                '#BE98E2',
+              ]
+            : isThreeD
+            ? [
+                'interpolate',
+                ['linear'],
+                ['coalesce', ['get', 'render_height'], 10],
+                5,
+                '#341A63',
+                35,
+                '#4F298E',
+                90,
+                '#723FB8',
+              ]
+            : [
+                'interpolate',
+                ['linear'],
+                ['coalesce', ['get', 'render_height'], 10],
+                5,
+                '#29144E',
+                35,
+                '#3F2173',
+                90,
+                '#5B329E',
+              ],
+          'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 10],
+          'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+          'fill-extrusion-opacity': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            13.5,
+            0.0,
+            14.4,
+            isThreeD ? 0.92 : 0.84,
+          ],
+          'fill-extrusion-vertical-gradient': true,
         },
       },
       {

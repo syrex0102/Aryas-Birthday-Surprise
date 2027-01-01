@@ -124,10 +124,118 @@ export function parseNominatimReversePayload(raw: unknown): ReverseGeocodeOutcom
   };
 }
 
+export interface SelectedMapFeatureSummary {
+  kind: 'building' | 'poi' | 'road' | 'coordinate';
+  title: string | null;
+  categoryLabel: string;
+  heightMeters: number | null;
+  heightEstimated: boolean;
+  latitude: number;
+  longitude: number;
+  highlightFeatureCollection: GeoJSON.FeatureCollection | null;
+}
+
+/**
+ * Inspects rendered MapLibre features from a map tap (`queryRenderedFeatures`).
+ * Extracts ONLY real vector tile properties (`name:en`, `name`, `class`, `render_height`)
+ * and never invents a missing building or street name.
+ */
+export function extractSelectedFeatureInfo(
+  features: unknown[],
+  latitude: number,
+  longitude: number,
+): SelectedMapFeatureSummary | null {
+  if (!Array.isArray(features) || features.length === 0) return null;
+
+  const pickName = (props: Record<string, unknown>): string | null => {
+    for (const k of ['name:en', 'name_en', 'name:latin', 'name']) {
+      const v = props[k];
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return null;
+  };
+
+  for (const raw of features) {
+    if (!raw || typeof raw !== 'object') continue;
+    const f = raw as Record<string, unknown>;
+    const props = (f.properties && typeof f.properties === 'object'
+      ? f.properties
+      : {}) as Record<string, unknown>;
+    const geom = f.geometry as { type?: string; coordinates?: unknown } | undefined;
+    const layerId =
+      typeof (f.layer as { id?: unknown } | undefined)?.id === 'string'
+        ? ((f.layer as { id: string }).id)
+        : '';
+    const sourceLayer =
+      typeof f['source-layer'] === 'string' ? (f['source-layer'] as string) : '';
+
+    const isBuilding =
+      sourceLayer === 'building' ||
+      layerId.includes('building') ||
+      typeof props.render_height === 'number' ||
+      geom?.type === 'Polygon' ||
+      geom?.type === 'MultiPolygon';
+
+    if (isBuilding) {
+      const rawH = props.render_height;
+      const heightMeters =
+        typeof rawH === 'number' && Number.isFinite(rawH) && rawH > 0 ? Math.round(rawH) : null;
+      const highlightFeatureCollection: GeoJSON.FeatureCollection | null =
+        geom && (geom.type === 'Polygon' || geom.type === 'MultiPolygon')
+          ? {
+              type: 'FeatureCollection',
+              features: [
+                {
+                  type: 'Feature',
+                  properties: {},
+                  geometry: geom as GeoJSON.Geometry,
+                },
+              ],
+            }
+          : null;
+      return {
+        kind: 'building',
+        title: pickName(props),
+        categoryLabel: heightMeters != null ? `3D Building · ${heightMeters}m` : 'Building Footprint',
+        heightMeters,
+        heightEstimated: heightMeters === null,
+        latitude,
+        longitude,
+        highlightFeatureCollection,
+      };
+    }
+
+    const title = pickName(props);
+    if (title) {
+      const cls =
+        (typeof props.subclass === 'string' && props.subclass) ||
+        (typeof props.class === 'string' && props.class) ||
+        'Place';
+      const isRoad =
+        sourceLayer === 'transportation_name' ||
+        sourceLayer === 'transportation' ||
+        layerId.includes('highway');
+      return {
+        kind: isRoad ? 'road' : 'poi',
+        title,
+        categoryLabel: isRoad ? `Road (${cls})` : `Landmark (${cls})`,
+        heightMeters: null,
+        heightEstimated: false,
+        latitude,
+        longitude,
+        highlightFeatureCollection: null,
+      };
+    }
+  }
+
+  return null;
+}
+
 export async function searchVerifiedPlaces(
   query: string,
   countryCodes?: string,
-): Promise<{ status: 'ok' | 'empty' | 'offline'; results: GeocodedPlaceResult[] }> {
+  externalSignal?: AbortSignal,
+): Promise<{ status: 'ok' | 'empty' | 'offline' | 'aborted'; results: GeocodedPlaceResult[] }> {
   const q = query.trim();
   if (q.length < 2) return { status: 'empty', results: [] };
   const params = new URLSearchParams({
@@ -139,9 +247,18 @@ export async function searchVerifiedPlaces(
   });
   if (countryCodes) params.set('countrycodes', countryCodes);
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      return { status: 'aborted', results: [] };
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
     const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
       headers: NOMINATIM_HEADERS,
       signal: controller.signal,
@@ -152,7 +269,11 @@ export async function searchVerifiedPlaces(
     const parsed = parseNominatimSearchPayload(data);
     return { status: parsed.length > 0 ? 'ok' : 'empty', results: parsed };
   } catch {
+    clearTimeout(timer);
+    if (externalSignal?.aborted) return { status: 'aborted', results: [] };
     return { status: 'offline', results: [] };
+  } finally {
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 

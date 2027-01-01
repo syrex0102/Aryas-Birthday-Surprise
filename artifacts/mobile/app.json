@@ -16,8 +16,6 @@
       "package": "com.anupmandlik2.aryasbirthday",
       "googleServicesFile": "./google-services.json",
       "blockedPermissions": [
-        "android.permission.ACCESS_COARSE_LOCATION",
-        "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_BACKGROUND_LOCATION"
       ],
       "permissions": [
@@ -64,6 +62,14 @@
       "./plugins/with-private-vault",
       "./plugins/with-app-disguise",
       "./plugins/with-lockscreen-controls",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Arya's Birthday Surprise to show your current location on the Memory Map only when you tap the location button.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false
+        }
+      ],
       "@maplibre/maplibre-react-native",
       [
         "@config-plugins/react-native-webrtc",
